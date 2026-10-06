@@ -1,0 +1,27 @@
+# West manifest for tessera-fw (T2 topology: this repository is the manifest).
+#
+# The nRF Connect SDK is pinned to a release tag. Never use a branch or
+# floating revision here. Every imported project is placed under deps/ so
+# the workspace root only contains firmware/, deps/ and .west/.
+#
+# Note: path-prefix also applies to the importing project itself, so the
+# nrf project's path is "nrf" (resolved to deps/nrf), not "deps/nrf".
+#
+# See docs/dev_environment_setup.md.
+
+manifest:
+  self:
+    path: firmware
+
+  remotes:
+    - name: ncs
+      url-base: https://github.com/nrfconnect
+
+  projects:
+    - name: nrf
+      remote: ncs
+      repo-path: sdk-nrf
+      revision: v3.4.1
+      path: nrf
+      import:
+        path-prefix: deps

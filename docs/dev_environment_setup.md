@@ -1,0 +1,283 @@
+# Development environment setup
+
+How to set up the Tessera firmware development environment on a clean
+machine: host tools, nRF Connect SDK toolchain, west workspace and a first
+build for real hardware (`nrf52840dk/nrf52840`) and for the host
+(`native_sim`).
+
+| Item | Value |
+|------|-------|
+| SDK | nRF Connect SDK **v3.4.1** (pinned in `west.yml`) |
+| Toolchain | NCS toolchain bundle for v3.4.1, managed by `nrfutil sdk-manager` |
+| Workspace topology | west T2 (tessera-fw is the manifest repository) |
+| Workspace root | any directory that contains tessera-fw as `firmware/` (see step 3) |
+| SDK location | `<workspace>/deps/` (`path-prefix: deps`) |
+| Reference host | Ubuntu 22.04 LTS, x86_64 |
+
+> The toolchain version must match the SDK version pinned in `west.yml`.
+
+---
+
+## 0. How the workspace is laid out
+
+tessera-fw is the west manifest repository. A west workspace is a directory
+that contains tessera-fw as `firmware/`. West creates `.west/` next to it
+and checks out every project imported from the nRF Connect SDK under
+`deps/`:
+
+```
+<workspace>/                <- west workspace root
+├── .west/                  <- west config
+├── deps/                   <- NCS + Zephyr + modules (~5 GB, generated)
+│   ├── nrf/
+│   ├── zephyr/
+│   ├── nrfxlib/
+│   ├── bootloader/mcuboot/
+│   └── modules/...
+└── firmware/               <- tessera-fw (manifest repo, Zephyr module)
+    ├── west.yml
+    ├── zephyr/module.yml
+    ├── app/
+    └── ...
+```
+
+The workspace root can be any directory. Step 3 describes the two supported
+setups:
+
+- **Standalone** (3a): a dedicated directory with only tessera-fw in it.
+  This setup needs nothing beyond this repository.
+- **Inside the Tessera project repository** (3b): the project repository
+  already contains tessera-fw as the `firmware/` submodule, so its root
+  becomes the workspace.
+
+Both setups produce the same layout and use the same commands from step 4
+onwards.
+
+---
+
+## 1. Host prerequisites
+
+### 1.1 System packages
+
+```bash
+sudo apt update
+sudo apt install --no-install-recommends \
+    git curl ca-certificates \
+    gcc-multilib g++-multilib
+```
+
+- `git` is required to clone the repositories.
+- `gcc-multilib` / `g++-multilib` are required by `native_sim`, which
+  builds a 32-bit host executable by default. The NCS toolchain bundle does
+  not include a host compiler.
+
+CMake, Ninja, dtc, Python, west and the ARM cross-compiler all come from the
+NCS toolchain bundle (step 2). Do not install them separately.
+
+### 1.2 nrfutil
+
+`nrfutil` is Nordic's command-line launcher. Install it:
+
+```bash
+mkdir -p ~/.local/bin
+curl -fL -o ~/.local/bin/nrfutil \
+    https://files.nordicsemi.com/artifactory/swtools/external/nrfutil/executables/x86_64-unknown-linux-gnu/nrfutil
+chmod +x ~/.local/bin/nrfutil
+```
+
+Then update it and install the SDK manager command:
+
+```bash
+nrfutil self-upgrade
+nrfutil install sdk-manager
+nrfutil list                 # must show: sdk-manager
+```
+
+---
+
+## 2. Install the NCS toolchain
+
+Install only the **toolchain** with `sdk-manager`. West fetches the SDK
+sources in step 4.
+
+```bash
+nrfutil sdk-manager toolchain install --ncs-version v3.4.1
+nrfutil sdk-manager toolchain list          # v3.4.1 must be listed
+```
+
+The toolchain is installed under `~/ncs/toolchains/` by default (about 2 GB).
+It contains the Zephyr SDK (ARM GCC), CMake, Ninja, dtc, Python with all NCS
+Python requirements, and west.
+
+### 2.1 Enter the toolchain environment
+
+Every `west` command in this document must run **inside the toolchain
+environment**. Open a shell with it:
+
+```bash
+nrfutil sdk-manager toolchain launch --ncs-version v3.4.1 --shell
+```
+
+Check it:
+
+```bash
+west --version
+cmake --version
+arm-zephyr-eabi-gcc --version
+```
+
+> Alternative: to load the environment into your current shell instead of
+> opening a sub-shell, see
+> `nrfutil sdk-manager toolchain env --help` (`--as-script` option).
+
+---
+
+## 3. Create the workspace
+
+Choose **one** of the two setups. Both end with the shell at the
+workspace root, ready for step 4.
+
+### 3a. Standalone (default)
+
+Use this setup if you only work on the firmware. Create an empty workspace
+directory and clone tessera-fw into it as `firmware/`:
+
+```bash
+mkdir tessera-ws && cd tessera-ws
+git clone https://github.com/AntonioMR/tessera-fw.git firmware
+```
+
+The directory name `tessera-ws` is only an example; any name works.
+
+> Shortcut: west can clone the manifest repository and initialise the
+> workspace in one command. Because `west.yml` declares
+> `self: path: firmware`, the repository is cloned into `firmware/`:
+>
+> ```bash
+> west init -m https://github.com/AntonioMR/tessera-fw tessera-ws
+> cd tessera-ws
+> ```
+>
+> If you use the shortcut, skip `west init -l firmware` in step 4 and go
+> straight to `west update`.
+
+### 3b. Inside the Tessera project repository
+
+Use this setup if you have access to the Tessera project repository, which
+contains tessera-fw as the `firmware/` submodule. The project repository
+root becomes the workspace, and git-ignores `.west/` and `deps/`.
+
+```bash
+git clone --recurse-submodules <tessera-project-repo-url> tessera_badge
+cd tessera_badge
+```
+
+---
+
+## 4. Initialise the west workspace
+
+Run from the **workspace root** (the directory that contains `firmware/`:
+`tessera-ws/` or `tessera_badge/`), inside the toolchain shell:
+
+```bash
+west init -l firmware     # register firmware/ as the manifest repository
+west update               # fetch NCS v3.4.1 + Zephyr + modules into deps/
+west zephyr-export        # register the Zephyr CMake package
+```
+
+- `west init -l` (local) does not clone anything. It creates `.west/config`
+  with `manifest.path = firmware`.
+- `west update` downloads about 5 GB the first time and can take several
+  minutes. To fetch only the pinned commits and reduce download size, use
+  `west update --narrow -o=--depth=1`.
+
+Check the workspace:
+
+```bash
+west topdir               # -> the workspace root
+west list nrf zephyr      # -> deps/nrf  v3.4.1 / deps/zephyr <pinned sha>
+west config zephyr.base   # -> deps/zephyr
+```
+
+---
+
+## 5. Build
+
+Run the build commands from `firmware/` so build directories land in
+`firmware/build/`, which tessera-fw git-ignores:
+
+```bash
+cd firmware
+```
+
+### 5.1 nRF52840 DK (real target)
+
+```bash
+west build -b nrf52840dk/nrf52840 -d build/nrf52840dk app
+```
+
+The output image is at `build/nrf52840dk/merged.hex`. Sysbuild is enabled by
+default in NCS, so the build directory contains one sub-directory per image
+(`build/nrf52840dk/app/zephyr/zephyr.elf`, …).
+
+### 5.2 native_sim (host executable)
+
+```bash
+west build -b native_sim -d build/native_sim app
+./build/native_sim/app/zephyr/zephyr.exe
+```
+
+The executable runs on the host and prints the hello-world banner. Stop it
+with `Ctrl+C`.
+
+### 5.3 Clean rebuild
+
+Add `-p always` (pristine) to any `west build` command to rebuild from
+scratch, or delete the build directory.
+
+---
+
+## 6. Flash the nRF52840 DK (optional)
+
+The bootstrap does not need this step. It is only required to run the
+firmware on hardware.
+
+1. Install the SEGGER J-Link Software Pack (`.deb`) from
+   <https://www.segger.com/downloads/jlink/>.
+2. Install the Nordic udev rules so you can access the debug probe without
+   root: <https://github.com/NordicSemiconductor/nrf-udev>.
+3. Install the device command: `nrfutil install device`.
+4. Flash:
+
+   ```bash
+   west flash -d build/nrf52840dk
+   ```
+
+---
+
+## 7. Editor setup (optional)
+
+`deps/` holds about 5 GB of sources. If you open the workspace root in
+VS Code, exclude it from search and file watching in the workspace root's
+`.vscode/settings.json`:
+
+```json
+{
+  "search.exclude":   { "deps/**": true, "**/build/**": true },
+  "files.watcherExclude": { "deps/**": true, "**/build/**": true }
+}
+```
+
+The *nRF Connect for VS Code* extension detects the workspace automatically
+once `.west/` exists. Select the v3.4.1 toolchain in it.
+
+---
+
+## 8. Troubleshooting
+
+| Symptom | Cause / fix |
+|---------|-------------|
+| `west: unknown command "build"` | You are not inside a west workspace (run from the workspace root or below it), or `west init` was not run. |
+| `FATAL ERROR: already initialized in ...` on `west init` | `.west/` already exists. Nothing to do; run `west update`. |
+| `native_sim`: `cannot find -lgcc` / `bits/libc-header-start.h: No such file` | Missing 32-bit host libraries. Install `gcc-multilib g++-multilib` (1.1). |
+| `west update` fails on a single project | Re-run `west update`. For a corrupted checkout, delete that directory under `deps/` and update again. |

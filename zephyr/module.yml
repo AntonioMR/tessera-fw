@@ -1,0 +1,14 @@
+# Zephyr module definition for tessera-fw.
+#
+# - board_root: out-of-tree boards in boards/
+# - dts_root:   out-of-tree devicetree bindings in dts/bindings/
+# - cmake/kconfig: out-of-tree drivers (drivers/) and libraries (lib/)
+
+name: tessera
+
+build:
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    board_root: .
+    dts_root: .
