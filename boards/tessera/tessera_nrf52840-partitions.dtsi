@@ -1,0 +1,72 @@
+/*
+ * Tessera badge — default flash layout for the NSIB (b0) -> MCUboot -> app
+ * boot chain (devicetree partitions; NCS Partition Manager is not used).
+ *
+ * Preliminary sizes; the layout is frozen in #46.
+ *
+ * 0x0000_0000  b0 (NSIB)                   ( 28 KB)
+ * 0x0000_7000  b0 provision data           (  4 KB)
+ * 0x0000_8000  MCUboot, slot S0            ( 64 KB)
+ * 0x0001_8000  MCUboot, slot S1            ( 64 KB)
+ * 0x0002_8000  Application, primary        (416 KB)
+ * 0x0009_0000  Application, secondary      (416 KB)
+ * 0x000f_8000  Settings storage            ( 32 KB)
+ */
+
+/ {
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &slot0_partition;
+	};
+};
+
+&flash0 {
+	partitions {
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		b0_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "b0";
+			reg = <0x00000000 DT_SIZE_K(28)>;
+		};
+
+		bl_storage: provision_partition: partition@7000 {
+			compatible = "zephyr,mapped-partition";
+			label = "b0-provision-data";
+			reg = <0x00007000 DT_SIZE_K(4)>;
+		};
+
+		s0_partition: boot_partition: partition@8000 {
+			compatible = "zephyr,mapped-partition";
+			label = "mcuboot";
+			reg = <0x00008000 DT_SIZE_K(64)>;
+		};
+
+		s1_partition: partition@18000 {
+			compatible = "zephyr,mapped-partition";
+			label = "mcuboot-s1";
+			reg = <0x00018000 DT_SIZE_K(64)>;
+		};
+
+		slot0_partition: partition@28000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x00028000 DT_SIZE_K(416)>;
+		};
+
+		slot1_partition: partition@90000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-1";
+			reg = <0x00090000 DT_SIZE_K(416)>;
+		};
+
+		storage_partition: partition@f8000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0x000f8000 DT_SIZE_K(32)>;
+		};
+	};
+};

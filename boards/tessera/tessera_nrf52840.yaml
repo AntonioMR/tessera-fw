@@ -1,0 +1,15 @@
+identifier: tessera/nrf52840
+name: Tessera-badge-nRF52840
+type: mcu
+arch: arm
+ram: 256
+flash: 1024
+toolchain:
+  - zephyr
+supported:
+  - ble
+  - gpio
+  - i2c
+  - usb_device
+  - usbd
+  - watchdog

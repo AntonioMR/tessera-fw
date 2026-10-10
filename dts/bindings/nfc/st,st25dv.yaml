@@ -1,0 +1,24 @@
+description: |
+  STMicroelectronics ST25DVxxKC dynamic NFC/RFID tag (I2C side).
+
+  The node address is the user-memory / dynamic-register device select
+  (E2 = 0, 0x53). The system configuration area uses E2 = 1 (0x57); the
+  driver derives it from the node address.
+
+compatible: "st,st25dv"
+
+include: i2c-device.yaml
+
+properties:
+  gpo-gpios:
+    type: phandle-array
+    description: |
+      GPO interrupt output. In the 10-ball and 12-pin packages the GPO is a
+      CMOS output (supplied from VDCG) that signals an event with a high
+      level or a positive pulse.
+
+  lpd-gpios:
+    type: phandle-array
+    description: |
+      Low-power-down input (LPD). Asserted (high) puts the device in low
+      power down mode. The device boots when LPD goes low.

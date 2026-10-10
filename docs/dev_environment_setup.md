@@ -2,8 +2,8 @@
 
 How to set up the Tessera firmware development environment on a clean
 machine: host tools, nRF Connect SDK toolchain, west workspace and a first
-build for real hardware (`nrf52840dk/nrf52840`) and for the host
-(`native_sim`).
+build for real hardware (`tessera/nrf52840`, `nrf52840dk/nrf52840`) and for
+the host (`native_sim`).
 
 | Item | Value |
 |------|-------|
@@ -210,7 +210,19 @@ Run the build commands from `firmware/` so build directories land in
 cd firmware
 ```
 
-### 5.1 nRF52840 DK (real target)
+### 5.1 Tessera badge (product target)
+
+```bash
+west build -b tessera/nrf52840 -d build/tessera app
+```
+
+The board enables the full boot chain, so the build produces b0, MCUboot
+(two copies, S0 and S1), the signed application and the b0 provisioning
+data. Flash `build/tessera/merged.hex`. The build prints warnings about
+debug signing keys; they are expected for development builds (see the
+`tessera/nrf52840` section in the [README](../README.md)).
+
+### 5.2 nRF52840 DK
 
 ```bash
 west build -b nrf52840dk/nrf52840 -d build/nrf52840dk app
@@ -220,7 +232,7 @@ The output image is at `build/nrf52840dk/merged.hex`. Sysbuild is enabled by
 default in NCS, so the build directory contains one sub-directory per image
 (`build/nrf52840dk/app/zephyr/zephyr.elf`, …).
 
-### 5.2 native_sim (host executable)
+### 5.3 native_sim (host executable)
 
 ```bash
 west build -b native_sim -d build/native_sim app
@@ -230,14 +242,14 @@ west build -b native_sim -d build/native_sim app
 The executable runs on the host and prints the hello-world banner. Stop it
 with `Ctrl+C`.
 
-### 5.3 Clean rebuild
+### 5.4 Clean rebuild
 
 Add `-p always` (pristine) to any `west build` command to rebuild from
 scratch, or delete the build directory.
 
 ---
 
-## 6. Flash the nRF52840 DK (optional)
+## 6. Flash a board (optional)
 
 The bootstrap does not need this step. It is only required to run the
 firmware on hardware.
@@ -250,7 +262,8 @@ firmware on hardware.
 4. Flash:
 
    ```bash
-   west flash -d build/nrf52840dk
+   west flash -d build/tessera       # Tessera badge, J-Link on the J3 header
+   west flash -d build/nrf52840dk    # nRF52840 DK, on-board J-Link
    ```
 
 ---

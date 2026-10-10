@@ -1,0 +1,62 @@
+/*
+ * Tessera badge — pin control.
+ * Pin map: tessera DOC-04 "Board pin assignment" (source: tessera-hw netlist).
+ */
+
+&pinctrl {
+	/* Debug UART on J3: TX = J3.7, RX = J3.8 */
+	uart0_default: uart0_default {
+		group1 {
+			psels = <NRF_PSEL(UART_TX, 0, 22)>;
+		};
+
+		group2 {
+			psels = <NRF_PSEL(UART_RX, 0, 20)>;
+			bias-pull-up;
+		};
+	};
+
+	uart0_sleep: uart0_sleep {
+		group1 {
+			psels = <NRF_PSEL(UART_TX, 0, 22)>,
+				<NRF_PSEL(UART_RX, 0, 20)>;
+			low-power-enable;
+		};
+	};
+
+	/* I2C bus A: ST25DV (SCL1/SDA1), 10k pull-ups to VCC */
+	i2c0_default: i2c0_default {
+		group1 {
+			psels = <NRF_PSEL(TWIM_SCL, 0, 6)>,
+				<NRF_PSEL(TWIM_SDA, 0, 3)>;
+		};
+	};
+
+	i2c0_sleep: i2c0_sleep {
+		group1 {
+			psels = <NRF_PSEL(TWIM_SCL, 0, 6)>,
+				<NRF_PSEL(TWIM_SDA, 0, 3)>;
+			low-power-enable;
+		};
+	};
+
+	/*
+	 * I2C bus B: STSAFE-A120 (SCL2/SDA2), 10k pull-ups to the switched
+	 * VCC_SEC rail. The sleep state disconnects the pins so the SoC never
+	 * back-powers the secure element while its supply is off (HW-16).
+	 */
+	i2c1_default: i2c1_default {
+		group1 {
+			psels = <NRF_PSEL(TWIM_SCL, 0, 5)>,
+				<NRF_PSEL(TWIM_SDA, 0, 2)>;
+		};
+	};
+
+	i2c1_sleep: i2c1_sleep {
+		group1 {
+			psels = <NRF_PSEL(TWIM_SCL, 0, 5)>,
+				<NRF_PSEL(TWIM_SDA, 0, 2)>;
+			low-power-enable;
+		};
+	};
+};

@@ -1,0 +1,21 @@
+description: |
+  STMicroelectronics STSAFE-A120 secure element.
+
+  Power-on sequence (DS14609, section 7.2): RESET must be low before or
+  together with VCC, must stay low while VCC is removed, and the device
+  accepts I2C commands at most 20 ms (tI2C_READY) after the reset sequence.
+
+compatible: "st,stsafe-a120"
+
+include: i2c-device.yaml
+
+properties:
+  reset-gpios:
+    type: phandle-array
+    description: Active-low RESET input.
+
+  vcc-supply:
+    type: phandle
+    description: |
+      Regulator (load switch) that gates the device VCC supply, so the
+      firmware can remove power when the secure element is not in use.

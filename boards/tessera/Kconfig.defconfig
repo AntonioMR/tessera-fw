@@ -1,0 +1,8 @@
+# Tessera badge board defaults.
+
+if BOARD_TESSERA
+
+config HW_STACK_PROTECTION
+	default ARCH_HAS_STACK_PROTECTION
+
+endif # BOARD_TESSERA

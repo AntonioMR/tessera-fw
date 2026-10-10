@@ -1,0 +1,8 @@
+# Tessera badge — Insight SiP ISP1807-LR module (nRF52840).
+# Board target: tessera/nrf52840
+
+board:
+  name: tessera
+  full_name: Tessera badge
+  socs:
+    - name: nrf52840
