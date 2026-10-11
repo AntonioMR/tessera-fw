@@ -1,16 +1,21 @@
 /*
- * Tessera badge — default flash layout for the NSIB (b0) -> MCUboot -> app
- * boot chain (devicetree partitions; NCS Partition Manager is not used).
+ * Tessera badge — flash layout for the NSIB (b0) -> MCUboot -> app boot chain
+ * (devicetree partitions; NCS Partition Manager is not used).
  *
- * Preliminary sizes; the layout is frozen in #46.
+ * FROZEN (#46): b0 is immutable and hard-codes the S0/S1 addresses, so this
+ * layout cannot change once devices are in the field. Rationale and footprint
+ * budget: DOC-04 (docs/004_firmware-architecture.md), "Flash layout".
  *
  * 0x0000_0000  b0 (NSIB)                   ( 28 KB)
  * 0x0000_7000  b0 provision data           (  4 KB)
- * 0x0000_8000  MCUboot, slot S0            ( 64 KB)
- * 0x0001_8000  MCUboot, slot S1            ( 64 KB)
- * 0x0002_8000  Application, primary        (416 KB)
- * 0x0009_0000  Application, secondary      (416 KB)
+ * 0x0000_8000  MCUboot, slot S0            ( 80 KB)
+ * 0x0001_c000  MCUboot, slot S1            ( 80 KB)
+ * 0x0003_0000  Application, primary        (400 KB)
+ * 0x0009_4000  Application, secondary      (400 KB)
  * 0x000f_8000  Settings storage            ( 32 KB)
+ *
+ * MCUboot runs swap-using-move: the largest application image is the slot
+ * size minus one sector (move) and the swap-status trailer sector.
  */
 
 / {
@@ -42,25 +47,25 @@
 		s0_partition: boot_partition: partition@8000 {
 			compatible = "zephyr,mapped-partition";
 			label = "mcuboot";
-			reg = <0x00008000 DT_SIZE_K(64)>;
+			reg = <0x00008000 DT_SIZE_K(80)>;
 		};
 
-		s1_partition: partition@18000 {
+		s1_partition: partition@1c000 {
 			compatible = "zephyr,mapped-partition";
 			label = "mcuboot-s1";
-			reg = <0x00018000 DT_SIZE_K(64)>;
+			reg = <0x0001c000 DT_SIZE_K(80)>;
 		};
 
-		slot0_partition: partition@28000 {
+		slot0_partition: partition@30000 {
 			compatible = "zephyr,mapped-partition";
 			label = "image-0";
-			reg = <0x00028000 DT_SIZE_K(416)>;
+			reg = <0x00030000 DT_SIZE_K(400)>;
 		};
 
-		slot1_partition: partition@90000 {
+		slot1_partition: partition@94000 {
 			compatible = "zephyr,mapped-partition";
 			label = "image-1";
-			reg = <0x00090000 DT_SIZE_K(416)>;
+			reg = <0x00094000 DT_SIZE_K(400)>;
 		};
 
 		storage_partition: partition@f8000 {

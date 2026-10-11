@@ -1,7 +1,7 @@
 # Tessera badge — sysbuild defaults: NSIB (b0) -> MCUboot -> application.
-# Signing keys (#49) and the static partition layout (#46) are defined later;
-# until then the NCS development keys and the dynamic Partition Manager
-# layout are used.
+# The flash layout is static and defined in devicetree
+# (tessera_nrf52840-partitions.dtsi, #46). Signing keys are defined in #49;
+# until then the NCS development keys are used.
 
 if BOARD_TESSERA_NRF52840
 
@@ -9,7 +9,15 @@ choice BOOTLOADER
 	default BOOTLOADER_MCUBOOT
 endchoice
 
+choice MCUBOOT_MODE
+	default MCUBOOT_MODE_SWAP_USING_MOVE
+endchoice
+
 config SECURE_BOOT_APPCORE
 	default y
+
+# Partition Manager is deprecated; the devicetree layout is authoritative.
+config PARTITION_MANAGER
+	default n
 
 endif # BOARD_TESSERA_NRF52840
