@@ -10,6 +10,8 @@ deps/
 # ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.pyc
+.venv/
+.pytest_cache/
 
 # ── Signing keys: only development keys in keys/dev/ are committed ────────────
 *.pem

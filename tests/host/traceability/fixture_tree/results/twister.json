@@ -1,0 +1,23 @@
+{
+  "testsuites": [
+    {
+      "name": "tessera.services.input.unit",
+      "platform": "native_sim",
+      "path": "tests/lib/services/input/unit",
+      "status": "passed",
+      "testcases": [
+        {"identifier": "tessera.services.input.unit.input_debounce.short_press_is_ignored", "status": "passed"},
+        {"identifier": "tessera.services.input.unit.input_debounce.long_press_is_reported", "status": "passed"}
+      ]
+    },
+    {
+      "name": "tessera.drivers.nfc.st25dv.integration.hardware",
+      "platform": "tessera/nrf52840",
+      "path": "tests/drivers/nfc/st25dv/integration",
+      "status": "passed",
+      "testcases": [
+        {"identifier": "tessera.drivers.nfc.st25dv.integration.hardware.st25dv_hardware.reads_uid", "status": "passed"}
+      ]
+    }
+  ]
+}

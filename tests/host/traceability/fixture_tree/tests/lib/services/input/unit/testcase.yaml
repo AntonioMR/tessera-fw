@@ -1,0 +1,4 @@
+tests:
+  tessera.services.input.unit:
+    tags: unit input
+    platform_allow: native_sim

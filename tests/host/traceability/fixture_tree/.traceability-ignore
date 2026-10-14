@@ -1,0 +1,2 @@
+Fixture tree for tests/host/traceability. Its requirement IDs are not the real ones, so the
+traceability script must not scan it as part of the tessera-fw test tree.

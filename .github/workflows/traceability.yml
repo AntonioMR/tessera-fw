@@ -1,0 +1,56 @@
+name: Traceability
+
+# Validates the requirement tags of the test suites and publishes the requirement -> test
+# traceability matrix. The CI pipeline adds the test jobs later and passes their result files
+# (twister.json, Robot Framework output.xml, JUnit XML) to the "Generate matrix" step.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  traceability:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/requirements-traceability.txt
+
+      - name: Install dependencies
+        run: pip install -r scripts/requirements-traceability.txt
+
+      - name: Test the traceability script
+        run: |
+          python -m pytest tests/host/traceability \
+            --junit-xml=build/traceability/host-junit.xml
+
+      - name: Validate requirement tags
+        run: python scripts/generate_traceability_matrix.py --check
+
+      - name: Generate matrix
+        run: |
+          python scripts/generate_traceability_matrix.py \
+            --junit build/traceability/host-junit.xml \
+            --revision "${GITHUB_SHA::7}" \
+            --output-dir build/traceability
+
+      - name: Write job summary
+        run: cat build/traceability/traceability_matrix.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload matrix
+        uses: actions/upload-artifact@v4
+        with:
+          name: traceability-matrix
+          path: |
+            build/traceability/traceability_matrix.md
+            build/traceability/traceability_matrix.json

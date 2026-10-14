@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="3">
+    <testcase classname="tests.host.tool.test_tool" name="test_version_query"/>
+    <testcase classname="tests.host.tool.test_tool.TestUpload" name="test_upload_window"/>
+    <testcase classname="tests.host.tool.test_tool" name="test_without_requirement"/>
+  </testsuite>
+</testsuites>
