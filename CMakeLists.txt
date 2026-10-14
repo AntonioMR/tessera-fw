@@ -1,6 +1,8 @@
 # Zephyr module build entry point (see zephyr/module.yml).
 # Applications live in app/ and are built with `west build ... app`.
 
+zephyr_include_directories(include)
+
 add_subdirectory(drivers)
 add_subdirectory(lib)
 

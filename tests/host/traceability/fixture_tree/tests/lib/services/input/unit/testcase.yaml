@@ -1,4 +1,6 @@
+# Traceability script fixture, not a real suite: Twister skips it.
 tests:
   tessera.services.input.unit:
     tags: unit input
     platform_allow: native_sim
+    skip: true

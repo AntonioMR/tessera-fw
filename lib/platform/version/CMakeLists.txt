@@ -1,0 +1,2 @@
+zephyr_library_named(tessera_version)
+zephyr_library_sources(hardware_revision.c)

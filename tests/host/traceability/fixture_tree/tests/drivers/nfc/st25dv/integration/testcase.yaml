@@ -1,6 +1,8 @@
+# Traceability script fixture, not a real suite: Twister skips it.
 common:
   tags: integration st25dv
 tests:
   tessera.drivers.nfc.st25dv.integration.hardware:
     tags: needs-hw
     platform_allow: tessera/nrf52840
+    skip: true

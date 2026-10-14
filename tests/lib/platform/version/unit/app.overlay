@@ -1,0 +1,17 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	fake_gpio: fake-gpio {
+		compatible = "tessera,fake-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+		status = "okay";
+	};
+
+	/* Same pins as the tessera/nrf52840 board: HW_VER_0, HW_VER_1, HW_VER_2. */
+	zephyr,user {
+		hw-ver-gpios = <&fake_gpio 29 GPIO_ACTIVE_HIGH>,
+			       <&fake_gpio 28 GPIO_ACTIVE_HIGH>,
+			       <&fake_gpio 30 GPIO_ACTIVE_HIGH>;
+	};
+};
