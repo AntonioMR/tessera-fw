@@ -1,0 +1,40 @@
+# Coverage layers of tessera-fw, used by scripts/summarize_coverage.py.
+#
+# Only app/, lib/ and drivers/ count. Every source file under them must belong to a layer:
+# a file is assigned to the layer with the longest matching path prefix.
+#
+# Targets are in percent. During firmware development a layer may not drop by more than
+# max_drop_points compared with master. The absolute targets apply afterwards
+# (summarize --enforce-targets).
+
+counted_paths:
+  - app/
+  - lib/
+  - drivers/
+
+max_drop_points: 0.5
+
+layers:
+  - name: Application
+    paths: [app/]
+    targets: {lines: 90, branches: 80}
+
+  - name: Platform services
+    paths: [lib/platform/]
+    targets: {lines: 90, branches: 80}
+
+  - name: "Domain: Crypto, Token"
+    paths: [lib/services/crypto/, lib/services/token/]
+    targets: {lines: 90, branches: 80}
+
+  - name: "Domain: NFC content, LED, Input"
+    paths: [lib/services/nfc/, lib/services/led/, lib/services/input/]
+    targets: {lines: 85, branches: 75}
+
+  - name: Device drivers
+    paths: [drivers/]
+    targets: {lines: 85, branches: 75}
+
+  - name: Transports
+    paths: [lib/transport/]
+    targets: {lines: 75, branches: 60}
