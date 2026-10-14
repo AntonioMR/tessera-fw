@@ -1,0 +1,34 @@
+/*
+ * Test support shared by every Ztest suite.
+ *
+ * Defines the FFF globals once, so suites never use DEFINE_FFF_GLOBALS, and resets
+ * the shared fakes and the FFF call history before each test.
+ */
+
+#include <zephyr/fff.h>
+#include <zephyr/ztest.h>
+
+#ifdef CONFIG_TESSERA_FAKE_GPIO
+#include <tessera/test/fake_gpio.h>
+#endif
+#ifdef CONFIG_TESSERA_FAKE_I2C
+#include <tessera/test/fake_i2c.h>
+#endif
+
+DEFINE_FFF_GLOBALS;
+
+static void reset_shared_fakes(const struct ztest_unit_test *test, void *fixture)
+{
+	ARG_UNUSED(test);
+	ARG_UNUSED(fixture);
+
+#ifdef CONFIG_TESSERA_FAKE_GPIO
+	fake_gpio_reset();
+#endif
+#ifdef CONFIG_TESSERA_FAKE_I2C
+	fake_i2c_reset();
+#endif
+	FFF_RESET_HISTORY();
+}
+
+ZTEST_RULE(tessera_reset_shared_fakes, reset_shared_fakes, NULL);

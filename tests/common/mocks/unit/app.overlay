@@ -1,0 +1,23 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	fake_gpio: fake-gpio {
+		compatible = "tessera,fake-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <8>;
+		status = "okay";
+	};
+
+	fake_i2c: fake-i2c {
+		compatible = "tessera,fake-i2c";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+	};
+
+	zephyr,user {
+		active-high-gpios = <&fake_gpio 3 GPIO_ACTIVE_HIGH>;
+		active-low-gpios = <&fake_gpio 5 GPIO_ACTIVE_LOW>;
+	};
+};

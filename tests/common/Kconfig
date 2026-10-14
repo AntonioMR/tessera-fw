@@ -1,0 +1,15 @@
+# Test support shared by the Ztest suites. Only visible in test builds (CONFIG_ZTEST).
+
+menu "Tessera test support"
+	depends on ZTEST
+
+config TESSERA_TEST_COMMON
+	bool "Shared test support"
+	default y
+	help
+	  Defines the FFF globals once for every suite and resets the shared
+	  fakes before each test. Suites must not use DEFINE_FFF_GLOBALS.
+
+rsource "mocks/Kconfig"
+
+endmenu

@@ -1,0 +1,9 @@
+description: |
+  Fake I2C controller for unit tests (L1).
+
+  Every driver API function is an FFF fake declared in <tessera/test/fake_i2c.h>.
+  Child nodes are the devices under test. Test builds only (tests/common/mocks/).
+
+compatible: "tessera,fake-i2c"
+
+include: i2c-controller.yaml

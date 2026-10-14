@@ -1,0 +1,20 @@
+# Shared FFF mocks of the Zephyr driver APIs, for unit tests (L1) only.
+# A fake is enabled when the test devicetree has a node with its compatible.
+
+config TESSERA_FAKE_GPIO
+	bool "Fake GPIO controller"
+	default y
+	depends on TESSERA_TEST_COMMON
+	depends on DT_HAS_TESSERA_FAKE_GPIO_ENABLED
+	depends on GPIO
+	help
+	  FFF-based GPIO controller driver (compatible "tessera,fake-gpio").
+
+config TESSERA_FAKE_I2C
+	bool "Fake I2C controller"
+	default y
+	depends on TESSERA_TEST_COMMON
+	depends on DT_HAS_TESSERA_FAKE_I2C_ENABLED
+	depends on I2C
+	help
+	  FFF-based I2C controller driver (compatible "tessera,fake-i2c").

@@ -1,0 +1,18 @@
+description: |
+  Fake GPIO controller for unit tests (L1).
+
+  Every driver API function is an FFF fake declared in <tessera/test/fake_gpio.h>.
+  The input level of the pins is set with fake_gpio_set_input(). Test builds only
+  (tests/common/mocks/).
+
+compatible: "tessera,fake-gpio"
+
+include: [gpio-controller.yaml, base.yaml]
+
+properties:
+  "#gpio-cells":
+    const: 2
+
+gpio-cells:
+  - pin
+  - flags
