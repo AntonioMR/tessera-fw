@@ -128,7 +128,7 @@ All other GPIOs are unconnected.
 | `dts/bindings/` | Devicetree bindings for out-of-tree drivers |
 | `lib/` | Kconfig-gated libraries: `platform/` (platform services), `services/` (domain services), `transport/` (USB, BLE) |
 | `include/tessera/` | Public headers, one per module |
-| `tests/` | Ztest / Twister test suites, mirroring `lib/` and `drivers/` |
+| `tests/` | Test suites, mirroring `lib/` and `drivers/`. How to run and write them: [tests/README.md](tests/README.md) |
 | `renode/` | Renode platform, peripheral models and test scripts |
 | `scripts/` | Helper scripts |
 | `keys/dev/` | Reserved for **development-only** signing keys. Production keys are never committed |

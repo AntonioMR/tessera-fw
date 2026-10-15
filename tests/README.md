@@ -1,0 +1,253 @@
+# Tests
+
+The firmware is tested at four levels. The first two are Ztest suites run by Twister on
+`native_sim`. This page explains how to run them, how to add a suite, and the conventions every
+suite follows.
+
+| Level | What it tests | Where | Tools |
+|-------|---------------|-------|-------|
+| L1 Unit | One module in isolation, with FFF fakes for everything below it | `tests/lib/…/unit/`, `tests/drivers/…/unit/` | Ztest, Twister, FFF |
+| L2 Integration | Several real modules together: drivers against their emulators, services on real drivers | `tests/lib/…/integration/`, `tests/drivers/…/integration/`, `tests/integration/` | Ztest, Twister, Zephyr emulators |
+| L3 Virtual system | The complete image on an emulated nRF52840 | `tests/system/` | Robot Framework, Renode |
+| L4 Hardware-in-the-loop | The prototype on the bench | `tests/system/`, Ztest suites tagged `needs-hw` | Robot Framework, Twister |
+
+FFF fakes are for L1 only. A test that uses an emulator or more than one real module is an L2
+test.
+
+## Tree
+
+```
+tests/
+├── common/                         shared test support (FFF globals, fakes), not a suite
+│   └── mocks/                      fake GPIO and I2C controllers, with their own unit suite
+├── lib/
+│   ├── platform/<module>/
+│   │   ├── unit/                   L1
+│   │   └── integration/            L2, this module with its real dependencies
+│   ├── services/<module>/          same layout
+│   └── transport/<module>/         same layout
+├── drivers/<class>/<driver>/
+│   ├── unit/                       L1
+│   └── integration/                L2, the driver against its emulator
+├── integration/                    L2, scenarios spanning several modules
+├── system/                         L3 and L4, Robot Framework suites and keywords
+├── build/                          pytest checks on the release build output
+└── host/                           pytest suites of the host scripts and tools
+```
+
+Directories are created when their first suite is added.
+
+## Running the tests
+
+Run every command from the **workspace root** (the directory that contains `firmware/`, `deps/`
+and `.west/`). Inside the toolchain shell (`nrfutil sdk-manager toolchain launch
+--ncs-version v3.4.1 --shell`) call `west` directly. From a normal terminal, prefix each command
+with `nrfutil sdk-manager toolchain launch --ncs-version v3.4.1 --`.
+
+All L1 and L2 suites, with coverage:
+
+```bash
+west twister -T firmware/tests -p native_sim \
+  --coverage --coverage-tool gcovr --coverage-basedir firmware \
+  --outdir twister-out
+```
+
+- `--coverage-basedir firmware` is required: without it gcovr only reports Zephyr files.
+- The HTML report is `twister-out/coverage/index.html`.
+- `twister-out/` lives at the workspace root, outside this repository.
+
+One scenario, or one suite while developing:
+
+```bash
+west twister -T firmware/tests -p native_sim -s tessera.platform.version.unit
+west build -p --no-sysbuild -b native_sim firmware/tests/lib/platform/version/unit -t run
+```
+
+`west build` needs `--no-sysbuild`: the nRF Connect SDK enables sysbuild by default, and the
+`run` target only exists in a plain build.
+
+Coverage per layer, and comparison with a previous summary:
+
+```bash
+python firmware/scripts/summarize_coverage.py summarize twister-out/coverage_summary.json \
+  --output-dir twister-out/coverage-by-layer
+python firmware/scripts/summarize_coverage.py compare \
+  baseline/coverage_by_layer.json twister-out/coverage-by-layer/coverage_by_layer.json
+```
+
+Host script tests and the traceability matrix (Python dependencies in
+`scripts/requirements-traceability.txt` and `scripts/requirements-coverage.txt`):
+
+```bash
+cd firmware
+python -m pytest tests/host
+python scripts/generate_traceability_matrix.py --check
+python scripts/generate_traceability_matrix.py --twister ../twister-out/twister.json \
+  --output-dir build/traceability
+```
+
+## Adding a unit suite
+
+Example: unit suite of the `input` service. Create `tests/lib/services/input/unit/` with:
+
+`testcase.yaml`
+
+```yaml
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - unit
+    - input
+
+tests:
+  tessera.services.input.unit: {}
+```
+
+`CMakeLists.txt`
+
+```cmake
+cmake_minimum_required(VERSION 3.20.0)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(tessera_test_input_unit)
+
+target_sources(app PRIVATE src/test_debounce.c)
+```
+
+`prj.conf`: `CONFIG_ZTEST=y`, the Kconfig option of the module under test
+(`CONFIG_TESSERA_INPUT=y`) and the Zephyr subsystems it needs (`CONFIG_GPIO=y`).
+
+`app.overlay`: the fake devices the module uses (see [Shared fakes](#shared-fakes)).
+
+`src/test_<topic>.c`: the tests.
+
+The module source is not listed in `CMakeLists.txt`: it is built by the tessera Zephyr module
+because the suite enables its Kconfig option. Coverage is measured on that build.
+
+## Conventions
+
+### Names
+
+| Item | Pattern | Example |
+|------|---------|---------|
+| Twister scenario | `tessera.<layer>.<module>.<level>` | `tessera.services.input.unit` |
+| Twister scenario, driver | `tessera.drivers.<class>.<driver>.<level>` | `tessera.drivers.nfc.st25dv.integration` |
+| Twister scenario, cross-module | `tessera.integration.<scenario>` | `tessera.integration.update_confirmation` |
+| Ztest suite | `<module>_<topic>` | `input_debounce` |
+| Ztest test | `test_<behaviour>` | `test_boot_ignored_on_battery` |
+
+A test name states the expected behaviour, not the function it calls. No ad-hoc abbreviations.
+
+### Twister tags
+
+| Tag | Meaning |
+|-----|---------|
+| `unit` or `integration` | Test level |
+| `<module>` | Module under test, for example `input` or `st25dv` |
+| `usbip` | Needs USB/IP on the runner |
+| `needs-hw` | Runs on the prototype only. The scenario also sets `platform_allow: tessera/nrf52840` |
+
+### Requirement annotation
+
+A test that verifies requirements of [docs/requirements.md](../docs/requirements.md) carries a
+Doxygen comment immediately before its `ZTEST` macro:
+
+```c
+/** @verifies FW-14 */
+ZTEST(version_hardware_revision, test_check_fails_on_mismatching_revision)
+{
+	...
+}
+```
+
+- One `@verifies` line per test, IDs separated by commas.
+- `scripts/generate_traceability_matrix.py` reads the annotation and links it to the Twister
+  result. It fails on an unknown or withdrawn ID and on a malformed annotation.
+- A test without annotation is valid: many tests verify design details, not requirements.
+
+### Unstable tests
+
+CI does not retry failed tests. An unstable test is fixed, or skipped with
+`ztest_test_skip()` and a comment that links its tracking issue.
+
+## Shared fakes
+
+`tests/common/` is built into every Ztest build (`CONFIG_ZTEST=y`):
+
+- It defines the FFF globals. **Suites must not use `DEFINE_FFF_GLOBALS`.**
+- Before each test it resets the shared fakes and the FFF call history (`ZTEST_RULE`).
+
+A fake is a devicetree node. The module under test uses the normal Zephyr API on it.
+
+### GPIO: `tessera,fake-gpio`
+
+```dts
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	fake_gpio: fake-gpio {
+		compatible = "tessera,fake-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+		status = "okay";
+	};
+
+	zephyr,user {
+		hw-ver-gpios = <&fake_gpio 29 GPIO_ACTIVE_HIGH>;
+	};
+};
+```
+
+Header `<tessera/test/fake_gpio.h>`:
+
+- `fake_gpio_set_input(port, value)`: raw input level of the pins, one bit per pin.
+- `fake_gpio_port_get_raw_fake.return_val = -EIO`: read error.
+- `fake_gpio_pin_configure_fake`, `fake_gpio_port_set_bits_raw_fake`, …: call history and
+  return values of every driver API function.
+
+### I2C: `tessera,fake-i2c`
+
+```dts
+/ {
+	fake_i2c: fake-i2c {
+		compatible = "tessera,fake-i2c";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+	};
+};
+```
+
+Header `<tessera/test/fake_i2c.h>`: every transfer reaches `fake_i2c_transfer` with the messages
+and the target address. A test supplies read data with a custom fake
+(`fake_i2c_transfer_fake.custom_fake`) and injects errors with
+`fake_i2c_transfer_fake.return_val`.
+
+Mocks of the module interfaces (services, transports) are added to `tests/common/mocks/` together
+with the module they mock.
+
+## Coverage
+
+- Measured with gcov on `native_sim`, over the L1 and L2 suites together.
+- Only `app/`, `lib/` and `drivers/` count. Lines and branches of `LOG_*` and `__ASSERT` macros
+  are excluded by Twister.
+- `scripts/coverage_layers.yaml` assigns every counted file to a layer and sets the layer
+  targets. A new directory under `app/`, `lib/` or `drivers/` must belong to a layer, or the
+  summary fails.
+- During firmware development a layer may not drop by more than 0.5 percentage points compared
+  with `master` (`summarize_coverage.py compare`). The absolute targets apply afterwards
+  (`summarize --enforce-targets`).
+
+## Continuous integration
+
+`.github/workflows/tests.yml` runs on every pull request and on `master`:
+
+1. **twister**: all L1 and L2 suites on `native_sim` with coverage, built with the host gcc.
+   Uploads the `twister-report` and `coverage-report` artefacts and writes the coverage per
+   layer to the job summary.
+2. **traceability**: the host script tests, the tag validation and the traceability matrix with
+   the Twister results. Uploads the `traceability-matrix` artefact and writes the matrix to the
+   job summary.
