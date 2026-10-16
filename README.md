@@ -11,7 +11,9 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
 
 To set up the environment from scratch (host tools, NCS toolchain, west
 workspace, first build), follow
-**[docs/dev_environment_setup.md](docs/dev_environment_setup.md)**.
+**[docs/dev_environment_setup.md](docs/dev_environment_setup.md)**. Alternatively, use the
+**[development container](docs/development_container.md)** (VS Code dev container or plain
+Docker), the same image CI runs in.
 
 Quick start, for a machine that already has the v3.4.1 toolchain installed:
 

@@ -16,6 +16,10 @@ build for real hardware (`tessera/nrf52840`) and for the host
 
 > The toolchain version must match the SDK version pinned in `west.yml`.
 
+> **Alternative:** the [development container](development_container.md) provides the same
+> toolchain, plus the test tools (Renode, Robot Framework, pcscd, usbip, smpmgr), with only
+> Docker installed on the host. CI uses it. Steps 1, 2 and 7 of this page are then not needed.
+
 ---
 
 ## 0. How the workspace is laid out

@@ -44,6 +44,9 @@ and `.west/`). Inside the toolchain shell (`nrfutil sdk-manager toolchain launch
 --ncs-version v3.4.1 --shell`) call `west` directly. From a normal terminal, prefix each command
 with `nrfutil sdk-manager toolchain launch --ncs-version v3.4.1 --`.
 
+In the [development container](../docs/development_container.md), call `west` directly and run
+the Python scripts below with `test-python` instead of `python`.
+
 All L1 and L2 suites, with coverage:
 
 ```bash
@@ -243,7 +246,8 @@ with the module they mock.
 
 ## Continuous integration
 
-`.github/workflows/tests.yml` runs on every pull request and on `master`:
+`.github/workflows/tests.yml` runs on every pull request and on `master`. Both jobs run in the
+[development container](../docs/development_container.md) image:
 
 1. **twister**: all L1 and L2 suites on `native_sim` with coverage, built with the host gcc.
    Uploads the `twister-report` and `coverage-report` artefacts and writes the coverage per

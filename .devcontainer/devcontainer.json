@@ -1,4 +1,4 @@
-// VS Code dev container for tessera-fw. See docs/dev_environment_setup.md.
+// VS Code dev container for tessera-fw. See docs/development_container.md.
 {
   "name": "tessera-fw",
 
