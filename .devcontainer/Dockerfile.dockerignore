@@ -1,0 +1,5 @@
+# The image only needs the Python requirement files from the repository.
+*
+!scripts/requirements-coverage.txt
+!scripts/requirements-traceability.txt
+!.devcontainer/requirements-image.txt

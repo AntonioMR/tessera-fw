@@ -1,0 +1,36 @@
+#!/bin/bash
+# Smoke test of the development image: checks the tools, builds the firmware for every target and
+# runs the unit and integration tests and the host script tests.
+#
+# Run inside the container, from the west workspace root (the parent of firmware/), after
+# `west update`. Outputs go to firmware/build/smoke/, which is git-ignored.
+
+set -euo pipefail
+
+output_directory=firmware/build/smoke
+
+echo "=== Tools"
+west --version
+renode --version | head -n 1
+usbip version
+echo "smpmgr $(smpmgr --version)"
+test -x /usr/bin/JLinkExe && echo "J-Link installed"
+test-python -c "import robot, smartcard; print('Robot Framework', robot.__version__)"
+
+rm -rf "${output_directory}"
+
+echo "=== Build tessera/nrf52840"
+west build -b tessera/nrf52840 -d "${output_directory}/tessera" firmware/app
+
+echo "=== Build native_sim"
+west build -b native_sim -d "${output_directory}/native_sim" firmware/app
+
+echo "=== Ztest suites on native_sim"
+west twister -T firmware/tests -p native_sim \
+    --coverage --coverage-tool gcovr --coverage-basedir firmware \
+    --outdir "${output_directory}/twister"
+
+echo "=== Host script tests"
+test-python -m pytest -q -p no:cacheprovider firmware/tests/host
+
+echo "=== Smoke test passed"

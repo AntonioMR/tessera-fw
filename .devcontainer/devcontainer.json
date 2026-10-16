@@ -1,0 +1,43 @@
+// VS Code dev container for tessera-fw. See docs/dev_environment_setup.md.
+{
+  "name": "tessera-fw",
+
+  // Published image, the same one CI uses. To build it locally from the Dockerfile instead
+  // (required when changing it), replace "image" with:
+  //   "build": { "dockerfile": "Dockerfile", "context": ".." },
+  "image": "ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-1",
+
+  // The west workspace is the parent directory of this repository (firmware/, deps/, .west/).
+  // Mount all of it so west finds the workspace and the SDK, and open this repository.
+  "workspaceMount": "source=${localWorkspaceFolder}/..,target=/workdir,type=bind",
+  "workspaceFolder": "/workdir/firmware",
+
+  // The image sets HOME=/opt for root; the developer user gets its own home.
+  "remoteUser": "developer",
+  "updateRemoteUserUID": true,
+  "containerEnv": {
+    "HOME": "/home/developer"
+  },
+
+  // Access to USB devices is off by default. Uncomment to flash with a J-Link probe or to attach
+  // the native_sim USB device over USB/IP (needs the vhci-hcd module loaded on the host).
+  // "runArgs": ["--privileged", "--volume=/dev/bus/usb:/dev/bus/usb"],
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-python.python",
+        "nordic-semiconductor.nrf-devicetree",
+        "nordic-semiconductor.nrf-kconfig",
+        "d-biehl.robotcode"
+      ],
+      "settings": {
+        // Interpreter of the test tools environment (test-python), used by the repository scripts
+        // and the Robot Framework suites. West and the firmware build use the toolchain Python.
+        "python.defaultInterpreterPath": "/opt/venvs/test/bin/python",
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}
