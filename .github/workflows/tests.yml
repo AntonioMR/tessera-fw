@@ -3,10 +3,8 @@ name: Tests
 # Runs the Ztest suites (unit and integration levels) on native_sim with coverage, then
 # validates the requirement tags and publishes the requirement -> test traceability matrix.
 #
-# Temporary setup until the CI pipeline and the development container exist: the twister job
-# installs its tools on the runner and builds with the host gcc (native_sim does not need the
-# Zephyr SDK). The container will replace the install steps, and the CI pipeline will absorb
-# this workflow and turn the coverage comparison into a pull-request gate.
+# Both jobs run in the development image (.devcontainer/), the same one used locally. The CI
+# pipeline will absorb this workflow and turn the coverage comparison into a pull-request gate.
 
 on:
   push:
@@ -16,39 +14,31 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  PYTHON_VERSION: '3.12'
-
 jobs:
   twister:
     runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-1
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    # bash loads the toolchain environment of the image (west, Twister, gcovr).
+    defaults:
+      run:
+        shell: bash
 
     # Same layout as a local workspace: firmware/ (this repository), deps/ and .west/.
-    env:
-      ZEPHYR_TOOLCHAIN_VARIANT: host
-
     steps:
       - uses: actions/checkout@v4
         with:
           path: firmware
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install system packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            gcc-multilib g++-multilib make ninja-build device-tree-compiler
-
-      - name: Install west
-        run: pip install west==1.5.0
 
       - name: Restore west modules
         id: west-cache
@@ -62,14 +52,6 @@ jobs:
           west init -l firmware
           west update --narrow -o=--depth=1
 
-      - name: Install Python packages
-        run: |
-          pip install gcovr==8.6 \
-            -r deps/zephyr/scripts/requirements-base.txt \
-            -r deps/zephyr/scripts/requirements-build-test.txt \
-            -r deps/zephyr/scripts/requirements-run-test.txt \
-            -r firmware/scripts/requirements-coverage.txt
-
       - name: Run Twister
         run: |
           west twister -T firmware/tests -p native_sim \
@@ -79,7 +61,7 @@ jobs:
       - name: Summarize coverage per layer
         if: ${{ !cancelled() }}
         run: |
-          python firmware/scripts/summarize_coverage.py summarize \
+          test-python firmware/scripts/summarize_coverage.py summarize \
             twister-out/coverage_summary.json \
             --revision "${GITHUB_SHA::7}" \
             --output-dir twister-out/coverage-by-layer
@@ -110,30 +92,27 @@ jobs:
     # Failing tests do not hide the matrix: it shows which requirements they affect.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-1
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    # The repository scripts run with test-python, the test tools environment of the image.
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: |
-            scripts/requirements-traceability.txt
-            scripts/requirements-coverage.txt
-
-      - name: Install dependencies
-        run: |
-          pip install -r scripts/requirements-traceability.txt \
-            -r scripts/requirements-coverage.txt
-
       - name: Test the host scripts
         run: |
-          python -m pytest tests/host \
+          test-python -m pytest tests/host \
             --junit-xml=build/traceability/host-junit.xml
 
       - name: Validate requirement tags
-        run: python scripts/generate_traceability_matrix.py --check
+        run: test-python scripts/generate_traceability_matrix.py --check
 
       - name: Download test report
         id: twister-report
@@ -151,7 +130,7 @@ jobs:
           else
             echo "::warning::No Twister report: Ztest results are reported as not run"
           fi
-          python scripts/generate_traceability_matrix.py \
+          test-python scripts/generate_traceability_matrix.py \
             "${twister_results[@]}" \
             --junit build/traceability/host-junit.xml \
             --revision "${GITHUB_SHA::7}" \
