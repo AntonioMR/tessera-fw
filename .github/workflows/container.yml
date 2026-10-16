@@ -4,21 +4,25 @@ name: Container
 # master, publishes it to GHCR as ghcr.io/antoniomr/tessera-fw-dev:<NCS version>-<image revision>
 # plus the short commit SHA.
 #
-# A published version tag is never overwritten: a change to the image without a new
-# IMAGE_REVISION in the Dockerfile fails, on the pull request already.
+# Runs automatically when a file that goes into the image changes. A published version tag is
+# never overwritten: such a change without a new IMAGE_REVISION in the Dockerfile fails, on the
+# pull request already. Changes to the smoke test or to this workflow are tested with a manual
+# run, which rebuilds and tests the image without publishing it.
 
 on:
   push:
     branches: [master]
     paths:
-      - .devcontainer/**
+      - .devcontainer/Dockerfile
+      - .devcontainer/Dockerfile.dockerignore
+      - .devcontainer/requirements-image.txt
       - scripts/requirements-*.txt
-      - .github/workflows/container.yml
   pull_request:
     paths:
-      - .devcontainer/**
+      - .devcontainer/Dockerfile
+      - .devcontainer/Dockerfile.dockerignore
+      - .devcontainer/requirements-image.txt
       - scripts/requirements-*.txt
-      - .github/workflows/container.yml
   workflow_dispatch:
 
 permissions:
