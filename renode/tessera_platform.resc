@@ -1,0 +1,76 @@
+:name: Tessera badge platform
+:description: Creates the Tessera machine with its flash state. Included by the image scripts.
+
+# Creates the machine from tessera.repl, adds the Python peripheral models and loads the flash
+# and the UICR from $state_directory (erased when there are no files yet). The including script
+# programs the image.
+#
+# Variables (set them before including this script to override the defaults):
+#   $state_directory  files that hold the flash and the UICR between sessions
+#
+# The flash and the UICR are saved back on every reset of the firmware and by the
+# save_flash_state macro: run it before quitting to keep the changes of the last session.
+#
+# External inputs: board_input "<input>" "<asserted|released>" (board_inputs.py), or the macros
+# (runMacro $<name>) usb_connect, usb_disconnect, charger_charging, charger_not_charging.
+
+include $ORIGIN/flash_state.py
+include $ORIGIN/board_inputs.py
+
+# Absolute path: Python resolves relative paths against the Renode installation directory
+$state_directory?=$ORIGIN/../build/renode-state
+
+mach create "tessera"
+machine LoadPlatformDescription $ORIGIN/tessera.repl
+machine PyDevFromFile $ORIGIN/models/nrf52840_nvmc.py 0x4001E000 0x1000 true "nvmc"
+machine PyDevFromFile $ORIGIN/models/nrf52840_power.py 0x40000000 0x1000 true "power"
+
+showAnalyzer sysbus.uart0
+
+flash_state_load $state_directory
+
+# Idle level of every input: switches released, charger outputs not asserted, straps of
+# revision 0, no USB
+board_input "boot_button" "released"
+board_input "charger_status" "released"
+board_input "charger_power_good" "released"
+board_input "hardware_version_0" "released"
+board_input "hardware_version_1" "released"
+board_input "hardware_version_2" "released"
+board_input "vbus" "released"
+
+macro save_flash_state
+"""
+    flash_state_save $state_directory
+"""
+
+# Runs after every reset of the machine, still paused and with the memories intact.
+# Macros cannot call macros.
+macro reset
+"""
+    flash_state_save $state_directory
+    board_inputs_restore
+"""
+
+# USB plugged: VBUS and the charger power-good output (the BQ25170 asserts CHG_PG)
+macro usb_connect
+"""
+    board_input "vbus" "asserted"
+    board_input "charger_power_good" "asserted"
+"""
+
+macro usb_disconnect
+"""
+    board_input "vbus" "released"
+    board_input "charger_power_good" "released"
+"""
+
+macro charger_charging
+"""
+    board_input "charger_status" "asserted"
+"""
+
+macro charger_not_charging
+"""
+    board_input "charger_status" "released"
+"""

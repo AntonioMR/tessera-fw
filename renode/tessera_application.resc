@@ -1,0 +1,19 @@
+:name: Tessera badge, application image
+:description: Runs a tessera/nrf52840 application built without bootloaders (--no-sysbuild).
+
+# Run from the repository root:
+#   west build -b tessera/nrf52840 --no-sysbuild -d build/renode app
+#   renode renode/tessera_application.resc
+#
+# Variables (set them before including this script to override the defaults):
+#   $bin              application ELF
+#   $state_directory  see tessera_platform.resc
+#
+# The application is programmed over the flash state once, like `west flash`. Firmware resets
+# do not reprogram it. Then type `start`.
+
+$bin?=$ORIGIN/../build/renode/zephyr/zephyr.elf
+
+include $ORIGIN/tessera_platform.resc
+
+sysbus LoadELF $bin

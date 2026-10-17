@@ -89,6 +89,16 @@ python scripts/generate_traceability_matrix.py --twister ../twister-out/twister.
   --output-dir build/traceability
 ```
 
+Self-test of the Renode platform used by the L3 suites (run from `firmware/`, details in
+[docs/renode_platform.md](../docs/renode_platform.md)):
+
+```bash
+cd firmware
+west build -b tessera/nrf52840 --no-sysbuild -d build/renode app
+mkdir -p build/renode-tests && cd build/renode-tests
+renode-test ../../renode/tests/tessera_platform.robot
+```
+
 ## Adding a unit suite
 
 Example: unit suite of the `input` service. Create `tests/lib/services/input/unit/` with:

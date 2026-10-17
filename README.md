@@ -36,6 +36,7 @@ west build -b native_sim       -d build/native_sim app
 
 Renode is not a separate board target: it runs the unmodified
 `tessera/nrf52840` build on an emulated nRF52840 for virtual system tests.
+The platform, how to run it and its limits: [docs/renode_platform.md](docs/renode_platform.md).
 
 ### `tessera/nrf52840`
 
@@ -131,7 +132,7 @@ All other GPIOs are unconnected.
 | `lib/` | Kconfig-gated libraries: `platform/` (platform services), `services/` (domain services), `transport/` (USB, BLE) |
 | `include/tessera/` | Public headers, one per module |
 | `tests/` | Test suites, mirroring `lib/` and `drivers/`. How to run and write them: [tests/README.md](tests/README.md) |
-| `renode/` | Renode platform, peripheral models and test scripts |
+| `renode/` | Renode platform, peripheral models and scripts. See [docs/renode_platform.md](docs/renode_platform.md) |
 | `scripts/` | Helper scripts |
 | `keys/dev/` | Reserved for **development-only** signing keys. Production keys are never committed |
 | `sysbuild/` | Sysbuild image configuration (NSIB, MCUboot); board defaults are in `boards/tessera/Kconfig.sysbuild` |

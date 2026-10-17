@@ -1,0 +1,210 @@
+# Renode platform
+
+Renode runs the unmodified `tessera/nrf52840` build on an emulated nRF52840, so the virtual
+system tests (L3, [tests/README.md](../tests/README.md)) exercise the same binary as the badge.
+This document describes the Tessera platform for Renode, how to run it, and what Renode does and
+does not model.
+
+| Item | Value |
+|------|-------|
+| Renode | 1.17.0, installed in the [development container](development_container.md) |
+| Platform | `renode/tessera.repl`, built on Renode's `platforms/cpus/nrf52840.repl` |
+| Scripts | `renode/tessera_platform.resc` (machine), `renode/tessera_application.resc` (application image) |
+| Peripheral models | `renode/models/` (Python) |
+| Platform self-test | `renode/tests/tessera_platform.robot` |
+
+---
+
+## 1. Files
+
+| File | Contents |
+|------|----------|
+| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the LEDs and the board inputs |
+| `renode/tessera_platform.resc` | Creates the machine, adds the Python peripheral models, loads the flash state and defines the board macros. Included by the image scripts |
+| `renode/tessera_application.resc` | Programs an application built without bootloaders (`--no-sysbuild`) |
+| `renode/models/nrf52840_power.py` | POWER peripheral model (VBUS, retention registers) |
+| `renode/models/nrf52840_nvmc.py` | NVMC peripheral model (page erase) |
+| `renode/flash_state.py` | Monitor commands that keep the flash and the UICR in files |
+| `renode/board_inputs.py` | Monitor commands that drive the external inputs and keep them across resets |
+| `renode/tests/tessera_platform.robot` | Self-test of the platform: wiring, models and flash files |
+
+The Python files run in Renode's IronPython 2.7 engine, not in the host Python.
+
+## 2. Running
+
+Every command runs from the repository root, in the development container or with Renode
+installed natively.
+
+```bash
+west build -b tessera/nrf52840 --no-sysbuild -d build/renode app
+renode renode/tessera_application.resc
+```
+
+Then type `start` in the monitor. The UART analyzer window shows the console. Without a display,
+add `--disable-xwt --console` and read the UART with `sysbus.uart0 CreateFileBackend @<file>`.
+
+Script variables, set before the `include` (or on the command line with `-e`) to override them:
+
+| Variable | Default | Use |
+|----------|---------|-----|
+| `$bin` | `build/renode/zephyr/zephyr.elf` | Application ELF |
+| `$state_directory` | `build/renode-state/` | Files that hold the flash and the UICR |
+
+The platform self-test:
+
+```bash
+mkdir -p build/renode-tests && cd build/renode-tests
+renode-test ../../renode/tests/tessera_platform.robot
+```
+
+The results go to the current directory: the portable `renode-test` launcher appends its own
+`-r $(pwd)` after the user arguments, so `-r` has no effect.
+
+## 3. Board model
+
+The board devices follow `boards/tessera/tessera_nrf52840.dts`. A pin change in the devicetree
+must be applied to `renode/tessera.repl` and to the pin variables of
+`renode/tests/tessera_platform.robot`.
+
+| Signal | Pin | Renode model | Driven by |
+|--------|-----|--------------|-----------|
+| LED-2 System Status | P0.23 | `sysbus.gpio0.sys_led`, active high | Firmware |
+| LED-3 USB Session | P0.19 | `sysbus.gpio0.usb_led`, active high | Firmware |
+| BOOT microswitch | P0.25 | `sysbus.gpio0.boot_button`, low when pressed | `board_input "boot_button"` |
+| CHG_STAT | P0.4 | `sysbus.gpio0.charger_status`, low when charging | `board_input "charger_status"` |
+| CHG_PG | P0.13 | `sysbus.gpio0.charger_power_good`, low when power is good | `board_input "charger_power_good"` |
+| HW_VER_0, HW_VER_1, HW_VER_2 | P0.29, P0.28, P0.30 | `sysbus.gpio0.hardware_version_0` … `_2`, low by default (revision 0) | `board_input "hardware_version_<n>"` |
+| VBUS | — | POWER model | `board_input "vbus"` |
+| Debug UART | P0.22 TX, P0.20 RX | `sysbus.uart0` | Firmware, monitor |
+
+The charger outputs, the straps and the switch have no Renode device model: they use the Button
+model, which drives a GPIO input with two levels.
+
+### 3.1 External inputs
+
+```
+board_input "<input>" "<asserted|released>"
+```
+
+`asserted` is the active state of the signal: pressed, charging, power good, strap reading 1, USB
+connected. Quote both arguments: the monitor reads a bare word that matches a peripheral name
+(`boot_button`) as the peripheral itself.
+
+On the badge these inputs come from outside the SoC, so a reset does not change them: BOOT can be
+held through a reset and the charger keeps its outputs. Renode releases every Button model when
+the machine resets. `board_input` remembers each level and the `reset` macro applies them again
+before the firmware runs.
+
+Input changes made from the monitor take effect at the next synchronisation point of the
+emulation. With the machine paused, run it briefly (`emulation RunFor "0.001"`) before reading
+the GPIO registers.
+
+Board macros (`runMacro $<name>`):
+
+| Macro | Effect |
+|-------|--------|
+| `usb_connect` | VBUS connected and CHG_PG asserted, as the BQ25170 does when USB power arrives |
+| `usb_disconnect` | VBUS removed and CHG_PG released |
+| `charger_charging`, `charger_not_charging` | CHG_STAT asserted or released |
+| `save_flash_state` | Writes the flash and the UICR to their files |
+
+## 4. Flash state
+
+Every non-volatile memory of the SoC is kept in a file, so its content survives between Renode
+sessions as it does on a chip:
+
+| File | Memory | Size |
+|------|--------|------|
+| `flash.bin` | Internal flash, `0x00000000` | 1 MB |
+| `uicr.bin` | UICR, `0x10001000` | 4 KB |
+
+- **Load:** `tessera_platform.resc` loads both files from `$state_directory`. A missing file
+  means the memory is erased (every byte `0xFF`), as on a new chip.
+- **Program:** the image script then loads the image over the flash, like `west flash`. Only
+  the image segments are written: the settings partitions and the rest of the flash keep their
+  content. Firmware resets do not reprogram the image.
+- **Save:** both files are written on every reset of the firmware (the `reset` macro) and by the
+  `save_flash_state` macro. Run it before quitting to keep the changes made since the last reset.
+
+Delete the directory to start from an erased chip. Each test of the platform self-test uses its
+own directory under the results directory.
+
+On an erased chip the firmware programs the UICR itself on its first boot (`NFCPINS` for
+`nfct-pins-as-gpios`, `PSELRESET` for `gpio-as-nreset`) and resets twice to apply it, as the
+badge does after its first programming. The boot banner therefore appears after two resets.
+
+## 5. Peripheral models
+
+Renode's nRF52840 platform models the CPU, RAM, flash, UARTE, TWIM, SPI, GPIO, GPIOTE, RTC, TIMER,
+WDT, RADIO, ECB, RNG, PPI, EGU, I2S and PDM. The Tessera platform adds:
+
+### 5.1 UICR
+
+A 4 KB memory at `0x10001000`, instead of the read-only register stubs of the SVD file. Without
+it the firmware never sees its own UICR writes and resets forever.
+
+### 5.2 POWER (`nrf52840_power.py`)
+
+The POWER and CLOCK peripherals share the page at `0x40000000`. Renode's clock model owns the
+whole page and ignores the POWER registers. `tessera.repl` moves the clock model to `0x4F000000`
+and the POWER model is registered on the page: it handles the POWER registers and forwards every
+other offset to the clock model.
+
+| Function | Behaviour |
+|----------|-----------|
+| `USBREGSTATUS` | `VBUSDETECT` and `OUTPUTRDY` follow the VBUS input |
+| `USBDETECTED`, `USBREMOVED`, `USBPWRRDY` events | Raised when VBUS changes. `USBPWRRDY` follows `USBDETECTED` immediately |
+| `INTENSET`, `INTENCLR` | Shared with CLOCK: the POWER bits are kept here, the CLOCK bits are forwarded |
+| `POWER_CLOCK` interrupt | Pended on the NVIC when an event is raised and enabled |
+| `GPREGRET`, `GPREGRET2` | Kept across system resets, as on the SoC. The boot mode (`zephyr,boot-mode`) uses `GPREGRET`, devicetree node `gpregret1` |
+| Other POWER registers | Plain storage: read back what was written, no effect |
+
+VBUS is controlled with `sysbus.power ControlWrite 0 <1|0>`, which `board_input "vbus"` calls.
+
+### 5.3 NVMC (`nrf52840_nvmc.py`)
+
+Renode maps the flash as plain memory and has no NVMC model, so page erases are ignored.
+
+| Function | Behaviour |
+|----------|-----------|
+| `READY`, `READYNEXT` | Always 1: writes and erases complete immediately |
+| `CONFIG` | Stored. Erases are ignored, with a warning, unless it is `EEN` |
+| `ERASEPAGE`, `ERASEPCR1`, `ERASEPCR0`, `ERASEPAGEPARTIAL` | Erase the 4 KB page that holds the address. A partial erase completes on its first request |
+| `ERASEALL` | Erases the flash and the UICR |
+| `ERASEUICR` | Erases the UICR |
+| `ICACHECNF`, `ERASEPAGEPARTIALCFG`, ACL registers | Plain storage |
+
+## 6. Gaps and workarounds
+
+| Feature | Renode 1.17 | Workaround | Effect on the tests |
+|---------|-------------|------------|---------------------|
+| UICR | SVD register stubs only, writes are lost | UICR memory (§5.1), kept in `uicr.bin` | None |
+| POWER | Not modelled, the clock model owns the page | POWER model (§5.2) | VBUS, power-mode transitions and the boot mode can be tested |
+| NVMC page erase | Not modelled | NVMC model (§5.3) | Settings and image swaps can be tested |
+| Flash write rules | Writes are plain memory writes: accepted whatever `CONFIG` is, and they can set bits to 1 | None | Firmware that writes without erasing, or with writes disabled, passes on Renode. Caught by the hardware tests only |
+| ACL (flash protection) | Registers stored, protection not enforced | None | Tests of flash protection (S0/S1 lock by MCUboot) are tagged `needs-hw` |
+| APPROTECT | UICR value stored, no debug-port effect | None | Checked by inspection of the release build and on hardware |
+| System OFF | `SYSTEMOFF` stored, the CPU keeps running | None | Deep sleep entry is tested up to the `sys_poweroff()` call. Wake-up from System OFF is `needs-hw` |
+| `RESETREAS` | Reads 0 (power-on reset) after every reset | None | Reset-cause handling is tested on `native_sim` (`hwinfo`) and on hardware |
+| Brown-out, sleep events | Not raised | None | Not tested virtually |
+| CryptoCell CC310 | Not modelled (`0x5002A000` unmapped) | Build without CryptoCell acceleration for Renode if a test needs crypto (to be decided with the bootloader images) | Crypto latency measured on Renode is not representative of the CC310 |
+| USBD | No nRF52840 USBD model. Renode 1.17 contains `NRF_USBD` and `NRF_USBREG` models for other nRF SoCs, not evaluated for the nRF52840 | USB is tested on `native_sim` over USB/IP | USB functions are not tested on Renode. To verify when the application enables USB: its initialisation must not block when VBUS is present and the USBD does not answer |
+| Hardware watchdog | Renode has a WDT model (`NRF52840_Watchdog`) | — | To be validated when the supervisor feeds the watchdog; until then watchdog expiry tests are `needs-hw` |
+| FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | None | Code that reads the FICR (part variant, device ID) sees zeros |
+| Clock, RTC overflow | Some writes logged as unhandled (`TRACECONFIG`, RTC `OVRFLW`) | None | No effect seen on the application |
+| Timing | Instruction-accurate, not cycle-accurate. Virtual time advances with the emulation | None | Timing tests use virtual time and generous margins; real timing is measured on hardware |
+
+The bootloader images (b0 and MCUboot) can add gaps, for example the b0 key provisioning in the
+UICR (OTP) and the CryptoCell acceleration. They are recorded here when the signed boot chain is
+run on Renode.
+
+## 7. Updating Renode
+
+Renode is pinned in `.devcontainer/Dockerfile` (`RENODE_VERSION`, `RENODE_SHA256`). After an
+update:
+
+1. Check whether `platforms/cpus/nrf52840.repl` still registers `clock` on `0x40000000` and has
+   no POWER, NVMC or UICR model. A native model replaces the Python one: remove the model and the
+   relocation from `tessera.repl`.
+2. Run the platform self-test (§2).
+3. Review the gaps of §6.

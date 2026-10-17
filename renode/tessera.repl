@@ -1,0 +1,61 @@
+// Tessera badge platform for Renode: the nRF52840 of the ISP1807-LR module plus the board
+// devices of boards/tessera/tessera_nrf52840.dts. Pin numbers must follow the board devicetree.
+// Gaps and workarounds: docs/renode_platform.md.
+//
+// Load it with tessera_platform.resc, which also adds the Python models of the NVMC
+// (0x4001E000) and POWER (0x40000000) peripherals: a platform description cannot locate their
+// scripts relative to this directory.
+
+using "platforms/cpus/nrf52840.repl"
+
+// ── SoC peripherals missing from the Renode nRF52840 platform ─────────────────────────────────
+
+// UICR as memory, so the firmware can program it (NFCPINS, PSELRESET) and its content is kept
+// in a file with the flash (flash_state.py).
+uicr: Memory.MappedMemory @ sysbus 0x10001000
+    size: 0x1000
+
+// POWER shares its page with CLOCK. The clock model moves to a free address and the POWER
+// model, registered on the page, forwards the CLOCK registers to it.
+clock: @ sysbus 0x4F000000
+
+// ── Board devices ─────────────────────────────────────────────────────────────────────────────
+
+// LED-2 System Status (P0.23) and LED-3 USB Session (P0.19), N-MOSFET drivers: active high
+sys_led: Miscellaneous.LED @ gpio0 23
+
+usb_led: Miscellaneous.LED @ gpio0 19
+
+gpio0:
+    23 -> sys_led@0
+    19 -> usb_led@0
+
+// BOOT microswitch SW2 (P0.25) to GND with an external pull-up: high when released
+boot_button: Miscellaneous.Button @ gpio0 25
+    invert: true
+    -> gpio0@25
+
+// Two-level inputs without a device model use the Button model too; "pressed" means the line
+// is asserted. Drive them with the board_input command (board_inputs.py), which keeps their
+// level across resets of the machine.
+
+// BQ25170 open-drain outputs with pull-ups, active low: CHG_STAT (P0.4) charging,
+// CHG_PG (P0.13) input power good
+charger_status: Miscellaneous.Button @ gpio0 4
+    invert: true
+    -> gpio0@4
+
+charger_power_good: Miscellaneous.Button @ gpio0 13
+    invert: true
+    -> gpio0@13
+
+// Hardware-revision straps HW_VER_0..2 (P0.29, P0.28, P0.30): a fitted pull-down reads 0,
+// "pressed" reads 1. All released is revision 0.
+hardware_version_0: Miscellaneous.Button @ gpio0 29
+    -> gpio0@29
+
+hardware_version_1: Miscellaneous.Button @ gpio0 28
+    -> gpio0@28
+
+hardware_version_2: Miscellaneous.Button @ gpio0 30
+    -> gpio0@30
