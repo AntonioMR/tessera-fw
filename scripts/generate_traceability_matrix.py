@@ -48,7 +48,8 @@ SKIPPED = "skipped"
 NOT_RUN = "not-run"
 
 ZTEST_MACRO = re.compile(
-    r"\s*(?:ZTEST|ZTEST_F|ZTEST_USER|ZTEST_USER_F)\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)")
+    r"\s*(?:ZTEST|ZTEST_F|ZTEST_USER|ZTEST_USER_F)\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)"
+)
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 # Anything that looks like a requirement tag, misspellings included. The Doxygen commands
 # @version, @verbatim and @verbinclude are not tags.
@@ -56,7 +57,8 @@ VERIFIES_TOKEN = re.compile(r"@ver(?!sion\b|batim\b|binclude\b)\w*", re.IGNORECA
 LINE_COMMENT_TAG = re.compile(r"//.*" + VERIFIES_TOKEN.pattern, re.IGNORECASE)
 ROBOT_TAG_PREFIXES = ("verif", "verf")
 VERIFIES_LINE = re.compile(
-    rf"^@verifies\s+({REQUIREMENT_ID_PATTERN}(?:\s*,\s*{REQUIREMENT_ID_PATTERN})*)\s*$")
+    rf"^@verifies\s+({REQUIREMENT_ID_PATTERN}(?:\s*,\s*{REQUIREMENT_ID_PATTERN})*)\s*$"
+)
 ROBOT_VERIFIES_TAG = re.compile(rf"^verifies:({REQUIREMENT_ID_PATTERN})$")
 
 # Top-level directories under tests/, used to locate a test file in a report path.
@@ -118,8 +120,9 @@ class TestCase:
         return NOT_RUN
 
     def passed_on_hardware(self) -> bool:
-        return any(result.level == HARDWARE_LEVEL and result.status == PASSED
-                   for result in self.results)
+        return any(
+            result.level == HARDWARE_LEVEL and result.status == PASSED for result in self.results
+        )
 
 
 class ValidationErrors:
@@ -149,6 +152,7 @@ def line_number(content: str, offset: int) -> int:
 # Requirements list
 # ---------------------------------------------------------------------------------------------
 
+
 def split_table_row(line: str) -> list[str]:
     cells = re.split(r"(?<!\\)\|", line.strip())
     return [cell.strip() for cell in cells[1:-1]]
@@ -168,8 +172,11 @@ def parse_requirements(path: Path, root: Path, errors: ValidationErrors) -> dict
         line = lines[index]
         location = relative_location(path, root, index + 1)
         if not in_table:
-            if line.lstrip().startswith("|") and split_table_row(line) == ["ID", "Method",
-                                                                          "Requirement"]:
+            if line.lstrip().startswith("|") and split_table_row(line) == [
+                "ID",
+                "Method",
+                "Requirement",
+            ]:
                 in_table = True
                 tables_found += 1
                 index += 2  # header and separator
@@ -192,10 +199,16 @@ def parse_requirements(path: Path, root: Path, errors: ValidationErrors) -> dict
                 errors.add(location, f"malformed requirement ID '{identifier}'")
             elif identifier in requirements:
                 errors.add(location, f"duplicate requirement ID '{identifier}'")
-            elif (not methods or any(method not in VERIFICATION_METHODS for method in methods)
-                  or len(set(methods)) != len(methods)):
-                errors.add(location, f"invalid verification method '{method_text}' "
-                           f"(use {', '.join(VERIFICATION_METHODS)})")
+            elif (
+                not methods
+                or any(method not in VERIFICATION_METHODS for method in methods)
+                or len(set(methods)) != len(methods)
+            ):
+                errors.add(
+                    location,
+                    f"invalid verification method '{method_text}' "
+                    f"(use {', '.join(VERIFICATION_METHODS)})",
+                )
             elif not text:
                 errors.add(location, f"requirement '{identifier}' has no text")
             else:
@@ -203,14 +216,17 @@ def parse_requirements(path: Path, root: Path, errors: ValidationErrors) -> dict
         index += 1
 
     if tables_found == 0:
-        errors.add(relative_location(path, root),
-                   "no table with the header '| ID | Method | Requirement |'")
+        errors.add(
+            relative_location(path, root),
+            "no table with the header '| ID | Method | Requirement |'",
+        )
     return requirements
 
 
 # ---------------------------------------------------------------------------------------------
 # Test discovery
 # ---------------------------------------------------------------------------------------------
+
 
 def scanned_files(tests_directory: Path, patterns: tuple[str, ...]) -> list[Path]:
     ignored = [marker.parent for marker in tests_directory.rglob(IGNORE_MARKER)]
@@ -235,8 +251,10 @@ def load_yaml(path: Path):
     try:
         import yaml
     except ImportError as exception:
-        raise SystemExit("PyYAML is required to read testcase.yaml files "
-                         "(pip install -r scripts/requirements-traceability.txt)") from exception
+        raise SystemExit(
+            "PyYAML is required to read testcase.yaml files "
+            "(pip install -r scripts/requirements-traceability.txt)"
+        ) from exception
     with path.open(encoding="utf-8") as stream:
         return yaml.safe_load(stream) or {}
 
@@ -258,22 +276,25 @@ def twister_scenarios(test_file: Path, tests_directory: Path) -> tuple[Path | No
                 content = load_yaml(candidate)
                 common_tags = scenario_tags((content.get("common") or {}).get("tags"))
                 scenarios = content.get("tests") or {}
-                return directory, [common_tags | scenario_tags((scenario or {}).get("tags"))
-                                   for scenario in scenarios.values()]
+                return directory, [
+                    common_tags | scenario_tags((scenario or {}).get("tags"))
+                    for scenario in scenarios.values()
+                ]
         if directory == tests_directory:
             break
     return None, []
 
 
-def discover_ztest(tests_directory: Path, root: Path,
-                   errors: ValidationErrors) -> list[TestCase]:
+def discover_ztest(tests_directory: Path, root: Path, errors: ValidationErrors) -> list[TestCase]:
     tests = []
     for path in scanned_files(tests_directory, ("*.c",)):
         content = path.read_text(encoding="utf-8", errors="replace")
 
         for match in LINE_COMMENT_TAG.finditer(content):
-            errors.add(relative_location(path, root, line_number(content, match.start())),
-                       "requirement tags must be in a Doxygen block comment: /** @verifies ... */")
+            errors.add(
+                relative_location(path, root, line_number(content, match.start())),
+                "requirement tags must be in a Doxygen block comment: /** @verifies ... */",
+            )
 
         for comment in BLOCK_COMMENT.finditer(content):
             text = comment.group(0)
@@ -291,8 +312,11 @@ def discover_ztest(tests_directory: Path, root: Path,
                 verifies_lines += 1
                 line_match = VERIFIES_LINE.match(line)
                 if not line_match:
-                    errors.add(location, f"malformed requirement tag '{line}' "
-                               "(expected '@verifies ID[, ID...]' at the start of a line)")
+                    errors.add(
+                        location,
+                        f"malformed requirement tag '{line}' "
+                        "(expected '@verifies ID[, ID...]' at the start of a line)",
+                    )
                     malformed = True
                     continue
                 identifiers += [identifier.strip() for identifier in line_match.group(1).split(",")]
@@ -316,28 +340,31 @@ def discover_ztest(tests_directory: Path, root: Path,
             virtual_scenario = any("needs-hw" not in tags for tags in scenarios)
             relative_parts = path.relative_to(tests_directory).parts
             virtual_level = "L2" if "integration" in relative_parts else "L1"
-            levels = ([virtual_level] if virtual_scenario else []) + \
-                     ([HARDWARE_LEVEL] if hardware_scenario else [])
+            levels = ([virtual_level] if virtual_scenario else []) + (
+                [HARDWARE_LEVEL] if hardware_scenario else []
+            )
             leading_whitespace = len(macro.group(0)) - len(macro.group(0).lstrip())
 
-            tests.append(TestCase(
-                identifier=f"{suite_name}.{test_name}",
-                framework="ztest",
-                location=relative_location(
-                    path, root, line_number(content, macro.start() + leading_whitespace)),
-                requirements=identifiers,
-                levels=levels,
-                needs_hardware=hardware_scenario,
-                match_keys={
-                    "twister_suffix": f".{suite_name}.{test_name.removeprefix('test_')}",
-                    "directory": relative_location(directory, root),
-                },
-            ))
+            tests.append(
+                TestCase(
+                    identifier=f"{suite_name}.{test_name}",
+                    framework="ztest",
+                    location=relative_location(
+                        path, root, line_number(content, macro.start() + leading_whitespace)
+                    ),
+                    requirements=identifiers,
+                    levels=levels,
+                    needs_hardware=hardware_scenario,
+                    match_keys={
+                        "twister_suffix": f".{suite_name}.{test_name.removeprefix('test_')}",
+                        "directory": relative_location(directory, root),
+                    },
+                )
+            )
     return tests
 
 
-def discover_robot(tests_directory: Path, root: Path,
-                   errors: ValidationErrors) -> list[TestCase]:
+def discover_robot(tests_directory: Path, root: Path, errors: ValidationErrors) -> list[TestCase]:
     files = scanned_files(tests_directory, ("*.robot",))
     if not files:
         return []
@@ -345,8 +372,10 @@ def discover_robot(tests_directory: Path, root: Path,
         from robot.api import TestSuiteBuilder
         from robot.errors import DataError
     except ImportError as exception:
-        raise SystemExit("Robot Framework is required to read .robot files "
-                         "(pip install -r scripts/requirements-traceability.txt)") from exception
+        raise SystemExit(
+            "Robot Framework is required to read .robot files "
+            "(pip install -r scripts/requirements-traceability.txt)"
+        ) from exception
 
     tests = []
     builder = TestSuiteBuilder(allow_empty_suite=True)
@@ -366,8 +395,9 @@ def discover_robot(tests_directory: Path, root: Path,
                     continue
                 tag_match = ROBOT_VERIFIES_TAG.match(tag)
                 if not tag_match:
-                    errors.add(location, f"malformed requirement tag '{tag}' "
-                               "(expected 'verifies:<ID>')")
+                    errors.add(
+                        location, f"malformed requirement tag '{tag}' (expected 'verifies:<ID>')"
+                    )
                     continue
                 identifiers.append(tag_match.group(1))
             if not identifiers:
@@ -377,19 +407,20 @@ def discover_robot(tests_directory: Path, root: Path,
             if needs_hardware and virtual_only:
                 errors.add(location, "a test cannot be both 'needs-hw' and 'virtual-only'")
                 continue
-            levels = ([] if needs_hardware else ["L3"]) + \
-                     ([] if virtual_only else [HARDWARE_LEVEL])
+            levels = ([] if needs_hardware else ["L3"]) + ([] if virtual_only else [HARDWARE_LEVEL])
             tree_path = test_tree_path(path.as_posix()) or relative_location(path, root)
-            tests.append(TestCase(
-                identifier=f"{tree_path}::{test.name}",
-                framework="robot",
-                location=location,
-                requirements=identifiers,
-                levels=levels,
-                needs_hardware=needs_hardware,
-                disabled="disabled" in lowercase_tags,
-                match_keys={"robot": f"{tree_path}::{test.name}"},
-            ))
+            tests.append(
+                TestCase(
+                    identifier=f"{tree_path}::{test.name}",
+                    framework="robot",
+                    location=location,
+                    requirements=identifiers,
+                    levels=levels,
+                    needs_hardware=needs_hardware,
+                    disabled="disabled" in lowercase_tags,
+                    match_keys={"robot": f"{tree_path}::{test.name}"},
+                )
+            )
     return tests
 
 
@@ -398,15 +429,21 @@ def verifies_marker_arguments(decorator: ast.expr) -> list[ast.expr] | None:
     if not isinstance(decorator, ast.Call):
         return None
     function = decorator.func
-    if (isinstance(function, ast.Attribute) and function.attr == "verifies"
-            and isinstance(function.value, ast.Attribute) and function.value.attr == "mark"
-            and isinstance(function.value.value, ast.Name) and function.value.value.id == "pytest"):
+    if (
+        isinstance(function, ast.Attribute)
+        and function.attr == "verifies"
+        and isinstance(function.value, ast.Attribute)
+        and function.value.attr == "mark"
+        and isinstance(function.value.value, ast.Name)
+        and function.value.value.id == "pytest"
+    ):
         return list(decorator.args)
     return None
 
 
-def marker_identifiers(decorators: list[ast.expr], location: str,
-                       errors: ValidationErrors) -> list[str]:
+def marker_identifiers(
+    decorators: list[ast.expr], location: str, errors: ValidationErrors
+) -> list[str]:
     identifiers = []
     for decorator in decorators:
         arguments = verifies_marker_arguments(decorator)
@@ -415,60 +452,75 @@ def marker_identifiers(decorators: list[ast.expr], location: str,
         if not arguments:
             errors.add(location, "pytest.mark.verifies needs at least one requirement ID")
         for argument in arguments:
-            if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)
-                    and REQUIREMENT_ID.match(argument.value)):
-                errors.add(location, "pytest.mark.verifies arguments must be requirement ID "
-                           f"strings, found '{ast.unparse(argument)}'")
+            if not (
+                isinstance(argument, ast.Constant)
+                and isinstance(argument.value, str)
+                and REQUIREMENT_ID.match(argument.value)
+            ):
+                errors.add(
+                    location,
+                    "pytest.mark.verifies arguments must be requirement ID "
+                    f"strings, found '{ast.unparse(argument)}'",
+                )
                 continue
             identifiers.append(argument.value)
     return identifiers
 
 
-def discover_pytest(tests_directory: Path, root: Path,
-                    errors: ValidationErrors) -> list[TestCase]:
+def discover_pytest(tests_directory: Path, root: Path, errors: ValidationErrors) -> list[TestCase]:
     tests = []
     for path in scanned_files(tests_directory, ("test_*.py", "*_test.py")):
-        try:
-            module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        except SyntaxError as exception:
-            errors.add(relative_location(path, root, exception.lineno),
-                       f"cannot parse Python file: {exception.msg}")
-            continue
-        tree_path = test_tree_path(path.as_posix()) or relative_location(path, root)
-        dotted_module = tree_path.removesuffix(".py").replace("/", ".")
-        level = "Build" if tree_path.startswith("tests/build/") else "Host"
+        tests.extend(discover_pytest_file(path, root, errors))
+    return tests
 
-        def add_test(function: ast.FunctionDef, class_name: str | None,
-                     inherited: list[str]) -> None:
-            location = relative_location(path, root, function.lineno)
-            identifiers = inherited + marker_identifiers(function.decorator_list, location, errors)
-            if not function.name.startswith("test") or not identifiers:
-                return
-            qualified = f"{class_name}::{function.name}" if class_name else function.name
-            dotted = ".".join(part for part in (dotted_module, class_name, function.name) if part)
-            tests.append(TestCase(
+
+def discover_pytest_file(path: Path, root: Path, errors: ValidationErrors) -> list[TestCase]:
+    try:
+        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except SyntaxError as exception:
+        errors.add(
+            relative_location(path, root, exception.lineno),
+            f"cannot parse Python file: {exception.msg}",
+        )
+        return []
+    tests = []
+    tree_path = test_tree_path(path.as_posix()) or relative_location(path, root)
+    dotted_module = tree_path.removesuffix(".py").replace("/", ".")
+    level = "Build" if tree_path.startswith("tests/build/") else "Host"
+
+    def add_test(function: ast.FunctionDef, class_name: str | None, inherited: list[str]) -> None:
+        location = relative_location(path, root, function.lineno)
+        identifiers = inherited + marker_identifiers(function.decorator_list, location, errors)
+        if not function.name.startswith("test") or not identifiers:
+            return
+        qualified = f"{class_name}::{function.name}" if class_name else function.name
+        dotted = ".".join(part for part in (dotted_module, class_name, function.name) if part)
+        tests.append(
+            TestCase(
                 identifier=f"{tree_path}::{qualified}",
                 framework="pytest",
                 location=location,
                 requirements=identifiers,
                 levels=[level],
                 match_keys={"junit": dotted},
-            ))
+            )
+        )
 
-        for node in module.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                add_test(node, None, [])
-            elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-                class_location = relative_location(path, root, node.lineno)
-                inherited = marker_identifiers(node.decorator_list, class_location, errors)
-                for member in node.body:
-                    if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        add_test(member, node.name, inherited)
+    for node in module.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            add_test(node, None, [])
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            class_location = relative_location(path, root, node.lineno)
+            inherited = marker_identifiers(node.decorator_list, class_location, errors)
+            for member in node.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    add_test(member, node.name, inherited)
     return tests
 
 
-def validate_references(tests: list[TestCase], requirements: dict[str, Requirement],
-                        errors: ValidationErrors) -> None:
+def validate_references(
+    tests: list[TestCase], requirements: dict[str, Requirement], errors: ValidationErrors
+) -> None:
     for test in tests:
         seen = set()
         for identifier in test.requirements:
@@ -477,8 +529,10 @@ def validate_references(tests: list[TestCase], requirements: dict[str, Requireme
             seen.add(identifier)
             requirement = requirements.get(identifier)
             if requirement is None:
-                errors.add(test.location, f"unknown requirement ID '{identifier}' "
-                           "(not in docs/requirements.md)")
+                errors.add(
+                    test.location,
+                    f"unknown requirement ID '{identifier}' (not in docs/requirements.md)",
+                )
             elif requirement.withdrawn:
                 errors.add(test.location, f"requirement '{identifier}' is withdrawn")
 
@@ -486,6 +540,7 @@ def validate_references(tests: list[TestCase], requirements: dict[str, Requireme
 # ---------------------------------------------------------------------------------------------
 # Test results
 # ---------------------------------------------------------------------------------------------
+
 
 def attach_twister_results(path: Path, tests: list[TestCase]) -> None:
     report = json.loads(path.read_text(encoding="utf-8"))
@@ -502,8 +557,11 @@ def attach_twister_results(path: Path, tests: list[TestCase]) -> None:
                     continue
                 if suite_path and not suite_path.endswith(test.match_keys["directory"]):
                     continue
-                level = HARDWARE_LEVEL if on_hardware else \
-                    next((level for level in test.levels if level != HARDWARE_LEVEL), "L1")
+                level = (
+                    HARDWARE_LEVEL
+                    if on_hardware
+                    else next((level for level in test.levels if level != HARDWARE_LEVEL), "L1")
+                )
                 test.results.append(TestResult(level, status, f"{path.name}: {platform}"))
 
 
@@ -518,8 +576,11 @@ def attach_robot_results(backend: str, path: Path, tests: list[TestCase]) -> Non
         tree_path = test_tree_path(str(source)) if source else None
         test = by_key.get(f"{tree_path}::{executed.name}") if tree_path else None
         if test is not None:
-            test.results.append(TestResult(level, ROBOT_STATUSES.get(executed.status, NOT_RUN),
-                                           f"{path.name}: {backend}"))
+            test.results.append(
+                TestResult(
+                    level, ROBOT_STATUSES.get(executed.status, NOT_RUN), f"{path.name}: {backend}"
+                )
+            )
 
 
 def attach_junit_results(path: Path, tests: list[TestCase]) -> None:
@@ -535,14 +596,18 @@ def attach_junit_results(path: Path, tests: list[TestCase]) -> None:
             status = PASSED
         for test in pytests:
             expected = test.match_keys["junit"]
-            if (reported == expected or expected.endswith("." + reported)
-                    or reported.endswith("." + expected)):
+            if (
+                reported == expected
+                or expected.endswith("." + reported)
+                or reported.endswith("." + expected)
+            ):
                 test.results.append(TestResult(test.levels[0], status, path.name))
 
 
 # ---------------------------------------------------------------------------------------------
 # Matrix
 # ---------------------------------------------------------------------------------------------
+
 
 def requirement_status(requirement: Requirement, linked: list[TestCase]) -> str:
     if not linked:
@@ -558,39 +623,46 @@ def requirement_status(requirement: Requirement, linked: list[TestCase]) -> str:
     return "verified"
 
 
-def build_matrix(requirements: dict[str, Requirement], tests: list[TestCase],
-                 revision: str | None) -> dict:
+def build_matrix(
+    requirements: dict[str, Requirement], tests: list[TestCase], revision: str | None
+) -> dict:
     rows = []
     for requirement in requirements.values():
         if requirement.withdrawn:
             continue
         linked = [test for test in tests if requirement.identifier in test.requirements]
-        rows.append({
-            "id": requirement.identifier,
-            "method": ", ".join(requirement.methods),
-            "requirement": requirement.text,
-            "status": requirement_status(requirement, linked),
-            "tests_per_level": {level: sum(level in test.levels for test in linked)
-                                for level in LEVELS},
-            "tests": [test.identifier for test in linked],
-        })
+        rows.append(
+            {
+                "id": requirement.identifier,
+                "method": ", ".join(requirement.methods),
+                "requirement": requirement.text,
+                "status": requirement_status(requirement, linked),
+                "tests_per_level": {
+                    level: sum(level in test.levels for test in linked) for level in LEVELS
+                },
+                "tests": [test.identifier for test in linked],
+            }
+        )
     summary = {status: sum(row["status"] == status for row in rows) for status in STATUSES}
     return {
-        "generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "generated": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         "revision": revision,
         "summary": summary,
         "requirements": rows,
-        "tests": [{
-            "id": test.identifier,
-            "framework": test.framework,
-            "location": test.location,
-            "levels": test.levels,
-            "needs_hardware": test.needs_hardware,
-            "disabled": test.disabled,
-            "outcome": test.outcome(),
-            "requirements": test.requirements,
-            "results": [result.__dict__ for result in test.results],
-        } for test in tests],
+        "tests": [
+            {
+                "id": test.identifier,
+                "framework": test.framework,
+                "location": test.location,
+                "levels": test.levels,
+                "needs_hardware": test.needs_hardware,
+                "disabled": test.disabled,
+                "outcome": test.outcome(),
+                "requirements": test.requirements,
+                "results": [result.__dict__ for result in test.results],
+            }
+            for test in tests
+        ],
     }
 
 
@@ -604,17 +676,28 @@ def render_markdown(matrix: dict) -> str:
     generated = f"Generated {matrix['generated']}"
     if matrix["revision"]:
         generated += f" from revision `{matrix['revision']}`"
-    lines += [generated + ".", "", "## Summary", "", "| Status | Requirements |",
-              "|--------|--------------|"]
+    lines += [
+        generated + ".",
+        "",
+        "## Summary",
+        "",
+        "| Status | Requirements |",
+        "|--------|--------------|",
+    ]
     lines += [f"| `{status}` | {count} |" for status, count in matrix["summary"].items()]
-    lines += ["", "## Requirements", "",
-              "| ID | Method | Status | " + " | ".join(LEVELS) + " | Tests |",
-              "|----|--------|--------|" + "|".join("---" for _ in LEVELS) + "|-------|"]
+    lines += [
+        "",
+        "## Requirements",
+        "",
+        "| ID | Method | Status | " + " | ".join(LEVELS) + " | Tests |",
+        "|----|--------|--------|" + "|".join("---" for _ in LEVELS) + "|-------|",
+    ]
     for row in matrix["requirements"]:
         tests = "<br>".join(f"`{markdown_cell(test)}` ({outcomes[test]})" for test in row["tests"])
         counts = " | ".join(str(row["tests_per_level"][level]) for level in LEVELS)
-        lines.append(f"| {row['id']} | {row['method']} | `{row['status']}` | {counts} | "
-                     f"{tests or '—'} |")
+        lines.append(
+            f"| {row['id']} | {row['method']} | `{row['status']}` | {counts} | {tests or '—'} |"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -622,33 +705,59 @@ def render_markdown(matrix: dict) -> str:
 # Command line
 # ---------------------------------------------------------------------------------------------
 
+
 def robot_output_argument(value: str) -> tuple[str, Path]:
     backend, separator, path = value.partition("=")
     if not separator or backend not in ROBOT_BACKEND_LEVELS:
         raise argparse.ArgumentTypeError(
-            f"expected BACKEND=PATH with BACKEND in {', '.join(ROBOT_BACKEND_LEVELS)}")
+            f"expected BACKEND=PATH with BACKEND in {', '.join(ROBOT_BACKEND_LEVELS)}"
+        )
     return backend, Path(path)
 
 
 def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     default_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--root", type=Path, default=default_root,
-                        help="tessera-fw repository root (default: parent of scripts/)")
-    parser.add_argument("--requirements", type=Path,
-                        help="requirements list (default: <root>/docs/requirements.md)")
-    parser.add_argument("--check", action="store_true",
-                        help="only validate the requirements list and the tags")
-    parser.add_argument("--twister-report", type=Path, action="append", default=[],
-                        metavar="PATH", help="Twister twister.json (repeatable)")
-    parser.add_argument("--robot-output", type=robot_output_argument, action="append",
-                        default=[], metavar="BACKEND=PATH",
-                        help="Robot Framework output.xml, BACKEND is renode or hil (repeatable)")
-    parser.add_argument("--junit", type=Path, action="append", default=[], metavar="PATH",
-                        help="pytest JUnit XML (repeatable)")
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=default_root,
+        help="tessera-fw repository root (default: parent of scripts/)",
+    )
+    parser.add_argument(
+        "--requirements", type=Path, help="requirements list (default: <root>/docs/requirements.md)"
+    )
+    parser.add_argument(
+        "--check", action="store_true", help="only validate the requirements list and the tags"
+    )
+    parser.add_argument(
+        "--twister-report",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Twister twister.json (repeatable)",
+    )
+    parser.add_argument(
+        "--robot-output",
+        type=robot_output_argument,
+        action="append",
+        default=[],
+        metavar="BACKEND=PATH",
+        help="Robot Framework output.xml, BACKEND is renode or hil (repeatable)",
+    )
+    parser.add_argument(
+        "--junit",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="pytest JUnit XML (repeatable)",
+    )
     parser.add_argument("--revision", help="source revision recorded in the matrix")
-    parser.add_argument("--output-dir", type=Path,
-                        help="output directory (default: <root>/build/traceability)")
+    parser.add_argument(
+        "--output-dir", type=Path, help="output directory (default: <root>/build/traceability)"
+    )
     return parser.parse_args(argv)
 
 
@@ -658,8 +767,9 @@ def main(argv: list[str] | None = None) -> int:
     tests_directory = root / "tests"
     errors = ValidationErrors()
 
-    requirements = parse_requirements(arguments.requirements or root / "docs" / "requirements.md",
-                                      root, errors)
+    requirements = parse_requirements(
+        arguments.requirements or root / "docs" / "requirements.md", root, errors
+    )
     tests: list[TestCase] = []
     if tests_directory.is_dir():
         tests += discover_ztest(tests_directory, root, errors)
@@ -688,9 +798,11 @@ def main(argv: list[str] | None = None) -> int:
     output_directory = arguments.output_dir or root / "build" / "traceability"
     output_directory.mkdir(parents=True, exist_ok=True)
     (output_directory / "traceability_matrix.json").write_text(
-        json.dumps(matrix, indent=2) + "\n", encoding="utf-8")
-    (output_directory / "traceability_matrix.md").write_text(render_markdown(matrix),
-                                                             encoding="utf-8")
+        json.dumps(matrix, indent=2) + "\n", encoding="utf-8"
+    )
+    (output_directory / "traceability_matrix.md").write_text(
+        render_markdown(matrix), encoding="utf-8"
+    )
     summary = ", ".join(f"{status} {count}" for status, count in matrix["summary"].items())
     print(f"matrix written to {output_directory}: {summary}")
     return 0

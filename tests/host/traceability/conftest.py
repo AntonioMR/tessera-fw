@@ -19,8 +19,9 @@ def pytest_configure(config):
 @pytest.fixture(scope="session")
 def traceability():
     """The traceability script, imported as a module."""
-    specification = importlib.util.spec_from_file_location("generate_traceability_matrix",
-                                                           SCRIPT_PATH)
+    specification = importlib.util.spec_from_file_location(
+        "generate_traceability_matrix", SCRIPT_PATH
+    )
     module = importlib.util.module_from_spec(specification)
     sys.modules[specification.name] = module
     specification.loader.exec_module(module)

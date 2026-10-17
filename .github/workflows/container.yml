@@ -71,9 +71,12 @@ jobs:
       # A manual run only rebuilds and tests the current image.
       - name: Check that the version tag is new
         if: github.event_name != 'workflow_dispatch'
+        env:
+          IMAGE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          if docker manifest inspect "${IMAGE_NAME}:${{ steps.version.outputs.tag }}" > /dev/null 2>&1; then
-            echo "::error::${IMAGE_NAME}:${{ steps.version.outputs.tag }} already exists. Bump IMAGE_REVISION in .devcontainer/Dockerfile."
+          if docker manifest inspect "${IMAGE_NAME}:${IMAGE_TAG}" > /dev/null 2>&1; then
+            echo "::error::${IMAGE_NAME}:${IMAGE_TAG} already exists." \
+              "Bump IMAGE_REVISION in .devcontainer/Dockerfile."
             exit 1
           fi
 
@@ -100,7 +103,8 @@ jobs:
         run: |
           docker run --rm -v "${GITHUB_WORKSPACE}:/workdir" -w /workdir \
             "${IMAGE_NAME}:${{ steps.version.outputs.tag }}" \
-            "west init -l firmware && west update --narrow -o=--depth=1 && firmware/.devcontainer/smoke_test.sh"
+            "west init -l firmware && west update --narrow -o=--depth=1 \
+              && firmware/.devcontainer/smoke_test.sh"
 
       - name: Publish image
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -109,4 +113,5 @@ jobs:
           docker tag "${IMAGE_NAME}:${{ steps.version.outputs.tag }}" "${IMAGE_NAME}:${short_sha}"
           docker push "${IMAGE_NAME}:${{ steps.version.outputs.tag }}"
           docker push "${IMAGE_NAME}:${short_sha}"
-          echo "Published ${IMAGE_NAME}:${{ steps.version.outputs.tag }} and :${short_sha}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published ${IMAGE_NAME}:${{ steps.version.outputs.tag }} and :${short_sha}" \
+            >> "$GITHUB_STEP_SUMMARY"

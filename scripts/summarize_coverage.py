@@ -58,8 +58,11 @@ class Counter:
 
     def to_json(self) -> dict:
         percent = self.percent
-        return {"covered": self.covered, "total": self.total,
-                "percent": None if percent is None else round(percent, 2)}
+        return {
+            "covered": self.covered,
+            "total": self.total,
+            "percent": None if percent is None else round(percent, 2),
+        }
 
 
 @dataclass
@@ -68,14 +71,18 @@ class Layer:
     paths: list[str]
     targets: dict[str, float]
     counters: dict[str, Counter] = field(
-        default_factory=lambda: {metric: Counter() for metric in METRICS})
+        default_factory=lambda: {metric: Counter() for metric in METRICS}
+    )
     files: list[str] = field(default_factory=list)
 
     def below_targets(self) -> list[str]:
         """Metrics below their target. A layer without code has nothing to measure."""
-        return [metric for metric in METRICS
-                if self.counters[metric].percent is not None
-                and self.counters[metric].percent + EPSILON < self.targets[metric]]
+        return [
+            metric
+            for metric in METRICS
+            if self.counters[metric].percent is not None
+            and self.counters[metric].percent + EPSILON < self.targets[metric]
+        ]
 
 
 @dataclass
@@ -86,6 +93,7 @@ class Configuration:
 
 
 # ── Configuration ────────────────────────────────────────────────────────────────────────────
+
 
 def load_configuration(path: Path) -> Configuration:
     try:
@@ -112,22 +120,31 @@ def load_configuration(path: Path) -> Configuration:
             raise CoverageError(f"{path}: duplicate layer '{name}'")
         missing_targets = [metric for metric in METRICS if metric not in targets]
         if missing_targets:
-            raise CoverageError(f"{path}: layer '{name}' has no target for "
-                                f"{', '.join(missing_targets)}")
+            raise CoverageError(
+                f"{path}: layer '{name}' has no target for {', '.join(missing_targets)}"
+            )
         for prefix in paths:
             if prefix in prefixes:
                 raise CoverageError(f"{path}: path '{prefix}' is in more than one layer")
             prefixes.add(prefix)
         names.add(name)
-        layers.append(Layer(name=name, paths=list(paths),
-                            targets={metric: float(targets[metric]) for metric in METRICS}))
+        layers.append(
+            Layer(
+                name=name,
+                paths=list(paths),
+                targets={metric: float(targets[metric]) for metric in METRICS},
+            )
+        )
 
-    return Configuration(counted_paths=list(data["counted_paths"]),
-                         max_drop_points=float(data["max_drop_points"]),
-                         layers=layers)
+    return Configuration(
+        counted_paths=list(data["counted_paths"]),
+        max_drop_points=float(data["max_drop_points"]),
+        layers=layers,
+    )
 
 
 # ── summarize ────────────────────────────────────────────────────────────────────────────────
+
 
 def layer_for(file_name: str, layers: list[Layer]) -> Layer | None:
     """The layer with the longest path prefix matching the file."""
@@ -150,7 +167,8 @@ def summarize(gcovr_summary: dict, configuration: Configuration) -> tuple[list[L
         if file_name.startswith(("../", "/")):
             raise CoverageError(
                 f"file '{file_name}' is outside the repository: run Twister with "
-                "--coverage-basedir set to the tessera-fw root")
+                "--coverage-basedir set to the tessera-fw root"
+            )
         if not file_name.startswith(tuple(configuration.counted_paths)):
             ignored.append(file_name)
             continue
@@ -163,8 +181,10 @@ def summarize(gcovr_summary: dict, configuration: Configuration) -> tuple[list[L
         layer.counters["branches"].add(entry["branch_covered"], entry["branch_total"])
 
     if unassigned:
-        raise CoverageError("files outside every coverage layer (add their path to "
-                            "scripts/coverage_layers.yaml): " + ", ".join(sorted(unassigned)))
+        raise CoverageError(
+            "files outside every coverage layer (add their path to "
+            "scripts/coverage_layers.yaml): " + ", ".join(sorted(unassigned))
+        )
     return configuration.layers, sorted(ignored)
 
 
@@ -185,28 +205,36 @@ def summary_markdown(layers: list[Layer], revision: str | None) -> str:
     title = "## Coverage by layer"
     if revision:
         title += f" ({revision})"
-    rows = [title, "",
-            "| Layer | Lines | Branches | Target lines / branches | Target | Files |",
-            "|-------|-------|----------|-------------------------|--------|-------|"]
+    rows = [
+        title,
+        "",
+        "| Layer | Lines | Branches | Target lines / branches | Target | Files |",
+        "|-------|-------|----------|-------------------------|--------|-------|",
+    ]
     for layer in layers:
         targets = " / ".join(f"{layer.targets[metric]:g} %" for metric in METRICS)
-        rows.append(f"| {layer.name} | {format_percent(layer.counters['lines'])} | "
-                    f"{format_percent(layer.counters['branches'])} | {targets} | "
-                    f"{target_status(layer)} | {len(layer.files)} |")
+        rows.append(
+            f"| {layer.name} | {format_percent(layer.counters['lines'])} | "
+            f"{format_percent(layer.counters['branches'])} | {targets} | "
+            f"{target_status(layer)} | {len(layer.files)} |"
+        )
     return "\n".join(rows) + "\n"
 
 
 def summary_json(layers: list[Layer], ignored: list[str], revision: str | None) -> dict:
     return {
-        "generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "generated": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         "revision": revision,
-        "layers": [{
-            "name": layer.name,
-            "paths": layer.paths,
-            "targets": layer.targets,
-            **{metric: layer.counters[metric].to_json() for metric in METRICS},
-            "files": sorted(layer.files),
-        } for layer in layers],
+        "layers": [
+            {
+                "name": layer.name,
+                "paths": layer.paths,
+                "targets": layer.targets,
+                **{metric: layer.counters[metric].to_json() for metric in METRICS},
+                "files": sorted(layer.files),
+            }
+            for layer in layers
+        ],
         "ignored_files": ignored,
     }
 
@@ -221,12 +249,16 @@ def run_summarize(arguments: argparse.Namespace) -> int:
     (arguments.output_dir / MARKDOWN_FILE).write_text(markdown, encoding="utf-8")
     (arguments.output_dir / JSON_FILE).write_text(
         json.dumps(summary_json(layers, ignored, arguments.revision), indent=2) + "\n",
-        encoding="utf-8")
+        encoding="utf-8",
+    )
     print(f"coverage summary written to {arguments.output_dir}")
 
     if arguments.enforce_targets:
-        missed = [f"{layer.name} ({', '.join(layer.below_targets())})"
-                  for layer in layers if layer.below_targets()]
+        missed = [
+            f"{layer.name} ({', '.join(layer.below_targets())})"
+            for layer in layers
+            if layer.below_targets()
+        ]
         if missed:
             print("error: coverage below target: " + "; ".join(missed), file=sys.stderr)
             return 1
@@ -234,6 +266,7 @@ def run_summarize(arguments: argparse.Namespace) -> int:
 
 
 # ── compare ──────────────────────────────────────────────────────────────────────────────────
+
 
 @dataclass
 class Difference:
@@ -256,8 +289,10 @@ class Difference:
 def layer_percentages(summary: dict) -> dict[str, dict[str, float | None]]:
     if "layers" not in summary:
         raise CoverageError("not a coverage_by_layer.json file: no 'layers'")
-    return {layer["name"]: {metric: layer[metric]["percent"] for metric in METRICS}
-            for layer in summary["layers"]}
+    return {
+        layer["name"]: {metric: layer[metric]["percent"] for metric in METRICS}
+        for layer in summary["layers"]
+    }
 
 
 def compare(baseline: dict, current: dict) -> list[Difference]:
@@ -265,10 +300,16 @@ def compare(baseline: dict, current: dict) -> list[Difference]:
     baseline_layers = layer_percentages(baseline)
     current_layers = layer_percentages(current)
     names = list(current_layers) + [name for name in baseline_layers if name not in current_layers]
-    return [Difference(layer=name, metric=metric,
-                       baseline=baseline_layers.get(name, {}).get(metric),
-                       current=current_layers.get(name, {}).get(metric))
-            for name in names for metric in METRICS]
+    return [
+        Difference(
+            layer=name,
+            metric=metric,
+            baseline=baseline_layers.get(name, {}).get(metric),
+            current=current_layers.get(name, {}).get(metric),
+        )
+        for name in names
+        for metric in METRICS
+    ]
 
 
 def comparison_markdown(differences: list[Difference], max_drop_points: float) -> str:
@@ -279,22 +320,29 @@ def comparison_markdown(differences: list[Difference], max_drop_points: float) -
         value = difference.change
         return "—" if value is None else f"{value:+.1f}"
 
-    rows = [f"## Coverage change against the baseline (maximum drop {max_drop_points:g} points)",
-            "",
-            "| Layer | Metric | Baseline | Current | Change | Result |",
-            "|-------|--------|----------|---------|--------|--------|"]
+    rows = [
+        f"## Coverage change against the baseline (maximum drop {max_drop_points:g} points)",
+        "",
+        "| Layer | Metric | Baseline | Current | Change | Result |",
+        "|-------|--------|----------|---------|--------|--------|",
+    ]
     for difference in differences:
         result = "drop" if difference.exceeds(max_drop_points) else "ok"
-        rows.append(f"| {difference.layer} | {difference.metric} | "
-                    f"{percent(difference.baseline)} | {percent(difference.current)} | "
-                    f"{change(difference)} | {result} |")
+        rows.append(
+            f"| {difference.layer} | {difference.metric} | "
+            f"{percent(difference.baseline)} | {percent(difference.current)} | "
+            f"{change(difference)} | {result} |"
+        )
     return "\n".join(rows) + "\n"
 
 
 def run_compare(arguments: argparse.Namespace) -> int:
     configuration = load_configuration(arguments.layers)
-    max_drop_points = (configuration.max_drop_points if arguments.max_drop_points is None
-                       else arguments.max_drop_points)
+    max_drop_points = (
+        configuration.max_drop_points
+        if arguments.max_drop_points is None
+        else arguments.max_drop_points
+    )
     differences = compare(read_json(arguments.baseline), read_json(arguments.current))
 
     markdown = comparison_markdown(differences, max_drop_points)
@@ -303,16 +351,22 @@ def run_compare(arguments: argparse.Namespace) -> int:
         arguments.output.write_text(markdown, encoding="utf-8")
     print(markdown, end="")
 
-    drops = [f"{difference.layer} {difference.metric} {difference.change:+.2f}"
-             for difference in differences if difference.exceeds(max_drop_points)]
+    drops = [
+        f"{difference.layer} {difference.metric} {difference.change:+.2f}"
+        for difference in differences
+        if difference.exceeds(max_drop_points)
+    ]
     if drops:
-        print(f"error: coverage dropped by more than {max_drop_points:g} points: "
-              + "; ".join(drops), file=sys.stderr)
+        print(
+            f"error: coverage dropped by more than {max_drop_points:g} points: " + "; ".join(drops),
+            file=sys.stderr,
+        )
         return 1
     return 0
 
 
 # ── Command line ─────────────────────────────────────────────────────────────────────────────
+
 
 def read_json(path: Path) -> dict:
     try:
@@ -323,25 +377,37 @@ def read_json(path: Path) -> dict:
 
 def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--layers", type=Path, default=DEFAULT_LAYERS_FILE, metavar="PATH",
-                        help="coverage layer configuration (default: %(default)s)")
+    parser.add_argument(
+        "--layers",
+        type=Path,
+        default=DEFAULT_LAYERS_FILE,
+        metavar="PATH",
+        help="coverage layer configuration (default: %(default)s)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     summarize_parser = commands.add_parser("summarize", help="coverage per layer")
-    summarize_parser.add_argument("summary", type=Path,
-                                  help="gcovr JSON summary (Twister coverage_summary.json)")
+    summarize_parser.add_argument(
+        "summary", type=Path, help="gcovr JSON summary (Twister coverage_summary.json)"
+    )
     summarize_parser.add_argument("--output-dir", type=Path, required=True, metavar="PATH")
     summarize_parser.add_argument("--revision", help="revision shown in the outputs")
-    summarize_parser.add_argument("--enforce-targets", action="store_true",
-                                  help="fail when a layer is below its targets")
+    summarize_parser.add_argument(
+        "--enforce-targets", action="store_true", help="fail when a layer is below its targets"
+    )
 
     compare_parser = commands.add_parser("compare", help="compare two layer summaries")
     compare_parser.add_argument("baseline", type=Path, help="coverage_by_layer.json of master")
     compare_parser.add_argument("current", type=Path, help="coverage_by_layer.json to check")
-    compare_parser.add_argument("--max-drop-points", type=float, default=None,
-                                help="override max_drop_points of the configuration")
-    compare_parser.add_argument("--output", type=Path, metavar="PATH",
-                                help="also write the comparison as Markdown")
+    compare_parser.add_argument(
+        "--max-drop-points",
+        type=float,
+        default=None,
+        help="override max_drop_points of the configuration",
+    )
+    compare_parser.add_argument(
+        "--output", type=Path, metavar="PATH", help="also write the comparison as Markdown"
+    )
     return parser.parse_args(argv)
 
 

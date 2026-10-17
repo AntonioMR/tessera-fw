@@ -1,0 +1,27 @@
+# Ruff configuration: Zephyr's Python style (.ruff.toml of the Zephyr tree).
+
+line-length = 100
+target-version = "py312"
+
+# Renode scripts and models run in Renode's IronPython 2.7 engine, with globals injected by
+# Renode, so they can be neither parsed nor checked as Python 3.
+extend-exclude = ["renode/"]
+
+[lint]
+select = [
+    "B",      # flake8-bugbear
+    "E",      # pycodestyle
+    "F",      # pyflakes
+    "I",      # isort
+    "SIM",    # flake8-simplify
+    "UP",     # pyupgrade
+    "W",      # pycodestyle warnings
+]
+
+ignore = [
+    "SIM108", # Allow if-else blocks instead of forcing ternary operator
+]
+
+[format]
+quote-style = "preserve"
+line-ending = "lf"

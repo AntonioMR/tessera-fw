@@ -25,16 +25,14 @@ extern "C" {
 DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_pin_configure, const struct device *, gpio_pin_t,
 			gpio_flags_t);
 DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_port_get_raw, const struct device *, gpio_port_value_t *);
-DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_port_set_masked_raw, const struct device *,
-			gpio_port_pins_t, gpio_port_value_t);
-DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_port_set_bits_raw, const struct device *,
-			gpio_port_pins_t);
+DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_port_set_masked_raw, const struct device *, gpio_port_pins_t,
+			gpio_port_value_t);
+DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_port_set_bits_raw, const struct device *, gpio_port_pins_t);
 DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_port_clear_bits_raw, const struct device *,
 			gpio_port_pins_t);
-DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_port_toggle_bits, const struct device *,
-			gpio_port_pins_t);
-DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_pin_interrupt_configure, const struct device *,
-			gpio_pin_t, enum gpio_int_mode, enum gpio_int_trig);
+DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_port_toggle_bits, const struct device *, gpio_port_pins_t);
+DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_pin_interrupt_configure, const struct device *, gpio_pin_t,
+			enum gpio_int_mode, enum gpio_int_trig);
 DECLARE_FAKE_VALUE_FUNC(int, fake_gpio_manage_callback, const struct device *,
 			struct gpio_callback *, bool);
 DECLARE_FAKE_VALUE_FUNC(uint32_t, fake_gpio_get_pending_int, const struct device *);
