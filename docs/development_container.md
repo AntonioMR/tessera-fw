@@ -204,9 +204,10 @@ publishing it.
 3. Open a pull request. `container.yml` builds the image and runs the smoke test. It fails if the
    version tag already exists in the registry, that is, if `IMAGE_REVISION` was not bumped.
 4. Merge. `container.yml` publishes the new version on `master`.
-5. In a second commit, update the tag in `.github/workflows/tests.yml` (both jobs) and in
-   `.devcontainer/devcontainer.json`. It must come after the publication: CI pulls the image
-   from the registry.
+5. In a second commit, update the tag in `.github/workflows/tests.yml` and
+   `.github/workflows/static-checks.yml` (every job), in `.devcontainer/devcontainer.json`, and in
+   the examples of this document. It must come after the publication: CI pulls the image from the
+   registry.
 
 To update the nRF Connect SDK: change the base image tag and digest, set `NCS_VERSION` and reset
 `IMAGE_REVISION` to 1 in the Dockerfile, together with the revision in `west.yml`.

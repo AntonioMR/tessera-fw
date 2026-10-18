@@ -1,0 +1,123 @@
+name: Static checks
+
+# Checks of the coding standard (docs/coding_standard.md §5) that pre-commit does not run on every
+# commit, plus the pre-commit hooks themselves, which a commit can skip locally. Both jobs call
+# scripts/run_static_checks.sh, the same script used locally, in the development image.
+#
+# - commit-checks: pre-commit on every file, checkpatch on the changes and gitlint on the commits
+#   of the pull request (or of the push)
+# - static-analysis: CodeChecker on the product code, and the builds with warnings as errors
+#
+# The CI pipeline will absorb this workflow and make both jobs required for merging.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  commit-checks:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      PRE_COMMIT_HOME: ${{ github.workspace }}/pre-commit-cache
+
+    # Same layout as a local workspace: firmware/ (this repository), deps/ and .west/. The Zephyr
+    # tree is needed by checkpatch and by the hardware isolation check.
+    steps:
+      # The head of the pull request, not the merge commit GitHub creates: gitlint checks the
+      # commits as they will be merged. The whole history is needed for the commit range.
+      - uses: actions/checkout@v4
+        with:
+          path: firmware
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Restore west modules
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: west-deps-${{ hashFiles('firmware/west.yml') }}
+
+      - name: Fetch west modules
+        run: |
+          west init -l firmware
+          west update --narrow -o=--depth=1
+
+      - name: Restore pre-commit environments
+        uses: actions/cache@v4
+        with:
+          path: pre-commit-cache
+          key: pre-commit-${{ hashFiles('firmware/.pre-commit-config.yaml') }}
+
+      # Base of the range: the target branch of the pull request, or the previous head of master.
+      # A push without a previous head (a new branch) checks its last commit only.
+      - name: Run commit checks
+        env:
+          PULL_REQUEST_BASE: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ -n "${PULL_REQUEST_BASE}" ]]; then
+            base="origin/${PULL_REQUEST_BASE}"
+          elif [[ -n "${PUSH_BEFORE}" && ! "${PUSH_BEFORE}" =~ ^0+$ ]]; then
+            base="${PUSH_BEFORE}"
+          else
+            base="HEAD~1"
+          fi
+          firmware/scripts/run_static_checks.sh --base "${base}" pre-commit checkpatch gitlint
+
+  static-analysis:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: firmware
+
+      - name: Restore west modules
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: west-deps-${{ hashFiles('firmware/west.yml') }}
+
+      - name: Fetch west modules
+        run: |
+          west init -l firmware
+          west update --narrow -o=--depth=1
+
+      - name: Run static analysis and builds
+        run: firmware/scripts/run_static_checks.sh static-analysis builds
+
+      - name: Upload static analysis results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-analysis-results
+          path: firmware/build/static-checks/static-analysis-results/

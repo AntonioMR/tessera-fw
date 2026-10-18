@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Runs the checks of the coding standard that pre-commit does not run on every commit
+# (docs/coding_standard.md §5.1). CI runs this same script (.github/workflows/static-checks.yml).
+#
+# Usage: scripts/run_static_checks.sh [options] [check ...]
+#
+# Checks (default: all, in this order):
+#   pre-commit       every pre-commit hook on every file
+#   checkpatch       checkpatch on the changes of the branch (base...HEAD)
+#   gitlint          commit messages of the branch (base..HEAD)
+#   static-analysis  CodeChecker on the product code (dedicated build, all modules enabled)
+#   builds           tessera/nrf52840 (sysbuild) and native_sim builds, warnings as errors
+#
+# Options:
+#   --base REF   base of the branch for checkpatch and gitlint (default: origin/master)
+#   --jobs N     parallel build and analysis jobs (default: number of CPUs)
+#   --help       this help
+#
+# Runs from the repository root, in the development container.
+
+set -euo pipefail
+
+repository_root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+cd "${repository_root}"
+
+all_checks=(pre-commit checkpatch gitlint static-analysis builds)
+base_reference=origin/master
+jobs="$(nproc)"
+output_directory=build/static-checks
+static_analysis_directory=scripts/static_analysis
+
+usage() {
+	sed -n '2,/^$/{s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"
+}
+
+section() {
+	echo
+	echo "=== $1"
+}
+
+check_pre_commit() {
+	section "pre-commit: every hook on every file"
+	pre-commit run --all-files --show-diff-on-failure
+}
+
+check_checkpatch() {
+	section "checkpatch: ${base_reference}...HEAD"
+	scripts/checkpatch.sh "${base_reference}...HEAD"
+}
+
+check_gitlint() {
+	section "gitlint: ${base_reference}..HEAD"
+	if [[ -z "$(git rev-list "${base_reference}..HEAD")" ]]; then
+		echo "No commits on top of ${base_reference}."
+		return
+	fi
+	gitlint --commits "${base_reference}..HEAD"
+}
+
+check_static_analysis() {
+	section "static analysis: CodeChecker on the product code"
+	local build_directory="${output_directory}/static-analysis-build"
+	local results_directory="${output_directory}/static-analysis-results"
+	local skipfile="${static_analysis_directory}/codechecker_skipfile.txt"
+
+	west build -p always -b tessera/nrf52840 --no-sysbuild -d "${build_directory}" \
+		-o="-j${jobs}" app -- \
+		-DEXTRA_CONF_FILE="${repository_root}/${static_analysis_directory}/all_modules.conf"
+
+	# Results of a previous run must never be reported as the current ones.
+	rm -rf "${results_directory}"
+	CodeChecker analyze "${build_directory}/compile_commands.json" \
+		--config "${static_analysis_directory}/codechecker.yaml" \
+		--skip "${skipfile}" \
+		--jobs "${jobs}" \
+		--keep-gcc-include-fixed --keep-gcc-intrin \
+		--output "${results_directory}"
+
+	# Exit status of parse: 0 no report, 2 reports, anything else an error.
+	local parse_status=0
+	CodeChecker parse "${results_directory}" \
+		--skip "${skipfile}" \
+		--trim-path-prefix "$(dirname "${repository_root}")/" ||
+		parse_status=$?
+	case "${parse_status}" in
+	0) echo "No static analysis findings." ;;
+	2)
+		echo "Static analysis findings: fix them or record a deviation" \
+			"(docs/coding_standard.md §6)."
+		return 1
+		;;
+	*)
+		echo "CodeChecker parse failed (exit status ${parse_status})."
+		return 1
+		;;
+	esac
+}
+
+check_builds() {
+	section "builds: tessera/nrf52840 and native_sim, warnings as errors"
+	west build -p always -b tessera/nrf52840 -d "${output_directory}/tessera" \
+		-o="-j${jobs}" app
+	west build -p always -b native_sim -d "${output_directory}/native_sim" \
+		-o="-j${jobs}" app
+}
+
+selected_checks=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	--base)
+		base_reference="$2"
+		shift 2
+		;;
+	--jobs)
+		jobs="$2"
+		shift 2
+		;;
+	--help | -h)
+		usage
+		exit 0
+		;;
+	-*)
+		echo "Unknown option: $1" >&2
+		usage >&2
+		exit 2
+		;;
+	*)
+		if [[ ! " ${all_checks[*]} " =~ " $1 " ]]; then
+			echo "Unknown check: $1 (checks: ${all_checks[*]})" >&2
+			exit 2
+		fi
+		selected_checks+=("$1")
+		shift
+		;;
+	esac
+done
+if [[ ${#selected_checks[@]} -eq 0 ]]; then
+	selected_checks=("${all_checks[@]}")
+fi
+
+# Every selected check runs, so that one report shows all failures. Each one runs in a subshell
+# with errexit: called from an if, bash would ignore errexit inside the function, and a failed
+# command followed by a successful one would go unnoticed.
+failed_checks=()
+for check in "${selected_checks[@]}"; do
+	set +e
+	(
+		set -e
+		"check_${check//-/_}"
+	)
+	check_status=$?
+	set -e
+	if [[ ${check_status} -ne 0 ]]; then
+		failed_checks+=("${check}")
+	fi
+done
+
+section "summary"
+if [[ ${#failed_checks[@]} -gt 0 ]]; then
+	echo "Failed: ${failed_checks[*]}"
+	exit 1
+fi
+echo "Passed: ${selected_checks[*]}"

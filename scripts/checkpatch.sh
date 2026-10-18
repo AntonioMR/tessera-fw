@@ -29,7 +29,8 @@ find_zephyr_base() {
 		fi
 		directory="$(dirname "${directory}")"
 	done
-	echo "checkpatch.sh: Zephyr tree not found (set ZEPHYR_BASE or run inside the west workspace)" >&2
+	echo "checkpatch.sh: Zephyr tree not found" \
+		"(set ZEPHYR_BASE or run inside the west workspace)" >&2
 	exit 2
 }
 

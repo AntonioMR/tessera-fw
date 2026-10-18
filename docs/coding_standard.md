@@ -217,7 +217,22 @@ scripts/run_static_checks.sh --help     # list of checks, to run a single one
 ```
 
 It runs from the repository root, in the development container, which has every tool installed.
-Running it before opening a pull request means the static-checks job will not fail.
+Running it before opening a pull request means the static-checks workflow will not fail.
+
+| Check | What it does |
+|-------|--------------|
+| `pre-commit` | Every pre-commit hook on every file |
+| `checkpatch` | checkpatch on the changes of the branch (`--base`, default `origin/master`) |
+| `gitlint` | Commit messages of the branch |
+| `static-analysis` | Static analysis build and CodeChecker (§5) |
+| `builds` | `tessera/nrf52840` (sysbuild) and `native_sim` builds |
+
+Builds and analysis run as many parallel jobs as there are CPUs; `--jobs` sets another number.
+
+In CI, `.github/workflows/static-checks.yml` runs the script in two jobs, on every push to
+`master` and every pull request: `commit-checks` (`pre-commit`, `checkpatch` and `gitlint` on the
+commits of the pull request) and `static-analysis` (`static-analysis` and `builds`). A failed
+analysis uploads the CodeChecker results as an artefact.
 
 ### 5.2 Coverage of the Zephyr Coding Guidelines
 
