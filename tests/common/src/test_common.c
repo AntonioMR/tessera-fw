@@ -17,7 +17,7 @@
 
 DEFINE_FFF_GLOBALS;
 
-static void reset_shared_fakes(const struct ztest_unit_test *test, void *fixture)
+static void test_common_reset_shared_fakes(const struct ztest_unit_test *test, void *fixture)
 {
 	ARG_UNUSED(test);
 	ARG_UNUSED(fixture);
@@ -31,4 +31,4 @@ static void reset_shared_fakes(const struct ztest_unit_test *test, void *fixture
 	FFF_RESET_HISTORY();
 }
 
-ZTEST_RULE(tessera_reset_shared_fakes, reset_shared_fakes, NULL);
+ZTEST_RULE(test_common_shared_fakes, test_common_reset_shared_fakes, NULL);

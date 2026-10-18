@@ -50,7 +50,7 @@ static DEVICE_API(gpio, fake_gpio_api) = {
 };
 
 /* Default port_get_raw: report the input level, return the configured return value. */
-static int port_get_raw_from_input(const struct device *port, gpio_port_value_t *value)
+static int fake_gpio_port_get_raw_from_input(const struct device *port, gpio_port_value_t *value)
 {
 	const struct fake_gpio_data *data = port->data;
 
@@ -80,7 +80,7 @@ void fake_gpio_reset(void)
 	RESET_FAKE(fake_gpio_manage_callback);
 	RESET_FAKE(fake_gpio_get_pending_int);
 
-	fake_gpio_port_get_raw_fake.custom_fake = port_get_raw_from_input;
+	fake_gpio_port_get_raw_fake.custom_fake = fake_gpio_port_get_raw_from_input;
 
 	DT_INST_FOREACH_STATUS_OKAY(FAKE_GPIO_CLEAR_INPUT)
 }

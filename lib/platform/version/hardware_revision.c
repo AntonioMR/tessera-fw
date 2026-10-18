@@ -12,15 +12,16 @@
 
 #include <tessera/version.h>
 
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(version, CONFIG_TESSERA_VERSION_LOG_LEVEL);
 
-#define USER_NODE DT_PATH(zephyr_user)
+#define VERSION_USER_NODE DT_PATH(zephyr_user)
 
 /* HW_VER_0, HW_VER_1, HW_VER_2, in devicetree order. */
-static const struct gpio_dt_spec straps[] = {
-	DT_FOREACH_PROP_ELEM_SEP(USER_NODE, hw_ver_gpios, GPIO_DT_SPEC_GET_BY_IDX, (,))};
+static const struct gpio_dt_spec version_straps[] = {
+	DT_FOREACH_PROP_ELEM_SEP(VERSION_USER_NODE, hw_ver_gpios, GPIO_DT_SPEC_GET_BY_IDX, (,))};
 
-BUILD_ASSERT(ARRAY_SIZE(straps) == VERSION_HARDWARE_REVISION_STRAP_COUNT,
+BUILD_ASSERT(ARRAY_SIZE(version_straps) == VERSION_HARDWARE_REVISION_STRAP_COUNT,
 	     "hw-ver-gpios must list exactly the HW_VER[2:0] straps");
 
 int version_hardware_revision_read(uint8_t *revision)
@@ -29,19 +30,19 @@ int version_hardware_revision_read(uint8_t *revision)
 
 	__ASSERT_NO_MSG(revision != NULL);
 
-	for (size_t index = 0; index < ARRAY_SIZE(straps); index++) {
+	for (size_t index = 0; index < ARRAY_SIZE(version_straps); index++) {
 		int result;
 
-		if (!gpio_is_ready_dt(&straps[index])) {
+		if (!gpio_is_ready_dt(&version_straps[index])) {
 			return -ENODEV;
 		}
 
-		result = gpio_pin_configure_dt(&straps[index], GPIO_INPUT);
+		result = gpio_pin_configure_dt(&version_straps[index], GPIO_INPUT);
 		if (result < 0) {
 			return result;
 		}
 
-		result = gpio_pin_get_dt(&straps[index]);
+		result = gpio_pin_get_dt(&version_straps[index]);
 		if (result < 0) {
 			return result;
 		}
