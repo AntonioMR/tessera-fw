@@ -16,6 +16,12 @@ usbip version
 echo "smpmgr $(smpmgr --version)"
 test -x /usr/bin/JLinkExe && echo "J-Link installed"
 test-python -c "import robot, smartcard; print('Robot Framework', robot.__version__)"
+pre-commit --version
+# awk reads the whole output: an early exit (head, grep -m) would break the pipe under pipefail.
+CodeChecker version | awk '/Base package version/ && !shown { print; shown = 1 }'
+clang --version | awk 'NR == 1'
+clang-tidy --version | awk '/LLVM version/'
+cppcheck --version
 
 rm -rf "${output_directory}"
 

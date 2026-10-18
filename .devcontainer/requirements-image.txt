@@ -2,3 +2,4 @@
 # gcovr is not listed: Twister runs it from the toolchain Python, which ships it.
 pyscard==2.3.1    # PC/SC client for the USB/IP CCID tests
 smpmgr==0.19.1    # MCUmgr SMP client for the management interface
+pre-commit==4.6.2   # commit hooks (.pre-commit-config.yaml), also run by CI

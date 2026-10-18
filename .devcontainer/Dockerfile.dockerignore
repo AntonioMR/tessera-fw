@@ -3,3 +3,4 @@
 !scripts/requirements-coverage.txt
 !scripts/requirements-traceability.txt
 !.devcontainer/requirements-image.txt
+!.devcontainer/requirements-static-analysis.txt

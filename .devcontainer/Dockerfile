@@ -15,7 +15,7 @@
 FROM ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.1@sha256:45b97cad97a9967c52d77d1d1a0f7dd8fe027edd17c05c3eda2eeadc23729418
 
 ARG NCS_VERSION=v3.4.1
-ARG IMAGE_REVISION=1
+ARG IMAGE_REVISION=2
 ARG RENODE_VERSION=1.17.0
 ARG RENODE_SHA256=4ba7c68b59e2447f188ef4b4b112fcccd2802582c460beedceb63b84e5605a5f
 
@@ -35,6 +35,7 @@ SHELL ["/usr/bin/env", "-u", "BASH_ENV", "/bin/bash", "-c"]
 # - swig, libpcsclite-dev: build dependencies of pyscard, which has no Linux wheel
 # - linux-tools-generic: usbip user-space tool
 # - sudo: the developer user starts pcscd and attaches USB/IP devices
+# - clang, clang-tidy, cppcheck: analyzers run by CodeChecker for the static analysis
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
         g++-multilib \
@@ -44,6 +45,7 @@ RUN apt-get update \
         swig libpcsclite-dev \
         linux-tools-generic \
         sudo \
+        clang clang-tidy cppcheck \
     && rm -rf /var/lib/apt/lists/*
 
 # The usbip wrapper in /usr/bin selects the tools of the running kernel, which is the host kernel
@@ -82,10 +84,11 @@ RUN wget -q -O /tmp/renode.tar.gz \
 # ships (cbor2, pyelftools, psutil, pytest). The environment is not put on the PATH, because CMake
 # would then pick its python3 for the firmware build. Only these commands are exposed:
 # - test-python: its interpreter, for the tessera-fw scripts and host tests
-# - robot, smpmgr: its entry points
+# - robot, smpmgr: its entry points (pre-commit below)
 # - renode-test: Renode's launcher, which runs the python3 found on the PATH
 COPY scripts/requirements-coverage.txt scripts/requirements-traceability.txt /tmp/requirements/
-COPY .devcontainer/requirements-image.txt /tmp/requirements/
+COPY .devcontainer/requirements-image.txt .devcontainer/requirements-static-analysis.txt \
+    /tmp/requirements/
 RUN /usr/bin/python3 -m venv /opt/venvs/test \
     && /opt/venvs/test/bin/pip install --no-cache-dir \
         -r /opt/renode/tests/requirements.txt \
@@ -93,7 +96,6 @@ RUN /usr/bin/python3 -m venv /opt/venvs/test \
         -r /tmp/requirements/requirements-traceability.txt \
         -r /tmp/requirements/requirements-image.txt \
     && /opt/venvs/test/bin/pip check \
-    && rm -rf /tmp/requirements \
     && printf '#!/bin/sh\nunset PYTHONPATH PYTHONHOME\nexec /opt/venvs/test/bin/python "$@"\n' \
         > /usr/local/bin/test-python \
     && for command in robot smpmgr; do \
@@ -104,6 +106,31 @@ RUN /usr/bin/python3 -m venv /opt/venvs/test \
         > /usr/local/bin/renode-test \
     && chmod 0755 /usr/local/bin/test-python /usr/local/bin/robot /usr/local/bin/smpmgr \
         /usr/local/bin/renode-test
+
+# without-toolchain-environment runs a command with the system tools first on the PATH and without
+# the variables of the toolchain environment, which break the system Python (sqlite3 against the
+# toolchain libraries), Perl and git. Used by tools that run system programs: pre-commit (its hooks
+# use git and perl) and CodeChecker (clang, clang-tidy, cppcheck).
+RUN printf '%s\n' '#!/bin/sh' \
+        'exec env -u LD_LIBRARY_PATH -u PYTHONPATH -u PYTHONHOME -u PERL5LIB -u PERLLIB \' \
+        '    -u GIT_EXEC_PATH -u GIT_TEMPLATE_DIR -u TCL_LIBRARY -u TK_LIBRARY \' \
+        '    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH}" "$@"' \
+        > /usr/local/bin/without-toolchain-environment \
+    && printf '#!/bin/sh\nexec without-toolchain-environment /opt/venvs/test/bin/pre-commit "$@"\n' \
+        > /usr/local/bin/pre-commit \
+    && chmod 0755 /usr/local/bin/without-toolchain-environment /usr/local/bin/pre-commit
+
+# Static analysis environment (/opt/venvs/static-analysis): CodeChecker, which the Zephyr SCA
+# integration finds on the PATH as CodeChecker. It has its own environment because its pinned
+# dependencies are unrelated to the test tools. It runs the clang, clang-tidy and cppcheck above.
+RUN /usr/bin/python3 -m venv /opt/venvs/static-analysis \
+    && /opt/venvs/static-analysis/bin/pip install --no-cache-dir \
+        -r /tmp/requirements/requirements-static-analysis.txt \
+    && /opt/venvs/static-analysis/bin/pip check \
+    && rm -rf /tmp/requirements \
+    && printf '#!/bin/sh\nexec without-toolchain-environment /opt/venvs/static-analysis/bin/CodeChecker "$@"\n' \
+        > /usr/local/bin/CodeChecker \
+    && chmod 0755 /usr/local/bin/CodeChecker
 
 # Load the toolchain environment in interactive shells too. The base image only does it for
 # non-interactive shells (BASH_ENV) and for its own entry point.

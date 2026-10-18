@@ -33,10 +33,14 @@ and the same commands.
 | pcscd, libccid, pcsc-tools, pyscard | Ubuntu 24.04 / 2.3.1 | Host smart-card stack for the CCID tests over USB/IP |
 | usbip | user-space tool | Attaching the `native_sim` USB device |
 | smpmgr | 0.19.1 | MCUmgr SMP client for the management interface |
+| pre-commit | 4.6.2 | Commit hooks of the coding standard |
+| CodeChecker | 6.29.1 | Static analysis driver (Zephyr SCA variant `codechecker`) |
+| clang, clang-tidy, cppcheck | Ubuntu 24.04 | Analyzers run by CodeChecker |
 | imgtool | from the NCS sources (`deps/bootloader/mcuboot/scripts/`) | Image signing, used by the build |
 
 The Python packages of the repository scripts are pinned in `scripts/requirements-*.txt`, the
-other test tools in `.devcontainer/requirements-image.txt`.
+other test tools in `.devcontainer/requirements-image.txt` and the static analysis tools in
+`.devcontainer/requirements-static-analysis.txt`.
 
 ---
 
@@ -136,16 +140,17 @@ prefix.
 
 ## 6. Python environments
 
-The image has two Python environments. Do not install packages into either of them.
+The image has three Python environments. Do not install packages into any of them.
 
 | Environment | Contains | Used by |
 |-------------|----------|---------|
 | Toolchain Python (on the `PATH` as `python3`) | NCS and Zephyr requirements, gcovr | west, Twister, the CMake build |
-| Test tools, `/opt/venvs/test` | Robot Framework, Renode test requirements, `scripts/requirements-*.txt`, pyscard, smpmgr | The repository scripts and the system tests |
+| Test tools, `/opt/venvs/test` | Robot Framework, Renode test requirements, `scripts/requirements-*.txt`, pyscard, smpmgr, pre-commit | The repository scripts, the system tests and the commit hooks |
+| Static analysis, `/opt/venvs/static-analysis` | CodeChecker (`.devcontainer/requirements-static-analysis.txt`) | The static analysis of the firmware build |
 
 The toolchain Python is left exactly as NCS ships it: Renode and smpmgr pin versions that
-conflict with its packages. The test tools environment is not on the `PATH`, because CMake
-would then use its `python3` for the build. It is reached through these commands:
+conflict with its packages. The other two environments are not on the `PATH`, because CMake
+would then use their `python3` for the build. They are reached through these commands:
 
 | Command | Runs |
 |---------|------|
@@ -153,6 +158,9 @@ would then use its `python3` for the build. It is reached through these commands
 | `robot` | Robot Framework |
 | `renode-test` | Renode's Robot Framework launcher, with the test tools environment |
 | `smpmgr` | MCUmgr SMP client |
+| `pre-commit` | The commit hooks (`pre-commit run --all-files`) |
+| `CodeChecker` | CodeChecker, found on the `PATH` by the Zephyr static analysis integration |
+| `without-toolchain-environment` | Runs a command with the system tools first on the `PATH` and without the toolchain variables (`LD_LIBRARY_PATH`, `PERL5LIB`, `GIT_EXEC_PATH`…), which break the system Python, Perl and git. `pre-commit` and `CodeChecker` run through it |
 
 ---
 
@@ -177,7 +185,7 @@ The container has no access to USB devices by default. Uncomment `runArgs` in
 ## 8. Changing the image
 
 Every change to a file that goes into the image produces a new image version: the
-`.devcontainer/Dockerfile`, its `.dockerignore`, `.devcontainer/requirements-image.txt` and
+`.devcontainer/Dockerfile`, its `.dockerignore`, `.devcontainer/requirements-*.txt` and
 `scripts/requirements-*.txt`. Changes to `devcontainer.json`, to the smoke test or to
 `container.yml` do not; test the last two with a manual run of `container.yml`
 (**Actions** → **Container** → **Run workflow**), which builds and tests the image without
