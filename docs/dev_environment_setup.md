@@ -18,7 +18,7 @@ build for real hardware (`tessera/nrf52840`) and for the host
 
 > **Alternative:** the [development container](development_container.md) provides the same
 > toolchain, plus the test tools (Renode, Robot Framework, pcscd, usbip, smpmgr), with only
-> Docker installed on the host. CI uses it. Steps 1, 2 and 7 of this page are then not needed.
+> Docker installed on the host. CI uses it. Steps 1, 2 and 8 of this page are then not needed.
 
 ---
 
@@ -246,7 +246,27 @@ scratch, or delete the build directory.
 
 ---
 
-## 6. Flash a board (optional)
+## 6. Install the commit hooks
+
+The fast checks of the [coding standard](coding_standard.md) (formatting, checkpatch, ruff,
+yamllint, hardware isolation, commit message) run as pre-commit hooks. Install them once per
+clone, from `firmware/`:
+
+```bash
+pip install --user pre-commit     # already installed in the development container
+pre-commit install                # installs the pre-commit and commit-msg hooks
+```
+
+The first commit afterwards takes a few minutes, while pre-commit downloads the pinned tools. To
+run every hook on the whole repository: `pre-commit run --all-files`.
+
+The slow checks that only CI runs (builds with warnings as errors, static analysis, MISRA) are run
+locally with `scripts/run_static_checks.sh`, see the
+[coding standard](coding_standard.md#51-running-the-ci-checks-locally).
+
+---
+
+## 7. Flash a board (optional)
 
 The bootstrap does not need this step. It is only required to run the
 firmware on hardware.
@@ -264,7 +284,7 @@ firmware on hardware.
 
 ---
 
-## 7. Editor setup (optional)
+## 8. Editor setup (optional)
 
 `deps/` holds about 5 GB of sources. If you open the workspace root in
 VS Code, exclude it from search and file watching in the workspace root's
@@ -282,7 +302,7 @@ once `.west/` exists. Select the v3.4.1 toolchain in it.
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom | Cause / fix |
 |---------|-------------|

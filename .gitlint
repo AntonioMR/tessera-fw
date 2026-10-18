@@ -1,0 +1,30 @@
+# gitlint configuration: Conventional Commits and the commit message rules of
+# docs/coding_standard.md (P7). Project rules are in scripts/gitlint/.
+
+[general]
+contrib=contrib-title-conventional-commits
+extra-path=scripts/gitlint
+# A commit without a body is allowed. Merge, revert, fixup and squash commits are linted too.
+ignore=body-is-missing,body-min-length
+ignore-merge-commits=false
+ignore-revert-commits=false
+ignore-fixup-commits=false
+ignore-squash-commits=false
+regex-style-search=true
+
+[contrib-title-conventional-commits]
+types=feat,fix,docs,test,ci,build,refactor,perf,style,chore,revert
+
+[title-max-length]
+line-length=72
+
+[body-max-line-length]
+line-length=100
+
+# URLs and trailers are exempt from every body rule.
+[ignore-body-lines]
+regex=(https?://)|(^(Co-Authored-By|Signed-off-by|Reviewed-by|BREAKING CHANGE): )|(^(Refs|Fixes|Closes):? #[0-9]+)
+
+[ignore-by-author-name]
+regex=^dependabot\[bot\]$
+ignore=all

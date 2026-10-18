@@ -1,0 +1,63 @@
+# pre-commit hooks: the fast checks of docs/coding_standard.md (§5), run on every commit.
+#
+# Install once per clone: pre-commit install
+# Every hook is pinned. The tools are installed by pre-commit itself, at the versions of the
+# development container, so the hooks give the same result on the host and in the container.
+# The slow checks (builds, static analysis, MISRA) run with scripts/run_static_checks.sh.
+
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+minimum_pre_commit_version: "3.2.0"
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-merge-conflict
+      - id: check-added-large-files
+
+  # Same version as the development container.
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v21.1.8
+    hooks:
+      - id: clang-format
+        types_or: [c]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.14.2
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        args: [--strict]
+        # Unchanged copy of the Zephyr file, which does not follow the Zephyr YAML style.
+        exclude: ^\.clang-format$
+
+  - repo: https://github.com/jorisroovers/gitlint
+    rev: v0.19.1
+    hooks:
+      - id: gitlint
+
+  - repo: local
+    hooks:
+      # Checks the staged diff. Needs perl and the Zephyr tree of the west workspace.
+      - id: checkpatch
+        name: checkpatch (Zephyr configuration)
+        language: script
+        entry: scripts/checkpatch.sh
+        pass_filenames: false
+        types_or: [c, text]
+
+      - id: hardware-isolation
+        name: hardware isolation (rule H1)
+        language: python
+        entry: scripts/check_hardware_isolation.py
+        types_or: [c]

@@ -27,6 +27,13 @@ west build -b tessera/nrf52840 -d build/tessera    app
 west build -b native_sim       -d build/native_sim app
 ```
 
+## Coding standard
+
+Code follows the Zephyr Coding Guidelines and the project rules of
+**[docs/coding_standard.md](docs/coding_standard.md)**, which also lists the documented deviations.
+Install the commit hooks with `pre-commit install` (see
+[step 6 of the setup](docs/dev_environment_setup.md#6-install-the-commit-hooks)).
+
 ## Board targets
 
 | Target | Use | Boot chain |
@@ -133,7 +140,7 @@ All other GPIOs are unconnected.
 | `include/tessera/` | Public headers, one per module |
 | `tests/` | Test suites, mirroring `lib/` and `drivers/`. How to run and write them: [tests/README.md](tests/README.md) |
 | `renode/` | Renode platform, peripheral models and scripts. See [docs/renode_platform.md](docs/renode_platform.md) |
-| `scripts/` | Helper scripts |
+| `scripts/` | Helper scripts: coverage, traceability, static checks; `gitlint/` holds the commit message rules |
 | `keys/dev/` | Reserved for **development-only** signing keys. Production keys are never committed |
 | `sysbuild/` | Sysbuild image configuration (NSIB, MCUboot); board defaults are in `boards/tessera/Kconfig.sysbuild` |
 | `docs/` | Firmware documentation |
