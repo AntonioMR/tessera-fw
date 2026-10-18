@@ -107,10 +107,20 @@ for `native_sim`.
 
 ### 3.6 P6 — Warning-free build
 
-Every build compiles with warnings as errors (`CONFIG_COMPILER_WARNINGS_AS_ERRORS=y`). Project code
-also compiles with these extra warnings: `-Wextra -Wshadow -Wundef -Wformat=2 -Wcast-align
--Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes -Wvla -Wdouble-promotion`. The extra
-warnings are not applied to third-party code.
+Every build compiles with warnings as errors: `CONFIG_COMPILER_WARNINGS_AS_ERRORS=y` in
+`app/prj.conf`, and Twister enables it by default for the test suites. Project code also compiles
+with these extra warnings: `-Wextra -Wshadow -Wformat=2 -Wpointer-arith -Wvla -Wdouble-promotion
+-Wold-style-definition -Wmissing-prototypes`.
+
+- The extra warnings are set in the module `CMakeLists.txt` on every library target of this
+  repository and on the application or test suite, so a new library gets them without opting in.
+  The sysbuild images (MCUboot, b0) and third-party code keep their own warning set.
+- They also apply to the Zephyr, CMSIS and nrfx headers that our code includes, which rules out
+  `-Wundef` (those headers test undefined `CONFIG_` symbols), `-Wcast-align` (`CONTAINER_OF()`)
+  and `-Wstrict-prototypes` (`cbprintf_cb`). `-Wold-style-definition` covers our own definitions
+  instead of `-Wstrict-prototypes`.
+- `-Wconversion` is not used: it is too noisy with Zephyr macros.
+- Unused parameters (`-Wextra`), common in driver API callbacks, are marked with `ARG_UNUSED()`.
 
 ### 3.7 P7 — Commit messages
 
