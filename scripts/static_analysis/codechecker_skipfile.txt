@@ -1,0 +1,9 @@
+# CodeChecker skipfile: analyze and report only the product code of tessera-fw
+# (docs/coding_standard.md §1). Everything else (Zephyr, NCS, modules, generated files, tests)
+# is neither analyzed nor reported. The first matching line wins.
++*/firmware/app/*
++*/firmware/lib/*
++*/firmware/drivers/*
++*/firmware/boards/*
++*/firmware/include/*
+-*

@@ -18,7 +18,7 @@ the deviations from them. It applies from the first line of code: a rule is not 
 | Code | Rules that apply |
 |------|------------------|
 | Product code: `app/`, `lib/`, `drivers/`, `boards/`, `include/` | All rules |
-| Test code: `tests/` (Ztest suites, shared mocks) | Style, formatting, naming and project rules. The MISRA subset and static analysis are not applied: Ztest and FFF macros violate it by design, and test code does not ship |
+| Test code: `tests/` (Ztest suites, shared mocks) | Style, formatting and the project rules except P3. Static analysis and the P3 check are not applied: Ztest and FFF macros break the guidelines by design, and test code does not ship |
 | Python: `scripts/`, `tests/host/`, `renode/` | Python style (§4.3) |
 | Configuration: Kconfig, devicetree, CMake, YAML | Zephyr style for each language (§4.4) |
 | Third-party code: everything under `deps/` (Zephyr, NCS, MCUboot, modules) | None. It keeps its own rules and is excluded from every check |
@@ -35,6 +35,9 @@ Every rule of the Zephyr Coding Guidelines is required:
   - Rule 17.2: no recursion, direct or indirect.
   - Rule 21.2: no reserved identifiers, so no leading underscore in our names (§3.2).
   - Rule 21.3: no `malloc()`/`free()` (extended by P3).
+
+  Every rule is required, but not every rule is checked by a tool: §5.2 lists the rules checked by
+  static analysis and the ones left to review.
 - **Additional rules:**
   - A.1: no conditional compilation of function or structure declarations in headers. Use
     `IS_ENABLED()` in code.
@@ -81,6 +84,8 @@ comes from.
 - **Module-internal symbols** shared between files of one module keep the prefix and are declared in
   a private header inside the module directory, never under `include/`.
 - **Test doubles** take the prefix `fake_` followed by the API they replace (`fake_gpio_reset()`).
+- **Exceptions:** names imposed by C or Zephyr: `main()`, `DT_DRV_COMPAT`, and the symbols that
+  Zephyr macros generate (`LOG_MODULE_REGISTER()`, `DEVICE_DT_DEFINE()`…).
 - **Abbreviated roots:** a long root may be abbreviated only when agreed and listed below.
 
 | Module | Approved prefix |
@@ -89,10 +94,11 @@ comes from.
 
 ### 3.3 P3 — No dynamic allocation
 
-Our code does not allocate memory at run time: no `malloc()`/`free()` (Rule 21.3), and no
-`k_malloc()`, `k_calloc()`, `k_free()`, `k_heap_alloc()` or `sys_heap_*()`. Memory is defined
-statically (`K_THREAD_STACK_DEFINE`, `K_MEM_SLAB_DEFINE`, static buffers). Zephyr subsystems that
-allocate internally from pools sized by Kconfig (zbus, net_buf) are allowed.
+Product code does not allocate memory at run time: no C library allocator (`malloc()`, `calloc()`,
+`realloc()`, `free()`, Rule 21.3), and no Zephyr heap (`k_malloc()`, `k_calloc()`, `k_free()`,
+`k_heap_*()`, `sys_heap_*()`). Memory is defined statically (`K_THREAD_STACK_DEFINE`,
+`K_MEM_SLAB_DEFINE`, static buffers). Zephyr subsystems that allocate internally from pools sized by
+Kconfig (zbus, net_buf) are allowed. Checked by `scripts/check_dynamic_allocation.py`.
 
 ### 3.4 P4 — No recursion
 
@@ -176,21 +182,34 @@ checked with yamllint, using a copy of Zephyr's `.yamllint`.
 | clang-format | §2.2, §4.1 | Yes | Yes |
 | checkpatch (`scripts/checkpatch.sh`, changed lines only) | §2.2 | Yes (staged changes) | Yes (changes of the pull request) |
 | H1 include check (`scripts/check_hardware_isolation.py`) | P5 | Yes | Yes |
+| Dynamic allocation check (`scripts/check_dynamic_allocation.py`) | P3, Rule 21.3 | Yes | Yes |
 | ruff, yamllint | §4.3, §4.4 | Yes | Yes |
 | gitlint (`.gitlint`, body structure rule in `scripts/gitlint/`) | P7 | Yes (commit message) | Yes (commits of the pull request) |
 | Compiler warnings | P6 | — | Every build |
-| CodeChecker: clang-tidy, Clang Static Analyzer, cppcheck | §2.1, P3, P4 | — | Yes |
-| cppcheck MISRA addon, Zephyr subset | §2.1 | — | Yes |
+| Static analysis: CodeChecker with Clang Static Analyzer and clang-tidy | §2.1 (§5.2), P4 | — | Yes |
 
-P1 and P2 are checked in review. Static analysis runs on the `tessera/nrf52840` build of the
-application and reports product code only (§1). The policy is zero findings, with no baseline: a
-finding is fixed or recorded as a deviation (§6).
+P1 and P2 are checked in review.
+
+**Static analysis** runs CodeChecker directly on the `compile_commands.json` of a dedicated build:
+
+- **Build:** `tessera/nrf52840` application image, without sysbuild, with every library and driver
+  enabled by `scripts/static_analysis/all_modules.conf`, so that all product code is analyzed
+  before the application uses it.
+- **Files:** product code only (§1), selected by `scripts/static_analysis/codechecker_skipfile.txt`
+  for both the analysis and the reports. Reports in Zephyr, nrfx or CMSIS headers are dropped.
+- **Checkers:** `scripts/static_analysis/codechecker.yaml`: CodeChecker's default profile plus the
+  clang-tidy checks of §5.2.
+- **Policy:** zero findings, with no baseline. A finding is fixed or recorded as a deviation (§6).
+- **Not used:** cppcheck and its MISRA addon. The cppcheck preprocessor cannot expand the nrfx
+  headers that every target file includes, so it analyzes nothing on the target build. Zephyr's own
+  CodeChecker integration (`ZEPHYR_SCA_VARIANT`) is not used either: it ignores a failed analysis
+  and reports the results of the previous run.
 
 ### 5.1 Running the CI checks locally
 
-The checks that pre-commit leaves to CI (builds with warnings, static analysis, MISRA, gitlint over
-every commit of the branch) are slow, so they do not run on every commit. One script runs all of
-them locally, with the same commands as CI, which calls the same script:
+The checks that pre-commit leaves to CI (builds with warnings, static analysis, gitlint over every
+commit of the branch) are slow, so they do not run on every commit. One script runs all of them
+locally, with the same commands as CI, which calls the same script:
 
 ```bash
 scripts/run_static_checks.sh            # every check
@@ -199,6 +218,46 @@ scripts/run_static_checks.sh --help     # list of checks, to run a single one
 
 It runs from the repository root, in the development container, which has every tool installed.
 Running it before opening a pull request means the static-checks job will not fail.
+
+### 5.2 Coverage of the Zephyr Coding Guidelines
+
+Static analysis and the compiler check the guidelines below. When the configuration was set up,
+the main checks (recursion, reserved identifiers, braces, `switch`, assignment in conditions,
+macros, literal suffixes, `atoi()`, `rand()`, `#if 0`, null dereference, dead stores) were verified
+against a file with one violation of each.
+
+| Guideline (MISRA C:2012 number) | Checked by |
+|---------------------------------|------------|
+| Dir 4.1, Rule 1.3, 2.2, 9.1: run-time failures, undefined behaviour, dead stores, uninitialized values | Clang Static Analyzer (null dereference, division by zero, dead stores…) |
+| Dir 4.4: code disabled with `#if 0` | `readability-avoid-unconditional-preprocessor-if` |
+| Dir 4.7, Rule 17.7: return values used | `bugprone-unused-return-value`, `cert-err33-c` (C library functions); Zephyr API return values in review |
+| Rule 2.7: unused parameters | `-Wextra` (P6) |
+| Rule 5.3: no shadowing | `-Wshadow` (P6) |
+| Rule 7.3: uppercase literal suffix | `readability-uppercase-literal-suffix` |
+| Rule 8.2, 8.4: prototypes | `-Wold-style-definition`, `-Wmissing-prototypes` (P6) |
+| Rule 8.5: one declaration | `readability-redundant-declaration` |
+| Rule 13.4: result of an assignment not used | `bugprone-assignment-in-if-condition` |
+| Rule 15.6: braces on every body | `readability-braces-around-statements`, checkpatch |
+| Rule 16.3: no implicit fallthrough | `-Wimplicit-fallthrough`, part of `-Wextra` (P6) |
+| Rule 16.4, 16.6: `default` label, at least two clauses | `bugprone-switch-missing-default-case`, `hicpp-multiway-paths-covered` |
+| Rule 17.2: no recursion (P4) | `misc-no-recursion` |
+| Rule 18.8: no variable-length arrays | `-Wvla` (P6) |
+| Rule 20.7: macro parameters in parentheses | `bugprone-macro-parentheses` |
+| Rule 21.1, 21.2: no reserved identifiers | `bugprone-reserved-identifier`, `clang-diagnostic-reserved-identifier` |
+| Rule 21.3: no dynamic allocation (P3) | `scripts/check_dynamic_allocation.py` |
+| Rule 21.7: no `atoi()`, `atol()` | `cert-err34-c` |
+| Rule 21.17, 21.18: unsafe string functions | `bugprone-unsafe-functions` |
+
+Also enabled, beyond the guidelines: `readability-misleading-indentation`,
+`readability-duplicate-include`, `cert-msc30-c` and `cert-msc32-c` (no `rand()` in a security
+device).
+
+**Checked in review:** the other rules, mainly the essential type model (Rules 10.1–10.8),
+conversions and casts (11.x), expressions (12.x), the preprocessor rules not listed above (20.x) and
+the remaining directives. Their checks are left out because they are too noisy with Zephyr macros,
+as `-Wconversion` is: `readability-implicit-bool-conversion` (Rule 14.4) would flag
+`if (IS_ENABLED(CONFIG_…))`, which Zephyr recommends, and `bugprone-narrowing-conversions` or
+`hicpp-signed-bitwise` (10.x) would flag most register and flag manipulation.
 
 ## 6. Deviations
 
@@ -209,8 +268,7 @@ A deviation is a documented, justified exception to a rule. A rule is not broken
 1. The deviation is added to the table below in the same pull request that needs it.
 2. The suppression is local to the affected code, with a comment that gives the deviation
    identifier:
-   - CodeChecker: `/* codechecker_suppress [checker] D-n: reason */` on the line above.
-   - cppcheck: `/* cppcheck-suppress misra-c2012-X.Y ; D-n */` on the line above.
+   - Static analysis: `/* codechecker_suppress [checker] D-n: reason */` on the line above.
    - Compiler warnings: `#pragma GCC diagnostic` push/ignored/pop around the code, with the
      identifier in a comment.
 3. A deviation that applies to a whole rule (for example, a construct that every Zephyr macro
@@ -220,4 +278,4 @@ A deviation is a documented, justified exception to a rule. A rule is not broken
 
 | ID | Rule | Scope | Justification | Suppression |
 |----|------|-------|---------------|-------------|
-| — | — | — | — | — |
+| D-1 | Rule 21.2 (`clang-diagnostic-reserved-identifier`) | Every `LOG_MODULE_REGISTER()` | The Zephyr logging macro defines `__log_level`, `__log_current_const_data` and `__log_current_dynamic_data` in the calling file. The identifiers belong to Zephyr, which reserves the names for itself | Inline, on the line above each `LOG_MODULE_REGISTER()` |

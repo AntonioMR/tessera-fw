@@ -1,0 +1,34 @@
+# CodeChecker configuration of the static analysis (docs/coding_standard.md §5).
+#
+# Analyzers: Clang Static Analyzer (path-sensitive bug finding) and clang-tidy. cppcheck is not
+# used: its preprocessor cannot expand the nrfx headers that every target file includes.
+#
+# Checkers: CodeChecker's default profile plus the clang-tidy checks below, each mapped to the
+# Zephyr coding guideline (MISRA C:2012 rule) or project rule it enforces. Every report fails the
+# check; a justified exception is a deviation (docs/coding_standard.md §6).
+
+analyze:
+  - --analyzers
+  - clangsa
+  - clang-tidy
+  - --enable=default
+  # Zephyr coding guidelines (MISRA C:2012 numbering)
+  - --enable=readability-uppercase-literal-suffix              # 7.3
+  - --enable=readability-redundant-declaration                 # 8.5
+  - --enable=bugprone-assignment-in-if-condition               # 13.4
+  - --enable=readability-braces-around-statements              # 15.6
+  - --enable=bugprone-switch-missing-default-case              # 16.4
+  - --enable=hicpp-multiway-paths-covered                      # 16.4, 16.6
+  - --enable=misc-no-recursion                                 # 17.2 (P4)
+  - --enable=bugprone-macro-parentheses                        # 20.7
+  - --enable=bugprone-reserved-identifier                      # 21.1, 21.2
+  - --enable=cert-err34-c                                      # 21.7
+  - --enable=bugprone-unsafe-functions                         # 21.17, 21.18
+  - --enable=readability-avoid-unconditional-preprocessor-if   # Dir 4.4
+  # Robustness of a security device
+  - --enable=readability-misleading-indentation
+  - --enable=readability-duplicate-include
+  - --enable=cert-msc30-c                                      # no rand()
+  - --enable=cert-msc32-c                                      # properly seeded generators
+# Rule 21.3 and P3 (no dynamic allocation) are checked by scripts/check_dynamic_allocation.py:
+# cppcoreguidelines-no-malloc only applies to C++.
