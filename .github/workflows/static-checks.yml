@@ -37,9 +37,6 @@ jobs:
       run:
         shell: bash
 
-    env:
-      PRE_COMMIT_HOME: ${{ github.workspace }}/pre-commit-cache
-
     # Same layout as a local workspace: firmware/ (this repository), deps/ and .west/. The Zephyr
     # tree is needed by checkpatch and by the hardware isolation check.
     steps:
@@ -70,11 +67,14 @@ jobs:
 
       # Base of the range: the target branch of the pull request, or the previous head of master.
       # A push without a previous head (a new branch) checks its last commit only.
+      # PRE_COMMIT_HOME is set here, not with the github.workspace context, which holds the path
+      # on the runner instead of the path inside the container.
       - name: Run commit checks
         env:
           PULL_REQUEST_BASE: ${{ github.base_ref }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
+          export PRE_COMMIT_HOME="${GITHUB_WORKSPACE}/pre-commit-cache"
           if [[ -n "${PULL_REQUEST_BASE}" ]]; then
             base="origin/${PULL_REQUEST_BASE}"
           elif [[ -n "${PUSH_BEFORE}" && ! "${PUSH_BEFORE}" =~ ^0+$ ]]; then

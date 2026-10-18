@@ -23,6 +23,14 @@ set -euo pipefail
 repository_root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 cd "${repository_root}"
 
+# checkpatch and the hardware isolation check need the Zephyr tree. A workspace that has only been
+# initialised and updated has no zephyr.base in .west/config, and the hooks run without the
+# toolchain environment, where west is not available, so it is resolved here.
+if [[ -z "${ZEPHYR_BASE:-}" ]]; then
+	ZEPHYR_BASE="$(west list -f '{abspath}' zephyr)"
+	export ZEPHYR_BASE
+fi
+
 all_checks=(pre-commit checkpatch gitlint static-analysis builds)
 base_reference=origin/master
 jobs="$(nproc)"
