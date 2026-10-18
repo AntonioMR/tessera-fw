@@ -24,7 +24,7 @@ jobs:
   twister:
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-1
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -93,7 +93,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-1
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
