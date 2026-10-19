@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - unit
+    - module_runtime
+
+tests:
+  tessera.platform.module_runtime.unit: {}
+  tessera.platform.module_runtime.unit.duplicate_order:
+    extra_args:
+      - MODULE_RUNTIME_TEST_DUPLICATE_ORDER=y

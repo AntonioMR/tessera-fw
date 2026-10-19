@@ -1,0 +1,295 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Module runtime: one work queue per module, with supervision records.
+ *
+ * Every module with its own logic is defined with MODULE_RUNTIME_DEFINE(). It gets a dedicated
+ * work queue, and everything it does runs on that queue as a work item: its init function, its
+ * work items (struct module_runtime_work, struct module_runtime_delayable_work) and its zbus
+ * listeners (MODULE_RUNTIME_LISTENER_DEFINE()). The runtime records the start and end of every
+ * work item, so modules never report their activity themselves.
+ *
+ * Start-up runs in two phases, driven by the application Init:
+ *
+ * 1. module_runtime_prepare() or module_runtime_prepare_all() starts the module queue, queues the
+ *    init function as its first work item, held until the module is started, and enables the
+ *    module listeners. From then on, messages published to the module wait in its queue behind
+ *    the init function: none is lost and none is handled before the module is initialised.
+ * 2. module_runtime_start() releases the init function and waits for its result. Modules are
+ *    started one at a time, in their order.
+ *
+ * Messages published before a module is prepared are not delivered to it. A module reads the
+ * current value of the state channels it observes in its init function.
+ *
+ * If the init function fails, the module stays uninitialised: its listeners are disabled and its
+ * pending work items and messages are discarded.
+ *
+ * STRUCT_SECTION_FOREACH(module_runtime_module, module) iterates over the modules in start order.
+ */
+
+#ifndef TESSERA_MODULE_RUNTIME_H_
+#define TESSERA_MODULE_RUNTIME_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/iterable_sections.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/zbus/zbus.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Maximum number of modules: one bit each in a module mask. */
+#define MODULE_RUNTIME_MODULE_COUNT_MAX 32
+
+/** Run-time data of a module. Owned by the runtime: modules do not access its members. */
+struct module_runtime_record {
+	struct k_work_q queue;
+	struct k_work init_work;
+	struct k_work ping_work;
+	struct k_sem start_signal;
+	struct k_sem init_done;
+	const struct module_runtime_module *module;
+	atomic_t flags;
+	atomic_t job_start_time;
+	atomic_t last_activity_time;
+	int init_result;
+};
+
+/** Constant description of a module. Defined by MODULE_RUNTIME_DEFINE(). */
+struct module_runtime_module {
+	const char *name;
+	struct module_runtime_record *record;
+	k_thread_stack_t *stack;
+	size_t stack_size;
+	int priority;
+	uint32_t order;
+	bool essential;
+	int (*init)(void);
+};
+
+/** Link between a zbus async listener and the module that owns it. */
+struct module_runtime_listener {
+	const struct zbus_observer *observer;
+	const struct module_runtime_module *module;
+};
+
+/** Supervision view of a module. Times are k_uptime_get_32() values, in milliseconds. */
+struct module_runtime_status {
+	/** The module was prepared: its queue runs. */
+	bool prepared;
+	/** The init function returned 0. */
+	bool initialised;
+	/** A work item of the module is running. */
+	bool busy;
+	/** A ping was sent and has not run yet. */
+	bool ping_pending;
+	/** Start of the running work item. Valid while busy. */
+	uint32_t job_start_time;
+	/** End of the last work item. */
+	uint32_t last_activity_time;
+};
+
+/**
+ * @brief Define a module with its work queue.
+ *
+ * @param _name       Module name, a C identifier. It also names the queue thread.
+ * @param _order      Start order, a decimal integer literal from 0 to 99999, unique per module.
+ *                    Lower orders are prepared and started first.
+ * @param _priority   Priority of the queue thread.
+ * @param _stack_size Stack size of the queue thread, in bytes.
+ * @param _essential  true if the system cannot run without the module.
+ * @param _init       Init function, run as the first work item of the module, or NULL. It
+ *                    returns 0 on success or a negative errno value.
+ */
+/* clang-format off */
+#define MODULE_RUNTIME_DEFINE(_name, _order, _priority, _stack_size, _essential, _init)            \
+	BUILD_ASSERT((_order) <= 99999, "module order out of range: 0 to 99999");                  \
+	static K_THREAD_STACK_DEFINE(_CONCAT(module_runtime_stack_, _name), _stack_size);          \
+	static struct module_runtime_record _CONCAT(module_runtime_record_, _name);                \
+	const STRUCT_SECTION_ITERABLE_NAMED(module_runtime_module, _CONCAT(_, _order),             \
+					    _CONCAT(module_runtime_module_, _name)) = {            \
+		.name = STRINGIFY(_name),                                                          \
+		.record = &_CONCAT(module_runtime_record_, _name),                                 \
+		.stack = _CONCAT(module_runtime_stack_, _name),                                    \
+		.stack_size = K_THREAD_STACK_SIZEOF(_CONCAT(module_runtime_stack_, _name)),        \
+		.priority = (_priority),                                                           \
+		.order = (_order),                                                                 \
+		.essential = (_essential),                                                         \
+		.init = (_init),                                                                   \
+	}
+/* clang-format on */
+
+/** @brief Declare a module defined in another file. */
+#define MODULE_RUNTIME_DECLARE(_name)                                                              \
+	extern const struct module_runtime_module _CONCAT(module_runtime_module_, _name)
+
+/** @brief Get a pointer to a module. */
+#define MODULE_RUNTIME_GET(_name) (&_CONCAT(module_runtime_module_, _name))
+
+/**
+ * @brief Define a zbus async listener that runs on the work queue of a module.
+ *
+ * The listener is created disabled. Preparing the module binds it to the module queue and enables
+ * it. Each callback runs as a work item of the module. Attach the listener to its channels with
+ * ZBUS_CHAN_ADD_OBS() or in ZBUS_CHAN_DEFINE().
+ *
+ * @param _module   Module name, as given to MODULE_RUNTIME_DEFINE().
+ * @param _name     Listener name: the zbus observer.
+ * @param _callback void (*)(const struct zbus_channel *channel, const void *message).
+ */
+#define MODULE_RUNTIME_LISTENER_DEFINE(_module, _name, _callback)                                  \
+	MODULE_RUNTIME_DECLARE(_module);                                                           \
+	static void _CONCAT(_name, _dispatch)(const struct zbus_channel *channel,                  \
+					      const void *message)                                 \
+	{                                                                                          \
+		module_runtime_listener_dispatch(MODULE_RUNTIME_GET(_module), (_callback),         \
+						 channel, message);                                \
+	}                                                                                          \
+	ZBUS_ASYNC_LISTENER_DEFINE_WITH_ENABLE(_name, _CONCAT(_name, _dispatch), false);           \
+	static const STRUCT_SECTION_ITERABLE(module_runtime_listener,                              \
+					     _CONCAT(_name, _registration)) = {                    \
+		.observer = &(_name),                                                              \
+		.module = MODULE_RUNTIME_GET(_module),                                             \
+	}
+
+struct module_runtime_work;
+struct module_runtime_delayable_work;
+
+/** Handler of a module work item. */
+typedef void (*module_runtime_work_handler_t)(struct module_runtime_work *work);
+
+/** Handler of a module delayable work item. */
+typedef void (*module_runtime_delayable_work_handler_t)(struct module_runtime_delayable_work *work);
+
+/** Work item that runs on the queue of its module. Embed it and use CONTAINER_OF(). */
+struct module_runtime_work {
+	struct k_work work;
+	const struct module_runtime_module *module;
+	module_runtime_work_handler_t handler;
+};
+
+/** Delayable work item that runs on the queue of its module. Embed it and use CONTAINER_OF(). */
+struct module_runtime_delayable_work {
+	struct k_work_delayable work;
+	const struct module_runtime_module *module;
+	module_runtime_delayable_work_handler_t handler;
+};
+
+/**
+ * @brief Prepare a module: start its queue, hold its init function and enable its listeners.
+ *
+ * @retval 0  Success, or the module was already prepared.
+ * @retval <0 Error from k_work_submit_to_queue() or from zbus while binding a listener.
+ */
+int module_runtime_prepare(const struct module_runtime_module *module);
+
+/**
+ * @brief Prepare every module, in start order, except the skipped ones.
+ *
+ * @param skipped_modules Mask of the modules not to prepare, one bit per module_runtime_index().
+ *
+ * @retval 0       Success.
+ * @retval -E2BIG  More than MODULE_RUNTIME_MODULE_COUNT_MAX modules are defined.
+ * @retval -EINVAL Two modules share the same order.
+ * @retval <0      Error from module_runtime_prepare().
+ */
+int module_runtime_prepare_all(uint32_t skipped_modules);
+
+/**
+ * @brief Start a prepared module: run its init function and wait for the result.
+ *
+ * @param timeout Time to wait for the init function. With K_NO_WAIT the function only releases
+ *                the init function.
+ *
+ * @retval 0         The init function returned 0.
+ * @retval -EAGAIN   The init function has not finished within the timeout.
+ * @retval -EALREADY The module was already started.
+ * @retval -ENODEV   The module was not prepared.
+ * @retval <0        Error returned by the init function.
+ */
+int module_runtime_start(const struct module_runtime_module *module, k_timeout_t timeout);
+
+/** @brief Initialise a work item of a module. */
+void module_runtime_work_init(struct module_runtime_work *work,
+			      const struct module_runtime_module *module,
+			      module_runtime_work_handler_t handler);
+
+/**
+ * @brief Submit a work item to the queue of its module.
+ *
+ * @retval 0, 1, 2 As k_work_submit_to_queue().
+ * @retval -ENODEV The module was not prepared.
+ * @retval <0      Error from k_work_submit_to_queue().
+ */
+int module_runtime_work_submit(struct module_runtime_work *work);
+
+/** @brief Initialise a delayable work item of a module. */
+void module_runtime_delayable_work_init(struct module_runtime_delayable_work *work,
+					const struct module_runtime_module *module,
+					module_runtime_delayable_work_handler_t handler);
+
+/**
+ * @brief Schedule a delayable work item on the queue of its module.
+ *
+ * @retval 0, 1    As k_work_schedule_for_queue().
+ * @retval -ENODEV The module was not prepared.
+ * @retval <0      Error from k_work_schedule_for_queue().
+ */
+int module_runtime_delayable_work_schedule(struct module_runtime_delayable_work *work,
+					   k_timeout_t delay);
+
+/** @brief Cancel a delayable work item. As k_work_cancel_delayable(). */
+int module_runtime_delayable_work_cancel(struct module_runtime_delayable_work *work);
+
+/**
+ * @brief Send a ping to a module: an empty work item that records activity when it runs.
+ *
+ * @retval 0         Ping queued.
+ * @retval -EALREADY A ping is already pending.
+ * @retval -ENODEV   The module is not initialised.
+ * @retval <0        Error from k_work_submit_to_queue().
+ */
+int module_runtime_ping(const struct module_runtime_module *module);
+
+/** @brief Get the supervision view of a module. */
+void module_runtime_status_get(const struct module_runtime_module *module,
+			       struct module_runtime_status *status);
+
+/**
+ * @brief Get the unused stack space of a prepared module queue.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV The module was not prepared.
+ * @retval <0      Error from k_thread_stack_space_get().
+ */
+int module_runtime_stack_unused_get(const struct module_runtime_module *module, size_t *unused);
+
+/** @brief Index of a module in start order, from 0: its bit in a module mask. */
+size_t module_runtime_index(const struct module_runtime_module *module);
+
+/** @brief Number of defined modules. */
+size_t module_runtime_count(void);
+
+/**
+ * @brief Run a listener callback as a work item of its module.
+ *
+ * Used by MODULE_RUNTIME_LISTENER_DEFINE(), not called directly.
+ */
+void module_runtime_listener_dispatch(const struct module_runtime_module *module,
+				      void (*callback)(const struct zbus_channel *channel,
+						       const void *message),
+				      const struct zbus_channel *channel, const void *message);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TESSERA_MODULE_RUNTIME_H_ */

@@ -1,0 +1,33 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Module runtime: one work queue per module, with supervision records.
+
+config TESSERA_MODULE_RUNTIME
+	bool "Module runtime"
+	depends on MULTITHREADING
+	select ZBUS
+	select ZBUS_ASYNC_LISTENER
+	select THREAD_STACK_INFO
+	select INIT_STACKS
+	help
+	  Gives each module a dedicated work queue, runs the module init
+	  functions and zbus listeners on it, and records the activity of each
+	  module for supervision.
+
+if TESSERA_MODULE_RUNTIME
+
+module = TESSERA_MODULE_RUNTIME
+module-str = Module runtime
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_MODULE_RUNTIME
+
+# zbus message buffers come from a static pool, not from the heap (no dynamic allocation). Each
+# buffer holds the largest channel message: 32 bytes at most.
+configdefault ZBUS_PREFER_DYNAMIC_ALLOCATION
+	default n if TESSERA_MODULE_RUNTIME
+
+configdefault ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE
+	default 32 if TESSERA_MODULE_RUNTIME

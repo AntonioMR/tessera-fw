@@ -294,3 +294,4 @@ A deviation is a documented, justified exception to a rule. A rule is not broken
 | ID | Rule | Scope | Justification | Suppression |
 |----|------|-------|---------------|-------------|
 | D-1 | Rule 21.2 (`clang-diagnostic-reserved-identifier`) | Every `LOG_MODULE_REGISTER()` | The Zephyr logging macro defines `__log_level`, `__log_current_const_data` and `__log_current_dynamic_data` in the calling file. The identifiers belong to Zephyr, which reserves the names for itself | Inline, on the line above each `LOG_MODULE_REGISTER()` |
+| D-2 | Rule 21.2 (`clang-diagnostic-reserved-identifier`) | Every `STRUCT_SECTION_FOREACH()` | The Zephyr iterable-section macro declares the linker symbols `_<type>_list_start` and `_<type>_list_end`. The identifiers belong to Zephyr, which reserves the names for itself | Inline, on the line above each `STRUCT_SECTION_FOREACH()` |

@@ -1,3 +1,4 @@
 # Internal libraries. Add one rsource per library.
 
+rsource "platform/module_runtime/Kconfig"
 rsource "platform/version/Kconfig"
