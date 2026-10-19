@@ -67,3 +67,11 @@ repos:
         language: python
         entry: scripts/check_dynamic_allocation.py
         types_or: [c]
+
+      # The rules involve several files: every product C file is checked on each run.
+      - id: zbus-channels
+        name: zbus channels (rule P8)
+        language: python
+        entry: scripts/check_zbus_channels.py
+        pass_filenames: false
+        types_or: [c]

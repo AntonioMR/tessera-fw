@@ -147,6 +147,26 @@ Commit messages follow Conventional Commits:
   instructions, notes) without a length limit. Lines at most 100 characters. URLs and trailers
   (`Co-Authored-By:`) are exempt from the line length.
 
+### 3.8 P8 — zbus channels (Z1, Z2)
+
+Modules exchange notifications on zbus channels, following the architecture rules Z1 and Z2:
+
+- **One publisher per channel (Z1).** The owning module defines the channel with
+  `ZBUS_CHAN_DEFINE()` in one of its `.c` files and declares it in its public header with
+  `ZBUS_CHAN_DECLARE()`. Only that module calls `zbus_chan_pub()`, `zbus_chan_notify()` or
+  `zbus_chan_claim()` on it. The owning module is `app/`, `lib/<layer>/<module>/` or
+  `drivers/<class>/<driver>/`. Tests may publish on any channel to inject messages.
+- **Small, self-contained messages (Z2).** The message is a struct without pointer members, also in
+  its nested structs. Next to the channel definition,
+  `BUILD_ASSERT(sizeof(struct <message>) <= CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE)`
+  checks that it fits a zbus message buffer: 32 bytes, set by the module runtime.
+- **Names.** `<module>_state_channel` with `struct <module>_state_message` for a state, and
+  `<module>_event_channel` with `struct <module>_event_message` for events. A channel named after
+  its content keeps the same pattern (`management_request_channel`).
+
+Checked by `scripts/check_zbus_channels.py`. A publication through a pointer to a channel cannot be
+attributed by the check and is not allowed.
+
 ## 4. Formatting and files
 
 ### 4.1 C code
@@ -183,6 +203,7 @@ checked with yamllint, using a copy of Zephyr's `.yamllint`.
 | checkpatch (`scripts/checkpatch.sh`, changed lines only) | §2.2 | Yes (staged changes) | Yes (changes of the pull request) |
 | H1 include check (`scripts/check_hardware_isolation.py`) | P5 | Yes | Yes |
 | Dynamic allocation check (`scripts/check_dynamic_allocation.py`) | P3, Rule 21.3 | Yes | Yes |
+| zbus channel check (`scripts/check_zbus_channels.py`) | P8 | Yes | Yes |
 | ruff, yamllint | §4.3, §4.4 | Yes | Yes |
 | gitlint (`.gitlint`, body structure rule in `scripts/gitlint/`) | P7 | Yes (commit message) | Yes (commits of the pull request) |
 | Compiler warnings | P6 | — | Every build |
