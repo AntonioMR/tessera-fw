@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Crypto service. STSAFE-A120 session, secure channel and key slots.
+
+config TESSERA_CRYPTO
+	bool "Crypto service"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	help
+	  STSAFE-A120 session, secure channel and key slots. Defines the
+	  zbus channels of the module; it runs on the module runtime.

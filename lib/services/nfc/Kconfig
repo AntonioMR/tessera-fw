@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# NFC content service. NDEF content, RF events and BLE OOB data of the ST25DV tag.
+
+config TESSERA_NFC
+	bool "NFC content service"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	help
+	  NDEF content, RF events and BLE OOB data of the ST25DV tag.
+	  Defines the zbus channels of the module; it runs on the module
+	  runtime.

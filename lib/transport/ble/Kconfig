@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# BLE transport. BLE advertising, bonding, GATT services and scanning.
+
+config TESSERA_BLE_TRANSPORT
+	bool "BLE transport"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	help
+	  BLE advertising, bonding, GATT services and scanning. Defines
+	  the zbus channels of the module; it runs on the module
+	  runtime.

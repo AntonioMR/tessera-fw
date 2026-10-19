@@ -1,0 +1,24 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Application: zbus channel. See <tessera/application.h>.
+ */
+
+#include <zephyr/sys/util.h>
+#include <zephyr/zbus/zbus.h>
+
+#include <tessera/application.h>
+
+BUILD_ASSERT(sizeof(struct application_state_message) <=
+		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
+	     "application_state_message larger than a zbus message buffer");
+
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
+ZBUS_CHAN_DEFINE(application_state_channel, struct application_state_message, NULL, NULL,
+		 ZBUS_OBSERVERS_EMPTY,
+		 ZBUS_MSG_INIT(.lifecycle_state = APPLICATION_LIFECYCLE_STATE_INIT,
+			       .run_substate = APPLICATION_RUN_SUBSTATE_NONE,
+			       .error_code = APPLICATION_ERROR_CODE_NONE, .quarantined_modules = 0,
+			       .upload_window_open = false));

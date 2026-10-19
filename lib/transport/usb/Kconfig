@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# USB transport. USB device: token (CCID) and management interfaces.
+
+config TESSERA_USB_TRANSPORT
+	bool "USB transport"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	help
+	  USB device: token (CCID) and management interfaces. Defines
+	  the zbus channels of the module; it runs on the module
+	  runtime.

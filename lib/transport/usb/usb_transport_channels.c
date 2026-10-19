@@ -1,0 +1,30 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * USB transport: zbus channels. See <tessera/usb_transport.h>.
+ */
+
+#include <stdbool.h>
+
+#include <zephyr/sys/util.h>
+#include <zephyr/zbus/zbus.h>
+
+#include <tessera/usb_transport.h>
+
+BUILD_ASSERT(sizeof(struct usb_transport_state_message) <=
+		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
+	     "usb_transport_state_message larger than a zbus message buffer");
+
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
+ZBUS_CHAN_DEFINE(usb_transport_state_channel, struct usb_transport_state_message, NULL, NULL,
+		 ZBUS_OBSERVERS_EMPTY, ZBUS_MSG_INIT(.state = USB_TRANSPORT_STATE_NOT_ENUMERATED));
+
+BUILD_ASSERT(sizeof(struct management_request_message) <=
+		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
+	     "management_request_message larger than a zbus message buffer");
+
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
+ZBUS_CHAN_DEFINE(management_request_channel, struct management_request_message, NULL, NULL,
+		 ZBUS_OBSERVERS_EMPTY, ZBUS_MSG_INIT(.request = MANAGEMENT_REQUEST_REBOOT));

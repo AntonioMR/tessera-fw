@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Power service. Power source and charger status.
+
+config TESSERA_POWER
+	bool "Power service"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	help
+	  Power source and charger status. Defines the zbus channels of
+	  the module; it runs on the module runtime.

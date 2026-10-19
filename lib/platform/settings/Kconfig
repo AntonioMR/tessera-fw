@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Settings service. Persistent storage and runtime parameters.
+
+config TESSERA_SETTINGS_SERVICE
+	bool "Settings service"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	help
+	  Persistent storage and runtime parameters. Defines the zbus
+	  channels of the module; it runs on the module runtime.

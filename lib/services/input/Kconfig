@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Input service. Button debounce and gesture detection.
+
+config TESSERA_INPUT_SERVICE
+	bool "Input service"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	help
+	  Button debounce and gesture detection. Defines the zbus
+	  channels of the module; it runs on the module runtime.

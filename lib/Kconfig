@@ -1,4 +1,11 @@
 # Internal libraries. Add one rsource per library.
 
 rsource "platform/module_runtime/Kconfig"
+rsource "platform/power/Kconfig"
+rsource "platform/settings/Kconfig"
 rsource "platform/version/Kconfig"
+rsource "services/crypto/Kconfig"
+rsource "services/input/Kconfig"
+rsource "services/nfc/Kconfig"
+rsource "transport/ble/Kconfig"
+rsource "transport/usb/Kconfig"
