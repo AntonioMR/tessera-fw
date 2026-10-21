@@ -1,0 +1,1066 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Application: system lifecycle state machine. See application_state_machine.h.
+ *
+ * States:
+ *
+ *   Init
+ *   Run                 parent of UsbPowered and Battery
+ *     UsbPowered
+ *     Battery
+ *   Error
+ *   Shutdown            parent of the transient states: quiesce, then reset or power off
+ *     Revert            reboot into the application, which the bootloader reverts
+ *     Reboot            reboot into the application
+ *     EnterBootloader   reboot into the bootloader
+ *     SystemOff         power off, or back to the previous state if the services do not quiesce
+ */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/smf.h>
+#include <zephyr/sys/iterable_sections.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/zbus/zbus.h>
+
+#include <tessera/application.h>
+#include <tessera/module_runtime.h>
+
+#include "application_platform.h"
+#include "application_state_machine.h"
+
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
+LOG_MODULE_DECLARE(application, CONFIG_TESSERA_APPLICATION_LOG_LEVEL);
+
+MODULE_RUNTIME_DECLARE(application);
+
+#define APPLICATION_STATE_PUBLISH_TIMEOUT K_MSEC(100)
+
+/** Services that report their state to the application, to attribute faults and quiesce. */
+enum application_service {
+	APPLICATION_SERVICE_CRYPTO,
+	APPLICATION_SERVICE_TOKEN,
+	APPLICATION_SERVICE_BLE_TRANSPORT,
+	APPLICATION_SERVICE_NFC,
+	APPLICATION_SERVICE_INPUT_SERVICE,
+	APPLICATION_SERVICE_COUNT,
+};
+
+/** Description of a service. */
+struct application_service_description {
+	/** Module name given to MODULE_RUNTIME_DEFINE() by the service. */
+	const char *name;
+	/** Code shown by the LED-2 error pattern when the service is faulty. */
+	enum application_error_code error_code;
+	/** The service reports in its state channel when it is quiesced. */
+	bool reports_quiesce;
+};
+
+/*
+ * A service counts only when its module is defined and initialised: until then, its health and
+ * quiesce state are ignored.
+ */
+static const struct application_service_description
+	application_services[APPLICATION_SERVICE_COUNT] = {
+		[APPLICATION_SERVICE_CRYPTO] = {"crypto", APPLICATION_ERROR_CODE_CRYPTO, true},
+		[APPLICATION_SERVICE_TOKEN] = {"token", APPLICATION_ERROR_CODE_TOKEN, false},
+		[APPLICATION_SERVICE_BLE_TRANSPORT] = {"ble_transport", APPLICATION_ERROR_CODE_BLE,
+						       true},
+		[APPLICATION_SERVICE_NFC] = {"nfc", APPLICATION_ERROR_CODE_NFC, true},
+		[APPLICATION_SERVICE_INPUT_SERVICE] = {"input_service",
+						       APPLICATION_ERROR_CODE_INPUT, false},
+};
+
+/** Event handled by the run functions of the states. */
+enum application_state_machine_event {
+	APPLICATION_STATE_MACHINE_EVENT_STARTUP_COMPLETED,
+	APPLICATION_STATE_MACHINE_EVENT_POWER_SOURCE_CHANGED,
+	APPLICATION_STATE_MACHINE_EVENT_HEALTH_CHANGED,
+	APPLICATION_STATE_MACHINE_EVENT_QUIESCE_CHANGED,
+	APPLICATION_STATE_MACHINE_EVENT_BOOTLOADER_REQUEST,
+	APPLICATION_STATE_MACHINE_EVENT_REBOOT_REQUEST,
+	APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST,
+	APPLICATION_STATE_MACHINE_EVENT_INACTIVITY_TIMEOUT,
+	APPLICATION_STATE_MACHINE_EVENT_QUIESCE_TIMEOUT,
+};
+
+/** States, indexes of application_states. */
+enum application_state {
+	APPLICATION_STATE_INIT,
+	APPLICATION_STATE_RUN,
+	APPLICATION_STATE_RUN_USB_POWERED,
+	APPLICATION_STATE_RUN_BATTERY,
+	APPLICATION_STATE_ERROR,
+	APPLICATION_STATE_SHUTDOWN,
+	APPLICATION_STATE_REVERT,
+	APPLICATION_STATE_REBOOT,
+	APPLICATION_STATE_ENTER_BOOTLOADER,
+	APPLICATION_STATE_SYSTEM_OFF,
+	APPLICATION_STATE_COUNT,
+};
+
+/** Facts reported by a service on its state channel. */
+struct application_service_facts {
+	bool unhealthy;
+	bool quiesced;
+};
+
+/** Context of the state machine. */
+struct application_state_machine_context {
+	/** SMF context. First member, so that SMF_CTX() applies to the context. */
+	struct smf_ctx smf;
+	/** Event being handled. */
+	enum application_state_machine_event event;
+	/** Result of the start-up sequence. */
+	struct application_startup_result startup;
+	/** Error codes of the start-up faults, one bit per enum application_error_code. */
+	uint32_t startup_error_codes;
+	/** An essential module failed or the self-test failed. */
+	bool startup_essential_failure;
+	/** Power source. */
+	enum power_source power_source;
+	/** A central is connected over BLE. */
+	bool ble_connected;
+	/** A crypto operation is in progress. */
+	bool crypto_busy;
+	/** Facts of each service. */
+	struct application_service_facts facts[APPLICATION_SERVICE_COUNT];
+	/** Lifecycle state to publish. */
+	enum application_lifecycle_state lifecycle_state;
+	/** Run substate to publish. */
+	enum application_run_substate run_substate;
+	/** Image booted at the end of a transient state, except SystemOff. */
+	enum application_platform_reboot_target reboot_target;
+	/** State SystemOff returns to when the services do not quiesce. */
+	enum application_state system_off_return_state;
+	/** The transient state has reset or powered off the device. */
+	bool shutdown_completed;
+	/** The inactivity timer is scheduled. */
+	bool inactivity_running;
+	/** Last published message. Valid once published is true. */
+	struct application_state_message published_message;
+	/** A message was published since the start. */
+	bool published;
+};
+
+static struct application_state_machine_context application_context;
+static struct module_runtime_delayable_work application_inactivity_work;
+static struct module_runtime_delayable_work application_quiesce_work;
+static const struct smf_state application_states[APPLICATION_STATE_COUNT];
+
+/**
+ * @brief Get the module of a service if it is defined and initialised.
+ *
+ * @param service Service.
+ *
+ * @return The module, or NULL if it is not defined or not initialised.
+ */
+static const struct module_runtime_module *
+application_state_machine_running_service(enum application_service service)
+{
+	const struct module_runtime_module *module =
+		module_runtime_get_by_name(application_services[service].name);
+	struct module_runtime_status status;
+
+	if (module == NULL) {
+		return NULL;
+	}
+
+	module_runtime_status_get(module, &status);
+
+	return status.initialised ? module : NULL;
+}
+
+/**
+ * @brief Error code of a module, from its name.
+ *
+ * @param name Module name.
+ *
+ * @return Error code of the service, or APPLICATION_ERROR_CODE_NONE if the module is not a
+ *         service of the table.
+ */
+static enum application_error_code application_state_machine_module_error_code(const char *name)
+{
+	for (size_t index = 0; index < ARRAY_SIZE(application_services); index++) {
+		if (strcmp(application_services[index].name, name) == 0) {
+			return application_services[index].error_code;
+		}
+	}
+
+	return APPLICATION_ERROR_CODE_NONE;
+}
+
+/**
+ * @brief Error codes of the running services that report a fault.
+ *
+ * @param[out] essential Set to true if one of them is essential, otherwise unchanged.
+ *
+ * @return Error codes, one bit per enum application_error_code.
+ */
+static uint32_t application_state_machine_health_error_codes(bool *essential)
+{
+	uint32_t error_codes = 0U;
+
+	for (size_t index = 0; index < ARRAY_SIZE(application_services); index++) {
+		const struct module_runtime_module *module;
+
+		if (!application_context.facts[index].unhealthy) {
+			continue;
+		}
+
+		module = application_state_machine_running_service((enum application_service)index);
+		if (module == NULL) {
+			continue;
+		}
+
+		error_codes |= BIT(application_services[index].error_code);
+		if (module->essential) {
+			*essential = true;
+		}
+	}
+
+	return error_codes;
+}
+
+/**
+ * @brief Code of the highest-priority faulty module: the lowest code.
+ *
+ * @return Error code, APPLICATION_ERROR_CODE_NONE without a fault.
+ */
+static enum application_error_code application_state_machine_error_code(void)
+{
+	bool essential = false;
+	const uint32_t error_codes = application_context.startup_error_codes |
+				     application_state_machine_health_error_codes(&essential);
+
+	if (error_codes == 0U) {
+		return APPLICATION_ERROR_CODE_NONE;
+	}
+
+	return (enum application_error_code)(find_lsb_set(error_codes) - 1U);
+}
+
+/**
+ * @brief Name of a state, for the log.
+ *
+ * @param lifecycle_state Lifecycle state.
+ * @param run_substate    Run substate.
+ *
+ * @return State name.
+ */
+static const char *
+application_state_machine_state_name(enum application_lifecycle_state lifecycle_state,
+				     enum application_run_substate run_substate)
+{
+	switch (lifecycle_state) {
+	case APPLICATION_LIFECYCLE_STATE_INIT:
+		return "Init";
+	case APPLICATION_LIFECYCLE_STATE_RUN:
+		return (run_substate == APPLICATION_RUN_SUBSTATE_USB_POWERED) ? "Run.UsbPowered"
+									      : "Run.Battery";
+	case APPLICATION_LIFECYCLE_STATE_ERROR:
+		return "Error";
+	case APPLICATION_LIFECYCLE_STATE_REVERT:
+		return "Revert";
+	case APPLICATION_LIFECYCLE_STATE_REBOOT:
+		return "Reboot";
+	case APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER:
+		return "EnterBootloader";
+	case APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF:
+		return "SystemOff";
+	default:
+		return "Unknown";
+	}
+}
+
+/**
+ * @brief Publish the application state on application_state_channel if it changed.
+ */
+static void application_state_machine_publish(void)
+{
+	const struct application_state_message message = {
+		.lifecycle_state = application_context.lifecycle_state,
+		.run_substate = application_context.run_substate,
+		.error_code = application_state_machine_error_code(),
+		.quarantined_modules = application_context.startup.quarantined_modules,
+		.upload_window_open = false,
+	};
+	const struct application_state_message *previous = &application_context.published_message;
+	const bool state_changed = (message.lifecycle_state != previous->lifecycle_state) ||
+				   (message.run_substate != previous->run_substate);
+	const bool fault_changed = (message.error_code != previous->error_code) ||
+				   (message.quarantined_modules != previous->quarantined_modules);
+	int result;
+
+	if (application_context.published && !state_changed && !fault_changed) {
+		return;
+	}
+
+	if (!application_context.published) {
+		LOG_INF("State: %s", application_state_machine_state_name(message.lifecycle_state,
+									  message.run_substate));
+	} else if (state_changed) {
+		LOG_INF("State: %s -> %s",
+			application_state_machine_state_name(previous->lifecycle_state,
+							     previous->run_substate),
+			application_state_machine_state_name(message.lifecycle_state,
+							     message.run_substate));
+	} else {
+		/* Same state, other fault indication: logged below. */
+	}
+
+	if (message.error_code != APPLICATION_ERROR_CODE_NONE) {
+		LOG_WRN("Error code %d, quarantined modules 0x%08x", (int)message.error_code,
+			message.quarantined_modules);
+	}
+
+	result = zbus_chan_pub(&application_state_channel, &message,
+			       APPLICATION_STATE_PUBLISH_TIMEOUT);
+	if (result < 0) {
+		LOG_ERR("Cannot publish the application state (%d)", result);
+	}
+
+	application_context.published_message = message;
+	application_context.published = true;
+}
+
+/**
+ * @brief Set the state to publish and publish it.
+ *
+ * @param lifecycle_state Lifecycle state.
+ * @param run_substate    Run substate.
+ */
+static void application_state_machine_enter(enum application_lifecycle_state lifecycle_state,
+					    enum application_run_substate run_substate)
+{
+	application_context.lifecycle_state = lifecycle_state;
+	application_context.run_substate = run_substate;
+	application_state_machine_publish();
+}
+
+/**
+ * @brief Transition to a state.
+ *
+ * @param context State machine context.
+ * @param state   Target state.
+ */
+static void application_state_machine_transition(struct application_state_machine_context *context,
+						 enum application_state state)
+{
+	smf_set_state(SMF_CTX(context), &application_states[state]);
+}
+
+/**
+ * @brief Tell whether the inactivity timeout applies in the current state.
+ *
+ * @retval true  On battery in Run or in Error, with no BLE connection and no crypto operation.
+ * @retval false Otherwise, or when the timeout is disabled.
+ */
+static bool application_state_machine_inactivity_applies(void)
+{
+	if ((CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S == 0) ||
+	    application_context.ble_connected || application_context.crypto_busy) {
+		return false;
+	}
+
+	if (application_context.lifecycle_state == APPLICATION_LIFECYCLE_STATE_RUN) {
+		return application_context.run_substate == APPLICATION_RUN_SUBSTATE_BATTERY;
+	}
+
+	return (application_context.lifecycle_state == APPLICATION_LIFECYCLE_STATE_ERROR) &&
+	       (application_context.power_source != POWER_SOURCE_USB);
+}
+
+/**
+ * @brief Start, restart or stop the inactivity timer for the current state.
+ *
+ * @param activity true on an activity, which restarts a running timer.
+ */
+static void application_state_machine_inactivity_update(bool activity)
+{
+	if (!application_state_machine_inactivity_applies()) {
+		if (application_context.inactivity_running) {
+			(void)module_runtime_delayable_work_cancel(&application_inactivity_work);
+			application_context.inactivity_running = false;
+		}
+		return;
+	}
+
+	if (!application_context.inactivity_running || activity) {
+		(void)module_runtime_delayable_work_reschedule(
+			&application_inactivity_work,
+			K_SECONDS(CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S));
+		application_context.inactivity_running = true;
+	}
+}
+
+/**
+ * @brief Run the state machine on an event, then publish and update the inactivity timer.
+ *
+ * @param event Event.
+ */
+static void application_state_machine_run_event(enum application_state_machine_event event)
+{
+	application_context.event = event;
+	(void)smf_run_state(SMF_CTX(&application_context));
+	application_state_machine_publish();
+	application_state_machine_inactivity_update(false);
+}
+
+/**
+ * @brief Tell whether every running service that reports its quiesce state is quiesced.
+ *
+ * @retval true  Every such service is quiesced, or none is running.
+ * @retval false A running service is not quiesced yet.
+ */
+static bool application_state_machine_all_quiesced(void)
+{
+	for (size_t index = 0; index < ARRAY_SIZE(application_services); index++) {
+		if (application_services[index].reports_quiesce &&
+		    !application_context.facts[index].quiesced &&
+		    (application_state_machine_running_service((enum application_service)index) !=
+		     NULL)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/**
+ * @brief End the transient state: power off in SystemOff, reboot in the others.
+ */
+static void application_state_machine_shutdown_complete(void)
+{
+	if (application_context.shutdown_completed) {
+		return;
+	}
+
+	application_context.shutdown_completed = true;
+	(void)module_runtime_delayable_work_cancel(&application_quiesce_work);
+
+	if (application_context.lifecycle_state == APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF) {
+		application_platform_power_off();
+	} else {
+		application_platform_reboot(application_context.reboot_target);
+	}
+}
+
+/**
+ * @brief End the transient state once every service is quiesced.
+ */
+static void application_state_machine_quiesce_check(void)
+{
+	if (application_state_machine_all_quiesced()) {
+		application_state_machine_shutdown_complete();
+	}
+}
+
+/**
+ * @brief Entry of Init.
+ *
+ * @param object State machine context.
+ */
+static void application_state_init_entry(void *object)
+{
+	ARG_UNUSED(object);
+	application_state_machine_enter(APPLICATION_LIFECYCLE_STATE_INIT,
+					APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+/**
+ * @brief Run of Init: leave Init with the result of the start-up sequence.
+ *
+ * A failed self-test or essential module reverts an image in test mode and leads a confirmed
+ * image to Error. Otherwise an image in test mode is confirmed and the device runs.
+ *
+ * @param object State machine context.
+ *
+ * @return SMF_EVENT_HANDLED.
+ */
+static enum smf_state_result application_state_init_run(void *object)
+{
+	struct application_state_machine_context *context = object;
+
+	if (context->event != APPLICATION_STATE_MACHINE_EVENT_STARTUP_COMPLETED) {
+		return SMF_EVENT_HANDLED;
+	}
+
+	if (context->startup_essential_failure) {
+		application_state_machine_transition(context, context->startup.image_confirmed
+								      ? APPLICATION_STATE_ERROR
+								      : APPLICATION_STATE_REVERT);
+		return SMF_EVENT_HANDLED;
+	}
+
+	if (!context->startup.image_confirmed) {
+		const int result = application_platform_image_confirm();
+
+		if (result < 0) {
+			LOG_ERR("Cannot confirm the image (%d)", result);
+		}
+	}
+
+	application_state_machine_transition(context, (context->power_source == POWER_SOURCE_USB)
+							      ? APPLICATION_STATE_RUN_USB_POWERED
+							      : APPLICATION_STATE_RUN_BATTERY);
+
+	return SMF_EVENT_HANDLED;
+}
+
+/**
+ * @brief Run of Run, after its substates: reboot request and faults of essential services.
+ *
+ * @param object State machine context.
+ *
+ * @return SMF_EVENT_HANDLED.
+ */
+static enum smf_state_result application_state_run_run(void *object)
+{
+	struct application_state_machine_context *context = object;
+	bool essential = false;
+
+	switch (context->event) {
+	case APPLICATION_STATE_MACHINE_EVENT_REBOOT_REQUEST:
+		application_state_machine_transition(context, APPLICATION_STATE_REBOOT);
+		break;
+	case APPLICATION_STATE_MACHINE_EVENT_HEALTH_CHANGED:
+		(void)application_state_machine_health_error_codes(&essential);
+		if (essential) {
+			application_state_machine_transition(context, APPLICATION_STATE_ERROR);
+		}
+		break;
+	default:
+		break;
+	}
+
+	return SMF_EVENT_HANDLED;
+}
+
+/**
+ * @brief Entry of Run.UsbPowered.
+ *
+ * @param object State machine context.
+ */
+static void application_state_run_usb_powered_entry(void *object)
+{
+	ARG_UNUSED(object);
+	application_state_machine_enter(APPLICATION_LIFECYCLE_STATE_RUN,
+					APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+/**
+ * @brief Run of Run.UsbPowered: bootloader request and loss of VBUS.
+ *
+ * @param object State machine context.
+ *
+ * @return SMF_EVENT_HANDLED, or SMF_EVENT_PROPAGATE for the events handled by Run.
+ */
+static enum smf_state_result application_state_run_usb_powered_run(void *object)
+{
+	struct application_state_machine_context *context = object;
+
+	switch (context->event) {
+	case APPLICATION_STATE_MACHINE_EVENT_BOOTLOADER_REQUEST:
+		application_state_machine_transition(context, APPLICATION_STATE_ENTER_BOOTLOADER);
+		return SMF_EVENT_HANDLED;
+	case APPLICATION_STATE_MACHINE_EVENT_POWER_SOURCE_CHANGED:
+		if (context->power_source != POWER_SOURCE_USB) {
+			application_state_machine_transition(context,
+							     APPLICATION_STATE_RUN_BATTERY);
+		}
+		return SMF_EVENT_HANDLED;
+	default:
+		return SMF_EVENT_PROPAGATE;
+	}
+}
+
+/**
+ * @brief Entry of Run.Battery.
+ *
+ * @param object State machine context.
+ */
+static void application_state_run_battery_entry(void *object)
+{
+	ARG_UNUSED(object);
+	application_state_machine_enter(APPLICATION_LIFECYCLE_STATE_RUN,
+					APPLICATION_RUN_SUBSTATE_BATTERY);
+}
+
+/**
+ * @brief Run of Run.Battery: deep sleep, VBUS detection, and bootloader requests ignored.
+ *
+ * @param object State machine context.
+ *
+ * @return SMF_EVENT_HANDLED, or SMF_EVENT_PROPAGATE for the events handled by Run.
+ */
+static enum smf_state_result application_state_run_battery_run(void *object)
+{
+	struct application_state_machine_context *context = object;
+
+	switch (context->event) {
+	case APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST:
+	case APPLICATION_STATE_MACHINE_EVENT_INACTIVITY_TIMEOUT:
+		context->system_off_return_state = APPLICATION_STATE_RUN_BATTERY;
+		application_state_machine_transition(context, APPLICATION_STATE_SYSTEM_OFF);
+		return SMF_EVENT_HANDLED;
+	case APPLICATION_STATE_MACHINE_EVENT_POWER_SOURCE_CHANGED:
+		if (context->power_source == POWER_SOURCE_USB) {
+			application_state_machine_transition(context,
+							     APPLICATION_STATE_RUN_USB_POWERED);
+		}
+		return SMF_EVENT_HANDLED;
+	case APPLICATION_STATE_MACHINE_EVENT_BOOTLOADER_REQUEST:
+		LOG_INF("Bootloader request ignored on battery");
+		return SMF_EVENT_HANDLED;
+	default:
+		return SMF_EVENT_PROPAGATE;
+	}
+}
+
+/**
+ * @brief Entry of Error. Error always shows an error code.
+ *
+ * @param object State machine context.
+ */
+static void application_state_error_entry(void *object)
+{
+	struct application_state_machine_context *context = object;
+
+	if (application_state_machine_error_code() == APPLICATION_ERROR_CODE_NONE) {
+		context->startup_error_codes |= BIT(APPLICATION_ERROR_CODE_UNATTRIBUTABLE);
+	}
+
+	application_state_machine_enter(APPLICATION_LIFECYCLE_STATE_ERROR,
+					APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+/**
+ * @brief Run of Error: left only by a reboot or bootloader request, or by deep sleep.
+ *
+ * @param object State machine context.
+ *
+ * @return SMF_EVENT_HANDLED.
+ */
+static enum smf_state_result application_state_error_run(void *object)
+{
+	struct application_state_machine_context *context = object;
+	const bool usb_powered = (context->power_source == POWER_SOURCE_USB);
+
+	switch (context->event) {
+	case APPLICATION_STATE_MACHINE_EVENT_BOOTLOADER_REQUEST:
+		if (usb_powered) {
+			application_state_machine_transition(context,
+							     APPLICATION_STATE_ENTER_BOOTLOADER);
+		} else {
+			LOG_INF("Bootloader request ignored on battery");
+		}
+		break;
+	case APPLICATION_STATE_MACHINE_EVENT_REBOOT_REQUEST:
+		application_state_machine_transition(context, APPLICATION_STATE_REBOOT);
+		break;
+	case APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST:
+	case APPLICATION_STATE_MACHINE_EVENT_INACTIVITY_TIMEOUT:
+		if (!usb_powered) {
+			context->system_off_return_state = APPLICATION_STATE_ERROR;
+			application_state_machine_transition(context, APPLICATION_STATE_SYSTEM_OFF);
+		}
+		break;
+	default:
+		break;
+	}
+
+	return SMF_EVENT_HANDLED;
+}
+
+/**
+ * @brief Entry of Shutdown, before the transient substate: start the quiesce timeout.
+ *
+ * @param object State machine context.
+ */
+static void application_state_shutdown_entry(void *object)
+{
+	struct application_state_machine_context *context = object;
+
+	context->shutdown_completed = false;
+	(void)module_runtime_delayable_work_schedule(
+		&application_quiesce_work, K_MSEC(CONFIG_TESSERA_APPLICATION_QUIESCE_TIMEOUT_MS));
+}
+
+/**
+ * @brief Run of Shutdown: wait for the services to quiesce, bounded by the quiesce timeout.
+ *
+ * On timeout a reboot proceeds, and System OFF is aborted: the fault is recorded and the state
+ * machine returns to the previous state.
+ *
+ * @param object State machine context.
+ *
+ * @return SMF_EVENT_HANDLED: every other event is ignored.
+ */
+static enum smf_state_result application_state_shutdown_run(void *object)
+{
+	struct application_state_machine_context *context = object;
+
+	switch (context->event) {
+	case APPLICATION_STATE_MACHINE_EVENT_QUIESCE_CHANGED:
+		application_state_machine_quiesce_check();
+		break;
+	case APPLICATION_STATE_MACHINE_EVENT_QUIESCE_TIMEOUT:
+		if (context->lifecycle_state == APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF) {
+			application_platform_quiesce_failed();
+			application_state_machine_transition(context,
+							     context->system_off_return_state);
+		} else {
+			LOG_WRN("Services did not quiesce: rebooting anyway");
+			application_state_machine_shutdown_complete();
+		}
+		break;
+	default:
+		break;
+	}
+
+	return SMF_EVENT_HANDLED;
+}
+
+/**
+ * @brief Exit of Shutdown, after an aborted System OFF: stop the quiesce timeout.
+ *
+ * @param object State machine context.
+ */
+static void application_state_shutdown_exit(void *object)
+{
+	ARG_UNUSED(object);
+	(void)module_runtime_delayable_work_cancel(&application_quiesce_work);
+}
+
+/**
+ * @brief Enter a transient state: publish it, so that the services quiesce, then check them.
+ *
+ * @param lifecycle_state Transient lifecycle state.
+ * @param reboot_target   Image booted at the end, except in SystemOff.
+ */
+static void
+application_state_machine_enter_transient(enum application_lifecycle_state lifecycle_state,
+					  enum application_platform_reboot_target reboot_target)
+{
+	application_context.reboot_target = reboot_target;
+	application_state_machine_enter(lifecycle_state, APPLICATION_RUN_SUBSTATE_NONE);
+	application_state_machine_quiesce_check();
+}
+
+/**
+ * @brief Entry of Revert.
+ *
+ * @param object State machine context.
+ */
+static void application_state_revert_entry(void *object)
+{
+	ARG_UNUSED(object);
+	application_state_machine_enter_transient(APPLICATION_LIFECYCLE_STATE_REVERT,
+						  APPLICATION_PLATFORM_REBOOT_TARGET_APPLICATION);
+}
+
+/**
+ * @brief Entry of Reboot.
+ *
+ * @param object State machine context.
+ */
+static void application_state_reboot_entry(void *object)
+{
+	ARG_UNUSED(object);
+	application_state_machine_enter_transient(APPLICATION_LIFECYCLE_STATE_REBOOT,
+						  APPLICATION_PLATFORM_REBOOT_TARGET_APPLICATION);
+}
+
+/**
+ * @brief Entry of EnterBootloader.
+ *
+ * @param object State machine context.
+ */
+static void application_state_enter_bootloader_entry(void *object)
+{
+	ARG_UNUSED(object);
+	application_state_machine_enter_transient(APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER,
+						  APPLICATION_PLATFORM_REBOOT_TARGET_BOOTLOADER);
+}
+
+/**
+ * @brief Entry of SystemOff.
+ *
+ * @param object State machine context.
+ */
+static void application_state_system_off_entry(void *object)
+{
+	ARG_UNUSED(object);
+	application_state_machine_enter_transient(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF,
+						  APPLICATION_PLATFORM_REBOOT_TARGET_APPLICATION);
+}
+
+/* clang-format off */
+static const struct smf_state application_states[APPLICATION_STATE_COUNT] = {
+	[APPLICATION_STATE_INIT] = SMF_CREATE_STATE(
+		application_state_init_entry, application_state_init_run, NULL, NULL, NULL),
+	[APPLICATION_STATE_RUN] = SMF_CREATE_STATE(
+		NULL, application_state_run_run, NULL, NULL, NULL),
+	[APPLICATION_STATE_RUN_USB_POWERED] = SMF_CREATE_STATE(
+		application_state_run_usb_powered_entry, application_state_run_usb_powered_run,
+		NULL, &application_states[APPLICATION_STATE_RUN], NULL),
+	[APPLICATION_STATE_RUN_BATTERY] = SMF_CREATE_STATE(
+		application_state_run_battery_entry, application_state_run_battery_run,
+		NULL, &application_states[APPLICATION_STATE_RUN], NULL),
+	[APPLICATION_STATE_ERROR] = SMF_CREATE_STATE(
+		application_state_error_entry, application_state_error_run, NULL, NULL, NULL),
+	[APPLICATION_STATE_SHUTDOWN] = SMF_CREATE_STATE(
+		application_state_shutdown_entry, application_state_shutdown_run,
+		application_state_shutdown_exit, NULL, NULL),
+	[APPLICATION_STATE_REVERT] = SMF_CREATE_STATE(
+		application_state_revert_entry, NULL, NULL,
+		&application_states[APPLICATION_STATE_SHUTDOWN], NULL),
+	[APPLICATION_STATE_REBOOT] = SMF_CREATE_STATE(
+		application_state_reboot_entry, NULL, NULL,
+		&application_states[APPLICATION_STATE_SHUTDOWN], NULL),
+	[APPLICATION_STATE_ENTER_BOOTLOADER] = SMF_CREATE_STATE(
+		application_state_enter_bootloader_entry, NULL, NULL,
+		&application_states[APPLICATION_STATE_SHUTDOWN], NULL),
+	[APPLICATION_STATE_SYSTEM_OFF] = SMF_CREATE_STATE(
+		application_state_system_off_entry, NULL, NULL,
+		&application_states[APPLICATION_STATE_SHUTDOWN], NULL),
+};
+/* clang-format on */
+
+/**
+ * @brief Inactivity timer: the device has been inactive for the inactivity timeout.
+ *
+ * @param work Inactivity work item.
+ */
+static void application_state_machine_inactivity_expired(struct module_runtime_delayable_work *work)
+{
+	ARG_UNUSED(work);
+	application_context.inactivity_running = false;
+	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_INACTIVITY_TIMEOUT);
+}
+
+/**
+ * @brief Quiesce timer: the services did not quiesce within the quiesce timeout.
+ *
+ * @param work Quiesce work item.
+ */
+static void application_state_machine_quiesce_expired(struct module_runtime_delayable_work *work)
+{
+	ARG_UNUSED(work);
+	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_QUIESCE_TIMEOUT);
+}
+
+/**
+ * @brief Record the start-up faults: failed and quarantined modules, failed self-test.
+ *
+ * @param result Result of the start-up sequence.
+ */
+static void
+application_state_machine_record_startup_faults(const struct application_startup_result *result)
+{
+	const uint32_t faulty_modules = result->failed_modules | result->quarantined_modules;
+
+	if (result->self_test_result < 0) {
+		application_context.startup_essential_failure = true;
+		application_context.startup_error_codes |=
+			BIT(APPLICATION_ERROR_CODE_UNATTRIBUTABLE);
+	}
+
+	/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-2: Zephyr section macro */
+	STRUCT_SECTION_FOREACH(module_runtime_module, module) {
+		const enum application_error_code error_code =
+			application_state_machine_module_error_code(module->name);
+
+		if ((faulty_modules & BIT(module_runtime_index(module))) == 0U) {
+			continue;
+		}
+
+		if (error_code != APPLICATION_ERROR_CODE_NONE) {
+			application_context.startup_error_codes |= BIT(error_code);
+		}
+
+		if (module->essential) {
+			application_context.startup_essential_failure = true;
+		}
+	}
+}
+
+/**
+ * @brief Start the state machine in Init and apply the result of the start-up sequence.
+ *
+ * @param result Result of the start-up sequence.
+ */
+void application_state_machine_start(const struct application_startup_result *result)
+{
+	__ASSERT_NO_MSG(result != NULL);
+
+	(void)module_runtime_delayable_work_cancel(&application_inactivity_work);
+	(void)module_runtime_delayable_work_cancel(&application_quiesce_work);
+	module_runtime_delayable_work_init(&application_inactivity_work,
+					   MODULE_RUNTIME_GET(application),
+					   application_state_machine_inactivity_expired);
+	module_runtime_delayable_work_init(&application_quiesce_work,
+					   MODULE_RUNTIME_GET(application),
+					   application_state_machine_quiesce_expired);
+
+	(void)memset(&application_context, 0, sizeof(application_context));
+	application_context.startup = *result;
+	application_context.power_source = result->power_source;
+	application_state_machine_record_startup_faults(result);
+
+	smf_set_initial(SMF_CTX(&application_context), &application_states[APPLICATION_STATE_INIT]);
+	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_STARTUP_COMPLETED);
+}
+
+/**
+ * @brief Update the facts of a service and run the events of the changed facts.
+ *
+ * @param service  Service that reported its state.
+ * @param healthy  The service reports no unrecoverable fault.
+ * @param quiesced The service reports that it is quiesced.
+ */
+static void application_state_machine_on_service_state(enum application_service service,
+						       bool healthy, bool quiesced)
+{
+	struct application_service_facts *facts = &application_context.facts[service];
+	const bool health_changed = (facts->unhealthy == healthy);
+	const bool quiesce_changed = (facts->quiesced != quiesced);
+
+	facts->unhealthy = !healthy;
+	facts->quiesced = quiesced;
+
+	if (health_changed) {
+		application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_HEALTH_CHANGED);
+	}
+
+	if (quiesce_changed) {
+		application_state_machine_run_event(
+			APPLICATION_STATE_MACHINE_EVENT_QUIESCE_CHANGED);
+	}
+
+	if (!health_changed && !quiesce_changed) {
+		application_state_machine_inactivity_update(false);
+	}
+}
+
+/**
+ * @brief Handle a message of power_state_channel.
+ *
+ * @param message Power source and charger state.
+ */
+void application_state_machine_on_power_state(const struct power_state_message *message)
+{
+	if (message->source == application_context.power_source) {
+		return;
+	}
+
+	application_context.power_source = message->source;
+	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_POWER_SOURCE_CHANGED);
+}
+
+/**
+ * @brief Handle a message of ble_transport_state_channel.
+ *
+ * @param message BLE state, health and quiesce state.
+ */
+void application_state_machine_on_ble_transport_state(
+	const struct ble_transport_state_message *message)
+{
+	application_context.ble_connected = (message->state == BLE_TRANSPORT_STATE_CONNECTED);
+	application_state_machine_on_service_state(APPLICATION_SERVICE_BLE_TRANSPORT,
+						   message->healthy, message->quiesced);
+}
+
+/**
+ * @brief Handle a message of crypto_state_channel.
+ *
+ * @param message Crypto activity, health and quiesce state.
+ */
+void application_state_machine_on_crypto_state(const struct crypto_state_message *message)
+{
+	application_context.crypto_busy = (message->activity == CRYPTO_ACTIVITY_BUSY);
+	application_state_machine_on_service_state(APPLICATION_SERVICE_CRYPTO, message->healthy,
+						   message->quiesced);
+}
+
+/**
+ * @brief Handle a message of nfc_state_channel.
+ *
+ * @param message NFC content health and quiesce state.
+ */
+void application_state_machine_on_nfc_state(const struct nfc_state_message *message)
+{
+	application_state_machine_on_service_state(APPLICATION_SERVICE_NFC, message->healthy,
+						   message->quiesced);
+}
+
+/**
+ * @brief Handle a message of nfc_event_channel: an RF event is an activity.
+ *
+ * @param message RF event.
+ */
+void application_state_machine_on_nfc_event(const struct nfc_event_message *message)
+{
+	ARG_UNUSED(message);
+	application_state_machine_inactivity_update(true);
+}
+
+/**
+ * @brief Handle a message of input_service_event_channel.
+ *
+ * Provisional gesture map: an extra-long press requests the bootloader (USB power only), a
+ * double press requests deep sleep (battery only). Every gesture is an activity.
+ *
+ * @param message Button gesture.
+ */
+void application_state_machine_on_input_service_event(
+	const struct input_service_event_message *message)
+{
+	application_state_machine_inactivity_update(true);
+
+	if (message->button != INPUT_SERVICE_BUTTON_BOOT) {
+		return;
+	}
+
+	switch (message->gesture) {
+	case INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS:
+		application_state_machine_run_event(
+			APPLICATION_STATE_MACHINE_EVENT_BOOTLOADER_REQUEST);
+		break;
+	case INPUT_SERVICE_GESTURE_DOUBLE_PRESS:
+		application_state_machine_run_event(
+			APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST);
+		break;
+	default:
+		break;
+	}
+}
+
+/**
+ * @brief Handle a message of management_request_channel.
+ *
+ * @param message Request of the management interface.
+ */
+void application_state_machine_on_management_request(
+	const struct management_request_message *message)
+{
+	switch (message->request) {
+	case MANAGEMENT_REQUEST_ENTER_BOOTLOADER:
+		application_state_machine_run_event(
+			APPLICATION_STATE_MACHINE_EVENT_BOOTLOADER_REQUEST);
+		break;
+	case MANAGEMENT_REQUEST_REBOOT:
+		application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_REBOOT_REQUEST);
+		break;
+	default:
+		break;
+	}
+}

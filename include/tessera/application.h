@@ -31,6 +31,8 @@ enum application_lifecycle_state {
 	APPLICATION_LIFECYCLE_STATE_ERROR,
 	/** Transient: the image in test mode failed its self-test and the device reboots. */
 	APPLICATION_LIFECYCLE_STATE_REVERT,
+	/** Transient: quiescing before a reboot into the application. */
+	APPLICATION_LIFECYCLE_STATE_REBOOT,
 	/** Transient: quiescing before the reboot into the bootloader. */
 	APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER,
 	/** Transient: quiescing before System OFF. */

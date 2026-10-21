@@ -1,0 +1,9 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Kconfig of the application unit tests: the application options and Zephyr.
+
+rsource "../../../app/Kconfig.application"
+
+source "Kconfig.zephyr"

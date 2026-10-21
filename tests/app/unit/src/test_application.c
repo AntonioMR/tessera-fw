@@ -1,0 +1,757 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Unit tests of the application: start-up sequence, state machine and its zbus wiring.
+ *
+ * The suite builds the application sources with the platform hooks replaced by fakes, and
+ * defines three empty modules with the names of the crypto, BLE transport and NFC services, so
+ * that their health and quiesce state count. Each test acts as the services: it publishes on
+ * their channels and checks the application states published on application_state_channel.
+ *
+ * The suite setup runs the real start-up sequence once. Each test then restarts the state
+ * machine with the start-up result it needs.
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/fff.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/zbus/zbus.h>
+#include <zephyr/ztest.h>
+
+#include <tessera/application.h>
+#include <tessera/ble_transport.h>
+#include <tessera/crypto.h>
+#include <tessera/input_service.h>
+#include <tessera/module_runtime.h>
+#include <tessera/nfc.h>
+#include <tessera/power.h>
+#include <tessera/usb_transport.h>
+
+#include "application_platform.h"
+#include "application_state_machine.h"
+
+#define TEST_SERVICE_QUEUE_PRIORITY   6
+#define TEST_SERVICE_QUEUE_STACK_SIZE 1024
+#define TEST_PUBLISH_TIMEOUT          K_MSEC(100)
+#define TEST_RECORDED_STATES_MAX      16
+
+/* Past the quiesce timeout and the inactivity timeout of prj.conf. */
+#define TEST_AFTER_QUIESCE_TIMEOUT K_MSEC(CONFIG_TESSERA_APPLICATION_QUIESCE_TIMEOUT_MS + 100)
+#define TEST_AFTER_INACTIVITY_TIMEOUT                                                              \
+	K_MSEC((CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S * 1000) + 100)
+#define TEST_BEFORE_INACTIVITY_TIMEOUT                                                             \
+	K_MSEC((CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S * 1000) * 7 / 10)
+
+FAKE_VALUE_FUNC(int, application_platform_self_test);
+FAKE_VALUE_FUNC(bool, application_platform_image_is_confirmed);
+FAKE_VALUE_FUNC(int, application_platform_image_confirm);
+FAKE_VALUE_FUNC(uint32_t, application_platform_quarantined_modules);
+FAKE_VOID_FUNC(application_platform_reboot, enum application_platform_reboot_target);
+FAKE_VOID_FUNC(application_platform_power_off);
+FAKE_VOID_FUNC(application_platform_quiesce_failed);
+
+/* Empty modules with the names of the services: crypto is essential, the others are not. */
+MODULE_RUNTIME_DEFINE(crypto, 10, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE, true,
+		      NULL);
+MODULE_RUNTIME_DEFINE(ble_transport, 20, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE,
+		      false, NULL);
+MODULE_RUNTIME_DEFINE(nfc, 30, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE, false,
+		      NULL);
+
+MODULE_RUNTIME_DECLARE(application);
+
+/** Application states published since the last reset of the recorder. */
+static struct application_state_message recorded_states[TEST_RECORDED_STATES_MAX];
+static size_t recorded_state_count;
+
+/** Application states published by the real start-up sequence of the suite setup. */
+static struct application_state_message startup_states[TEST_RECORDED_STATES_MAX];
+static size_t startup_state_count;
+
+/**
+ * @brief Record each application state. Runs in the publisher context: the application queue.
+ *
+ * @param channel application_state_channel.
+ */
+static void test_on_application_state(const struct zbus_channel *channel)
+{
+	const struct application_state_message *message = zbus_chan_const_msg(channel);
+
+	if (recorded_state_count < ARRAY_SIZE(recorded_states)) {
+		recorded_states[recorded_state_count] = *message;
+	}
+	recorded_state_count++;
+}
+
+ZBUS_LISTENER_DEFINE(test_application_state_listener, test_on_application_state);
+ZBUS_CHAN_ADD_OBS(application_state_channel, test_application_state_listener, 1);
+
+/** Work item that runs a test function on the application queue. */
+struct test_application_call {
+	struct module_runtime_work work;
+	struct k_sem done;
+	const struct application_startup_result *startup_result;
+};
+
+static struct test_application_call application_call;
+
+/**
+ * @brief Work handler: restart the state machine if a start-up result is given.
+ *
+ * @param work Work item of application_call.
+ */
+static void test_application_call_handler(struct module_runtime_work *work)
+{
+	struct test_application_call *call = CONTAINER_OF(work, struct test_application_call, work);
+
+	if (call->startup_result != NULL) {
+		application_state_machine_start(call->startup_result);
+	}
+	k_sem_give(&call->done);
+}
+
+/**
+ * @brief Run a work item on the application queue and wait for it.
+ *
+ * Every message published before the call has been handled when it returns.
+ *
+ * @param startup_result Start-up result to restart the state machine with, or NULL to only
+ *                       wait for the application queue.
+ */
+static void test_application_call(const struct application_startup_result *startup_result)
+{
+	application_call.startup_result = startup_result;
+	zassert_true(module_runtime_work_submit(&application_call.work) >= 0);
+	zassert_ok(k_sem_take(&application_call.done, K_SECONDS(1)));
+}
+
+/** @brief Wait until the application has handled every published message. */
+static void test_application_drain(void)
+{
+	test_application_call(NULL);
+}
+
+/**
+ * @brief Restart the state machine and clear the recorded states.
+ *
+ * @param startup_result Start-up result.
+ */
+static void test_restart(const struct application_startup_result *startup_result)
+{
+	test_application_drain();
+	recorded_state_count = 0;
+	test_application_call(startup_result);
+}
+
+/**
+ * @brief Start-up result of a healthy start.
+ *
+ * @param power_source Power source at the end of the start-up.
+ *
+ * @return Start-up result.
+ */
+static struct application_startup_result test_healthy_startup(enum power_source power_source)
+{
+	return (struct application_startup_result){
+		.self_test_result = 0,
+		.image_confirmed = true,
+		.power_source = power_source,
+	};
+}
+
+/**
+ * @brief Last recorded application state.
+ *
+ * @return Last recorded message.
+ */
+static const struct application_state_message *test_last_state(void)
+{
+	zassert_true(recorded_state_count > 0, "no application state published");
+	zassert_true(recorded_state_count <= ARRAY_SIZE(recorded_states), "too many states");
+
+	return &recorded_states[recorded_state_count - 1];
+}
+
+/**
+ * @brief Check the lifecycle state and the Run substate of the last recorded state.
+ *
+ * @param lifecycle_state Expected lifecycle state.
+ * @param run_substate    Expected Run substate.
+ */
+static void test_assert_state(enum application_lifecycle_state lifecycle_state,
+			      enum application_run_substate run_substate)
+{
+	const struct application_state_message *state = test_last_state();
+
+	zassert_equal(state->lifecycle_state, lifecycle_state, "lifecycle state %d, expected %d",
+		      state->lifecycle_state, lifecycle_state);
+	zassert_equal(state->run_substate, run_substate, "run substate %d, expected %d",
+		      state->run_substate, run_substate);
+}
+
+/**
+ * @brief Check that a lifecycle state was published since the last restart.
+ *
+ * For a transient state that may already be left, such as an aborted SystemOff.
+ *
+ * @param lifecycle_state Expected lifecycle state.
+ */
+static void test_assert_state_published(enum application_lifecycle_state lifecycle_state)
+{
+	const size_t count = MIN(recorded_state_count, ARRAY_SIZE(recorded_states));
+
+	for (size_t index = 0; index < count; index++) {
+		if (recorded_states[index].lifecycle_state == lifecycle_state) {
+			return;
+		}
+	}
+
+	zassert_unreachable("lifecycle state %d not published", lifecycle_state);
+}
+
+/**
+ * @brief Publish the power source and wait until the application handled it.
+ *
+ * @param source Power source.
+ */
+static void test_publish_power_source(enum power_source source)
+{
+	const struct power_state_message message = {.source = source};
+
+	zassert_ok(zbus_chan_pub(&power_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish a BOOT gesture and wait until the application handled it.
+ *
+ * @param gesture Gesture.
+ */
+static void test_publish_gesture(enum input_service_gesture gesture)
+{
+	const struct input_service_event_message message = {
+		.button = INPUT_SERVICE_BUTTON_BOOT,
+		.gesture = gesture,
+	};
+
+	zassert_ok(zbus_chan_pub(&input_service_event_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish a management request and wait until the application handled it.
+ *
+ * @param request Request.
+ */
+static void test_publish_management_request(enum management_request request)
+{
+	const struct management_request_message message = {.request = request};
+
+	zassert_ok(zbus_chan_pub(&management_request_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the state of every service and wait until the application handled them.
+ *
+ * @param healthy  Health of every service.
+ * @param quiesced Quiesce state of every service.
+ */
+static void test_publish_services(bool healthy, bool quiesced)
+{
+	const struct crypto_state_message crypto = {
+		.activity = CRYPTO_ACTIVITY_IDLE,
+		.healthy = healthy,
+		.quiesced = quiesced,
+	};
+	const struct ble_transport_state_message ble = {
+		.state = BLE_TRANSPORT_STATE_ADVERTISING,
+		.healthy = healthy,
+		.quiesced = quiesced,
+	};
+	const struct nfc_state_message nfc = {.healthy = healthy, .quiesced = quiesced};
+
+	zassert_ok(zbus_chan_pub(&crypto_state_channel, &crypto, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&ble_transport_state_channel, &ble, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&nfc_state_channel, &nfc, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the BLE state and wait until the application handled it.
+ *
+ * @param state   BLE state.
+ * @param healthy Health of the BLE transport.
+ */
+static void test_publish_ble_transport(enum ble_transport_state state, bool healthy)
+{
+	const struct ble_transport_state_message message = {
+		.state = state,
+		.healthy = healthy,
+		.quiesced = false,
+	};
+
+	zassert_ok(zbus_chan_pub(&ble_transport_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the crypto state and wait until the application handled it.
+ *
+ * @param healthy Health of the crypto service.
+ */
+static void test_publish_crypto_health(bool healthy)
+{
+	const struct crypto_state_message message = {
+		.activity = CRYPTO_ACTIVITY_IDLE,
+		.healthy = healthy,
+		.quiesced = false,
+	};
+
+	zassert_ok(zbus_chan_pub(&crypto_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish an NFC event and wait until the application handled it.
+ */
+static void test_publish_nfc_event(void)
+{
+	const struct nfc_event_message message = {.event = NFC_EVENT_RF_FIELD_DETECTED};
+
+	zassert_ok(zbus_chan_pub(&nfc_event_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Sleep, then wait until the application handled the expired timers.
+ *
+ * @param duration Time to sleep.
+ */
+static void test_sleep(k_timeout_t duration)
+{
+	k_sleep(duration);
+	test_application_drain();
+}
+
+/** @brief Reset the platform fakes to a healthy, confirmed image. */
+static void test_reset_platform_fakes(void)
+{
+	RESET_FAKE(application_platform_self_test);
+	RESET_FAKE(application_platform_image_is_confirmed);
+	RESET_FAKE(application_platform_image_confirm);
+	RESET_FAKE(application_platform_quarantined_modules);
+	RESET_FAKE(application_platform_reboot);
+	RESET_FAKE(application_platform_power_off);
+	RESET_FAKE(application_platform_quiesce_failed);
+	application_platform_image_is_confirmed_fake.return_val = true;
+}
+
+/**
+ * @brief Suite setup: start the application module, which runs the real start-up sequence.
+ *
+ * @return NULL: no suite fixture.
+ */
+static void *application_setup(void)
+{
+	test_reset_platform_fakes();
+	k_sem_init(&application_call.done, 0, 1);
+	module_runtime_work_init(&application_call.work, MODULE_RUNTIME_GET(application),
+				 test_application_call_handler);
+
+	zassert_ok(module_runtime_prepare(MODULE_RUNTIME_GET(application)));
+	zassert_ok(module_runtime_start(MODULE_RUNTIME_GET(application), K_SECONDS(2)));
+	test_application_drain();
+
+	startup_state_count = MIN(recorded_state_count, ARRAY_SIZE(startup_states));
+	memcpy(startup_states, recorded_states, startup_state_count * sizeof(startup_states[0]));
+
+	return NULL;
+}
+
+/**
+ * @brief Before each test: healthy platform fakes and no recorded state.
+ *
+ * @param fixture Unused.
+ */
+static void application_before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	test_reset_platform_fakes();
+}
+
+ZTEST_SUITE(application, NULL, application_setup, application_before, NULL, NULL);
+
+/** @verifies FW-13 */
+ZTEST(application, test_startup_sequence_starts_modules_and_runs_on_battery)
+{
+	struct module_runtime_status status;
+
+	zassert_equal(startup_state_count, 2);
+	zassert_equal(startup_states[0].lifecycle_state, APPLICATION_LIFECYCLE_STATE_INIT);
+	zassert_equal(startup_states[1].lifecycle_state, APPLICATION_LIFECYCLE_STATE_RUN);
+	zassert_equal(startup_states[1].run_substate, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_equal(startup_states[1].error_code, APPLICATION_ERROR_CODE_NONE);
+
+	module_runtime_status_get(MODULE_RUNTIME_GET(crypto), &status);
+	zassert_true(status.initialised);
+	module_runtime_status_get(MODULE_RUNTIME_GET(nfc), &status);
+	zassert_true(status.initialised);
+}
+
+ZTEST(application, test_startup_with_vbus_runs_usb_powered)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+
+	zassert_equal(recorded_states[0].lifecycle_state, APPLICATION_LIFECYCLE_STATE_INIT);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+/** @verifies FW-13 */
+ZTEST(application, test_image_in_test_mode_is_confirmed_when_the_self_test_passes)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.image_confirmed = false;
+	test_restart(&startup);
+
+	zassert_equal(application_platform_image_confirm_fake.call_count, 1);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+}
+
+/** @verifies FW-13 */
+ZTEST(application, test_image_in_test_mode_failing_the_self_test_is_reverted)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.image_confirmed = false;
+	startup.self_test_result = -ENOTSUP;
+	test_restart(&startup);
+
+	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_REVERT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(application_platform_reboot_fake.call_count, 0, "rebooted before quiesce");
+
+	test_publish_services(true, true);
+	zassert_equal(application_platform_reboot_fake.call_count, 1);
+	zassert_equal(application_platform_reboot_fake.arg0_val,
+		      APPLICATION_PLATFORM_REBOOT_TARGET_APPLICATION);
+}
+
+ZTEST(application, test_confirmed_image_failing_the_self_test_goes_to_error)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.self_test_result = -ENOTSUP;
+	test_restart(&startup);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_UNATTRIBUTABLE);
+}
+
+ZTEST(application, test_quarantined_essential_module_goes_to_error)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.quarantined_modules = BIT(module_runtime_index(MODULE_RUNTIME_GET(crypto)));
+	test_restart(&startup);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_CRYPTO);
+	zassert_equal(test_last_state()->quarantined_modules, startup.quarantined_modules);
+}
+
+ZTEST(application, test_failed_non_essential_module_runs_degraded)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.failed_modules = BIT(module_runtime_index(MODULE_RUNTIME_GET(nfc)));
+	test_restart(&startup);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NFC);
+}
+
+ZTEST(application, test_highest_priority_fault_gives_the_error_code)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.failed_modules = BIT(module_runtime_index(MODULE_RUNTIME_GET(nfc)));
+	test_restart(&startup);
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_OFF, false);
+
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_BLE);
+}
+
+ZTEST(application, test_vbus_changes_switch_the_run_substate)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+
+	test_publish_power_source(POWER_SOURCE_USB);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_equal(recorded_state_count, 4);
+}
+
+ZTEST(application, test_fault_of_an_essential_service_goes_to_error)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_publish_crypto_health(false);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_CRYPTO);
+}
+
+ZTEST(application, test_fault_of_a_non_essential_service_runs_degraded)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_OFF, false);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_BLE);
+
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_ADVERTISING, true);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
+}
+
+/** @verifies FW-09, FR-09 */
+ZTEST(application, test_bootloader_request_with_vbus_quiesces_then_enters_the_bootloader)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_publish_management_request(MANAGEMENT_REQUEST_ENTER_BOOTLOADER);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER,
+			  APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(application_platform_reboot_fake.call_count, 0, "rebooted before quiesce");
+
+	test_publish_services(true, true);
+	zassert_equal(application_platform_reboot_fake.call_count, 1);
+	zassert_equal(application_platform_reboot_fake.arg0_val,
+		      APPLICATION_PLATFORM_REBOOT_TARGET_BOOTLOADER);
+}
+
+/** @verifies FR-09, SW-10 */
+ZTEST(application, test_extra_long_press_with_vbus_requests_the_bootloader)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER,
+			  APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+/** @verifies FR-09, SW-10 */
+ZTEST(application, test_bootloader_request_on_battery_is_ignored)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS);
+	test_publish_management_request(MANAGEMENT_REQUEST_ENTER_BOOTLOADER);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_equal(recorded_state_count, 2);
+}
+
+ZTEST(application, test_other_gestures_do_not_change_the_state)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_LONG_PRESS);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	zassert_equal(recorded_state_count, 2);
+}
+
+/** @verifies FW-09 */
+ZTEST(application, test_reboot_request_quiesces_then_reboots)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_REBOOT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(application_platform_reboot_fake.call_count, 0, "rebooted before quiesce");
+
+	test_publish_services(true, true);
+	zassert_equal(application_platform_reboot_fake.call_count, 1);
+	zassert_equal(application_platform_reboot_fake.arg0_val,
+		      APPLICATION_PLATFORM_REBOOT_TARGET_APPLICATION);
+}
+
+/** @verifies FW-09 */
+ZTEST(application, test_reboot_proceeds_when_the_services_do_not_quiesce)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
+	test_sleep(TEST_AFTER_QUIESCE_TIMEOUT);
+
+	zassert_equal(application_platform_reboot_fake.call_count, 1);
+}
+
+/** @verifies FW-09, FW-10 */
+ZTEST(application, test_double_press_on_battery_quiesces_then_powers_off)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(application_platform_power_off_fake.call_count, 0, "off before quiesce");
+
+	test_publish_services(true, true);
+	zassert_equal(application_platform_power_off_fake.call_count, 1);
+	zassert_equal(application_platform_reboot_fake.call_count, 0);
+}
+
+/** @verifies FW-09 */
+ZTEST(application, test_system_off_is_aborted_when_the_services_do_not_quiesce)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_sleep(TEST_AFTER_QUIESCE_TIMEOUT);
+
+	zassert_equal(application_platform_quiesce_failed_fake.call_count, 1);
+	zassert_equal(application_platform_power_off_fake.call_count, 0);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+}
+
+/** @verifies FW-10 */
+ZTEST(application, test_inactivity_on_battery_enters_system_off)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+
+	test_assert_state_published(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF);
+}
+
+/** @verifies FW-10 */
+ZTEST(application, test_activity_restarts_the_inactivity_timer)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_sleep(TEST_BEFORE_INACTIVITY_TIMEOUT);
+	test_publish_nfc_event();
+	test_sleep(TEST_BEFORE_INACTIVITY_TIMEOUT);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	test_sleep(TEST_BEFORE_INACTIVITY_TIMEOUT);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_equal(recorded_state_count, 2, "inactivity expired despite the activity");
+
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+	test_assert_state_published(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF);
+}
+
+ZTEST(application, test_ble_connection_holds_the_inactivity_timer)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_CONNECTED, true);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_ADVERTISING, true);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+	test_assert_state_published(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF);
+}
+
+ZTEST(application, test_inactivity_does_not_apply_on_usb_power)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+/** @verifies FW-07 */
+ZTEST(application, test_error_is_left_only_by_a_request)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	startup.self_test_result = -EIO;
+	test_restart(&startup);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+
+	/* Healthy services, VBUS changes and gestures without meaning in Error: no exit. */
+	test_publish_services(true, false);
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+	test_publish_power_source(POWER_SOURCE_USB);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER,
+			  APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+ZTEST(application, test_error_on_battery_enters_system_off_after_inactivity)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.self_test_result = -EIO;
+	test_restart(&startup);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+
+	test_assert_state_published(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF);
+
+	/* Not quiesced: System OFF is aborted and the device stays in Error. */
+	test_sleep(TEST_AFTER_QUIESCE_TIMEOUT);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+ZTEST(application, test_reboot_request_in_error_reboots)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.self_test_result = -EIO;
+	test_restart(&startup);
+	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_REBOOT, APPLICATION_RUN_SUBSTATE_NONE);
+}

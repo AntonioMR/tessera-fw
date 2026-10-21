@@ -1,0 +1,52 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Application options. Sourced by app/Kconfig and by the application test suites.
+
+menu "Tessera application"
+
+config TESSERA_APPLICATION_QUEUE_PRIORITY
+	int "Priority of the application queue"
+	default 5
+	help
+	  Priority of the work queue that runs the application state machine.
+
+config TESSERA_APPLICATION_QUEUE_STACK_SIZE
+	int "Stack size of the application queue"
+	default 2048
+	help
+	  Stack size of the work queue that runs the application state
+	  machine, in bytes.
+
+config TESSERA_APPLICATION_MODULE_START_TIMEOUT_MS
+	int "Time limit of each module init"
+	default 500
+	range 1 60000
+	help
+	  Time Init waits for the init function of each module, in
+	  milliseconds. A module that does not finish in time is reported
+	  as failed.
+
+config TESSERA_APPLICATION_QUIESCE_TIMEOUT_MS
+	int "Quiesce timeout"
+	default 2000
+	range 500 10000
+	help
+	  Time the application waits for the services to quiesce before a
+	  reboot or System OFF, in milliseconds. On timeout a reboot
+	  proceeds and System OFF is aborted.
+
+config TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S
+	int "Inactivity before deep sleep"
+	default 900
+	range 0 86400
+	help
+	  Time without activity on battery before the device enters System
+	  OFF, in seconds. 0 disables the timeout.
+
+module = TESSERA_APPLICATION
+module-str = Application
+source "subsys/logging/Kconfig.template.log_config"
+
+endmenu

@@ -1,0 +1,105 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Application: system lifecycle state machine.
+ *
+ * Hierarchical SMF state machine: Init, Run (UsbPowered, Battery), Error, and the transient
+ * states Revert, Reboot, EnterBootloader and SystemOff, which quiesce the services before they
+ * reset or power off the device. Every function runs on the application queue.
+ *
+ * The state machine keeps the facts published by the services (power source, health, activity,
+ * quiesce state) and publishes the application state on application_state_channel whenever it
+ * changes.
+ */
+
+#ifndef TESSERA_APPLICATION_STATE_MACHINE_H_
+#define TESSERA_APPLICATION_STATE_MACHINE_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <tessera/ble_transport.h>
+#include <tessera/crypto.h>
+#include <tessera/input_service.h>
+#include <tessera/nfc.h>
+#include <tessera/power.h>
+#include <tessera/usb_transport.h>
+
+/** Result of the start-up sequence of Init. */
+struct application_startup_result {
+	/** Result of application_platform_self_test(). */
+	int self_test_result;
+	/** The running image is confirmed. */
+	bool image_confirmed;
+	/** Quarantined modules, not started, one bit per module_runtime_index(). */
+	uint32_t quarantined_modules;
+	/** Modules whose init function failed or timed out, one bit per module_runtime_index(). */
+	uint32_t failed_modules;
+	/** Power source at the end of the start-up. */
+	enum power_source power_source;
+};
+
+/**
+ * @brief Start the state machine in Init and apply the result of the start-up sequence.
+ *
+ * Resets every fact and timer, so it may be called again to restart the state machine.
+ *
+ * @param result Result of the start-up sequence.
+ */
+void application_state_machine_start(const struct application_startup_result *result);
+
+/**
+ * @brief Handle a message of power_state_channel.
+ *
+ * @param message Power source and charger state.
+ */
+void application_state_machine_on_power_state(const struct power_state_message *message);
+
+/**
+ * @brief Handle a message of ble_transport_state_channel.
+ *
+ * @param message BLE state, health and quiesce state.
+ */
+void application_state_machine_on_ble_transport_state(
+	const struct ble_transport_state_message *message);
+
+/**
+ * @brief Handle a message of crypto_state_channel.
+ *
+ * @param message Crypto activity, health and quiesce state.
+ */
+void application_state_machine_on_crypto_state(const struct crypto_state_message *message);
+
+/**
+ * @brief Handle a message of nfc_state_channel.
+ *
+ * @param message NFC content health and quiesce state.
+ */
+void application_state_machine_on_nfc_state(const struct nfc_state_message *message);
+
+/**
+ * @brief Handle a message of nfc_event_channel: activity.
+ *
+ * @param message RF event.
+ */
+void application_state_machine_on_nfc_event(const struct nfc_event_message *message);
+
+/**
+ * @brief Handle a message of input_service_event_channel: a gesture, mapped to an action.
+ *
+ * @param message Button gesture.
+ */
+void application_state_machine_on_input_service_event(
+	const struct input_service_event_message *message);
+
+/**
+ * @brief Handle a message of management_request_channel.
+ *
+ * @param message Request of the management interface.
+ */
+void application_state_machine_on_management_request(
+	const struct management_request_message *message);
+
+#endif /* TESSERA_APPLICATION_STATE_MACHINE_H_ */

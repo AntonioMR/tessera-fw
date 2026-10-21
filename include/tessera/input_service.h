@@ -8,8 +8,11 @@
  * The service publishes facts (which gesture on which button). The application decides what a
  * gesture means in each power source.
  *
+ * Each press is reported once, as the longest gesture it reached.
+ *
  * Provisional: the gesture vocabulary and its timing are defined by the operating modes and the
- * gesture map, and may change.
+ * gesture map, and may change. Planned thresholds: long press above 800 ms, extra-long press
+ * above 10 s.
  */
 
 #ifndef TESSERA_INPUT_SERVICE_H_
@@ -31,10 +34,12 @@ enum input_service_button {
 enum input_service_gesture {
 	/** Short press. */
 	INPUT_SERVICE_GESTURE_SHORT_PRESS,
+	/** Two short presses in a row. */
+	INPUT_SERVICE_GESTURE_DOUBLE_PRESS,
 	/** Long press. */
 	INPUT_SERVICE_GESTURE_LONG_PRESS,
-	/** Double press. */
-	INPUT_SERVICE_GESTURE_DOUBLE_PRESS,
+	/** Extra-long press. */
+	INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS,
 };
 
 /** Message of input_service_event_channel. */
