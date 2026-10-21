@@ -8,6 +8,7 @@
  */
 
 #include <errno.h>
+#include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -419,6 +420,28 @@ int module_runtime_delayable_work_schedule(struct module_runtime_delayable_work 
 }
 
 /**
+ * @brief Schedule a delayable work item, or move its deadline if it is already scheduled.
+ *
+ * @param work  Delayable work item, initialised with module_runtime_delayable_work_init().
+ * @param delay Delay before the work item runs, from now.
+ *
+ * @retval 0, 1, 2 As k_work_reschedule_for_queue().
+ * @retval -ENODEV The module was not prepared.
+ * @retval <0      Error from k_work_reschedule_for_queue().
+ */
+int module_runtime_delayable_work_reschedule(struct module_runtime_delayable_work *work,
+					     k_timeout_t delay)
+{
+	struct module_runtime_record *record = work->module->record;
+
+	if (!module_runtime_flag_test(record, MODULE_RUNTIME_FLAG_PREPARED)) {
+		return -ENODEV;
+	}
+
+	return k_work_reschedule_for_queue(&record->queue, &work->work, delay);
+}
+
+/**
  * @brief Cancel a delayable work item.
  *
  * @param work Delayable work item.
@@ -533,6 +556,27 @@ size_t module_runtime_count(void)
 	STRUCT_SECTION_COUNT(module_runtime_module, &count);
 
 	return count;
+}
+
+/**
+ * @brief Find a module by its name.
+ *
+ * @param name Module name, as given to MODULE_RUNTIME_DEFINE().
+ *
+ * @return The module, or NULL if no module has that name.
+ */
+const struct module_runtime_module *module_runtime_get_by_name(const char *name)
+{
+	__ASSERT_NO_MSG(name != NULL);
+
+	/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-2: Zephyr section macro */
+	STRUCT_SECTION_FOREACH(module_runtime_module, module) {
+		if (strcmp(module->name, name) == 0) {
+			return module;
+		}
+	}
+
+	return NULL;
 }
 
 /**

@@ -246,6 +246,16 @@ void module_runtime_delayable_work_init(struct module_runtime_delayable_work *wo
 int module_runtime_delayable_work_schedule(struct module_runtime_delayable_work *work,
 					   k_timeout_t delay);
 
+/**
+ * @brief Schedule a delayable work item, or move its deadline if it is already scheduled.
+ *
+ * @retval 0, 1, 2 As k_work_reschedule_for_queue().
+ * @retval -ENODEV The module was not prepared.
+ * @retval <0      Error from k_work_reschedule_for_queue().
+ */
+int module_runtime_delayable_work_reschedule(struct module_runtime_delayable_work *work,
+					     k_timeout_t delay);
+
 /** @brief Cancel a delayable work item. As k_work_cancel_delayable(). */
 int module_runtime_delayable_work_cancel(struct module_runtime_delayable_work *work);
 
@@ -277,6 +287,15 @@ size_t module_runtime_index(const struct module_runtime_module *module);
 
 /** @brief Number of defined modules. */
 size_t module_runtime_count(void);
+
+/**
+ * @brief Find a module by its name.
+ *
+ * @param name Module name, as given to MODULE_RUNTIME_DEFINE().
+ *
+ * @return The module, or NULL if no module has that name.
+ */
+const struct module_runtime_module *module_runtime_get_by_name(const char *name);
 
 /**
  * @brief Run a listener callback as a work item of its module.

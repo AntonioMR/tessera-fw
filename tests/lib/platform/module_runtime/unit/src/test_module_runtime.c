@@ -321,6 +321,7 @@ ZTEST(module_runtime, test_skipped_module_is_not_prepared)
 {
 	const struct module_runtime_module *skipped = MODULE_RUNTIME_GET(skipped);
 	struct module_runtime_work work;
+	struct module_runtime_delayable_work delayable_work;
 	size_t unused;
 	struct module_runtime_status status;
 
@@ -331,6 +332,10 @@ ZTEST(module_runtime, test_skipped_module_is_not_prepared)
 
 	module_runtime_work_init(&work, skipped, test_work_handler);
 	zassert_equal(module_runtime_work_submit(&work), -ENODEV);
+	module_runtime_delayable_work_init(&delayable_work, skipped, test_delayable_work_handler);
+	zassert_equal(module_runtime_delayable_work_schedule(&delayable_work, K_NO_WAIT), -ENODEV);
+	zassert_equal(module_runtime_delayable_work_reschedule(&delayable_work, K_NO_WAIT),
+		      -ENODEV);
 	zassert_equal(module_runtime_ping(skipped), -ENODEV);
 	zassert_equal(module_runtime_stack_unused_get(skipped, &unused), -ENODEV);
 }
@@ -377,6 +382,20 @@ ZTEST(module_runtime, test_delayable_work_runs_on_module_queue)
 	zassert_equal(work_context.thread, test_queue_thread(MODULE_RUNTIME_GET(bravo)));
 }
 
+/** @verifies FW-03 */
+ZTEST(module_runtime, test_rescheduled_delayable_work_runs_at_the_new_deadline)
+{
+	zassert_true(module_runtime_delayable_work_schedule(&work_context.delayable_work,
+							    K_MSEC(20)) >= 0);
+	k_sleep(K_MSEC(10));
+	zassert_true(module_runtime_delayable_work_reschedule(&work_context.delayable_work,
+							      K_MSEC(20)) >= 0);
+	zassert_equal(k_sem_take(&work_context.done, K_MSEC(15)), -EAGAIN,
+		      "ran at the old deadline");
+	zassert_ok(k_sem_take(&work_context.done, K_MSEC(100)));
+	zassert_equal(work_context.thread, test_queue_thread(MODULE_RUNTIME_GET(bravo)));
+}
+
 ZTEST(module_runtime, test_cancelled_delayable_work_does_not_run)
 {
 	zassert_true(module_runtime_delayable_work_schedule(&work_context.delayable_work,
@@ -414,4 +433,12 @@ ZTEST(module_runtime, test_stack_unused_is_reported)
 	zassert_ok(module_runtime_stack_unused_get(charlie, &unused));
 	zassert_true(unused > 0);
 	zassert_true(unused < charlie->stack_size);
+}
+
+ZTEST(module_runtime, test_module_is_found_by_name)
+{
+	zassert_equal_ptr(module_runtime_get_by_name("bravo"), MODULE_RUNTIME_GET(bravo));
+	zassert_equal_ptr(module_runtime_get_by_name("skipped"), MODULE_RUNTIME_GET(skipped));
+	zassert_is_null(module_runtime_get_by_name("bravo2"));
+	zassert_is_null(module_runtime_get_by_name(""));
 }
