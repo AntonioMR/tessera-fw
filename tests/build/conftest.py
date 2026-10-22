@@ -1,0 +1,60 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Build checks: inspections of the release build output.
+
+The checks read the build directory given with --release-build: a tessera/nrf52840 sysbuild
+build of app/ with EXTRA_CONF_FILE=release.conf. Without the option they are skipped, so that
+the suite can be collected with the host tests. scripts/run_static_checks.sh (builds) builds the
+release image and runs them.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+
+CONFIG_LINE = re.compile(r"^(CONFIG_\w+)=(.*)$")
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--release-build",
+        type=Path,
+        help="sysbuild build directory of the tessera/nrf52840 release image",
+    )
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "verifies(*identifiers): requirements verified by the test")
+
+
+def read_configuration(path: Path) -> dict[str, str]:
+    """Symbols of a Kconfig .config file: set symbols with their value, unset ones absent."""
+    configuration = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = CONFIG_LINE.match(line)
+        if match:
+            configuration[match.group(1)] = match.group(2)
+    return configuration
+
+
+@pytest.fixture(scope="session")
+def release_build(request) -> Path:
+    """Build directory of the release image, or skip when it is not given."""
+    directory = request.config.getoption("--release-build")
+    if directory is None:
+        pytest.skip("no --release-build given")
+    if not directory.is_dir():
+        pytest.fail(f"release build directory {directory} not found")
+    return directory
+
+
+@pytest.fixture(scope="session")
+def application_configuration(release_build) -> dict[str, str]:
+    """Final Kconfig configuration of the application image of the release build."""
+    path = release_build / "app" / "zephyr" / ".config"
+    if not path.is_file():
+        pytest.fail(f"{path} not found: not a sysbuild build of app/")
+    return read_configuration(path)

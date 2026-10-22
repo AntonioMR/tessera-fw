@@ -2,6 +2,8 @@
 build/
 build-*/
 twister-out*/
+# Build checks: source, not output.
+!tests/build/
 
 # ── West workspace (only present if the workspace root is this directory) ─────
 .west/

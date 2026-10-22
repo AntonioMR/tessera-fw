@@ -54,7 +54,7 @@ jobs:
 
       - name: Run Twister
         run: |
-          west twister -T firmware/tests -p native_sim \
+          west twister -T firmware/tests -T firmware/app -p native_sim \
             --coverage --coverage-tool gcovr --coverage-basedir firmware \
             --outdir twister-out --inline-logs
 

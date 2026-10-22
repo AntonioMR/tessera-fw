@@ -9,7 +9,8 @@
 #   checkpatch       checkpatch on the changes of the branch (base...HEAD)
 #   gitlint          commit messages of the branch (base..HEAD)
 #   static-analysis  CodeChecker on the product code (dedicated build, all modules enabled)
-#   builds           tessera/nrf52840 (sysbuild) and native_sim builds, warnings as errors
+#   builds           tessera/nrf52840 (sysbuild) and native_sim builds, warnings as errors, and
+#                    the release image with its build checks (tests/build)
 #
 # Options:
 #   --base REF   base of the branch for checkpatch and gitlint (default: origin/master)
@@ -110,6 +111,11 @@ check_builds() {
 		-o="-j${jobs}" app
 	west build -p always -b native_sim -d "${output_directory}/native_sim" \
 		-o="-j${jobs}" app
+
+	section "builds: tessera/nrf52840 release image and its build checks"
+	west build -p always -b tessera/nrf52840 -d "${output_directory}/tessera-release" \
+		-o="-j${jobs}" app -- -DEXTRA_CONF_FILE=release.conf
+	test-python -m pytest tests/build --release-build "${output_directory}/tessera-release"
 }
 
 selected_checks=()

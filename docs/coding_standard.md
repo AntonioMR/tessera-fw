@@ -246,7 +246,7 @@ Running it before opening a pull request means the static-checks workflow will n
 | `checkpatch` | checkpatch on the changes of the branch (`--base`, default `origin/master`) |
 | `gitlint` | Commit messages of the branch |
 | `static-analysis` | Static analysis build and CodeChecker (§5) |
-| `builds` | `tessera/nrf52840` (sysbuild) and `native_sim` builds |
+| `builds` | `tessera/nrf52840` (sysbuild) and `native_sim` builds, and the `tessera/nrf52840` release image with its build checks (`tests/build/`) |
 
 Builds and analysis run as many parallel jobs as there are CPUs; `--jobs` sets another number.
 
@@ -277,7 +277,7 @@ against a file with one violation of each.
 | Rule 16.3: no implicit fallthrough | `-Wimplicit-fallthrough`, part of `-Wextra` (P6) |
 | Rule 16.4, 16.6: `default` label, at least two clauses | `bugprone-switch-missing-default-case`, `hicpp-multiway-paths-covered` |
 | Rule 17.2: no recursion (P4) | `misc-no-recursion` |
-| Rule 18.8: no variable-length arrays | `-Wvla` (P6) |
+| Rule 18.8: no variable-length arrays | `-Wvla` (P6). The Zephyr logging macros, expanded in our code, use fixed-size buffers with `CONFIG_LOG_USE_VLA=n` (`app/debug.conf`) |
 | Rule 20.7: macro parameters in parentheses | `bugprone-macro-parentheses` |
 | Rule 21.1, 21.2: no reserved identifiers | `bugprone-reserved-identifier`, `clang-diagnostic-reserved-identifier` |
 | Rule 21.3: no dynamic allocation (P3) | `scripts/check_dynamic_allocation.py` |

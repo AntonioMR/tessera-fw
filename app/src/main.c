@@ -1,16 +1,46 @@
 /*
- * Tessera firmware - application entry point.
+ * Copyright (c) 2026 Antonio Morales
  *
- * Placeholder hello-world used to validate the west workspace bootstrap
- * (issue #39). Replaced by the real application in later M6 issues.
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Application entry point.
+ *
+ * main() starts the application module, whose init function runs the start-up sequence of Init
+ * on the application queue, then waits forever. The main thread is reserved for the supervisor,
+ * which monitors the module queues and feeds the hardware watchdog once fault handling exists.
  */
 
-#include <zephyr/kernel.h>
-#include <zephyr/sys/printk.h>
+#include <errno.h>
 
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#include <tessera/module_runtime.h>
+
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
+LOG_MODULE_DECLARE(application, CONFIG_TESSERA_APPLICATION_LOG_LEVEL);
+
+MODULE_RUNTIME_DECLARE(application);
+
+/**
+ * @brief Start the application module, then wait.
+ *
+ * @return Does not return.
+ */
 int main(void)
 {
-	printk("Tessera firmware: hello from %s\n", CONFIG_BOARD_TARGET);
+	int result = module_runtime_prepare(MODULE_RUNTIME_GET(application));
 
-	return 0;
+	if (result == 0) {
+		/* Init runs on the application queue: do not wait for it. */
+		result = module_runtime_start(MODULE_RUNTIME_GET(application), K_NO_WAIT);
+	}
+
+	if ((result != 0) && (result != -EAGAIN)) {
+		LOG_ERR("Cannot start the application (%d)", result);
+	}
+
+	for (;;) {
+		(void)k_sleep(K_FOREVER);
+	}
 }

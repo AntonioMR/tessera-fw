@@ -18,6 +18,8 @@
 		zephyr,console = &uart0;
 		zephyr,shell-uart = &uart0;
 		zephyr,boot-mode = &boot_mode0;
+		/* System entropy: RNG peripheral, which Renode models (it has no CryptoCell) */
+		zephyr,entropy = &rng;
 	};
 
 	/* LEDs are driven through N-MOSFETs (Q3, Q2) with 510k gate pull-downs */

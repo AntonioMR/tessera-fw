@@ -89,6 +89,15 @@ python scripts/generate_traceability_matrix.py --twister ../twister-out/twister.
   --output-dir build/traceability
 ```
 
+Build checks of the release image, which `scripts/run_static_checks.sh builds` also runs (without
+`--release-build` they are skipped):
+
+```bash
+cd firmware
+west build -b tessera/nrf52840 -d build/tessera-release app -- -DEXTRA_CONF_FILE=release.conf
+python -m pytest tests/build --release-build build/tessera-release
+```
+
 Self-test of the Renode platform used by the L3 suites (run from `firmware/`, details in
 [docs/renode_platform.md](../docs/renode_platform.md)):
 

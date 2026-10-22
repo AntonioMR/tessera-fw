@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20.0)
 
+# Build type: debug.conf by default, release.conf with -DEXTRA_CONF_FILE=release.conf.
+if(NOT DEFINED EXTRA_CONF_FILE AND NOT DEFINED CACHE{EXTRA_CONF_FILE})
+  set(EXTRA_CONF_FILE debug.conf)
+endif()
+
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(tessera_app)
 
