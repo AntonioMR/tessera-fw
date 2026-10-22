@@ -26,7 +26,7 @@ Test Tags           virtual-only
 *** Variables ***
 ${APPLICATION_ELF}          ${CURDIR}/../../build/renode/zephyr/zephyr.elf
 ${STATE_ROOT}               ${OUTPUT DIR}/flash-state
-${BOOT_BANNER}              Tessera firmware: hello from tessera/nrf52840
+${BOOT_BANNER}              Booting nRF Connect SDK
 
 # nRF52840 registers
 ${GPIO0_OUT_SET}            0x50000508

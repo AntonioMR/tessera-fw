@@ -108,6 +108,15 @@ mkdir -p build/renode-tests && cd build/renode-tests
 renode-test ../../renode/tests/tessera_platform.robot
 ```
 
+System suites on Renode (L3), with the same debug image. Every suite imports
+`system/resources/badge.resource`; the backend is selected with `--variable BACKEND:<name>`
+(default `renode`, keywords in `system/backends/renode/`):
+
+```bash
+cd firmware/build/renode-tests
+renode-test ../../tests/system/boot/application_start.robot
+```
+
 ## Adding a unit suite
 
 Example: unit suite of the `input` service. Create `tests/lib/services/input/unit/` with:
