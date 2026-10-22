@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Tessera badge — Insight SiP ISP1807-LR (nRF52840).
  * Pin map: tessera DOC-04 "Board pin assignment" (source: tessera-hw netlist).
  */

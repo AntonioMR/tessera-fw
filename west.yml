@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # West manifest for tessera-fw (T2 topology: this repository is the manifest).
 #
 # The nRF Connect SDK is pinned to a release tag. Never use a branch or

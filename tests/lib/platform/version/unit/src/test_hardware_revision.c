@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Unit tests of the version module: hardware-revision straps.
  *
  * The straps are on the fake GPIO controller, at the board pins: HW_VER_0 = 29,

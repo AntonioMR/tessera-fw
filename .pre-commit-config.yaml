@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # pre-commit hooks: the fast checks of docs/coding_standard.md (§5), run on every commit.
 #
 # Install once per clone: pre-commit install
@@ -67,6 +71,12 @@ repos:
         language: python
         entry: scripts/check_dynamic_allocation.py
         types_or: [c]
+
+      - id: license-header
+        name: license header (rule P9)
+        language: python
+        entry: scripts/check_license_header.py
+        types: [text]
 
       # The rules involve several files: every product C file is checked on each run.
       - id: zbus-channels

@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # nRF52840 NVMC peripheral model for Renode (Python peripheral, IronPython 2.7).
 #
 # Renode 1.17 maps the flash and UICR as plain memory and has no NVMC model: page erase requests

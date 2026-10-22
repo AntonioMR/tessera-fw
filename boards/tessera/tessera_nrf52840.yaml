@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 identifier: tessera/nrf52840
 name: Tessera-badge-nRF52840
 type: mcu

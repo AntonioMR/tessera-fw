@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Renode monitor commands for the external inputs of the Tessera board (IronPython 2.7).
 #
 #   board_input "<input>" "<asserted|released>"   set an input and remember its level

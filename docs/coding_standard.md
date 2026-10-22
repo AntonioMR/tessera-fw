@@ -167,6 +167,31 @@ Modules exchange notifications on zbus channels, following the architecture rule
 Checked by `scripts/check_zbus_channels.py`. A publication through a pointer to a channel cannot be
 attributed by the check and is not allowed.
 
+### 3.9 P9 — License header
+
+Every file starts with its license, as an SPDX identifier in its first lines. Files of this
+project carry the copyright notice, with the year the file was created, and Apache-2.0:
+
+```c
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * <description of the file>
+ */
+```
+
+- The same lines in the comment syntax of each file (`#` or `//`), after a shebang if there is
+  one.
+- The year is not updated when the file changes, and the header has no date or file version:
+  the history of a file is in git, and versions belong to the firmware image.
+- Copies of third-party files keep their own copyright and license.
+- Not required: documentation (`*.md`), `LICENSE`, empty placeholders (`.gitkeep`) and test
+  fixtures.
+
+The license text is in `LICENSE`. Checked by `scripts/check_license_header.py`.
+
 ## 4. Formatting and files
 
 ### 4.1 C code
@@ -204,6 +229,7 @@ checked with yamllint, using a copy of Zephyr's `.yamllint`.
 | H1 include check (`scripts/check_hardware_isolation.py`) | P5 | Yes | Yes |
 | Dynamic allocation check (`scripts/check_dynamic_allocation.py`) | P3, Rule 21.3 | Yes | Yes |
 | zbus channel check (`scripts/check_zbus_channels.py`) | P8 | Yes | Yes |
+| License header check (`scripts/check_license_header.py`) | P9 | Yes | Yes |
 | ruff, yamllint | §4.3, §4.4 | Yes | Yes |
 | gitlint (`.gitlint`, body structure rule in `scripts/gitlint/`) | P7 | Yes (commit message) | Yes (commits of the pull request) |
 | Compiler warnings | P6 | — | Every build |

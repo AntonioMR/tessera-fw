@@ -1,6 +1,10 @@
 :name: Tessera badge platform
 :description: Creates the Tessera machine with its flash state. Included by the image scripts.
 
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Creates the machine from tessera.repl, adds the Python peripheral models and loads the flash
 # and the UICR from $state_directory (erased when there are no files yet). The including script
 # programs the image.

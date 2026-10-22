@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # gitlint configuration: Conventional Commits and the commit message rules of
 # docs/coding_standard.md (P7). Project rules are in scripts/gitlint/.
 

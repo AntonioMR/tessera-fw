@@ -147,3 +147,8 @@ All other GPIOs are unconnected.
 
 The repository is self-contained: building it needs only this repository
 and the projects fetched by `west.yml`.
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE). Each file states its license with an SPDX identifier
+(docs/coding_standard.md, P9).

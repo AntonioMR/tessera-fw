@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Tessera badge — pin control.
  * Pin map: tessera DOC-04 "Board pin assignment" (source: tessera-hw netlist).
  */

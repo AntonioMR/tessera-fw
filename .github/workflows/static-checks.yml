@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 name: Static checks
 
 # Checks of the coding standard (docs/coding_standard.md §5) that pre-commit does not run on every

@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Static analysis environment of the development image (/opt/venvs/static-analysis).
 # The analyzers it runs (clang, clang-tidy, cppcheck) are system packages of the image.
 codechecker==6.29.1    # Zephyr SCA variant "codechecker"

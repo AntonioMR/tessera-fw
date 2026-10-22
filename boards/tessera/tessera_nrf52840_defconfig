@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Tessera badge — default configuration (applies to every image: b0, MCUboot, app).
 
 CONFIG_ARM_MPU=y

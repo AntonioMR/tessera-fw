@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 description: |
   STMicroelectronics ST25DVxxKC dynamic NFC/RFID tag (I2C side).
 

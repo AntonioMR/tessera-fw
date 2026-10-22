@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Internal libraries. Add one add_subdirectory_ifdef() per library.
 
 add_subdirectory_ifdef(CONFIG_TESSERA_MODULE_RUNTIME platform/module_runtime)

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 """Generate the requirement -> test traceability matrix of tessera-fw.
 
 The script reads the requirement IDs from docs/requirements.md and the requirement tags of the

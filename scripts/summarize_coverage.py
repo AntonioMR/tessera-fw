@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 """Summarize the test coverage of tessera-fw per layer and compare two summaries.
 
 Input: the gcovr JSON summary written by Twister (coverage_summary.json), from a run with

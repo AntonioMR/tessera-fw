@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Development and CI image for tessera-fw.
 #
 # Holds the tools only. The nRF Connect SDK sources stay in the west workspace (deps/), so the
@@ -15,7 +19,7 @@
 FROM ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.1@sha256:45b97cad97a9967c52d77d1d1a0f7dd8fe027edd17c05c3eda2eeadc23729418
 
 ARG NCS_VERSION=v3.4.1
-ARG IMAGE_REVISION=2
+ARG IMAGE_REVISION=3
 ARG RENODE_VERSION=1.17.0
 ARG RENODE_SHA256=4ba7c68b59e2447f188ef4b4b112fcccd2802582c460beedceb63b84e5605a5f
 

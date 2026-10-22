@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Test support shared by every Ztest suite.
  *
  * Defines the FFF globals once, so suites never use DEFINE_FFF_GLOBALS, and resets

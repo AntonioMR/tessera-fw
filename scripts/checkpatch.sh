@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Runs Zephyr's checkpatch on the changed lines, with the Zephyr configuration (.checkpatch.conf).
 #
 # Usage:

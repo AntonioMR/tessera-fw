@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Zephyr module build entry point (see zephyr/module.yml).
 # Applications live in app/ and are built with `west build ... app`.
 

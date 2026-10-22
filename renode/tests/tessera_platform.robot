@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 *** Comments ***
 Self-test of the Tessera Renode platform: board wiring, peripheral models and flash state files.
 It checks the platform, not the firmware: the pins and registers are driven from the monitor,

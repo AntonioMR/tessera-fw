@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 """Checks the hardware isolation rule H1 (docs/coding_standard.md, P5).
 
 nrfx, nRF HAL and SoC headers, and headers exclusive to the nRF Connect SDK may be included only

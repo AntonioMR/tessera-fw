@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Tessera badge — sysbuild defaults: NSIB (b0) -> MCUboot -> application.
 # The flash layout is static and defined in devicetree
 # (tessera_nrf52840-partitions.dtsi, #46). Signing keys are defined in #49;

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 """Checks the no-dynamic-allocation rule P3 (docs/coding_standard.md).
 
 Product code (app/, lib/, drivers/, boards/, include/) does not allocate memory at run time: no

@@ -1,4 +1,8 @@
 #!/bin/bash
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Smoke test of the development image: checks the tools, builds the firmware for every target and
 # runs the unit and integration tests and the host script tests.
 #

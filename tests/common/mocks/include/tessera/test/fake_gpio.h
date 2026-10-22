@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Fake GPIO controller for unit tests (L1).
  *
  * A devicetree node with compatible "tessera,fake-gpio" becomes a GPIO controller

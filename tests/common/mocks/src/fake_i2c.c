@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Fake I2C controller for unit tests (L1). See <tessera/test/fake_i2c.h>.
  */
 

@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # nRF52840 POWER peripheral model for Renode (Python peripheral, IronPython 2.7).
 #
 # Renode 1.17 has no POWER model: its NRF_CLOCK model owns the shared POWER/CLOCK page at

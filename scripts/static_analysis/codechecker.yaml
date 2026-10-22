@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # CodeChecker configuration of the static analysis (docs/coding_standard.md §5).
 #
 # Analyzers: Clang Static Analyzer (path-sensitive bug finding) and clang-tidy. cppcheck is not

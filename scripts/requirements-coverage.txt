@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Python dependencies of summarize_coverage.py and its tests.
 PyYAML==6.0.2
 pytest==8.3.3

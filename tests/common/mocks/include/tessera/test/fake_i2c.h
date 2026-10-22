@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Fake I2C controller for unit tests (L1).
  *
  * A devicetree node with compatible "tessera,fake-i2c" becomes an I2C controller

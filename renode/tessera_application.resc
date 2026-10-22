@@ -1,6 +1,10 @@
 :name: Tessera badge, application image
 :description: Runs a tessera/nrf52840 application built without bootloaders (--no-sysbuild).
 
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Run from the repository root:
 #   west build -b tessera/nrf52840 --no-sysbuild -d build/renode app
 #   renode renode/tessera_application.resc

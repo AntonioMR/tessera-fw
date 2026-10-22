@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 """gitlint rules of the Tessera commit message format (docs/coding_standard.md, P7).
 
 Loaded by gitlint through the extra-path option of .gitlint.

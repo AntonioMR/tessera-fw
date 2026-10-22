@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Version module: version information of the firmware and the hardware.
  *
  * Hardware revision: the board carries three revision straps, HW_VER[2:0], read

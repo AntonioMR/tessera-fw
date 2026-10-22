@@ -1,4 +1,7 @@
-# Copy of the Zephyr .editorconfig (ncs-v3.4.1), kept unchanged. See docs/coding_standard.md.
+# Copy of the Zephyr .editorconfig (ncs-v3.4.1), unchanged apart from the SPDX line. See
+# docs/coding_standard.md.
+#
+# SPDX-License-Identifier: Apache-2.0
 #
 # EditorConfig: https://editorconfig.org/
 

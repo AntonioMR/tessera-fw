@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Coverage layers of tessera-fw, used by scripts/summarize_coverage.py.
 #
 # Only app/, lib/ and drivers/ count. Every source file under them must belong to a layer:

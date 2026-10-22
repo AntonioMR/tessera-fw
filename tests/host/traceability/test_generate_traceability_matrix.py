@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests of scripts/generate_traceability_matrix.py."""
 
 import json

@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Tessera badge — flash layout for the NSIB (b0) -> MCUboot -> app boot chain
  * (devicetree partitions; NCS Partition Manager is not used).
  *

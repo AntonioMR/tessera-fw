@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Antonio Morales
+//
+// SPDX-License-Identifier: Apache-2.0
+//
 // Tessera badge platform for Renode: the nRF52840 of the ISP1807-LR module plus the board
 // devices of boards/tessera/tessera_nrf52840.dts. Pin numbers must follow the board devicetree.
 // Gaps and workarounds: docs/renode_platform.md.

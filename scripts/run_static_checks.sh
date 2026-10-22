@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Runs the checks of the coding standard that pre-commit does not run on every commit
 # (docs/coding_standard.md §5.1). CI runs this same script (.github/workflows/static-checks.yml).
 #

@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 # Renode monitor commands that keep the non-volatile memories of the emulated nRF52840 in files,
 # so their content survives between Renode sessions as it does on a real chip (IronPython 2.7).
 #
