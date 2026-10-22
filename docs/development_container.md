@@ -13,7 +13,7 @@ and the same commands.
 
 | Item | Value |
 |------|-------|
-| Image | `ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2` |
+| Image | `ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3` |
 | Tag scheme | `<NCS version>-<image revision>`, plus the short commit SHA |
 | Base image | Official NCS toolchain image `ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.1`, pinned by digest |
 | Definition | `.devcontainer/Dockerfile`, `.devcontainer/devcontainer.json` |
@@ -75,7 +75,7 @@ personal access token:
 Then pull the image:
 
 ```bash
-docker pull ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2
+docker pull ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
 ```
 
 ### 3b. Build the image locally
@@ -90,7 +90,7 @@ The first build takes 10 – 30 minutes, most of it downloading the base image. 
 not identical to the published one: the Ubuntu packages may have changed in between.
 
 To use a local build in the dev container, either tag it with the version the configuration
-expects (`docker tag ghcr.io/antoniomr/tessera-fw-dev:local ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2`),
+expects (`docker tag ghcr.io/antoniomr/tessera-fw-dev:local ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3`),
 or switch `devcontainer.json` from `"image"` to the commented `"build"` entry.
 
 ---
@@ -128,7 +128,7 @@ From the workspace root:
 
 ```bash
 docker run --rm -it --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD":/workdir -w /workdir ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2
+    -v "$PWD":/workdir -w /workdir ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
 ```
 
 Inside the container, build and test with the commands of

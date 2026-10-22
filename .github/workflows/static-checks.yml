@@ -32,7 +32,7 @@ jobs:
   commit-checks:
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -91,7 +91,7 @@ jobs:
   static-analysis:
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-2
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
