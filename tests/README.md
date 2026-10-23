@@ -98,22 +98,25 @@ west build -b tessera/nrf52840 -d build/tessera-release app -- -DEXTRA_CONF_FILE
 python -m pytest tests/build --release-build build/tessera-release
 ```
 
-Self-test of the Renode platform used by the L3 suites (run from `firmware/`, details in
-[docs/renode_platform.md](../docs/renode_platform.md)):
+Renode suites (L3): the self-test of the Renode platform (`renode/tests/`, details in
+[docs/renode_platform.md](../docs/renode_platform.md)) and the system suites (`system/`), on the
+debug image built without bootloaders. `scripts/run_renode_tests.sh` builds the image, runs every
+suite except the `needs-hw` tests and writes the results to `build/renode-tests/`; CI runs the
+same script:
+
+```bash
+firmware/scripts/run_renode_tests.sh
+firmware/scripts/run_renode_tests.sh --no-build tests/system/boot/application_start.robot
+```
+
+Every system suite imports `system/resources/badge.resource`; the backend is selected with
+`--variable BACKEND:<name>` (default `renode`, keywords in `system/backends/renode/`). To pass
+options of your own, run the launcher by hand from the results directory:
 
 ```bash
 cd firmware
 west build -b tessera/nrf52840 --no-sysbuild -d build/renode app
 mkdir -p build/renode-tests && cd build/renode-tests
-renode-test ../../renode/tests/tessera_platform.robot
-```
-
-System suites on Renode (L3), with the same debug image. Every suite imports
-`system/resources/badge.resource`; the backend is selected with `--variable BACKEND:<name>`
-(default `renode`, keywords in `system/backends/renode/`):
-
-```bash
-cd firmware/build/renode-tests
 renode-test ../../tests/system/boot/application_start.robot
 ```
 

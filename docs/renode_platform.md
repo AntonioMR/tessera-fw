@@ -50,7 +50,14 @@ Script variables, set before the `include` (or on the command line with `-e`) to
 | `$bin` | `build/renode/zephyr/zephyr.elf` | Application ELF |
 | `$state_directory` | `build/renode-state/` | Files that hold the flash and the UICR |
 
-The platform self-test:
+The platform self-test, alone or with the system suites (`scripts/run_renode_tests.sh --help`):
+
+```bash
+scripts/run_renode_tests.sh renode/tests/tessera_platform.robot
+scripts/run_renode_tests.sh
+```
+
+By hand, from the directory that receives the results:
 
 ```bash
 mkdir -p build/renode-tests && cd build/renode-tests
