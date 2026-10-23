@@ -1,7 +1,7 @@
 # Development container
 
 The development image `ghcr.io/antoniomr/tessera-fw-dev` holds every tool needed to build and
-test the firmware. CI runs in it (`.github/workflows/tests.yml`), and it can be used locally as a
+test the firmware. CI runs in it (`.github/workflows/ci.yml`), and it can be used locally as a
 VS Code dev container or from a terminal, so local and CI builds use the same toolchain.
 
 The image holds the tools only. The nRF Connect SDK sources stay in the west workspace
@@ -204,9 +204,8 @@ publishing it.
 3. Open a pull request. `container.yml` builds the image and runs the smoke test. It fails if the
    version tag already exists in the registry, that is, if `IMAGE_REVISION` was not bumped.
 4. Merge. `container.yml` publishes the new version on `master`.
-5. In a second commit, update the tag in `.github/workflows/tests.yml` and
-   `.github/workflows/static-checks.yml` (every job), in `.devcontainer/devcontainer.json`, and in
-   the examples of this document. It must come after the publication: CI pulls the image from the
+5. In a second commit, update the tag in `.github/workflows/ci.yml` (every job), in
+   `.devcontainer/devcontainer.json`, and in the examples of this document. It must come after the publication: CI pulls the image from the
    registry.
 
 To update the nRF Connect SDK: change the base image tag and digest, set `NCS_VERSION` and reset

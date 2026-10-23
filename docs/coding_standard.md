@@ -272,14 +272,14 @@ Running it before opening a pull request means the static-checks workflow will n
 | `checkpatch` | checkpatch on the changes of the branch (`--base`, default `origin/master`) |
 | `gitlint` | Commit messages of the branch |
 | `static-analysis` | Static analysis build and CodeChecker (§5) |
-| `builds` | `tessera/nrf52840` (sysbuild) and `native_sim` builds, and the `tessera/nrf52840` release image with its build checks (`tests/build/`) |
+| `builds` | `tessera/nrf52840` (sysbuild) and `native_sim` builds, the `tessera/nrf52840` release image with its build checks (`tests/build/`), and the footprint report of the `tessera/nrf52840` images (`build/static-checks/footprint/`) |
 
 Builds and analysis run as many parallel jobs as there are CPUs; `--jobs` sets another number.
 
-In CI, `.github/workflows/static-checks.yml` runs the script in two jobs, on every push to
-`master` and every pull request: `commit-checks` (`pre-commit`, `checkpatch` and `gitlint` on the
-commits of the pull request) and `static-analysis` (`static-analysis` and `builds`). A failed
-analysis uploads the CodeChecker results as an artefact.
+In CI, `.github/workflows/ci.yml` runs the script in three jobs, on every push to `master` and
+every pull request: `commit-checks` (`pre-commit`, `checkpatch` and `gitlint` on the commits of
+the pull request), `static-analysis` and `builds`. A failed analysis uploads the CodeChecker
+results as an artefact.
 
 ### 5.2 Coverage of the Zephyr Coding Guidelines
 

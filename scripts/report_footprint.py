@@ -20,7 +20,7 @@ For every image:
 
 The signature TLVs are not counted: imgtool already fails the build when the signed image does
 not fit in its slot. The report is informative: the exit status is 1 only on an input error.
-A usage at or above --warn-percent is printed as a warning.
+A usage at or above --warn-percent is printed as a warning (a workflow command in GitHub Actions).
 
 Writes footprint.md and footprint.json to the output directory.
 """
@@ -366,6 +366,11 @@ def report_json(footprints: list[ImageFootprint], skipped: list[str], revision: 
     }
 
 
+def warning_prefix() -> str:
+    """GitHub Actions shows a line with this prefix as an annotation of the run."""
+    return "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else "warning: "
+
+
 # ── Command line ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -402,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(markdown, end="")
     for warning in warnings_for(footprints, arguments.warn_percent):
-        print(f"warning: {warning}", file=sys.stderr)
+        print(f"{warning_prefix()}{warning}", file=sys.stderr)
     return 0
 
 

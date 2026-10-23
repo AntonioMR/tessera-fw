@@ -306,7 +306,8 @@ def test_warnings_at_or_above_threshold(footprint, sysbuild_build):
     assert footprint.warnings_for(footprints, warn_percent=95) == []
 
 
-def test_main_writes_markdown_and_json(footprint, sysbuild_build, tmp_path, capsys):
+def test_main_writes_markdown_and_json(footprint, sysbuild_build, tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     output = tmp_path / "out"
 
     status = footprint.main([str(sysbuild_build), "--output-dir", str(output), "--revision", "abc"])
@@ -332,3 +333,13 @@ def test_main_without_build_directory_fails(footprint, tmp_path, capsys):
 
     assert status == 1
     assert "no build directory" in capsys.readouterr().err
+
+
+def test_warnings_are_annotations_in_github_actions(
+    footprint, sysbuild_build, tmp_path, capsys, monkeypatch
+):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    footprint.main([str(sysbuild_build), "--output-dir", str(tmp_path / "out")])
+
+    assert "::warning::tessera/b0: flash 92.9 % used" in capsys.readouterr().err

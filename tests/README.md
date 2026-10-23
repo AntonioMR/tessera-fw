@@ -277,12 +277,16 @@ with the module they mock.
 
 ## Continuous integration
 
-`.github/workflows/tests.yml` runs on every pull request and on `master`. Both jobs run in the
-[development container](../docs/development_container.md) image:
+`.github/workflows/ci.yml` runs on every pull request and on `master`, in the
+[development container](../docs/development_container.md) image. The test jobs:
 
 1. **twister**: all L1 and L2 suites on `native_sim` with coverage, built with the host gcc.
    Uploads the `twister-report` and `coverage-report` artefacts and writes the coverage per
    layer to the job summary.
-2. **traceability**: the host script tests, the tag validation and the traceability matrix with
-   the Twister results. Uploads the `traceability-matrix` artefact and writes the matrix to the
-   job summary.
+2. **renode**: the L3 suites on Renode (`scripts/run_renode_tests.sh`). Uploads the
+   `renode-report` artefact.
+3. **traceability**: the host script tests, the tag validation and the traceability matrix with
+   the Twister, Renode and host test results. Uploads the `traceability-matrix` artefact and
+   writes the matrix to the job summary.
+4. **coverage-gate**, on pull requests: compares the coverage per layer with the latest green
+   run on `master` (`summarize_coverage.py compare`) and fails on a drop beyond the tolerance.

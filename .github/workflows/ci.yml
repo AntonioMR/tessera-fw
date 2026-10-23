@@ -1,0 +1,523 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+# The pipeline of tessera-fw: the checks of the coding standard, the builds and every virtual test
+# level. Every job runs in the development image (.devcontainer/), the same one used locally, and
+# calls the same script a developer runs (docs/continuous_integration.md):
+#
+# - commit-checks: pre-commit on every file, checkpatch and gitlint on the new commits
+# - static-analysis: CodeChecker on the product code
+# - builds: tessera/nrf52840 debug and release (sysbuild), native_sim, release build checks,
+#   footprint report; publishes the images, signed with the development keys
+# - twister: Ztest suites (L1, L2) on native_sim with coverage per layer
+# - renode: Robot Framework suites on the Renode platform (L3)
+# - traceability: host script tests and the requirement -> test matrix
+# - coverage-gate (pull requests): coverage per layer against the latest green run on master
+# - ci-result: one result for the whole pipeline, the check to require for merging
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# ccache keeps its files in the workspace, where actions/cache can save them.
+env:
+  CCACHE_MAXSIZE: 400M
+
+jobs:
+  commit-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    # bash loads the toolchain environment of the image (west, Twister, gcovr).
+    defaults:
+      run:
+        shell: bash
+
+    # Same layout as a local workspace: firmware/ (this repository), deps/ and .west/. The Zephyr
+    # tree is needed by checkpatch and by the hardware isolation check.
+    steps:
+      # The head of the pull request, not the merge commit GitHub creates: gitlint checks the
+      # commits as they will be merged. The whole history is needed for the commit range.
+      - uses: actions/checkout@v4
+        with:
+          path: firmware
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Restore west modules
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: west-deps-${{ hashFiles('firmware/west.yml') }}
+
+      - name: Fetch west modules
+        run: |
+          west init -l firmware
+          west update --narrow -o=--depth=1
+
+      - name: Restore pre-commit environments
+        uses: actions/cache@v4
+        with:
+          path: pre-commit-cache
+          key: pre-commit-${{ hashFiles('firmware/.pre-commit-config.yaml') }}
+
+      # Base of the range: the target branch of the pull request, or the previous head of master.
+      # A push without a previous head (a new branch) checks its last commit only.
+      # PRE_COMMIT_HOME is set here, not with the github.workspace context, which holds the path
+      # on the runner instead of the path inside the container.
+      - name: Run commit checks
+        env:
+          PULL_REQUEST_BASE: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          export PRE_COMMIT_HOME="${GITHUB_WORKSPACE}/pre-commit-cache"
+          if [[ -n "${PULL_REQUEST_BASE}" ]]; then
+            base="origin/${PULL_REQUEST_BASE}"
+          elif [[ -n "${PUSH_BEFORE}" && ! "${PUSH_BEFORE}" =~ ^0+$ ]]; then
+            base="${PUSH_BEFORE}"
+          else
+            base="HEAD~1"
+          fi
+          firmware/scripts/run_static_checks.sh --base "${base}" pre-commit checkpatch gitlint
+
+  static-analysis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: firmware
+
+      - name: Restore west modules
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: west-deps-${{ hashFiles('firmware/west.yml') }}
+
+      - name: Fetch west modules
+        run: |
+          west init -l firmware
+          west update --narrow -o=--depth=1
+
+      - name: Run static analysis
+        run: firmware/scripts/run_static_checks.sh static-analysis
+
+      - name: Upload static analysis results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-analysis-results
+          path: firmware/build/static-checks/static-analysis-results/
+
+  builds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: firmware
+
+      - name: Restore west modules
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: west-deps-${{ hashFiles('firmware/west.yml') }}
+
+      - name: Fetch west modules
+        run: |
+          west init -l firmware
+          west update --narrow -o=--depth=1
+
+      # Saved from master only (below): pull requests start from the cache of master.
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ccache
+          key: ccache-builds-${{ github.sha }}
+          restore-keys: ccache-builds-
+
+      - name: Run builds
+        run: |
+          export CCACHE_DIR="${GITHUB_WORKSPACE}/ccache"
+          firmware/scripts/run_static_checks.sh builds
+          ccache --show-stats
+
+      - name: Save compiler cache
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ccache
+          key: ccache-builds-${{ github.sha }}
+
+      - name: Write job summary
+        run: cat firmware/build/static-checks/footprint/footprint.md >> "$GITHUB_STEP_SUMMARY"
+
+      # The images are signed with the development keys of the SDK: never for a product.
+      - name: Upload images
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-images-development-keys
+          path: |
+            firmware/build/static-checks/tessera*/app/zephyr/zephyr.elf
+            firmware/build/static-checks/tessera*/app/zephyr/zephyr.signed.bin
+            firmware/build/static-checks/tessera*/app/zephyr/zephyr.signed.hex
+            firmware/build/static-checks/tessera*/mcuboot/zephyr/zephyr.elf
+            firmware/build/static-checks/tessera*/mcuboot_s1_variant/zephyr/zephyr.elf
+            firmware/build/static-checks/tessera*/b0/zephyr/zephyr.elf
+            firmware/build/static-checks/tessera*/b0/zephyr/zephyr.hex
+            firmware/build/static-checks/tessera*/signed_by_*
+            firmware/build/static-checks/tessera*/app_provision.hex
+            firmware/build/static-checks/tessera*/dfu_*.zip
+
+      - name: Upload footprint report
+        uses: actions/upload-artifact@v4
+        with:
+          name: footprint-report
+          path: firmware/build/static-checks/footprint/
+
+  twister:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: firmware
+
+      - name: Restore west modules
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: west-deps-${{ hashFiles('firmware/west.yml') }}
+
+      - name: Fetch west modules
+        run: |
+          west init -l firmware
+          west update --narrow -o=--depth=1
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ccache
+          key: ccache-twister-${{ github.sha }}
+          restore-keys: ccache-twister-
+
+      - name: Run Twister
+        run: |
+          export CCACHE_DIR="${GITHUB_WORKSPACE}/ccache"
+          west twister -T firmware/tests -T firmware/app -p native_sim \
+            --coverage --coverage-tool gcovr --coverage-basedir firmware \
+            --outdir twister-out --inline-logs
+          ccache --show-stats
+
+      - name: Save compiler cache
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ccache
+          key: ccache-twister-${{ github.sha }}
+
+      - name: Summarize coverage per layer
+        if: ${{ !cancelled() }}
+        run: |
+          test-python firmware/scripts/summarize_coverage.py summarize \
+            twister-out/coverage_summary.json \
+            --revision "${GITHUB_SHA::7}" \
+            --output-dir twister-out/coverage-by-layer
+          cat twister-out/coverage-by-layer/coverage_by_layer.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: twister-report
+          path: |
+            twister-out/twister.json
+            twister-out/twister.xml
+            twister-out/twister.log
+
+      # The coverage gate of the pull requests takes coverage_by_layer.json from the latest green
+      # run on master as its baseline.
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            twister-out/coverage/
+            twister-out/coverage_summary.json
+            twister-out/coverage-by-layer/
+
+  renode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: firmware
+
+      - name: Restore west modules
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: west-deps-${{ hashFiles('firmware/west.yml') }}
+
+      - name: Fetch west modules
+        run: |
+          west init -l firmware
+          west update --narrow -o=--depth=1
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ccache
+          key: ccache-renode-${{ github.sha }}
+          restore-keys: ccache-renode-
+
+      - name: Run Renode suites
+        run: |
+          export CCACHE_DIR="${GITHUB_WORKSPACE}/ccache"
+          firmware/scripts/run_renode_tests.sh --jobs 2
+
+      - name: Save compiler cache
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ccache
+          key: ccache-renode-${{ github.sha }}
+
+      - name: Upload test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: renode-report
+          path: |
+            firmware/build/renode-tests/robot_output.xml
+            firmware/build/renode-tests/log.html
+            firmware/build/renode-tests/report.html
+            firmware/build/renode-tests/logs/
+
+  traceability:
+    needs: [twister, renode]
+    # Failing tests do not hide the matrix: it shows which requirements they affect.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    # The repository scripts run with test-python, the test tools environment of the image.
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test the host scripts
+        run: |
+          test-python -m pytest tests/host \
+            --junit-xml=build/traceability/host-junit.xml
+
+      - name: Validate requirement tags
+        run: test-python scripts/generate_traceability_matrix.py --check
+
+      - name: Download Twister report
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: twister-report
+          path: build/twister
+
+      - name: Download Renode report
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: renode-report
+          path: build/renode
+
+      - name: Generate matrix
+        run: |
+          results=()
+          if [[ -f build/twister/twister.json ]]; then
+            results+=(--twister-report build/twister/twister.json)
+          else
+            echo "::warning::No Twister report: Ztest results are reported as not run"
+          fi
+          if [[ -f build/renode/robot_output.xml ]]; then
+            results+=(--robot-output renode=build/renode/robot_output.xml)
+          else
+            echo "::warning::No Renode report: Robot results are reported as not run"
+          fi
+          test-python scripts/generate_traceability_matrix.py \
+            "${results[@]}" \
+            --junit build/traceability/host-junit.xml \
+            --revision "${GITHUB_SHA::7}" \
+            --output-dir build/traceability
+
+      - name: Write job summary
+        run: cat build/traceability/traceability_matrix.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload matrix
+        uses: actions/upload-artifact@v4
+        with:
+          name: traceability-matrix
+          path: |
+            build/traceability/traceability_matrix.md
+            build/traceability/traceability_matrix.json
+
+  coverage-gate:
+    needs: twister
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # actions: read, to download the artefact of another run
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download coverage report
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-report
+          path: build/coverage/current
+
+      - name: Find baseline run
+        id: baseline
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'ci.yml',
+              branch: 'master',
+              event: 'push',
+              status: 'success',
+              per_page: 1,
+            });
+            const run = data.workflow_runs[0];
+            if (run) {
+              core.info(`Baseline: run ${run.id} (${run.head_sha.substring(0, 7)})`);
+              core.setOutput('run-id', run.id);
+            } else {
+              core.warning('No green run on master yet: no coverage baseline');
+            }
+
+      - name: Download baseline coverage report
+        if: ${{ steps.baseline.outputs.run-id }}
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-report
+          path: build/coverage/baseline
+          run-id: ${{ steps.baseline.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Compare coverage with master
+        if: ${{ steps.baseline.outputs.run-id }}
+        run: |
+          test-python scripts/summarize_coverage.py compare \
+            build/coverage/baseline/coverage-by-layer/coverage_by_layer.json \
+            build/coverage/current/coverage-by-layer/coverage_by_layer.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  ci-result:
+    needs:
+      - commit-checks
+      - static-analysis
+      - builds
+      - twister
+      - renode
+      - traceability
+      - coverage-gate
+    # Runs even when a job fails, which is when its result matters. coverage-gate is skipped on
+    # pushes; any job that fails or is cancelled fails the pipeline.
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "${RESULTS}"
+          failed="$(jq -r 'to_entries[] | select(.value.result == "failure"
+            or .value.result == "cancelled") | .key' <<< "${RESULTS}")"
+          if [[ -n "${failed}" ]]; then
+            echo "::error::Failed jobs: $(tr '\n' ' ' <<< "${failed}")"
+            exit 1
+          fi
