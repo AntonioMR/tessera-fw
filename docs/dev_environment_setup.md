@@ -32,7 +32,7 @@ and checks out every project imported from the nRF Connect SDK under
 ```
 <workspace>/                <- west workspace root
 ├── .west/                  <- west config
-├── deps/                   <- NCS + Zephyr + modules (~5 GB, generated)
+├── deps/                   <- NCS + Zephyr + modules (~3.5 GB, generated)
 │   ├── nrf/
 │   ├── zephyr/
 │   ├── nrfxlib/
@@ -191,9 +191,13 @@ west zephyr-export        # register the Zephyr CMake package
 
 - `west init -l` (local) does not clone anything. It creates `.west/config`
   with `manifest.path = firmware`.
-- `west update` downloads about 5 GB the first time and can take several
+- `west update` downloads about 3.5 GB the first time and can take several
   minutes. To fetch only the pinned commits and reduce download size, use
   `west update --narrow -o=--depth=1`.
+- The manifest leaves out the SDK projects the badge never uses (the
+  `name-blocklist` of `west.yml`). West does not delete the directory of a
+  project that leaves the manifest: in an existing workspace, remove it from
+  `deps/` by hand to recover the disk space.
 
 Check the workspace:
 
@@ -286,7 +290,7 @@ firmware on hardware.
 
 ## 8. Editor setup (optional)
 
-`deps/` holds about 5 GB of sources. If you open the workspace root in
+`deps/` holds about 3.5 GB of sources. If you open the workspace root in
 VS Code, exclude it from search and file watching in the workspace root's
 `.vscode/settings.json`:
 

@@ -49,7 +49,7 @@ other test tools in `.devcontainer/requirements-image.txt` and the static analys
 - Docker Engine, with your user in the `docker` group (`sudo usermod -aG docker $USER`, then log
   in again).
 - git.
-- About 15 GB of free disk: 6.5 GB for the image, 6 GB for `deps/`, the rest for builds.
+- About 13 GB of free disk: 6.5 GB for the image, 4 GB for `deps/`, the rest for builds.
 - Optional: VS Code with the **Dev Containers** extension (`ms-vscode-remote.remote-containers`).
 
 The NCS toolchain, nrfutil and the host packages of the native setup are **not** needed.

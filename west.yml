@@ -11,6 +11,10 @@
 # Note: path-prefix also applies to the importing project itself, so the
 # nrf project's path is "nrf" (resolved to deps/nrf), not "deps/nrf".
 #
+# The blocklist leaves out the projects of the SDK that the badge never uses,
+# which are most of the size of deps/. It applies to the local workspaces and to
+# CI alike. A project that becomes needed is removed from the list.
+#
 # See docs/dev_environment_setup.md.
 
 manifest:
@@ -29,3 +33,47 @@ manifest:
       path: nrf
       import:
         path-prefix: deps
+        name-blocklist:
+          # Radios and protocols the badge does not have (BLE only)
+          - matter
+          - openthread
+          - nrf_wifi
+          - hostap
+          - wfa-qt-control-app
+          - loramac-node
+          - canopennode
+          # TrustZone, which the nRF52840 does not have
+          - trusted-firmware-m
+          - tf-m-tests
+          - psa-arch-tests
+          - qcbor
+          - t_cose
+          # Second core and multi-core communication
+          - open-amp
+          - libmetal
+          # Display, audio, signal processing and machine learning
+          - lvgl
+          - liblc3
+          - libsbc
+          - cmsis-dsp
+          - cmsis-nn
+          # Cloud, OSCORE and context hub libraries
+          - azure-sdk-for-c
+          - uoscore-uedhoc
+          - chre
+          # Hardware abstraction layers of parts that are not on the board
+          - cirrus
+          - hal_tdk
+          - hal_wurthelektronik
+          # File systems the badge does not use
+          - fatfs
+          - dhara
+          # Simulators and test tools not chosen (BabbleSim, CMock, tracing, benchmarks)
+          - bsim
+          - nrf_hw_models
+          - edtt
+          - cmock
+          - net-tools
+          - mipi-sys-t
+          - percepio
+          - coremark
