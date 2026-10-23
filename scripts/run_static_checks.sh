@@ -13,8 +13,9 @@
 #   checkpatch       checkpatch on the changes of the branch (base...HEAD)
 #   gitlint          commit messages of the branch (base..HEAD)
 #   static-analysis  CodeChecker on the product code (dedicated build, all modules enabled)
-#   builds           tessera/nrf52840 (sysbuild) and native_sim builds, warnings as errors, and
-#                    the release image with its build checks (tests/build)
+#   builds           tessera/nrf52840 (sysbuild) and native_sim builds, warnings as errors, the
+#                    release image with its build checks (tests/build), and the footprint of the
+#                    tessera/nrf52840 images (build/static-checks/footprint/)
 #
 # Options:
 #   --base REF   base of the branch for checkpatch and gitlint (default: origin/master)
@@ -25,7 +26,8 @@
 
 set -euo pipefail
 
-repository_root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+script_path="$(realpath "${BASH_SOURCE[0]}")"
+repository_root="$(git -C "$(dirname "${script_path}")" rev-parse --show-toplevel)"
 cd "${repository_root}"
 
 # checkpatch and the hardware isolation check need the Zephyr tree. A workspace that has only been
@@ -42,8 +44,9 @@ jobs="$(nproc)"
 output_directory=build/static-checks
 static_analysis_directory=scripts/static_analysis
 
+# The help is the comment that follows the license header.
 usage() {
-	sed -n '2,/^$/{s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"
+	sed -n '6,/^$/{s/^# \{0,1\}//p}' "${script_path}"
 }
 
 section() {
@@ -120,6 +123,24 @@ check_builds() {
 	west build -p always -b tessera/nrf52840 -d "${output_directory}/tessera-release" \
 		-o="-j${jobs}" app -- -DEXTRA_CONF_FILE=release.conf
 	test-python -m pytest tests/build --release-build "${output_directory}/tessera-release"
+
+	section "builds: footprint of the tessera/nrf52840 images"
+	local footprint_directory="${output_directory}/footprint"
+	rm -rf "${footprint_directory}"
+	test-python scripts/report_footprint.py \
+		"${output_directory}/tessera" "${output_directory}/tessera-release" \
+		--output-dir "${footprint_directory}" --revision "$(git rev-parse --short HEAD)"
+	# Symbol-level ROM and RAM reports of the application image
+	local build application_directory report
+	for build in tessera tessera-release; do
+		application_directory="${output_directory}/${build}/app"
+		cmake --build "${application_directory}" --target rom_report ram_report \
+			> "${footprint_directory}/${build}-app-rom-ram.txt"
+		for report in rom ram; do
+			cp "${application_directory}/${report}.json" \
+				"${footprint_directory}/${build}-app-${report}.json"
+		done
+	done
 }
 
 selected_checks=()
