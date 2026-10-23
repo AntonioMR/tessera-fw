@@ -318,22 +318,29 @@ def report_markdown(
     warn_percent: float,
     revision: str | None,
 ) -> str:
+    """One table per build, in the order of the builds, read like a memory map: the image at the
+    highest flash address first."""
     title = "## Footprint"
     if revision:
         title += f" ({revision})"
-    rows = [
-        title,
-        "",
-        "| Build | Image | Partition | Offset | Flash | RAM |",
-        "|-------|-------|-----------|--------|-------|-----|",
-    ]
-    for footprint in footprints:
-        rows.append(
-            f"| {footprint.build} | {footprint.image} | {footprint.partition.name} "
-            f"| 0x{footprint.partition.address:x} "
-            f"| {format_usage(footprint.flash, warn_percent)} "
-            f"| {format_usage(footprint.ram, warn_percent)} |"
-        )
+    rows = [title]
+    builds = dict.fromkeys(footprint.build for footprint in footprints)
+    for build in builds:
+        rows += [
+            "",
+            f"### {build}",
+            "",
+            "| Image | Partition | Offset | Flash | RAM |",
+            "|-------|-----------|--------|-------|-----|",
+        ]
+        images = [footprint for footprint in footprints if footprint.build == build]
+        for footprint in sorted(images, key=lambda item: item.partition.address, reverse=True):
+            rows.append(
+                f"| {footprint.image} | {footprint.partition.name} "
+                f"| 0x{footprint.partition.address:x} "
+                f"| {format_usage(footprint.flash, warn_percent)} "
+                f"| {format_usage(footprint.ram, warn_percent)} |"
+            )
     rows += [
         "",
         f"Flash counts the MCUboot header and the space reserved for the image trailer. "

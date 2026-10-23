@@ -116,7 +116,8 @@ matrix and `coverage-gate` the coverage comparison.
 
 `scripts/report_footprint.py` measures every image of the `tessera/nrf52840` builds (b0,
 MCUboot, the application) against its partition. The partition is the `zephyr,code-partition` of
-the devicetree of the image, so the report follows the real layout. Flash counts the MCUboot
+the devicetree of the image, so the report follows the real layout. It has one table per build,
+read like a memory map: the image at the highest flash address first. Flash counts the MCUboot
 header and the space reserved for the image trailer; RAM counts up to the end of the last
 allocated section.
 

@@ -315,7 +315,7 @@ def test_main_writes_markdown_and_json(footprint, sysbuild_build, tmp_path, caps
     assert status == 0
     markdown = (output / "footprint.md").read_text(encoding="utf-8")
     assert "## Footprint (abc)" in markdown
-    assert "| tessera | b0 | b0_partition | 0x0 | 26624 / 28672 B (92.9 %) ⚠ |" in markdown
+    assert "| b0 | b0_partition | 0x0 | 26624 / 28672 B (92.9 %) ⚠ |" in markdown
     assert "Not measured (no image or no code partition): tessera/app_provision" in markdown
     report = json.loads((output / "footprint.json").read_text(encoding="utf-8"))
     assert report["revision"] == "abc"
@@ -343,3 +343,34 @@ def test_warnings_are_annotations_in_github_actions(
     footprint.main([str(sysbuild_build), "--output-dir", str(tmp_path / "out")])
 
     assert "::warning::tessera/b0: flash 92.9 % used" in capsys.readouterr().err
+
+
+def test_markdown_has_one_table_per_build_highest_address_first(footprint):
+    def image(build, name, address):
+        return footprint.ImageFootprint(
+            build=build,
+            image=name,
+            partition=footprint.Region(f"{name}_partition", address, 0x1000),
+            flash=footprint.Usage(0x100, 0x1000),
+            ram=footprint.Usage(0x100, SRAM_SIZE),
+        )
+
+    footprints = [
+        image("tessera", "app", 0x30000),
+        image("tessera", "mcuboot", 0x8000),
+        image("tessera", "b0", 0x0),
+        image("tessera", "mcuboot_s1_variant", 0x1C000),
+        image("tessera-release", "b0", 0x0),
+        image("tessera-release", "app", 0x30000),
+    ]
+
+    markdown = footprint.report_markdown(footprints, [], warn_percent=90, revision=None)
+
+    sections = markdown.split("### ")[1:]
+    assert [section.splitlines()[0] for section in sections] == ["tessera", "tessera-release"]
+    images = [
+        [line.split(" | ")[0].lstrip("| ") for line in section.splitlines()[4:] if line]
+        for section in sections
+    ]
+    assert images[0] == ["app", "mcuboot_s1_variant", "mcuboot", "b0"]
+    assert images[1][:2] == ["app", "b0"]
