@@ -278,7 +278,8 @@ with the module they mock.
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every pull request and on `master`, in the
-[development container](../docs/development_container.md) image. The test jobs:
+[development container](../docs/development_container.md) image. The test jobs (the whole
+pipeline is described in [docs/continuous_integration.md](../docs/continuous_integration.md)):
 
 1. **twister**: all L1 and L2 suites on `native_sim` with coverage, built with the host gcc.
    Uploads the `twister-report` and `coverage-report` artefacts and writes the coverage per

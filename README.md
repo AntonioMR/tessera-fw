@@ -34,6 +34,13 @@ Code follows the Zephyr Coding Guidelines and the project rules of
 Install the commit hooks with `pre-commit install` (see
 [step 6 of the setup](docs/dev_environment_setup.md#6-install-the-commit-hooks)).
 
+## Continuous integration
+
+Every push to `master` and every pull request runs `.github/workflows/ci.yml`: the checks of the
+coding standard, the builds with their footprint report and every virtual test level, in the
+development container. Its jobs, artefacts and the local command of each job:
+**[docs/continuous_integration.md](docs/continuous_integration.md)**.
+
 ## Board targets
 
 | Target | Use | Boot chain |
