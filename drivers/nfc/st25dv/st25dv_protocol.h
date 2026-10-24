@@ -47,6 +47,19 @@
 /* Start of the dynamic registers, the first address after the largest user memory. */
 #define ST25DV_DYNAMIC_REGISTERS_START 0x2000
 
+/* Number of dynamic registers: 0x2000 to 0x2007. The mailbox follows. */
+#define ST25DV_DYNAMIC_REGISTER_COUNT 8U
+
+/*
+ * I2C password commands, in the system configuration area: password address, password (MSB
+ * first), validation code, password again. Present opens or closes the I2C security session at
+ * the stop condition, with no write cycle. Write needs the session and starts a write cycle.
+ */
+#define ST25DV_PASSWORD_ADDRESS        0x0900
+#define ST25DV_PASSWORD_PRESENT_CODE   0x09
+#define ST25DV_PASSWORD_WRITE_CODE     0x07
+#define ST25DV_PASSWORD_COMMAND_LENGTH (ST25DV_PASSWORD_SIZE + 1U + ST25DV_PASSWORD_SIZE)
+
 /* Number of static registers: addresses 0x0000 to 0x0023, the last three reserved by ST. */
 #define ST25DV_STATIC_REGISTER_COUNT 0x24U
 

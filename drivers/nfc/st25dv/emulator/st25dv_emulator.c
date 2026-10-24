@@ -51,6 +51,14 @@ static const uint8_t st25dv_emulator_serial_number[] = {0x10, 0x32, 0x54, 0x76, 
 /* IC revision of the emulated device: any value, the datasheet gives none. */
 #define ST25DV_EMULATOR_IC_REVISION 0x12
 
+/* Distance between two area end registers (ENDA1, ENDA2, ENDA3). */
+#define ST25DV_EMULATOR_AREA_END_REGISTER_STEP 2U
+
+/* EH_CTRL_Dyn bits. */
+#define ST25DV_EMULATOR_EH_CTRL_EH_EN  BIT(0)
+#define ST25DV_EMULATOR_EH_CTRL_EH_ON  BIT(1)
+#define ST25DV_EMULATOR_EH_CTRL_VCC_ON BIT(3)
+
 /** Constant configuration of one emulator, from the devicetree. */
 struct st25dv_emulator_configuration {
 	/** Low-power-down line. No port if the devicetree has no lpd-gpios. */
@@ -69,6 +77,12 @@ struct st25dv_emulator_data {
 	uint8_t user_memory[ST25DV_MEMORY_SIZE_64KC];
 	/** Static registers of the system configuration area. */
 	uint8_t static_registers[ST25DV_STATIC_REGISTER_COUNT];
+	/** Dynamic registers, except I2C_SSO_Dyn (session_open). */
+	uint8_t dynamic_registers[ST25DV_DYNAMIC_REGISTER_COUNT];
+	/** I2C password, most significant byte first (I2C_PWD at 0x0900 to 0x0907). */
+	uint8_t password[ST25DV_PASSWORD_SIZE];
+	/** The I2C security session is open. */
+	bool session_open;
 	/** User memory size of the emulated variant, in bytes. */
 	uint16_t memory_size;
 	/** Internal address counter, shared by every device select. */
@@ -101,6 +115,43 @@ static void st25dv_emulator_busy_for(struct st25dv_emulator_data *data, uint64_t
 }
 
 /**
+ * @brief Set the dynamic registers from their static images, as at boot.
+ *
+ * @param data Emulator state.
+ */
+static void st25dv_emulator_load_dynamic_registers(struct st25dv_emulator_data *data)
+{
+	const uint8_t *registers = data->static_registers;
+	uint8_t *dynamic = data->dynamic_registers;
+	uint8_t energy_harvesting = 0;
+
+	if ((registers[ST25DV_REGISTER_EH_MODE] & BIT(0)) == 0) {
+		/* EH_MODE = 0: energy harvesting forced after boot. */
+		energy_harvesting = ST25DV_EMULATOR_EH_CTRL_EH_EN | ST25DV_EMULATOR_EH_CTRL_EH_ON;
+	}
+
+	memset(dynamic, 0, ST25DV_DYNAMIC_REGISTER_COUNT);
+	dynamic[ST25DV_DYNAMIC_REGISTER_GPO_CTRL - ST25DV_DYNAMIC_REGISTERS_START] =
+		registers[ST25DV_REGISTER_GPO1] & BIT(0);
+	dynamic[ST25DV_DYNAMIC_REGISTER_EH_CTRL - ST25DV_DYNAMIC_REGISTERS_START] =
+		energy_harvesting | ST25DV_EMULATOR_EH_CTRL_VCC_ON;
+	dynamic[ST25DV_DYNAMIC_REGISTER_RF_MNGT - ST25DV_DYNAMIC_REGISTERS_START] =
+		registers[ST25DV_REGISTER_RF_MNGT] & (BIT(0) | BIT(1));
+}
+
+/**
+ * @brief Boot the device from VCC: dynamic registers loaded, session closed, boot time.
+ *
+ * @param data Emulator state.
+ */
+static void st25dv_emulator_boot(struct st25dv_emulator_data *data)
+{
+	st25dv_emulator_load_dynamic_registers(data);
+	data->session_open = false;
+	st25dv_emulator_busy_for(data, ST25DV_BOOT_TIME_MAX_US);
+}
+
+/**
  * @brief Follow the low-power-down line.
  *
  * A line that is not an output reads low: the device has an internal pull-down. Releasing the
@@ -122,8 +173,11 @@ static void st25dv_emulator_update_power(struct st25dv_emulator_data *data)
 	}
 
 	data->low_power_down = low_power_down;
-	if (!low_power_down) {
-		st25dv_emulator_busy_for(data, ST25DV_BOOT_TIME_MAX_US);
+	if (low_power_down) {
+		/* The I2C security session needs VCC. */
+		data->session_open = false;
+	} else {
+		st25dv_emulator_boot(data);
 	}
 }
 
@@ -168,6 +222,110 @@ static bool st25dv_emulator_answers(struct st25dv_emulator_data *data)
 }
 
 /**
+ * @brief Find the area of a user memory address.
+ *
+ * @param data Emulator state.
+ * @param address User memory address.
+ *
+ * @return Area number, 1 to 4.
+ */
+static unsigned int st25dv_emulator_area_of(const struct st25dv_emulator_data *data,
+					    uint16_t address)
+{
+	for (unsigned int area = 1; area < 4U; area++) {
+		uint16_t end_register = ST25DV_REGISTER_ENDA1 +
+					((area - 1U) * ST25DV_EMULATOR_AREA_END_REGISTER_STEP);
+		uint32_t last_byte =
+			((uint32_t)data->static_registers[end_register] * ST25DV_AREA_GRANULARITY) +
+			ST25DV_AREA_GRANULARITY - 1U;
+
+		if (address <= last_byte) {
+			return area;
+		}
+	}
+
+	return 4;
+}
+
+/**
+ * @brief I2C access protection of an area (I2CSS), applied while the session is closed.
+ *
+ * @param data Emulator state.
+ * @param area Area number, 1 to 4.
+ *
+ * @return The two protection bits of the area: bit 0 for writes, bit 1 for reads.
+ */
+static uint8_t st25dv_emulator_area_protection(const struct st25dv_emulator_data *data,
+					       unsigned int area)
+{
+	if (data->session_open) {
+		return ST25DV_I2C_PROTECTION_NONE;
+	}
+
+	return (data->static_registers[ST25DV_REGISTER_I2CSS] >> ST25DV_I2CSS_SHIFT(area)) & 0x3U;
+}
+
+/**
+ * @brief Check whether a user memory byte can be read over I2C.
+ *
+ * Area 1 is always readable. Other areas need the session if their read protection is set.
+ *
+ * @param data Emulator state.
+ * @param address User memory address.
+ *
+ * @retval true  The byte can be read.
+ * @retval false The byte reads as 0xff.
+ */
+static bool st25dv_emulator_memory_is_readable(const struct st25dv_emulator_data *data,
+					       uint16_t address)
+{
+	unsigned int area = st25dv_emulator_area_of(data, address);
+
+	return (area == 1U) || ((st25dv_emulator_area_protection(data, area) & BIT(1)) == 0);
+}
+
+/**
+ * @brief Check whether a user memory byte can be written over I2C.
+ *
+ * @param data Emulator state.
+ * @param address User memory address.
+ *
+ * @retval true  The byte can be written.
+ * @retval false The byte is locked (LOCK_CCFILE) or write protected while the session is closed.
+ */
+static bool st25dv_emulator_memory_is_writable(const struct st25dv_emulator_data *data,
+					       uint16_t address)
+{
+	uint8_t locks = data->static_registers[ST25DV_REGISTER_LOCK_CCFILE];
+
+	if (((address < 4U) && ((locks & ST25DV_LOCK_CCFILE_BLOCK0) != 0)) ||
+	    ((address >= 4U) && (address < 8U) && ((locks & ST25DV_LOCK_CCFILE_BLOCK1) != 0))) {
+		return false;
+	}
+
+	return (st25dv_emulator_area_protection(data, st25dv_emulator_area_of(data, address)) &
+		BIT(0)) == 0;
+}
+
+/**
+ * @brief Read one dynamic register.
+ *
+ * @param data Emulator state.
+ * @param address Dynamic register address.
+ *
+ * @return Register value.
+ */
+static uint8_t st25dv_emulator_read_dynamic_register(const struct st25dv_emulator_data *data,
+						     uint16_t address)
+{
+	if (address == ST25DV_DYNAMIC_REGISTER_I2C_SSO) {
+		return data->session_open ? ST25DV_I2C_SSO_OPEN : 0;
+	}
+
+	return data->dynamic_registers[address - ST25DV_DYNAMIC_REGISTERS_START];
+}
+
+/**
  * @brief Read one byte at an address.
  *
  * @param data Emulator state.
@@ -186,11 +344,26 @@ static bool st25dv_emulator_read_byte(const struct st25dv_emulator_data *data, b
 			*value = data->static_registers[address];
 			return true;
 		}
+		if (data->session_open && (address >= ST25DV_PASSWORD_ADDRESS) &&
+		    (address < (ST25DV_PASSWORD_ADDRESS + ST25DV_PASSWORD_SIZE))) {
+			*value = data->password[address - ST25DV_PASSWORD_ADDRESS];
+			return true;
+		}
 		return false;
 	}
 
 	if (address < data->memory_size) {
+		if (!st25dv_emulator_memory_is_readable(data, address)) {
+			return false;
+		}
 		*value = data->user_memory[address];
+		return true;
+	}
+
+	/* On the ST25DV64KC the dynamic registers follow the user memory. */
+	if ((address >= ST25DV_DYNAMIC_REGISTERS_START) &&
+	    (address < (ST25DV_DYNAMIC_REGISTERS_START + ST25DV_DYNAMIC_REGISTER_COUNT))) {
+		*value = st25dv_emulator_read_dynamic_register(data, address);
 		return true;
 	}
 
@@ -257,6 +430,18 @@ static int st25dv_emulator_write_user_memory(struct st25dv_emulator_data *data,
 		return -EIO;
 	}
 
+	if (st25dv_emulator_area_of(data, start) != st25dv_emulator_area_of(data, end - 1U)) {
+		LOG_DBG("Write of 0x%04x..0x%04x across an area border", start, end - 1U);
+		return -EIO;
+	}
+
+	for (uint32_t address = start; address < end; address++) {
+		if (!st25dv_emulator_memory_is_writable(data, address)) {
+			LOG_DBG("Write at 0x%04x refused: protected", address);
+			return -EIO;
+		}
+	}
+
 	memcpy(&data->user_memory[start], bytes, length);
 	rows = ((end - 1U) / ST25DV_ROW_SIZE) - (start / ST25DV_ROW_SIZE) + 1U;
 	st25dv_emulator_busy_for(data, (uint64_t)rows * data->write_time_us);
@@ -265,6 +450,138 @@ static int st25dv_emulator_write_user_memory(struct st25dv_emulator_data *data,
 	data->statistics.write_transfers++;
 	data->statistics.programmed_rows += rows;
 	data->statistics.largest_write = MAX(data->statistics.largest_write, length);
+
+	return 0;
+}
+
+/**
+ * @brief Check a new area end against the programming rules of the device.
+ *
+ * ENDA1 needs ENDA2 and ENDA3 at the end of memory, ENDA2 needs ENDA3 there, and each end must
+ * be after the previous one.
+ *
+ * @param data Emulator state.
+ * @param address Static register address.
+ * @param value New value.
+ *
+ * @retval true  Not an area end, or a valid new area end.
+ * @retval false The new area end breaks the rules.
+ */
+static bool st25dv_emulator_area_end_is_accepted(const struct st25dv_emulator_data *data,
+						 uint16_t address, uint8_t value)
+{
+	const uint8_t *registers = data->static_registers;
+	uint8_t last_end = ST25DV_AREA_END(data->memory_size - 1U);
+	uint8_t end1 = registers[ST25DV_REGISTER_ENDA1];
+	uint8_t end2 = registers[ST25DV_REGISTER_ENDA2];
+	uint8_t end3 = registers[ST25DV_REGISTER_ENDA3];
+
+	switch (address) {
+	case ST25DV_REGISTER_ENDA1:
+		return (value <= end2) && (end2 == last_end) && (end3 == last_end);
+	case ST25DV_REGISTER_ENDA2:
+		return (end1 < value) && (value <= end3) && (end3 == last_end);
+	case ST25DV_REGISTER_ENDA3:
+		return (end2 < value) && (value <= last_end);
+	default:
+		return true;
+	}
+}
+
+/**
+ * @brief Write a static register: one byte, with the I2C security session.
+ *
+ * @param data Emulator state.
+ * @param address Register address.
+ * @param bytes Data bytes.
+ * @param length Number of data bytes.
+ *
+ * @retval 0    The register is written.
+ * @retval -EIO A byte is not acknowledged: nothing is written.
+ */
+static int st25dv_emulator_write_static_register(struct st25dv_emulator_data *data,
+						 uint16_t address, const uint8_t *bytes,
+						 uint32_t length)
+{
+	if (length != 1U) {
+		LOG_DBG("Write of %u bytes in the system area", length);
+		return -EIO;
+	}
+
+	if (!data->session_open) {
+		LOG_DBG("Write at 0x%04x refused: I2C security session closed", address);
+		return -EIO;
+	}
+
+	if (address > ST25DV_REGISTER_WRITABLE_LAST) {
+		LOG_DBG("Write at 0x%04x refused: read-only register", address);
+		return -EIO;
+	}
+
+	if (!st25dv_emulator_area_end_is_accepted(data, address, bytes[0])) {
+		LOG_DBG("Area end 0x%02x at 0x%04x refused", bytes[0], address);
+		return -EIO;
+	}
+
+	data->static_registers[address] = bytes[0];
+	st25dv_emulator_busy_for(data, data->write_time_us);
+	data->statistics.write_transfers++;
+	data->statistics.programmed_rows++;
+
+	return 0;
+}
+
+/**
+ * @brief I2C password command: present or write.
+ *
+ * Present compares the password and opens or closes the session. Write needs the session and
+ * starts a write cycle. If the two copies of the password differ, nothing happens.
+ *
+ * @param data Emulator state.
+ * @param bytes Password, validation code, password again.
+ * @param length Number of bytes.
+ *
+ * @retval 0    The command is accepted.
+ * @retval -EIO A byte is not acknowledged.
+ */
+static int st25dv_emulator_password_command(struct st25dv_emulator_data *data, const uint8_t *bytes,
+					    uint32_t length)
+{
+	const uint8_t *password = bytes;
+	const uint8_t *copy = &bytes[ST25DV_PASSWORD_SIZE + 1U];
+	bool copies_match;
+
+	if (length != ST25DV_PASSWORD_COMMAND_LENGTH) {
+		LOG_ERR("Password command of %u bytes", length);
+		return -EIO;
+	}
+
+	copies_match = memcmp(password, copy, ST25DV_PASSWORD_SIZE) == 0;
+
+	switch (bytes[ST25DV_PASSWORD_SIZE]) {
+	case ST25DV_PASSWORD_PRESENT_CODE:
+		if (copies_match) {
+			data->session_open =
+				memcmp(password, data->password, ST25DV_PASSWORD_SIZE) == 0;
+		}
+		break;
+	case ST25DV_PASSWORD_WRITE_CODE:
+		if (!data->session_open) {
+			LOG_DBG("Password write refused: I2C security session closed");
+			return -EIO;
+		}
+		if (copies_match) {
+			memcpy(data->password, password, ST25DV_PASSWORD_SIZE);
+			st25dv_emulator_busy_for(data, data->write_time_us);
+			data->statistics.programmed_rows++;
+		}
+		break;
+	default:
+		LOG_ERR("Unknown password validation code 0x%02x", bytes[ST25DV_PASSWORD_SIZE]);
+		return -EIO;
+	}
+
+	data->statistics.write_transfers++;
 
 	return 0;
 }
@@ -320,8 +637,14 @@ static int st25dv_emulator_process(struct st25dv_emulator_data *data, bool syste
 	}
 
 	if (system_area) {
-		LOG_DBG("System area write refused: I2C security session closed");
-		return -EIO;
+		if (data->address_counter == ST25DV_PASSWORD_ADDRESS) {
+			return st25dv_emulator_password_command(data,
+								&first->buf[ST25DV_ADDRESS_SIZE],
+								first->len - ST25DV_ADDRESS_SIZE);
+		}
+		return st25dv_emulator_write_static_register(data, data->address_counter,
+							     &first->buf[ST25DV_ADDRESS_SIZE],
+							     first->len - ST25DV_ADDRESS_SIZE);
 	}
 
 	if (data->address_counter >= ST25DV_DYNAMIC_REGISTERS_START) {
@@ -433,8 +756,11 @@ void st25dv_emulator_reset(const struct emul *target, enum st25dv_emulator_varia
 		ST25DV_UID_ALLOCATION_CLASS;
 	registers[ST25DV_REGISTER_IC_REV] = ST25DV_EMULATOR_IC_REVISION;
 
-	/* The factory initialises every user memory byte to 0x00. */
+	/* The factory initialises every user memory byte and the I2C password to 0x00. */
 	memset(data->user_memory, 0, sizeof(data->user_memory));
+	memset(data->password, 0, sizeof(data->password));
+	data->session_open = false;
+	st25dv_emulator_load_dynamic_registers(data);
 
 	data->address_counter = 0;
 	data->rf_busy = false;
@@ -517,6 +843,34 @@ int st25dv_emulator_set_static_register(const struct emul *target, uint16_t addr
 	data->static_registers[address] = value;
 
 	return 0;
+}
+
+/**
+ * @brief Set the I2C password directly, as a provisioned unit would have it.
+ *
+ * @param target ST25DV emulator.
+ * @param password Password, ST25DV_PASSWORD_SIZE bytes, most significant byte first.
+ */
+void st25dv_emulator_set_password(const struct emul *target, const uint8_t *password)
+{
+	struct st25dv_emulator_data *data = target->data;
+
+	memcpy(data->password, password, ST25DV_PASSWORD_SIZE);
+}
+
+/**
+ * @brief Check whether the I2C security session is open.
+ *
+ * @param target ST25DV emulator.
+ *
+ * @retval true  The session is open.
+ * @retval false The session is closed.
+ */
+bool st25dv_emulator_is_session_open(const struct emul *target)
+{
+	const struct st25dv_emulator_data *data = target->data;
+
+	return data->session_open;
 }
 
 /**

@@ -66,6 +66,24 @@ struct st25dv_data {
 	struct st25dv_information information;
 	/** The identification has been read and checked. */
 	bool identified;
+	/** The open I2C security session holds a power management reference. */
+	bool session_holds_power;
+};
+
+/*
+ * Passwords presented to close the I2C security session. One of them is wrong whatever the
+ * device password is, and a wrong password closes the session.
+ */
+static const uint8_t st25dv_closing_passwords[][ST25DV_PASSWORD_SIZE] = {
+	{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+	{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+};
+
+/* Static registers of the area ends, in programming order of the new ends. */
+static const uint16_t st25dv_area_end_registers[ST25DV_AREA_END_COUNT] = {
+	ST25DV_REGISTER_ENDA1,
+	ST25DV_REGISTER_ENDA2,
+	ST25DV_REGISTER_ENDA3,
 };
 
 /**
@@ -474,6 +492,466 @@ static int st25dv_api_write(const struct device *dev, uint16_t offset, const voi
 }
 
 /**
+ * @brief Erase a buffer that held a password, so that no copy stays in memory.
+ *
+ * Volatile accesses: the compiler cannot drop the stores to a buffer that is not used again.
+ *
+ * @param buffer Buffer to erase.
+ * @param length Length of the buffer in bytes.
+ */
+static void st25dv_erase(uint8_t *buffer, size_t length)
+{
+	volatile uint8_t *byte = buffer;
+
+	for (size_t index = 0; index < length; index++) {
+		byte[index] = 0;
+	}
+}
+
+/**
+ * @brief Send an I2C password command: present or write.
+ *
+ * @param configuration Device configuration.
+ * @param password Password, ST25DV_PASSWORD_SIZE bytes, most significant byte first.
+ * @param validation_code ST25DV_PASSWORD_PRESENT_CODE or ST25DV_PASSWORD_WRITE_CODE.
+ *
+ * @retval 0       The device accepted the command.
+ * @retval -EBUSY  The device does not answer.
+ * @retval -EACCES The device refused the command.
+ */
+static int st25dv_send_password_command(const struct st25dv_configuration *configuration,
+					const uint8_t *password, uint8_t validation_code)
+{
+	uint8_t frame[ST25DV_ADDRESS_SIZE + ST25DV_PASSWORD_COMMAND_LENGTH];
+	uint8_t *command = &frame[ST25DV_ADDRESS_SIZE];
+	int result;
+
+	sys_put_be16(ST25DV_PASSWORD_ADDRESS, frame);
+	memcpy(command, password, ST25DV_PASSWORD_SIZE);
+	command[ST25DV_PASSWORD_SIZE] = validation_code;
+	memcpy(&command[ST25DV_PASSWORD_SIZE + 1U], password, ST25DV_PASSWORD_SIZE);
+
+	result = st25dv_write_frame(configuration, st25dv_system_area_address(configuration), frame,
+				    sizeof(frame));
+	st25dv_erase(frame, sizeof(frame));
+
+	return result;
+}
+
+/**
+ * @brief Read whether the I2C security session is open.
+ *
+ * @param configuration Device configuration.
+ * @param[out] open The session is open.
+ *
+ * @retval 0  Success.
+ * @retval <0 Read error (see st25dv_read_bytes()).
+ */
+static int st25dv_read_session_state(const struct st25dv_configuration *configuration, bool *open)
+{
+	uint8_t status;
+	int result;
+
+	result = st25dv_read_bytes(configuration, configuration->i2c.addr,
+				   ST25DV_DYNAMIC_REGISTER_I2C_SSO, &status, sizeof(status));
+	if (result == 0) {
+		*open = (status & ST25DV_I2C_SSO_OPEN) != 0;
+	}
+
+	return result;
+}
+
+/**
+ * @brief Keep the device powered while the I2C security session is open.
+ *
+ * Power-down closes the session, so an open session holds a power management reference, which
+ * is released when the session closes. Called with the device taken (st25dv_acquire()).
+ *
+ * @param dev ST25DV device.
+ * @param open The session is open.
+ */
+static void st25dv_follow_session(const struct device *dev, bool open)
+{
+	struct st25dv_data *data = dev->data;
+	int result;
+
+	if (open && !data->session_holds_power) {
+		result = pm_device_runtime_get(dev);
+		if (result < 0) {
+			LOG_ERR("Cannot keep the device powered for the session (%d)", result);
+			return;
+		}
+		data->session_holds_power = true;
+	} else if (!open && data->session_holds_power) {
+		result = pm_device_runtime_put(dev);
+		if (result < 0) {
+			LOG_ERR("Cannot release the device after the session (%d)", result);
+		}
+		data->session_holds_power = false;
+	} else {
+		/* Nothing changes. */
+	}
+}
+
+/**
+ * @brief Write one static register and wait for the end of its write cycle.
+ *
+ * @param configuration Device configuration.
+ * @param address Register address.
+ * @param value New value.
+ *
+ * @retval 0          Success.
+ * @retval -EACCES    The device refused the write.
+ * @retval -EBUSY     The device does not answer.
+ * @retval -ETIMEDOUT The write cycle did not end within the maximum write time.
+ */
+static int st25dv_write_register(const struct st25dv_configuration *configuration, uint16_t address,
+				 uint8_t value)
+{
+	uint8_t frame[ST25DV_ADDRESS_SIZE + 1U];
+	int result;
+
+	sys_put_be16(address, frame);
+	frame[ST25DV_ADDRESS_SIZE] = value;
+
+	result = st25dv_write_frame(configuration, st25dv_system_area_address(configuration), frame,
+				    sizeof(frame));
+	if (result == 0) {
+		result = st25dv_wait_for_write_cycle(configuration);
+	}
+
+	return result;
+}
+
+/**
+ * @brief I2C_CFG bits that the devicetree address fixes: device code and E0.
+ *
+ * @param configuration Device configuration.
+ *
+ * @return Expected value of the I2C_CFG bits in ST25DV_I2C_CFG_ADDRESS_MASK.
+ */
+static uint8_t st25dv_i2c_cfg_address_bits(const struct st25dv_configuration *configuration)
+{
+	uint16_t address = configuration->i2c.addr;
+
+	return (uint8_t)(((address >> 3) & 0x0fU) | ((address & 0x01U) << 4));
+}
+
+/**
+ * @brief Check a set of area ends against the programming rules of the device.
+ *
+ * Each end is before the next one, unless it is the last end of the memory, which every
+ * following end then repeats.
+ *
+ * @param area_ends ENDA1, ENDA2 and ENDA3.
+ * @param last_end Area end register value of the last byte of the memory.
+ *
+ * @retval true  The ends are valid.
+ * @retval false The ends are invalid.
+ */
+static bool st25dv_area_ends_are_valid(const uint8_t *area_ends, uint8_t last_end)
+{
+	if (area_ends[ST25DV_AREA_END_COUNT - 1U] > last_end) {
+		return false;
+	}
+
+	for (size_t index = 0; index < (ST25DV_AREA_END_COUNT - 1U); index++) {
+		bool at_last_end = area_ends[index] == last_end;
+
+		if (at_last_end && (area_ends[index + 1U] != last_end)) {
+			return false;
+		}
+
+		if (!at_last_end && (area_ends[index] >= area_ends[index + 1U])) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/**
+ * @brief Program the area ends with the procedure of the device.
+ *
+ * An end register can only be written while the following ones are at the end of the memory.
+ * Step 1 moves ENDA3, then ENDA2, to the end of the memory. Step 2 writes ENDA1, ENDA2 and
+ * ENDA3 in this order. Registers that already hold the needed value are not written: writing
+ * the same value can break the rules (an end equal to the next one).
+ *
+ * @param configuration Device configuration.
+ * @param area_ends New ENDA1, ENDA2 and ENDA3, valid for the memory size.
+ * @param last_end Area end register value of the last byte of the memory.
+ *
+ * @retval 0  Success.
+ * @retval <0 Read or write error (see st25dv_write_register()).
+ */
+static int st25dv_program_area_ends(const struct st25dv_configuration *configuration,
+				    const uint8_t *area_ends, uint8_t last_end)
+{
+	uint8_t registers[ST25DV_REGISTER_ENDA3 - ST25DV_REGISTER_ENDA1 + 1];
+	uint8_t current[ST25DV_AREA_END_COUNT];
+	int result;
+
+	result = st25dv_read_bytes(configuration, st25dv_system_area_address(configuration),
+				   ST25DV_REGISTER_ENDA1, registers, sizeof(registers));
+	if (result < 0) {
+		return result;
+	}
+
+	for (size_t index = 0; index < ST25DV_AREA_END_COUNT; index++) {
+		current[index] =
+			registers[st25dv_area_end_registers[index] - ST25DV_REGISTER_ENDA1];
+	}
+
+	if (memcmp(current, area_ends, sizeof(current)) == 0) {
+		return 0;
+	}
+
+	/* Step 1: ENDA3, then ENDA2, at the end of the memory. */
+	for (size_t step = 0; (result == 0) && (step < (ST25DV_AREA_END_COUNT - 1U)); step++) {
+		size_t index = ST25DV_AREA_END_COUNT - 1U - step;
+
+		if (current[index] != last_end) {
+			result = st25dv_write_register(configuration,
+						       st25dv_area_end_registers[index], last_end);
+			current[index] = last_end;
+		}
+	}
+
+	/* Step 2: the new ends, from ENDA1 to ENDA3. */
+	for (size_t index = 0; (result == 0) && (index < ST25DV_AREA_END_COUNT); index++) {
+		if (current[index] != area_ends[index]) {
+			result = st25dv_write_register(
+				configuration, st25dv_area_end_registers[index], area_ends[index]);
+			current[index] = area_ends[index];
+		}
+	}
+
+	return result;
+}
+
+/**
+ * @brief Driver API: open the I2C security session.
+ *
+ * @param dev ST25DV device.
+ * @param password I2C password.
+ *
+ * @retval 0  The session is open.
+ * @retval <0 See st25dv_open_session().
+ */
+static int st25dv_api_open_session(const struct device *dev, const uint8_t *password)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	bool open = false;
+	int result;
+
+	__ASSERT_NO_MSG(password != NULL);
+
+	result = st25dv_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result =
+		st25dv_send_password_command(configuration, password, ST25DV_PASSWORD_PRESENT_CODE);
+	if (result == 0) {
+		result = st25dv_read_session_state(configuration, &open);
+	}
+
+	if (result == 0) {
+		st25dv_follow_session(dev, open);
+		if (!open) {
+			LOG_WRN("Wrong I2C password");
+			result = -EACCES;
+		}
+	}
+
+	st25dv_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: close the I2C security session.
+ *
+ * Presents the closing passwords one after the other until the session is closed: the first
+ * one opens the session if it happens to be the device password, the second one then closes it.
+ *
+ * @param dev ST25DV device.
+ *
+ * @retval 0  The session is closed.
+ * @retval <0 See st25dv_close_session().
+ */
+static int st25dv_api_close_session(const struct device *dev)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	bool open = true;
+	int result;
+
+	result = st25dv_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	for (size_t index = 0;
+	     (result == 0) && open && (index < ARRAY_SIZE(st25dv_closing_passwords)); index++) {
+		result =
+			st25dv_send_password_command(configuration, st25dv_closing_passwords[index],
+						     ST25DV_PASSWORD_PRESENT_CODE);
+		if (result == 0) {
+			result = st25dv_read_session_state(configuration, &open);
+		}
+	}
+
+	if (result == 0) {
+		__ASSERT(!open, "two different passwords opened the session");
+		st25dv_follow_session(dev, false);
+	}
+
+	st25dv_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: change the I2C password.
+ *
+ * @param dev ST25DV device.
+ * @param new_password New I2C password.
+ *
+ * @retval 0  Success.
+ * @retval <0 See st25dv_change_password().
+ */
+static int st25dv_api_change_password(const struct device *dev, const uint8_t *new_password)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	int result;
+
+	__ASSERT_NO_MSG(new_password != NULL);
+
+	result = st25dv_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result = st25dv_send_password_command(configuration, new_password,
+					      ST25DV_PASSWORD_WRITE_CODE);
+	if (result == 0) {
+		result = st25dv_wait_for_write_cycle(configuration);
+	}
+
+	st25dv_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: read a static register.
+ *
+ * @param dev ST25DV device.
+ * @param address Register address.
+ * @param[out] value Register value.
+ *
+ * @retval 0  Success.
+ * @retval <0 See st25dv_read_configuration().
+ */
+static int st25dv_api_read_configuration(const struct device *dev, uint16_t address, uint8_t *value)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	int result;
+
+	__ASSERT_NO_MSG(value != NULL);
+
+	if (address >= ST25DV_STATIC_REGISTER_COUNT) {
+		return -EINVAL;
+	}
+
+	result = st25dv_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result = st25dv_read_bytes(configuration, st25dv_system_area_address(configuration),
+				   address, value, 1);
+
+	st25dv_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: write a static register.
+ *
+ * @param dev ST25DV device.
+ * @param address Register address.
+ * @param value New value.
+ *
+ * @retval 0  Success.
+ * @retval <0 See st25dv_write_configuration().
+ */
+static int st25dv_api_write_configuration(const struct device *dev, uint16_t address, uint8_t value)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	int result;
+
+	if (address > ST25DV_REGISTER_WRITABLE_LAST) {
+		return -EINVAL;
+	}
+
+	if ((address == ST25DV_REGISTER_I2C_CFG) &&
+	    ((value & ST25DV_I2C_CFG_ADDRESS_MASK) != st25dv_i2c_cfg_address_bits(configuration))) {
+		LOG_ERR("I2C_CFG 0x%02x would move the device to another address", value);
+		return -EINVAL;
+	}
+
+	result = st25dv_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result = st25dv_write_register(configuration, address, value);
+
+	st25dv_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: split the user memory into areas.
+ *
+ * @param dev ST25DV device.
+ * @param area_ends ENDA1, ENDA2 and ENDA3.
+ *
+ * @retval 0  Success.
+ * @retval <0 See st25dv_set_area_ends().
+ */
+static int st25dv_api_set_area_ends(const struct device *dev, const uint8_t *area_ends)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	struct st25dv_data *data = dev->data;
+	uint8_t last_end;
+	int result;
+
+	__ASSERT_NO_MSG(area_ends != NULL);
+
+	result = st25dv_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	last_end = ST25DV_AREA_END(data->information.memory_size - 1U);
+	if (st25dv_area_ends_are_valid(area_ends, last_end)) {
+		result = st25dv_program_area_ends(configuration, area_ends, last_end);
+	} else {
+		result = -EINVAL;
+	}
+
+	st25dv_release(dev);
+
+	return result;
+}
+
+/**
  * @brief Drive the low-power-down line.
  *
  * @param configuration Device configuration.
@@ -574,6 +1052,12 @@ static DEVICE_API(st25dv, st25dv_api) = {
 	.get_information = st25dv_api_get_information,
 	.read = st25dv_api_read,
 	.write = st25dv_api_write,
+	.open_session = st25dv_api_open_session,
+	.close_session = st25dv_api_close_session,
+	.change_password = st25dv_api_change_password,
+	.read_configuration = st25dv_api_read_configuration,
+	.write_configuration = st25dv_api_write_configuration,
+	.set_area_ends = st25dv_api_set_area_ends,
 };
 
 #define ST25DV_DEFINE(inst)                                                                        \

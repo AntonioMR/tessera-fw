@@ -33,9 +33,12 @@ enum st25dv_emulator_variant {
 
 /** Counters of the I2C traffic since the last reset. */
 struct st25dv_emulator_statistics {
-	/** Accepted write transfers that carried data (device selects alone are not counted). */
+	/**
+	 * Accepted write transfers that carried data, password commands included (device selects
+	 * alone are not counted).
+	 */
 	unsigned int write_transfers;
-	/** EEPROM rows programmed, one write cycle each. */
+	/** EEPROM write cycles: user memory rows, static registers and password writes. */
 	unsigned int programmed_rows;
 	/** Largest number of data bytes in one accepted write transfer. */
 	size_t largest_write;
@@ -100,6 +103,26 @@ int st25dv_emulator_write_memory(const struct emul *target, uint16_t offset, con
  * @retval -EINVAL No static register at this address.
  */
 int st25dv_emulator_set_static_register(const struct emul *target, uint16_t address, uint8_t value);
+
+/**
+ * @brief Set the I2C password directly, as a provisioned unit would have it.
+ *
+ * The factory password is 0x00 in every byte.
+ *
+ * @param target ST25DV emulator.
+ * @param password Password, ST25DV_PASSWORD_SIZE bytes, most significant byte first.
+ */
+void st25dv_emulator_set_password(const struct emul *target, const uint8_t *password);
+
+/**
+ * @brief Check whether the I2C security session is open.
+ *
+ * @param target ST25DV emulator.
+ *
+ * @retval true  The session is open.
+ * @retval false The session is closed.
+ */
+bool st25dv_emulator_is_session_open(const struct emul *target);
 
 /**
  * @brief Make the RF interface busy or free.
