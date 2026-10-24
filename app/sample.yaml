@@ -40,7 +40,7 @@ tests:
       - native_sim
     build_only: true
     extra_args:
-      - EXTRA_CONF_FILE=release.conf
+      - FILE_SUFFIX=release
 
   tessera.application.build.release.tessera:
     platform_allow:
@@ -48,4 +48,4 @@ tests:
     build_only: true
     sysbuild: true
     extra_args:
-      - EXTRA_CONF_FILE=release.conf
+      - FILE_SUFFIX=release

@@ -5,7 +5,7 @@
 """Build checks: inspections of the release build output.
 
 The checks read the build directory given with --release-build: a tessera/nrf52840 sysbuild
-build of app/ with EXTRA_CONF_FILE=release.conf. Without the option they are skipped, so that
+build of app/ with FILE_SUFFIX=release. Without the option they are skipped, so that
 the suite can be collected with the host tests. scripts/run_static_checks.sh (builds) builds the
 release image and runs them.
 """
@@ -57,4 +57,13 @@ def application_configuration(release_build) -> dict[str, str]:
     path = release_build / "app" / "zephyr" / ".config"
     if not path.is_file():
         pytest.fail(f"{path} not found: not a sysbuild build of app/")
+    return read_configuration(path)
+
+
+@pytest.fixture(scope="session")
+def bootloader_configuration(release_build) -> dict[str, str]:
+    """Final Kconfig configuration of the b0 image of the release build."""
+    path = release_build / "b0" / "zephyr" / ".config"
+    if not path.is_file():
+        pytest.fail(f"{path} not found: the release build has no b0 image")
     return read_configuration(path)

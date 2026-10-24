@@ -4,8 +4,8 @@
 #
 # Tessera badge — sysbuild defaults: NSIB (b0) -> MCUboot -> application.
 # The flash layout is static and defined in devicetree
-# (tessera_nrf52840-partitions.dtsi, #46). Signing keys are defined in #49;
-# until then the NCS development keys are used.
+# (tessera_nrf52840-partitions.dtsi). The signing keys are set by the
+# application (app/sysbuild.conf).
 
 if BOARD_TESSERA_NRF52840
 
@@ -18,6 +18,22 @@ choice MCUBOOT_MODE
 endchoice
 
 config SECURE_BOOT_APPCORE
+	default y
+
+# b0 verifies MCUboot with the Oberon software backend instead of the
+# CryptoCell-310: Renode does not model the CryptoCell, and with Oberon it runs
+# the same b0 as the badge. The signature format does not depend on the backend.
+choice SECURE_BOOT_APPCORE_HASH_TYPE
+	default SECURE_BOOT_APPCORE_HASH_TYPE_SOFTWARE
+endchoice
+
+choice SECURE_BOOT_APPCORE_SIGNATURE_TYPE
+	default SECURE_BOOT_APPCORE_SIGNATURE_TYPE_SOFTWARE
+endchoice
+
+# One hex file with every image and the b0 provision data, for programming and
+# for Renode: merged_tessera_nrf52840.hex.
+config MERGED_HEX_FILES
 	default y
 
 # Partition Manager is deprecated; the devicetree layout is authoritative.

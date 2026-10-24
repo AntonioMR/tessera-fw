@@ -98,7 +98,7 @@ The absolute targets of each layer (`summarize --enforce-targets`) are not enfor
 
 | Artefact | Job | Contents |
 |----------|-----|----------|
-| `firmware-images-development-keys` | `builds` | For the debug (`tessera/`) and release (`tessera-release/`) builds: the ELF files of every image, the signed application, MCUboot signed for b0 (`signed_by_*`), b0, the provisioning data and the DFU packages |
+| `firmware-images-development-keys` | `builds` | For the debug (`tessera/`) and release (`tessera-release/`) builds: the merged hex file of all images (`merged_tessera_nrf52840.hex`), the ELF files of every image, the signed application, MCUboot signed for b0 (`signed_by_*`), b0, the provisioning data and the DFU packages |
 | `footprint-report` | `builds` | `footprint.md` and `.json`, ROM and RAM reports of the application (`<build>-app-rom.json`, `-ram.json`, `-rom-ram.txt`) |
 | `static-analysis-results` | `static-analysis`, on failure | CodeChecker results |
 | `twister-report` | `twister` | `twister.json`, `twister.xml`, `twister.log` |
@@ -106,8 +106,9 @@ The absolute targets of each layer (`summarize --enforce-targets`) are not enfor
 | `renode-report` | `renode` | `robot_output.xml`, `log.html`, `report.html`, Renode logs |
 | `traceability-matrix` | `traceability` | `traceability_matrix.md` and `.json` |
 
-The images are signed with the development keys of the nRF Connect SDK. They are for testing
-only, never for a product.
+The images are signed with development keys: b0 verifies MCUboot with the keys of `keys/dev/`,
+and MCUboot verifies the application with the development key of the nRF Connect SDK. They are
+for testing only, never for a product.
 
 Job summaries: `builds` shows the footprint, `twister` the coverage per layer, `traceability` the
 matrix and `coverage-gate` the coverage comparison.

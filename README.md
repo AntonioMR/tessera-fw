@@ -62,7 +62,11 @@ nets must update the table and the board devicetree
 
 - **Boot chain:** the board enables NSIB (b0) and MCUboot by default
   (`boards/tessera/Kconfig.sysbuild`), so a plain `west build` produces all
-  images. Flash `build/tessera/merged.hex`.
+  images. Flash `build/tessera/merged_tessera_nrf52840.hex`. The images are
+  signed with the development keys of `keys/dev/`.
+- **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
+  which every image receives: the application adds `app/release.conf` and b0
+  adds `app/sysbuild/b0_release.conf` (no console output or logging).
 - **Flash layout:** defined in devicetree
   (`boards/tessera/tessera_nrf52840-partitions.dtsi`); NCS Partition Manager
   is not used. The layout is **frozen**: b0 hard-codes the MCUboot slots and
@@ -148,8 +152,8 @@ All other GPIOs are unconnected.
 | `tests/` | Test suites, mirroring `lib/` and `drivers/`. How to run and write them: [tests/README.md](tests/README.md) |
 | `renode/` | Renode platform, peripheral models and scripts. See [docs/renode_platform.md](docs/renode_platform.md) |
 | `scripts/` | Helper scripts: coverage, traceability, static checks; `gitlint/` holds the commit message rules |
-| `keys/dev/` | Reserved for **development-only** signing keys. Production keys are never committed |
-| `sysbuild/` | Sysbuild image configuration (NSIB, MCUboot); board defaults are in `boards/tessera/Kconfig.sysbuild` |
+| `app/sysbuild.conf`, `app/sysbuild/` | Sysbuild configuration of the application (signing keys) and configuration fragments of the bootloader images; board defaults are in `boards/tessera/Kconfig.sysbuild` |
+| `keys/dev/` | **Development-only, insecure** signing keys. See [keys/dev/README.md](keys/dev/README.md). Production keys are never committed |
 | `docs/` | Firmware documentation |
 
 The repository is self-contained: building it needs only this repository

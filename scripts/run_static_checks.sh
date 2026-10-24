@@ -121,7 +121,7 @@ check_builds() {
 
 	section "builds: tessera/nrf52840 release image and its build checks"
 	west build -p always -b tessera/nrf52840 -d "${output_directory}/tessera-release" \
-		-o="-j${jobs}" app -- -DEXTRA_CONF_FILE=release.conf
+		-o="-j${jobs}" app -- -DFILE_SUFFIX=release
 	test-python -m pytest tests/build --release-build "${output_directory}/tessera-release"
 
 	section "builds: footprint of the tessera/nrf52840 images"

@@ -94,7 +94,7 @@ Build checks of the release image, which `scripts/run_static_checks.sh builds` a
 
 ```bash
 cd firmware
-west build -b tessera/nrf52840 -d build/tessera-release app -- -DEXTRA_CONF_FILE=release.conf
+west build -b tessera/nrf52840 -d build/tessera-release app -- -DFILE_SUFFIX=release
 python -m pytest tests/build --release-build build/tessera-release
 ```
 

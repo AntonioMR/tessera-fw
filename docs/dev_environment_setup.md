@@ -226,9 +226,18 @@ west build -b tessera/nrf52840 -d build/tessera app
 
 The board enables the full boot chain, so the build produces b0, MCUboot
 (two copies, S0 and S1), the signed application and the b0 provisioning
-data. Flash `build/tessera/merged.hex`. The build prints warnings about
-debug signing keys; they are expected for development builds (see the
-`tessera/nrf52840` section in the [README](../README.md)).
+data. Flash `build/tessera/merged_tessera_nrf52840.hex`, which holds all of
+them. The images are signed with the development keys of `keys/dev/` (see
+the `tessera/nrf52840` section in the [README](../README.md)).
+
+The release build type adds `-- -DFILE_SUFFIX=release`. Some build warnings
+are expected:
+
+| Warning | Builds | Reason |
+|---------|--------|--------|
+| `Using default MCUboot signing key file` | All | MCUboot signs the application with the NCS development key |
+| `enable CONFIG_DISABLE_FLASH_PATCH in production` | All (MCUboot), debug (b0) | The Flash Patch and Breakpoint unit stays on while breakpoints are needed |
+| `LOG_DEFAULT_LEVEL`, `LOG_MODE_MINIMAL`, `SECURE_BOOT_VALIDATION_LOG_LEVEL_INF` | Release (b0) | The NCS b0 configuration sets logging options that have no effect once the release fragment turns logging off. A configuration fragment cannot clear them |
 
 Sysbuild is enabled by default in NCS, so the build directory contains one
 sub-directory per image (`build/tessera/app/zephyr/zephyr.elf`, …).

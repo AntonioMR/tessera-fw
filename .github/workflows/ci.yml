@@ -196,6 +196,7 @@ jobs:
         with:
           name: firmware-images-development-keys
           path: |
+            firmware/build/static-checks/tessera*/merged_tessera_nrf52840.hex
             firmware/build/static-checks/tessera*/app/zephyr/zephyr.elf
             firmware/build/static-checks/tessera*/app/zephyr/zephyr.signed.bin
             firmware/build/static-checks/tessera*/app/zephyr/zephyr.signed.hex
