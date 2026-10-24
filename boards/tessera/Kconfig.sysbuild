@@ -31,6 +31,18 @@ choice SECURE_BOOT_APPCORE_SIGNATURE_TYPE
 	default SECURE_BOOT_APPCORE_SIGNATURE_TYPE_SOFTWARE
 endchoice
 
+# MCUboot verifies the application with ECDSA P-256, the algorithm of b0. The
+# default depends on the SoC and the SDK (RSA upstream, Ed25519 on the nRF54L).
+choice BOOT_SIGNATURE_TYPE
+	default BOOT_SIGNATURE_TYPE_ECDSA_P256
+endchoice
+
+# MCUboot verifies with the hash and signature functions of b0 (its external
+# API), so both stages use the same backend and MCUboot carries no crypto code.
+# These functions only verify: image decryption needs a backend in MCUboot.
+config BOOT_SHARED_CRYPTO_ECDSA_P256
+	default y
+
 # One hex file with every image and the b0 provision data, for programming and
 # for Renode: merged_tessera_nrf52840.hex.
 config MERGED_HEX_FILES

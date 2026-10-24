@@ -67,3 +67,12 @@ def bootloader_configuration(release_build) -> dict[str, str]:
     if not path.is_file():
         pytest.fail(f"{path} not found: the release build has no b0 image")
     return read_configuration(path)
+
+
+@pytest.fixture(scope="session", params=["mcuboot", "mcuboot_s1_variant"])
+def mcuboot_configuration(request, release_build) -> dict[str, str]:
+    """Final Kconfig configuration of each MCUboot image of the release build: slots S0 and S1."""
+    path = release_build / request.param / "zephyr" / ".config"
+    if not path.is_file():
+        pytest.fail(f"{path} not found: the release build has no {request.param} image")
+    return read_configuration(path)

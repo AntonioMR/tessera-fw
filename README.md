@@ -63,10 +63,14 @@ nets must update the table and the board devicetree
 - **Boot chain:** the board enables NSIB (b0) and MCUboot by default
   (`boards/tessera/Kconfig.sysbuild`), so a plain `west build` produces all
   images. Flash `build/tessera/merged_tessera_nrf52840.hex`. The images are
-  signed with the development keys of `keys/dev/`.
+  signed with the development keys of `keys/dev/`. MCUboot verifies the
+  application (ECDSA P-256) on every boot with the crypto functions of b0, and
+  is hardened against fault injection (`app/sysbuild/mcuboot.conf`).
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
-  which every image receives: the application adds `app/release.conf` and b0
-  adds `app/sysbuild/b0_release.conf` (no console output or logging).
+  which every image receives: the application adds `app/release.conf`, b0
+  adds `app/sysbuild/b0_release.conf`, and MCUboot reads
+  `app/sysbuild/mcuboot_release.conf` instead of `app/sysbuild/mcuboot.conf`
+  (no console output or logging).
 - **Flash layout:** defined in devicetree
   (`boards/tessera/tessera_nrf52840-partitions.dtsi`); NCS Partition Manager
   is not used. The layout is **frozen**: b0 hard-codes the MCUboot slots and

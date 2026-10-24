@@ -5,7 +5,8 @@
 cmake_minimum_required(VERSION 3.20.0)
 
 # Build type: debug by default, release with -DFILE_SUFFIX=release. Sysbuild passes the suffix to
-# every image: the bootloaders take their release fragments from sysbuild/ (b0_release.conf).
+# every image: the bootloaders take their release fragments from sysbuild/ (b0_release.conf,
+# mcuboot_release.conf).
 # Under sysbuild the suffix reaches this image only through the sysbuild cache file, which Zephyr
 # reads in find_package(), after the configuration files are chosen: read it here.
 set(build_type_suffix "${FILE_SUFFIX}")
