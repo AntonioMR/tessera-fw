@@ -22,6 +22,7 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Power Up The Badge, Power Down The Badge
 ...                 - Log Should Show: a line of the debug image log, in order
 ...                 - Log Should Not Show: no such line within the given time
+...                 - Console Should Stay Silent: nothing written on the console within the time
 ...                 - Application Should Be Running: the application runs, checked without the log
 ...                 - Flash Region Should Be Write Protected: start address and size, in bytes
 Resource            ../backends/${BACKEND}/${BACKEND}.resource

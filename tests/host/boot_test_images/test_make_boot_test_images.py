@@ -104,3 +104,86 @@ def test_build_without_the_nrf_module_is_rejected(boot_images, tmp_path):
     (tmp_path / "zephyr_modules.txt").write_text('"zephyr":"/z":"/z"\n', encoding="utf-8")
     with pytest.raises(boot_images.BootImageError, match="no nrf module"):
         boot_images.bootloader_scripts(tmp_path)
+
+
+def test_imgtool_is_found_in_the_mcuboot_module(boot_images, tmp_path):
+    (tmp_path / "zephyr_modules.txt").write_text(
+        '"mcuboot":"/sdk/bootloader/mcuboot":"/sdk/mcuboot/zephyr"\n', encoding="utf-8"
+    )
+    expected = "/sdk/bootloader/mcuboot/scripts/imgtool.py"
+    assert boot_images.imgtool(tmp_path).as_posix() == expected
+
+
+def mcuboot_header(boot_images, magic=0x96F3B83D, version=(1, 2, 3, 4)):
+    """An MCUboot image header: header size 0x200, image size 0x1234."""
+    return struct.pack(
+        boot_images.IMAGE_HEADER_FORMAT, magic, 0x30000, HEADER_SIZE, 0, 0x1234, 0, *version
+    )
+
+
+def test_image_header_gives_the_sizes_and_the_version(boot_images):
+    header = boot_images.read_image_header(mcuboot_header(boot_images) + bytes(16))
+    assert (header.header_size, header.image_size) == (HEADER_SIZE, 0x1234)
+    assert header.version() == "1.2.3+4"
+
+
+def test_update_version_is_one_revision_above(boot_images):
+    header = boot_images.read_image_header(mcuboot_header(boot_images))
+    assert header.next_revision() == "1.2.4+4"
+
+
+def test_image_without_mcuboot_header_is_rejected(boot_images):
+    with pytest.raises(boot_images.BootImageError, match="no MCUboot header"):
+        boot_images.read_image_header(mcuboot_header(boot_images, magic=0))
+
+
+FW_INFO_ADDRESS = SLOT_ADDRESS + 0x400
+
+
+def image_with_fw_info(boot_images, version=7):
+    """An image with an fw_info structure: magic words, total size, size, version."""
+    from intelhex import IntelHex
+
+    image = IntelHex()
+    image.puts(SLOT_ADDRESS, bytes(0x400))
+    image.puts(FW_INFO_ADDRESS, struct.pack("<6I", *MAGIC_WORDS, 0x8C, 0x1000, version))
+    return image
+
+
+def test_firmware_version_is_read_from_the_fw_info_structure(boot_images):
+    image = image_with_fw_info(boot_images, version=7)
+    assert boot_images.firmware_version(image, FW_INFO_ADDRESS) == 7
+
+
+def test_new_firmware_version_changes_only_the_version(boot_images):
+    original = image_with_fw_info(boot_images, version=7)
+    changed = boot_images.with_firmware_version(original, FW_INFO_ADDRESS, 8)
+    assert boot_images.firmware_version(changed, FW_INFO_ADDRESS) == 8
+    assert boot_images.firmware_version(original, FW_INFO_ADDRESS) == 7
+    differences = [
+        address for address in original.addresses() if original[address] != changed[address]
+    ]
+    version_address = FW_INFO_ADDRESS + boot_images.FW_INFO_VERSION_OFFSET
+    assert all(version_address <= address < version_address + 4 for address in differences)
+
+
+def test_missing_fw_info_structure_is_rejected(boot_images):
+    with pytest.raises(boot_images.BootImageError, match="no fw_info"):
+        boot_images.firmware_version(image_with_fw_info(boot_images), FW_INFO_ADDRESS + 4)
+
+
+def test_inverted_byte_is_halfway_between_the_addresses(boot_images):
+    original = signed_image(boot_images)
+    start = SLOT_ADDRESS + 0x10
+    changed = boot_images.inverted_byte(original, start, start + 0x20)
+    assert changed[start + 0x10] == original[start + 0x10] ^ 0xFF
+    differences = [
+        address for address in original.addresses() if original[address] != changed[address]
+    ]
+    assert differences == [start + 0x10]
+
+
+def test_relocated_image_starts_at_the_address(boot_images):
+    image = boot_images.relocated(b"\x01\x02\x03", 0x94000)
+    assert (image.minaddr(), image.maxaddr()) == (0x94000, 0x94002)
+    assert image.tobinstr() == b"\x01\x02\x03"

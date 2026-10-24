@@ -9,7 +9,8 @@ The provision data holds the development keys of keys/dev/: signing key, reserve
 
 The badge runs the merged image of a sysbuild build. The other MCUboot images come from
 scripts/make_boot_test_images.py; each covers its whole slot. The checks read the log of the
-debug image (b0, MCUboot and application), except for the release test.
+debug image (b0, MCUboot and application), except for the release test, which checks that no
+image of the release build writes on the console.
 
 Run on Renode with scripts/run_renode_tests.sh, which builds the images, or by hand from the
 repository root:
@@ -39,6 +40,8 @@ ${PROVISION_START}          0x7000
 ${PROVISION_SIZE}           0x1000
 # Time for b0 to boot after the refusal, if it wrongly went on
 ${NO_BOOT_TIME}             2
+# Time for the release boot chain to reach the application
+${RELEASE_BOOT_TIME}        3
 
 
 *** Test Cases ***
@@ -126,7 +129,9 @@ Bootloader Write-Protects Itself And Its Provision Data
     Flash Region Should Be Write Protected    ${B0_START}    ${B0_SIZE}
     Flash Region Should Be Write Protected    ${PROVISION_START}    ${PROVISION_SIZE}
 
-Release Boot Chain Starts The Application
+Release Boot Chain Starts The Application Without Console Output
     [Tags]    release-image    verifies:FR-10
     [Setup]    Prepare The Badge With The Boot Chain    release
+    Power Up The Badge
+    Console Should Stay Silent    ${RELEASE_BOOT_TIME}
     Application Should Be Running

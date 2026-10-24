@@ -100,10 +100,12 @@ python -m pytest tests/build --release-build build/tessera-release
 
 Renode suites (L3): the self-test of the Renode platform (`renode/tests/`, details in
 [docs/renode_platform.md](../docs/renode_platform.md)) and the system suites (`system/`). Most
-run the debug application built without bootloaders; the signed boot chain suite
-(`system/boot/boot_chain.robot`) runs the merged image of the debug and release sysbuild builds
-and the MCUboot test images of `scripts/make_boot_test_images.py` (tampered, unsigned, signed
-with an unprovisioned or a reserve key). `scripts/run_renode_tests.sh` builds the images the
+run the debug application built without bootloaders. The signed boot chain suites run the merged
+image of the debug and release sysbuild builds and the test images of
+`scripts/make_boot_test_images.py`: `system/boot/boot_chain.robot` (b0 and the MCUboot images:
+tampered, unsigned, signed with an unprovisioned or a reserve key) and `system/boot/mcuboot.robot`
+(MCUboot and the application images in the primary slot, application and MCUboot updates in the
+secondary slot). `scripts/run_renode_tests.sh` builds the images the
 selected suites need (incrementally), runs every suite except the `needs-hw` tests and writes
 the results to `build/renode-tests/`; CI runs the same script:
 

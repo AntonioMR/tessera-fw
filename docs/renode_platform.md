@@ -53,7 +53,7 @@ west build -b tessera/nrf52840 -d build/tessera app
 renode renode/tessera_boot_chain.resc
 ```
 
-More hex files, for example the MCUboot test images of `scripts/make_boot_test_images.py`, can
+More hex files, for example the boot test images of `scripts/make_boot_test_images.py`, can
 be programmed over the merged image with `sysbus LoadHEX @<file>` before `start`.
 
 Script variables, set before the `include` (or on the command line with `-e`) to override them:
@@ -252,12 +252,12 @@ of the nRF52840 QIAA:
 | POWER | Not modelled, the clock model owns the page | POWER model (§5.2) | VBUS, power-mode transitions and the boot mode can be tested |
 | NVMC page erase | Not modelled | NVMC model (§5.3) | Settings and image swaps can be tested |
 | Flash write rules | Writes are plain memory writes: accepted whatever `CONFIG` is, and they can set bits to 1 | Flash model of the data partitions (§5.4): b0 provision data and settings | Key revocation and the monotonic counters of b0, and the settings storage, behave as on the chip. In the code partitions, firmware that writes without erasing, and in every partition firmware that writes with writes disabled, passes on Renode: caught by the hardware tests only |
-| ACL (flash protection) | Registers stored, protection not enforced | The tests read the ACL configuration back | The protection set by b0 (b0 and provision data, write-protected) is checked on Renode. Its enforcement, and the S0/S1 lock by MCUboot, are tested on hardware (`needs-hw`) |
+| ACL (flash protection) | Registers stored, protection not enforced | The tests read the ACL configuration back | The protection set by b0 (b0 and provision data) and by MCUboot (slots S0 and S1), write-protected, is checked on Renode. Its enforcement is tested on hardware (`needs-hw`) |
 | APPROTECT | UICR value stored, no debug-port effect | None | Checked by inspection of the release build and on hardware |
 | System OFF | `SYSTEMOFF` stored, the CPU keeps running | None | Deep sleep entry is tested up to the `sys_poweroff()` call. Wake-up from System OFF is `needs-hw` |
 | `RESETREAS` | Reads 0 (power-on reset) after every reset | None | Reset-cause handling is tested on `native_sim` (`hwinfo`) and on hardware |
 | Brown-out, sleep events | Not raised | None | Not tested virtually |
-| CryptoCell CC310 | Not modelled (`0x5002A000` unmapped). An image that initialises it fails its start-up and resets in a loop | The application keeps the CryptoCell driver off (`CONFIG_HW_CC3XX=n` in `app/boards/tessera_nrf52840.conf`) and takes its system entropy from the RNG peripheral, which Renode models. b0 verifies MCUboot with the Oberon software backend (`boards/tessera/Kconfig.sysbuild`), so Renode runs the same b0 as the badge. Build without CryptoCell acceleration for Renode if a test needs crypto (to be decided with the crypto service and MCUboot) | Crypto latency measured on Renode, including the boot verification, is not representative of the hardware |
+| CryptoCell CC310 | Not modelled (`0x5002A000` unmapped). An image that initialises it fails its start-up and resets in a loop | The application keeps the CryptoCell driver off (`CONFIG_HW_CC3XX=n` in `app/boards/tessera_nrf52840.conf`) and takes its system entropy from the RNG peripheral, which Renode models. b0 verifies MCUboot with the Oberon software backend (`boards/tessera/Kconfig.sysbuild`), so Renode runs the same b0 as the badge, and MCUboot verifies the application with the functions of b0. Build without CryptoCell acceleration for Renode if a test needs crypto (to be decided with the crypto service and the MCUboot image decryption) | Crypto latency measured on Renode, including the boot verification, is not representative of the hardware |
 | USBD | No nRF52840 USBD model. Renode 1.17 contains `NRF_USBD` and `NRF_USBREG` models for other nRF SoCs, not evaluated for the nRF52840 | USB is tested on `native_sim` over USB/IP | USB functions are not tested on Renode. To verify when the application enables USB: its initialisation must not block when VBUS is present and the USBD does not answer |
 | Hardware watchdog | Renode has a WDT model (`NRF52840_Watchdog`) | — | To be validated when the supervisor feeds the watchdog; until then watchdog expiry tests are `needs-hw` |
 | FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | Flash geometry and part information set (§5.5) | Code that reads other FICR values (device ID, variant) sees zeros |
@@ -266,7 +266,8 @@ of the nRF52840 QIAA:
 
 The signed boot chain (b0, MCUboot, application) runs on Renode with the workarounds above: the
 FICR flash geometry, the flash model of the b0 provision data (on the nRF52840 b0 keeps its keys
-and counters in that flash page, not in OTP) and the software crypto backend of b0.
+and counters in that flash page, not in OTP) and the software crypto backend of b0, which MCUboot
+uses too.
 
 ## 7. Updating Renode
 

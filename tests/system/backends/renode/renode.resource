@@ -113,6 +113,13 @@ Log Should Not Show
     [Arguments]    ${text}    ${seconds}
     Should Not Be On Uart    ${text}    timeout=${seconds}
 
+Console Should Stay Silent
+    [Documentation]    Fails if any character appears on the console UART within the time, even
+    ...    without an end of line.
+    [Arguments]    ${seconds}
+    Should Not Be On Uart    .    timeout=${seconds}    treatAsRegex=True
+    ...    includeUnfinishedLine=True
+
 Application Should Be Running
     [Documentation]    Runs the badge for the start-up time of the application, in virtual time,
     ...    and checks that the CPU executes from the application slot.

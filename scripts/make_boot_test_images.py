@@ -3,21 +3,37 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Make the MCUboot images that the boot-chain tests program over the merged image of a build.
+"""Make the images that the boot-chain tests program over the merged image of a build.
 
-Input: a tessera/nrf52840 sysbuild build directory (b0 and MCUboot in slots S0 and S1). The
-images are signed for b0 with the signing tools of the nRF Connect SDK, as the build does.
-Every image covers its whole slot, the space after the MCUboot image erased (0xFF): the
-validation data of the image programmed before cannot stay behind it.
+Input: a tessera/nrf52840 sysbuild build directory (b0, MCUboot in slots S0 and S1, the
+application). The images are signed as the build signs them, with the signing tools of the nRF
+Connect SDK: for b0 with its bootloader scripts and the keys of keys/dev/, for MCUboot with
+imgtool and the signing key of the MCUboot build. Every image covers its whole slot, the space
+after the image erased (0xFF): the validation data or the trailer of the image programmed before
+cannot stay behind it.
 
 Images, in the output directory (default: <build>/boot-test-images):
 
+MCUboot images verified by b0 (slots S0 and S1)
   mcuboot_s0_tampered.hex      signed MCUboot of S0 with one byte of its code inverted
   mcuboot_s1_tampered.hex      signed MCUboot of S1 with one byte of its code inverted
   mcuboot_s0_unsigned.hex      MCUboot of S0 without validation data
   mcuboot_s0_wrong_key.hex     MCUboot of S0 signed with a new key, not provisioned
   mcuboot_s0_reserve_key_1.hex MCUboot of S0 signed with the first reserve key (keys/dev/)
   s1_erased.hex                slot S1 erased
+
+Application images verified by MCUboot (primary slot)
+  application_tampered.hex     signed application with one byte of its code inverted
+  application_unsigned.hex     application without the MCUboot header and signature
+  application_wrong_key.hex    application signed with a new key, not the key of MCUboot
+
+Updates (secondary slot), marked for installation at the next boot (test)
+  application_update.hex           signed application, revision one above the build
+  application_update_wrong_key.hex the same update, signed with a new key
+  mcuboot_update.hex               MCUboot for slot S1, the slot that does not run, with a
+                                   firmware version one above the build: signed for b0, then
+                                   for MCUboot, like an MCUboot update package. b0 boots S0
+                                   when both slots hold the same version
 
 Runs with the Python of the nRF Connect SDK toolchain (intelhex, cryptography), in the
 development container.
@@ -30,13 +46,15 @@ import struct
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from intelhex import IntelHex
 from report_footprint import FootprintError, load_devicetree, node_region, read_configuration
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+B0_SIGNING_KEY = REPOSITORY_ROOT / "keys" / "dev" / "b0_signing_private.pem"
 RESERVE_KEY = REPOSITORY_ROOT / "keys" / "dev" / "b0_reserve_1_private.pem"
 
 # Validation data appended to an image signed for b0 (ECDSA P-256): magic words (3 x 4 bytes),
@@ -44,7 +62,17 @@ RESERVE_KEY = REPOSITORY_ROOT / "keys" / "dev" / "b0_reserve_1_private.pem"
 VALIDATION_DATA_SIZE = 176
 MAGIC_WORD_COUNT = 3
 FW_INFO_MAGIC_COMMON = 0x281EE6DE
+# Firmware version in the fw_info structure that b0 reads: after the magic words, the total size
+# and the size.
+FW_INFO_VERSION_OFFSET = 20
 ERASED_BYTE = 0xFF
+
+# MCUboot image header: magic, load address, header size, protected TLV size, image size, flags,
+# version (major, minor, revision, build number).
+IMAGE_HEADER_FORMAT = "<IIHHIIBBHI"
+IMAGE_MAGIC = 0x96F3B83D
+# Write alignment given to imgtool, as the build signs.
+IMAGE_ALIGNMENT = 4
 
 
 class BootImageError(Exception):
@@ -52,53 +80,120 @@ class BootImageError(Exception):
 
 
 @dataclass
-class Slot:
-    """An MCUboot slot of b0: its partition and the MCUboot images built for it."""
+class Partition:
+    """A flash partition: its devicetree label and its place in the flash."""
 
     name: str
     address: int
     size: int
+
+
+@dataclass
+class Slot(Partition):
+    """An MCUboot slot of b0, with the MCUboot images built for it."""
+
     unsigned_hex: Path
     signed_hex: Path
 
 
-def bootloader_scripts(build_directory: Path) -> Path:
-    """The bootloader scripts of the nRF Connect SDK used by the build (zephyr_modules.txt)."""
+# Writes an image as the whole content of a partition, under a file name.
+ImageWriter = Callable[[IntelHex, Partition, str], None]
+
+
+@dataclass
+class ImageHeader:
+    """The fields of an MCUboot image header that the test images use."""
+
+    header_size: int
+    image_size: int
+    major: int
+    minor: int
+    revision: int
+    build_number: int
+
+    def version(self) -> str:
+        """The version in the format of imgtool: major.minor.revision+build."""
+        return f"{self.major}.{self.minor}.{self.revision}+{self.build_number}"
+
+    def next_revision(self) -> str:
+        """The version with the revision one above."""
+        return f"{self.major}.{self.minor}.{self.revision + 1}+{self.build_number}"
+
+
+def module_directory(build_directory: Path, module: str) -> Path:
+    """The directory of a Zephyr module used by the build (zephyr_modules.txt)."""
     modules = build_directory / "zephyr_modules.txt"
     try:
         for line in modules.read_text(encoding="utf-8").splitlines():
             fields = line.split('"')
-            if len(fields) > 3 and fields[1] == "nrf":
-                return Path(fields[3]) / "scripts" / "bootloader"
+            if len(fields) > 3 and fields[1] == module:
+                return Path(fields[3])
     except OSError as error:
         raise BootImageError(f"cannot read {modules}: {error}") from error
-    raise BootImageError(f"no nrf module in {modules}: not an nRF Connect SDK build")
+    raise BootImageError(f"no {module} module in {modules}: not an nRF Connect SDK build")
+
+
+def bootloader_scripts(build_directory: Path) -> Path:
+    """The bootloader scripts of the nRF Connect SDK used by the build."""
+    return module_directory(build_directory, "nrf") / "scripts" / "bootloader"
+
+
+def imgtool(build_directory: Path) -> Path:
+    """The MCUboot image tool of the MCUboot module used by the build."""
+    return module_directory(build_directory, "mcuboot") / "scripts" / "imgtool.py"
+
+
+def read_partition(devicetree, label: str) -> Partition:
+    """The partition with the label, at its address in the flash."""
+    node = devicetree.label2node.get(label)
+    if node is None:
+        raise BootImageError(f"no {label} in the devicetree")
+    region = node_region(node)
+    # Partition addresses are offsets in the flash device: partition -> partitions -> flash.
+    flash_address = node.parent.parent.regs[0].addr
+    return Partition(label, flash_address + region.address, region.size)
+
+
+def load_image_devicetree(image_directory: Path):
+    """The devicetree of an image of the build, or BootImageError."""
+    try:
+        return load_devicetree(image_directory)
+    except FootprintError as error:
+        raise BootImageError(str(error)) from error
+
+
+def read_configuration_of(image_directory: Path) -> dict[str, str]:
+    """The CONFIG_ options of an image of the build, or BootImageError."""
+    try:
+        return read_configuration(image_directory)
+    except FootprintError as error:
+        raise BootImageError(str(error)) from error
 
 
 def read_slots(build_directory: Path) -> tuple[Slot, Slot]:
     """Slots S0 and S1 from the devicetree of b0, with the MCUboot images built for them."""
-    try:
-        devicetree = load_devicetree(build_directory / "b0")
-    except FootprintError as error:
-        raise BootImageError(str(error)) from error
+    devicetree = load_image_devicetree(build_directory / "b0")
     slots = []
     for name, image in (("s0", "mcuboot"), ("s1", "mcuboot_s1_variant")):
-        node = devicetree.label2node.get(f"{name}_partition")
-        if node is None:
-            raise BootImageError(f"no {name}_partition in the devicetree of b0")
-        region = node_region(node)
-        # Partition addresses are offsets in the flash device: partition -> partitions -> flash.
-        flash_address = node.parent.parent.regs[0].addr
+        partition = read_partition(devicetree, f"{name}_partition")
         slots.append(
             Slot(
                 name=name,
-                address=flash_address + region.address,
-                size=region.size,
+                address=partition.address,
+                size=partition.size,
                 unsigned_hex=build_directory / image / "zephyr" / "zephyr.hex",
                 signed_hex=build_directory / f"signed_by_b0_{image}.hex",
             )
         )
     return slots[0], slots[1]
+
+
+def read_application_slots(build_directory: Path) -> tuple[Partition, Partition]:
+    """The primary and secondary application slots, from the devicetree of the application."""
+    devicetree = load_image_devicetree(build_directory / "app")
+    return read_partition(devicetree, "slot0_partition"), read_partition(
+        devicetree, "slot1_partition"
+    )
 
 
 def read_hex(path: Path) -> IntelHex:
@@ -108,13 +203,38 @@ def read_hex(path: Path) -> IntelHex:
     return IntelHex(str(path))
 
 
+def read_binary(path: Path) -> bytes:
+    """The content of a binary file, or BootImageError."""
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise BootImageError(f"cannot read {path}: {error}") from error
+
+
 def header_size(build_directory: Path) -> int:
     """Bytes at the start of the MCUboot image that the b0 signature does not cover."""
-    try:
-        configuration = read_configuration(build_directory / "mcuboot")
-    except FootprintError as error:
-        raise BootImageError(str(error)) from error
+    configuration = read_configuration_of(build_directory / "mcuboot")
     return int(configuration.get("CONFIG_ROM_START_OFFSET", "0"), 0)
+
+
+def mcuboot_signing_key(build_directory: Path) -> Path:
+    """The key that MCUboot verifies the application with, from the MCUboot build."""
+    configuration = read_configuration_of(build_directory / "mcuboot")
+    key = configuration.get("CONFIG_BOOT_SIGNATURE_KEY_FILE")
+    if not key:
+        raise BootImageError("no CONFIG_BOOT_SIGNATURE_KEY_FILE in the MCUboot build")
+    return Path(key)
+
+
+def read_image_header(image: bytes) -> ImageHeader:
+    """The header at the start of an image signed for MCUboot."""
+    if len(image) < struct.calcsize(IMAGE_HEADER_FORMAT):
+        raise BootImageError("image too short for an MCUboot header")
+    fields = struct.unpack_from(IMAGE_HEADER_FORMAT, image)
+    magic, _, size_of_header, _, image_size, _, major, minor, revision, build_number = fields
+    if magic != IMAGE_MAGIC:
+        raise BootImageError("no MCUboot header at the start of the image")
+    return ImageHeader(size_of_header, image_size, major, minor, revision, build_number)
 
 
 def magic_value(signed_image: IntelHex) -> str:
@@ -126,7 +246,7 @@ def magic_value(signed_image: IntelHex) -> str:
     return ",".join(hex(word) for word in words)
 
 
-def write_slot_image(image: IntelHex, slot: Slot, path: Path) -> None:
+def write_slot_image(image: IntelHex, slot: Partition, path: Path) -> None:
     """Writes the image as the whole content of the slot: the rest of the slot erased."""
     if len(image) and (
         image.minaddr() < slot.address or image.maxaddr() >= slot.address + slot.size
@@ -138,23 +258,54 @@ def write_slot_image(image: IntelHex, slot: Slot, path: Path) -> None:
     content.write_hex_file(str(path))
 
 
-def tampered(signed_image: IntelHex, skip: int) -> IntelHex:
-    """The signed image with one byte of its code inverted, halfway through the signed data."""
+def inverted_byte(image: IntelHex, start: int, end: int) -> IntelHex:
+    """A copy of the image with the byte halfway between the two addresses inverted."""
     result = IntelHex()
-    result.merge(signed_image)
-    code_start = result.minaddr() + skip
-    code_end = result.maxaddr() + 1 - VALIDATION_DATA_SIZE
-    address = code_start + (code_end - code_start) // 2
+    result.merge(image)
+    address = start + (end - start) // 2
     result[address] = result[address] ^ 0xFF
     return result
 
 
-def run_tool(scripts: Path, tool: str, *arguments: str | Path) -> bytes:
-    """Runs a bootloader script of the nRF Connect SDK, returns its standard output."""
-    command = [sys.executable, str(scripts / tool), *map(str, arguments)]
+def tampered(signed_image: IntelHex, skip: int) -> IntelHex:
+    """The image signed for b0 with one byte of its code inverted, halfway through it."""
+    code_start = signed_image.minaddr() + skip
+    code_end = signed_image.maxaddr() + 1 - VALIDATION_DATA_SIZE
+    return inverted_byte(signed_image, code_start, code_end)
+
+
+def firmware_version(image: IntelHex, fw_info_address: int) -> int:
+    """The firmware version of the fw_info structure at the address, which b0 compares."""
+    if image[fw_info_address : fw_info_address + 4].tobinstr() != struct.pack(
+        "<I", FW_INFO_MAGIC_COMMON
+    ):
+        raise BootImageError(f"no fw_info structure at 0x{fw_info_address:x}")
+    version_address = fw_info_address + FW_INFO_VERSION_OFFSET
+    return struct.unpack("<I", image[version_address : version_address + 4].tobinstr())[0]
+
+
+def with_firmware_version(image: IntelHex, fw_info_address: int, version: int) -> IntelHex:
+    """A copy of the image with another firmware version in its fw_info structure."""
+    firmware_version(image, fw_info_address)
+    result = IntelHex()
+    result.merge(image)
+    result.puts(fw_info_address + FW_INFO_VERSION_OFFSET, struct.pack("<I", version))
+    return result
+
+
+def relocated(image: bytes, address: int) -> IntelHex:
+    """A binary image placed at the address."""
+    result = IntelHex()
+    result.puts(address, image)
+    return result
+
+
+def run_tool(tool: Path, *arguments: str | Path) -> bytes:
+    """Runs a Python signing tool of the SDK, returns its standard output."""
+    command = [sys.executable, str(tool), *map(str, arguments)]
     completed = subprocess.run(command, capture_output=True, check=False)
     if completed.returncode != 0:
-        raise BootImageError(f"{tool} failed: {completed.stderr.decode(errors='replace')}")
+        raise BootImageError(f"{tool.name} failed: {completed.stderr.decode(errors='replace')}")
     return completed.stdout
 
 
@@ -166,14 +317,19 @@ def signed(
     signature = work / f"{private_key.stem}.signature"
     public_key = work / f"{private_key.stem}_public.pem"
     output = work / f"{private_key.stem}_signed.hex"
-    digest.write_bytes(run_tool(scripts, "hash.py", "--in", unsigned_hex, "--skip", hex(skip)))
+    digest.write_bytes(run_tool(scripts / "hash.py", "--in", unsigned_hex, "--skip", hex(skip)))
     run_tool(
-        scripts, "do_sign.py", "--private-key", private_key, "--in", digest, "--out", signature
+        scripts / "do_sign.py",
+        "--private-key",
+        private_key,
+        "--in",
+        digest,
+        "--out",
+        signature,
     )
-    run_tool(scripts, "keygen.py", "--public", "--in", private_key, "--out", public_key)
+    run_tool(scripts / "keygen.py", "--public", "--in", private_key, "--out", public_key)
     run_tool(
-        scripts,
-        "validation_data.py",
+        scripts / "validation_data.py",
         "--input",
         unsigned_hex,
         "--skip",
@@ -192,40 +348,169 @@ def signed(
     return read_hex(output)
 
 
-def make_images(build_directory: Path, output_directory: Path) -> list[Path]:
-    """Writes every test image, returns their paths."""
+@dataclass
+class MCUbootSignature:
+    """How imgtool signs an image for MCUboot, as the build does."""
+
+    tool: Path
+    key: Path
+    version: str
+    header_size: int
+    slot_size: int
+    # Address the image is linked for: the primary slot of the application, or S0/S1 for MCUboot
+    load_address: int
+
+
+def mcuboot_signed(
+    signature: MCUbootSignature, unsigned_binary: Path, output: Path, pending: bool
+) -> bytes:
+    """The binary image signed for MCUboot. A pending image is padded to the slot size and marked
+    for installation at the next boot (test), as an update uploaded to the secondary slot."""
+    arguments = [
+        "sign",
+        "--version",
+        signature.version,
+        "--align",
+        str(IMAGE_ALIGNMENT),
+        "--header-size",
+        hex(signature.header_size),
+        "--slot-size",
+        hex(signature.slot_size),
+        "--rom-fixed",
+        hex(signature.load_address),
+        "-k",
+        signature.key,
+    ]
+    if pending:
+        arguments.append("--pad")
+    run_tool(signature.tool, *arguments, unsigned_binary, output)
+    return read_binary(output)
+
+
+def write_mcuboot_images(
+    build_directory: Path, unknown_key: Path, work: Path, write: ImageWriter
+) -> None:
+    """The MCUboot images of slots S0 and S1 that b0 verifies."""
     scripts = bootloader_scripts(build_directory)
     s0, s1 = read_slots(build_directory)
     skip = header_size(build_directory)
     s0_signed = read_hex(s0.signed_hex)
     s1_signed = read_hex(s1.signed_hex)
     magic = magic_value(s0_signed)
-    output_directory.mkdir(parents=True, exist_ok=True)
-    images = []
-
-    def write(image: IntelHex, slot: Slot, name: str) -> None:
-        path = output_directory / name
-        write_slot_image(image, slot, path)
-        images.append(path)
-
     write(tampered(s0_signed, skip), s0, "mcuboot_s0_tampered.hex")
     write(tampered(s1_signed, skip), s1, "mcuboot_s1_tampered.hex")
     write(read_hex(s0.unsigned_hex), s0, "mcuboot_s0_unsigned.hex")
+    write(
+        signed(scripts, s0.unsigned_hex, unknown_key, skip, magic, work),
+        s0,
+        "mcuboot_s0_wrong_key.hex",
+    )
+    write(
+        signed(scripts, s0.unsigned_hex, RESERVE_KEY, skip, magic, work),
+        s0,
+        "mcuboot_s0_reserve_key_1.hex",
+    )
+    write(IntelHex(), s1, "s1_erased.hex")
+
+
+def write_application_images(
+    build_directory: Path, unknown_key: Path, work: Path, write: ImageWriter
+) -> None:
+    """The application images that MCUboot verifies, in the primary slot, and the updates."""
+    application = build_directory / "app" / "zephyr"
+    unsigned_binary = application / "zephyr.bin"
+    primary, secondary = read_application_slots(build_directory)
+    signed_application = read_hex(application / "zephyr.signed.hex")
+    header = read_image_header(read_binary(application / "zephyr.signed.bin"))
+    signature = MCUbootSignature(
+        tool=imgtool(build_directory),
+        key=mcuboot_signing_key(build_directory),
+        version=header.version(),
+        header_size=header.header_size,
+        slot_size=primary.size,
+        load_address=primary.address,
+    )
+    unknown_signature = replace(signature, key=unknown_key)
+
+    code_start = primary.address + header.header_size
+    write(
+        inverted_byte(signed_application, code_start, code_start + header.image_size),
+        primary,
+        "application_tampered.hex",
+    )
+    write(read_hex(application / "zephyr.hex"), primary, "application_unsigned.hex")
+    wrong_key = mcuboot_signed(
+        unknown_signature, unsigned_binary, work / "application_wrong_key.bin", pending=False
+    )
+    write(relocated(wrong_key, primary.address), primary, "application_wrong_key.hex")
+
+    for base_signature, name in (
+        (signature, "application_update"),
+        (unknown_signature, "application_update_wrong_key"),
+    ):
+        update_signature = replace(
+            base_signature, version=header.next_revision(), slot_size=secondary.size
+        )
+        update = mcuboot_signed(
+            update_signature, unsigned_binary, work / f"{name}.bin", pending=True
+        )
+        write(relocated(update, secondary.address), secondary, f"{name}.hex")
+
+
+def write_mcuboot_update(build_directory: Path, work: Path, write: ImageWriter) -> None:
+    """An update of MCUboot for slot S1, in the secondary application slot."""
+    scripts = bootloader_scripts(build_directory)
+    _, s1 = read_slots(build_directory)
+    _, secondary = read_application_slots(build_directory)
+    skip = header_size(build_directory)
+    configuration = read_configuration_of(build_directory / "mcuboot")
+    fw_info_address = s1.address + skip + int(configuration.get("CONFIG_FW_INFO_OFFSET", "0"), 0)
+    unsigned = read_hex(s1.unsigned_hex)
+    newer = with_firmware_version(
+        unsigned, fw_info_address, firmware_version(unsigned, fw_info_address) + 1
+    )
+    newer_hex = work / "mcuboot_update_unsigned.hex"
+    newer.write_hex_file(str(newer_hex))
+    signed_for_b0 = signed(
+        scripts, newer_hex, B0_SIGNING_KEY, skip, magic_value(read_hex(s1.signed_hex)), work
+    )
+    signed_for_b0_binary = work / "mcuboot_update_signed_for_b0.bin"
+    signed_for_b0.tobinfile(str(signed_for_b0_binary), start=s1.address)
+    # The outer header of the package of the build gives the MCUboot version
+    package = build_directory / "signed_by_mcuboot_and_b0_mcuboot_s1_variant.bin"
+    signature = MCUbootSignature(
+        tool=imgtool(build_directory),
+        key=mcuboot_signing_key(build_directory),
+        version=read_image_header(read_binary(package)).version(),
+        header_size=skip,
+        slot_size=secondary.size,
+        load_address=s1.address,
+    )
+    update = mcuboot_signed(
+        signature, signed_for_b0_binary, work / "mcuboot_update.bin", pending=True
+    )
+    write(relocated(update, secondary.address), secondary, "mcuboot_update.hex")
+
+
+def make_images(build_directory: Path, output_directory: Path) -> list[Path]:
+    """Writes every test image, returns their paths."""
+    output_directory.mkdir(parents=True, exist_ok=True)
+    images = []
+
+    def write(image: IntelHex, partition: Partition, name: str) -> None:
+        path = output_directory / name
+        write_slot_image(image, partition, path)
+        images.append(path)
+
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
-        new_key = work / "unprovisioned_private.pem"
-        run_tool(scripts, "keygen.py", "--private", "--out", new_key)
-        write(
-            signed(scripts, s0.unsigned_hex, new_key, skip, magic, work),
-            s0,
-            "mcuboot_s0_wrong_key.hex",
-        )
-        write(
-            signed(scripts, s0.unsigned_hex, RESERVE_KEY, skip, magic, work),
-            s0,
-            "mcuboot_s0_reserve_key_1.hex",
-        )
-    write(IntelHex(), s1, "s1_erased.hex")
+        # A key that neither b0 nor MCUboot knows
+        unknown_key = work / "unknown_private.pem"
+        keygen = bootloader_scripts(build_directory) / "keygen.py"
+        run_tool(keygen, "--private", "--out", unknown_key)
+        write_mcuboot_images(build_directory, unknown_key, work, write)
+        write_application_images(build_directory, unknown_key, work, write)
+        write_mcuboot_update(build_directory, work, write)
     return images
 
 
