@@ -56,7 +56,9 @@ def test_spdx_line_after_the_header_lines_is_rejected(repository):
     assert repository("app/prj.conf", content) == 1
 
 
-@pytest.mark.parametrize("relative_path", ["docs/guide.md", "LICENSE", "include/.gitkeep"])
+@pytest.mark.parametrize(
+    "relative_path", ["docs/guide.md", "LICENSE", "include/.gitkeep", "keys/dev/key.pem"]
+)
 def test_excluded_files_are_not_checked(repository, relative_path):
     assert repository(relative_path, "no header\n") == 0
 

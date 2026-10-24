@@ -187,8 +187,8 @@ project carry the copyright notice, with the year the file was created, and Apac
 - The year is not updated when the file changes, and the header has no date or file version:
   the history of a file is in git, and versions belong to the firmware image.
 - Copies of third-party files keep their own copyright and license.
-- Not required: documentation (`*.md`), `LICENSE`, empty placeholders (`.gitkeep`) and test
-  fixtures.
+- Not required: documentation (`*.md`), `LICENSE`, empty placeholders (`.gitkeep`), key files
+  (`*.pem`, which some parsers reject with text before the key) and test fixtures.
 
 The license text is in `LICENSE`. Checked by `scripts/check_license_header.py`.
 

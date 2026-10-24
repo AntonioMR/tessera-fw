@@ -9,8 +9,9 @@ Every file of the repository states its license with an SPDX-License-Identifier 
 first lines. Files of this project carry "Copyright (c) <year> Antonio Morales" and
 Apache-2.0; copies of third-party files keep their own license.
 
-Not checked: documentation (*.md), the LICENSE file, empty placeholders (.gitkeep) and test
-fixtures (directories that hold a .traceability-ignore marker).
+Not checked: documentation (*.md), the LICENSE file, empty placeholders (.gitkeep), key files
+(*.pem, which some parsers reject with text before the key) and test fixtures (directories that
+hold a .traceability-ignore marker).
 
 Usage:
   check_license_header.py [FILE ...]   check these files (pre-commit passes the staged ones)
@@ -29,7 +30,7 @@ HEADER_LINE_COUNT = 10
 SPDX_TAG = "SPDX-License-Identifier:"
 
 EXCLUDED_NAMES = ("LICENSE", ".gitkeep")
-EXCLUDED_SUFFIXES = (".md",)
+EXCLUDED_SUFFIXES = (".md", ".pem")
 FIXTURE_MARKER = ".traceability-ignore"
 
 
