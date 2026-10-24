@@ -4,8 +4,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Runs the Robot Framework suites on the Tessera Renode platform: the platform self-test
-# (renode/tests/) and the L3 system suites (tests/system/), on the debug application image built
-# without bootloaders. CI runs this same script.
+# (renode/tests/) and the L3 system suites (tests/system/). CI runs this same script.
+#
+# Images, built for the selected suites only: the debug application without bootloaders
+# (build/renode) and, for the suites that run the signed boot chain, the debug and release
+# sysbuild builds (build/renode-boot-chain, build/renode-boot-chain-release) with the MCUboot
+# test images of scripts/make_boot_test_images.py. Builds are incremental: an unchanged image is
+# not rebuilt.
 #
 # Usage: scripts/run_renode_tests.sh [options] [suite ...]
 #
@@ -15,7 +20,7 @@
 # Options:
 #   --jobs N      parallel tests (default: 1)
 #   --timeout S   time limit of the whole run, in seconds (default: 900)
-#   --no-build    use the image already in build/renode
+#   --no-build    use the images already built
 #   --help        this help
 #
 # The results (robot_output.xml, log.html, report.html, logs/) go to build/renode-tests/, which
@@ -27,10 +32,16 @@ script_path="$(realpath "${BASH_SOURCE[0]}")"
 repository_root="$(git -C "$(dirname "${script_path}")" rev-parse --show-toplevel)"
 cd "${repository_root}"
 
-# The suites load this image by default (APPLICATION_ELF).
-build_directory=build/renode
+# The suites load these images by default (APPLICATION_ELF, BOOT_CHAIN_BUILD,
+# BOOT_CHAIN_RELEASE_BUILD).
+application_build=build/renode
+boot_chain_build=build/renode-boot-chain
+boot_chain_release_build=build/renode-boot-chain-release
 results_directory=build/renode-tests
-application_elf="${build_directory}/zephyr/zephyr.elf"
+application_elf="${application_build}/zephyr/zephyr.elf"
+merged_hex=merged_tessera_nrf52840.hex
+# A suite that sets up the badge with this keyword runs the signed boot chain.
+boot_chain_keyword="Prepare The Badge With The Boot Chain"
 build=true
 jobs=1
 run_timeout=900
@@ -80,16 +91,47 @@ if [[ ${#suites[@]} -eq 0 ]]; then
 		"${repository_root}/tests/system" -name '*.robot' | sort)
 fi
 
+needs_application=false
+needs_boot_chain=false
+for suite in "${suites[@]}"; do
+	if grep -q "${boot_chain_keyword}" "${suite}"; then
+		needs_boot_chain=true
+	else
+		needs_application=true
+	fi
+done
+
 if [[ "${build}" == true ]]; then
-	echo "=== build: debug image without bootloaders"
-	west build -p always -b tessera/nrf52840 --no-sysbuild -d "${build_directory}" app
+	if [[ "${needs_application}" == true ]]; then
+		echo "=== build: debug image without bootloaders"
+		west build -b tessera/nrf52840 --no-sysbuild -d "${application_build}" app
+	fi
+	if [[ "${needs_boot_chain}" == true ]]; then
+		echo "=== build: signed boot chain, debug and release"
+		west build -b tessera/nrf52840 -d "${boot_chain_build}" app
+		west build -b tessera/nrf52840 -d "${boot_chain_release_build}" app \
+			-- -DFILE_SUFFIX=release
+		echo "=== MCUboot test images"
+		python3 scripts/make_boot_test_images.py "${boot_chain_build}"
+	fi
 fi
 
 # Without an image Renode runs from an erased flash forever and ignores SIGTERM.
-if [[ ! -f "${application_elf}" ]]; then
-	echo "No application image: ${application_elf}" >&2
-	exit 1
+required_images=()
+if [[ "${needs_application}" == true ]]; then
+	required_images+=("${application_elf}")
 fi
+if [[ "${needs_boot_chain}" == true ]]; then
+	required_images+=("${boot_chain_build}/${merged_hex}"
+		"${boot_chain_release_build}/${merged_hex}"
+		"${boot_chain_build}/boot-test-images/s1_erased.hex")
+fi
+for image in "${required_images[@]}"; do
+	if [[ ! -f "${image}" ]]; then
+		echo "No image: ${image}" >&2
+		exit 1
+	fi
+done
 
 # The renode-test launcher always writes its results to the current directory.
 rm -rf "${results_directory}"

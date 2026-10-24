@@ -12,11 +12,18 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...
 ...                 - Start The Test Bench, Stop The Test Bench: suite setup and teardown
 ...                 - Prepare The Badge, Release The Badge: test setup and teardown, the badge
-...                 powered off in between
+...                 powered off in between. Prepare The Badge programs the application alone
+...                 - Prepare The Badge With The Boot Chain: test setup that programs the merged
+...                 image of the debug or release build instead: b0, MCUboot and the application
+...                 - Program Boot Test Image: one of the images of make_boot_test_images.py over
+...                 the flash, the badge powered off
 ...                 - Set Hardware Revision Straps: revision read by the firmware, set before
 ...                 power-up
-...                 - Power Up The Badge
+...                 - Power Up The Badge, Power Down The Badge
 ...                 - Log Should Show: a line of the debug image log, in order
+...                 - Log Should Not Show: no such line within the given time
+...                 - Application Should Be Running: the application runs, checked without the log
+...                 - Flash Region Should Be Write Protected: start address and size, in bytes
 Resource            ../backends/${BACKEND}/${BACKEND}.resource
 
 

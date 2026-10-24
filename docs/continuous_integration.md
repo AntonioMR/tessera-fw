@@ -36,7 +36,7 @@ The image of the development container is built by its own workflow, `container.
 | `static-analysis` | CodeChecker on the product code, zero findings ([coding_standard.md](coding_standard.md) §5) | `scripts/run_static_checks.sh static-analysis` |
 | `builds` | `tessera/nrf52840` debug and release (sysbuild), `native_sim`, warnings as errors; build checks of the release image; footprint report (§4) | `scripts/run_static_checks.sh builds` |
 | `twister` | L1 and L2 Ztest suites on `native_sim` with coverage, coverage per layer | see below |
-| `renode` | L3 Robot Framework suites on the Renode platform, debug image without bootloaders | `scripts/run_renode_tests.sh` |
+| `renode` | L3 Robot Framework suites on the Renode platform: debug application without bootloaders, and the signed boot chain (debug and release sysbuild builds, MCUboot test images) | `scripts/run_renode_tests.sh` |
 | `traceability` | Host script tests, requirement tag validation, requirement → test matrix with the Twister, Renode and host test results | see below |
 | `coverage-gate` | Pull requests only: coverage per layer against `master` (§3) | see below |
 | `ci-result` | Result of the whole pipeline | — |
@@ -157,7 +157,9 @@ analysis build does not use a cache.
 - **New job:** run it in the image, call a script that also runs locally, add it to the `needs`
   of `ci-result` and to the tables of §2 and §4.
 - **New Robot suite:** a `.robot` file under `renode/tests/` or `tests/system/` is picked up by
-  `run_renode_tests.sh` without changes to the workflow.
+  `run_renode_tests.sh` without changes to the workflow. A suite that sets up the badge with
+  `Prepare The Badge With The Boot Chain` also gets the sysbuild builds and the MCUboot test
+  images.
 - **New Ztest suite:** picked up by Twister from `tests/` and `app/`.
 - **Check the workflow** before pushing, with actionlint (it also runs shellcheck on the steps):
 

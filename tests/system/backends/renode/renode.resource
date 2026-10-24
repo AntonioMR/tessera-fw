@@ -6,19 +6,39 @@
 Documentation       Renode backend of the system-test keywords (see badge.resource).
 ...
 ...                 The badge is the Tessera Renode platform (renode/), running an application
-...                 image built without bootloaders. Each test creates the machine with an erased
-...                 flash state of its own. Run with renode-test, which provides RENODEKEYWORDS.
-...                 Another image: --variable APPLICATION_ELF:<absolute path>
+...                 image built without bootloaders or the merged image of a sysbuild build. Each
+...                 test creates the machine with an erased flash state of its own. Run with
+...                 renode-test, which provides RENODEKEYWORDS.
+...                 Other images: --variable APPLICATION_ELF:<absolute path>,
+...                 --variable BOOT_CHAIN_BUILD:<absolute path> (and BOOT_CHAIN_RELEASE_BUILD)
 Library             OperatingSystem
 Resource            ${RENODEKEYWORDS}
 
 
 *** Variables ***
-${APPLICATION_ELF}          ${CURDIR}/../../../../build/renode/zephyr/zephyr.elf
-${RENODE_PLATFORM}          ${CURDIR}/../../../../renode
-${STATE_ROOT}               ${OUTPUT DIR}/flash-state
-${LOG_TIMEOUT}              10
-${HARDWARE_REVISION_STRAPS}    3
+${APPLICATION_ELF}              ${CURDIR}/../../../../build/renode/zephyr/zephyr.elf
+${BOOT_CHAIN_BUILD}             ${CURDIR}/../../../../build/renode-boot-chain
+${BOOT_CHAIN_RELEASE_BUILD}     ${CURDIR}/../../../../build/renode-boot-chain-release
+${MERGED_HEX}                   merged_tessera_nrf52840.hex
+${BOOT_TEST_IMAGES}             boot-test-images
+${RENODE_PLATFORM}              ${CURDIR}/../../../../renode
+${STATE_ROOT}                   ${OUTPUT DIR}/flash-state
+${LOG_TIMEOUT}                  10
+${HARDWARE_REVISION_STRAPS}     3
+
+# Virtual time after which the application has started, from power-up
+${APPLICATION_START_TIME}       3
+# Application slot (primary) of the flash layout
+${APPLICATION_SLOT_START}       0x30000
+${APPLICATION_SLOT_END}         0x94000
+
+# nRF52840 ACL: one region per 16 bytes from ACL[0].ADDR; PERM bit 1 disables writes
+${ACL_REGION_ADDRESS}           0x4001E800
+${ACL_REGION_SIZE}              0x4001E804
+${ACL_REGION_PERMISSION}        0x4001E808
+${ACL_REGION_STRIDE}            0x10
+${ACL_REGION_COUNT}             8
+${ACL_PERMISSION_WRITE_DISABLE}    0x2
 
 
 *** Keywords ***
@@ -31,15 +51,37 @@ Stop The Test Bench
 Prepare The Badge
     [Documentation]    Creates the machine with the application programmed and a private,
     ...    erased flash state. The emulation is not started: the badge is powered off.
+    Create The Machine With An Erased Flash State
+    Execute Command    $bin=@${APPLICATION_ELF}
+    Execute Command    include @${RENODE_PLATFORM}/tessera_application.resc
+    Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+
+Prepare The Badge With The Boot Chain
+    [Documentation]    Creates the machine with the merged image of the build programmed (b0,
+    ...    provision data, MCUboot S0 and S1, application) and a private, erased flash state.
+    ...    The emulation is not started: the badge is powered off.
+    [Arguments]    ${build_type}=debug
+    ${build}=    Set Variable If    "${build_type}" == "release"
+    ...    ${BOOT_CHAIN_RELEASE_BUILD}    ${BOOT_CHAIN_BUILD}
+    Set Test Variable    ${BOOT_CHAIN}    ${build}
+    Create The Machine With An Erased Flash State
+    Execute Command    $hex=@${build}/${MERGED_HEX}
+    Execute Command    include @${RENODE_PLATFORM}/tessera_boot_chain.resc
+    Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+
+Create The Machine With An Erased Flash State
     Reset Emulation
     # Monitor paths cannot hold spaces
     ${test_directory}=    Evaluate    $TEST_NAME.replace(" ", "_")
     ${state_directory}=    Set Variable    ${STATE_ROOT}/${test_directory}
     Remove Directory    ${state_directory}    recursive=True
-    Execute Command    $bin=@${APPLICATION_ELF}
     Execute Command    $state_directory=@${state_directory}
-    Execute Command    include @${RENODE_PLATFORM}/tessera_application.resc
-    Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+
+Program Boot Test Image
+    [Documentation]    Programs the image over the flash, like a programmer: only its own
+    ...    addresses change. The badge must be powered off.
+    [Arguments]    ${image}
+    Execute Command    sysbus LoadHEX @${BOOT_CHAIN}/${BOOT_TEST_IMAGES}/${image}
 
 Release The Badge
     Test Teardown
@@ -55,7 +97,52 @@ Set Hardware Revision Straps
 Power Up The Badge
     Start Emulation
 
+Power Down The Badge
+    [Documentation]    Stops the badge and resets the machine: the next power-up boots from the
+    ...    reset vector. The flash and the UICR keep their content.
+    Execute Command    pause
+    Execute Command    machine Reset
+
 Log Should Show
     [Documentation]    Waits for the next log line that contains the text, on the console UART.
     [Arguments]    ${text}
     Wait For Line On Uart    ${text}
+
+Log Should Not Show
+    [Documentation]    Fails if a log line that contains the text appears within the time.
+    [Arguments]    ${text}    ${seconds}
+    Should Not Be On Uart    ${text}    timeout=${seconds}
+
+Application Should Be Running
+    [Documentation]    Runs the badge for the start-up time of the application, in virtual time,
+    ...    and checks that the CPU executes from the application slot.
+    Execute Command    pause
+    Execute Command    emulation RunFor "${APPLICATION_START_TIME}"
+    ${pc}=    Execute Command    sysbus.cpu PC
+    ${pc}=    Convert To Integer    ${pc.strip()}
+    Should Be True    ${APPLICATION_SLOT_START} <= ${pc} < ${APPLICATION_SLOT_END}
+    ...    The CPU executes at ${pc}, outside the application slot
+
+Flash Region Should Be Write Protected
+    [Documentation]    Checks that an ACL region covers exactly the flash region and disables
+    ...    writes. Renode stores the ACL configuration but does not enforce it.
+    [Arguments]    ${start}    ${size}
+    FOR    ${region}    IN RANGE    ${ACL_REGION_COUNT}
+        ${offset}=    Evaluate    ${region} * ${ACL_REGION_STRIDE}
+        ${address}=    Read Register    ${ACL_REGION_ADDRESS} + ${offset}
+        ${length}=    Read Register    ${ACL_REGION_SIZE} + ${offset}
+        ${permission}=    Read Register    ${ACL_REGION_PERMISSION} + ${offset}
+        IF    ${address} == ${start} and ${length} == ${size}
+            Should Be True    ${permission} & ${ACL_PERMISSION_WRITE_DISABLE}
+            ...    ACL region ${region} covers the flash region but allows writes
+            RETURN
+        END
+    END
+    Fail    No ACL region covers ${size} bytes at ${start}
+
+Read Register
+    [Arguments]    ${address_expression}
+    ${address}=    Evaluate    hex(${address_expression})
+    ${value}=    Execute Command    sysbus ReadDoubleWord ${address}
+    ${value}=    Convert To Integer    ${value.strip()}
+    RETURN    ${value}
