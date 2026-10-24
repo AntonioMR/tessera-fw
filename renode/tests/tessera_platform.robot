@@ -148,6 +148,20 @@ Page Erase Needs Erase Enable
     Execute Command    sysbus WriteDoubleWord ${NVMC_CONFIG} 0
     Register Should Be    ${STORAGE_PAGE}    0xFFFFFFFF
 
+Data Partition Writes Only Clear Bits
+    [Documentation]    The settings and provision data partitions behave as flash: a write
+    ...    stores the old content AND the written value, and only an erase sets bits.
+    Create Tessera Machine
+    Execute Command    sysbus WriteDoubleWord ${STORAGE_PAGE} 0x50FAFFFF
+    Execute Command    sysbus WriteDoubleWord ${STORAGE_PAGE} 0xFFFF0000
+    Register Should Be    ${STORAGE_PAGE}    0x50FA0000
+    Execute Command    sysbus WriteWord ${STORAGE_PAGE} 0x1234
+    Register Should Be    ${STORAGE_PAGE}    0x50FA0000
+    Execute Command    sysbus WriteDoubleWord ${NVMC_CONFIG} 2
+    Execute Command    sysbus WriteDoubleWord ${NVMC_ERASEPAGE} ${STORAGE_PAGE}
+    Execute Command    sysbus WriteDoubleWord ${NVMC_CONFIG} 0
+    Register Should Be    ${STORAGE_PAGE}    0xFFFFFFFF
+
 Flash Content Persists Between Sessions
     [Tags]    smoke
     Create Tessera Machine

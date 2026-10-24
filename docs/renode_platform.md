@@ -8,8 +8,8 @@ does not model.
 | Item | Value |
 |------|-------|
 | Renode | 1.17.0, installed in the [development container](development_container.md) |
-| Platform | `renode/tessera.repl`, built on Renode's `platforms/cpus/nrf52840.repl` |
-| Scripts | `renode/tessera_platform.resc` (machine), `renode/tessera_application.resc` (application image) |
+| Platform | `renode/tessera.repl`, built on Renode's `platforms/cpus/nrf52840.repl`; `renode/tessera_boot_chain.repl` for the signed boot chain |
+| Scripts | `renode/tessera_platform.resc` (machine), `renode/tessera_application.resc` (application image), `renode/tessera_boot_chain.resc` (merged image: b0, MCUboot, application) |
 | Peripheral models | `renode/models/` (Python) |
 | Platform self-test | `renode/tests/tessera_platform.robot` |
 
@@ -19,12 +19,15 @@ does not model.
 
 | File | Contents |
 |------|----------|
-| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the LEDs and the board inputs |
-| `renode/tessera_platform.resc` | Creates the machine, adds the Python peripheral models, loads the flash state and defines the board macros. Included by the image scripts |
+| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the flash split at the settings partition, the LEDs and the board inputs |
+| `renode/tessera_boot_chain.repl` | `tessera.repl` with the flash also split at the b0 provision data page |
+| `renode/tessera_platform.resc` | Creates the machine, adds the Python peripheral models and the FICR values, loads the flash state and defines the board macros. Included by the image scripts |
 | `renode/tessera_application.resc` | Programs an application built without bootloaders (`--no-sysbuild`) |
+| `renode/tessera_boot_chain.resc` | Programs the merged image of a sysbuild build: b0, provision data, MCUboot S0 and S1, signed application |
 | `renode/models/nrf52840_power.py` | POWER peripheral model (VBUS, retention registers) |
 | `renode/models/nrf52840_nvmc.py` | NVMC peripheral model (page erase) |
-| `renode/flash_state.py` | Monitor commands that keep the flash and the UICR in files |
+| `renode/models/nrf52840_flash_nor.py` | Flash model of the data partitions: a write only clears bits |
+| `renode/flash_state.py` | Monitor commands that keep the flash and the UICR in files, and erase flash pages |
 | `renode/board_inputs.py` | Monitor commands that drive the external inputs and keep them across resets |
 | `renode/tests/tessera_platform.robot` | Self-test of the platform: wiring, models and flash files |
 
@@ -43,12 +46,24 @@ renode renode/tessera_application.resc
 Then type `start` in the monitor. The UART analyzer window shows the console. Without a display,
 add `--disable-xwt --console` and read the UART with `sysbus.uart0 CreateFileBackend @<file>`.
 
+The signed boot chain, from a sysbuild build:
+
+```bash
+west build -b tessera/nrf52840 -d build/tessera app
+renode renode/tessera_boot_chain.resc
+```
+
+More hex files, for example the MCUboot test images of `scripts/make_boot_test_images.py`, can
+be programmed over the merged image with `sysbus LoadHEX @<file>` before `start`.
+
 Script variables, set before the `include` (or on the command line with `-e`) to override them:
 
 | Variable | Default | Use |
 |----------|---------|-----|
-| `$bin` | `build/renode/zephyr/zephyr.elf` | Application ELF |
+| `$bin` | `build/renode/zephyr/zephyr.elf` | Application ELF (`tessera_application.resc`) |
+| `$hex` | `build/tessera/merged_tessera_nrf52840.hex` | Merged image (`tessera_boot_chain.resc`) |
 | `$state_directory` | `build/renode-state/` | Files that hold the flash and the UICR |
+| `$platform_description` | `renode/tessera.repl` | Platform; `tessera_boot_chain.resc` sets `tessera_boot_chain.repl` |
 
 The platform self-test, alone or with the system suites (`scripts/run_renode_tests.sh --help`):
 
@@ -122,14 +137,16 @@ sessions as it does on a chip:
 
 | File | Memory | Size |
 |------|--------|------|
-| `flash.bin` | Internal flash, `0x00000000` | 1 MB |
+| `flash.bin` | Internal flash, `0x00000000`, assembled from the flash memories of the platform (§5.4) | 1 MB |
 | `uicr.bin` | UICR, `0x10001000` | 4 KB |
 
 - **Load:** `tessera_platform.resc` loads both files from `$state_directory`. A missing file
   means the memory is erased (every byte `0xFF`), as on a new chip.
 - **Program:** the image script then loads the image over the flash, like `west flash`. Only
   the image segments are written: the settings partitions and the rest of the flash keep their
-  content. Firmware resets do not reprogram the image.
+  content. `tessera_boot_chain.resc` first erases the b0 provision data page (`flash_erase`), as
+  a programmer erases the pages it writes: the page has the flash model, where a write only
+  clears bits. Firmware resets do not reprogram the image.
 - **Save:** both files are written on every reset of the firmware (the `reset` macro) and by the
   `save_flash_state` macro. Run it before quitting to keep the changes made since the last reset.
 
@@ -143,7 +160,8 @@ badge does after its first programming. The boot banner therefore appears after 
 ## 5. Peripheral models
 
 Renode's nRF52840 platform models the CPU, RAM, flash, UARTE, TWIM, SPI, GPIO, GPIOTE, RTC, TIMER,
-WDT, RADIO, ECB, RNG, PPI, EGU, I2S and PDM. The Tessera platform adds:
+WDT, RADIO, ECB, RNG, PPI, EGU, I2S and PDM. The Tessera platform adds the models below and
+some FICR values (§5.5).
 
 ### 5.1 UICR
 
@@ -179,7 +197,52 @@ Renode maps the flash as plain memory and has no NVMC model, so page erases are 
 | `ERASEPAGE`, `ERASEPCR1`, `ERASEPCR0`, `ERASEPAGEPARTIAL` | Erase the 4 KB page that holds the address. A partial erase completes on its first request |
 | `ERASEALL` | Erases the flash and the UICR |
 | `ERASEUICR` | Erases the UICR |
-| `ICACHECNF`, `ERASEPAGEPARTIALCFG`, ACL registers | Plain storage |
+| `ICACHECNF`, `ERASEPAGEPARTIALCFG`, ACL registers | Plain storage. The ACL configuration can be read back by the tests, it is not enforced |
+
+The erases act on each flash memory of the platform (§5.4) directly: in the data partitions
+they set the bits back to 1, which a write cannot do.
+
+### 5.4 Flash data partitions (`nrf52840_flash_nor.py`)
+
+Renode maps the flash as plain memory, where a write stores its value. On the chip a write only
+clears bits: the result is the old content AND the written value, and only an erase sets bits.
+b0 relies on it: it revokes a key by writing `0xFFFF0000` over the valid token `0x50FAFFFF`
+(result `0x50FA0000`), and writes its monotonic counters as halfwords inside words whose other
+half is `0xFFFF`.
+
+The CPU executes only from plain memory, so the flash model serves the data partitions, where no
+code runs. The flash is split at the partitions of the board devicetree:
+
+| Range | Memory | Partition | Platform |
+|-------|--------|-----------|----------|
+| `0x00000`–`0xF7FFF` | `flash` | Application built without bootloaders | `tessera.repl` |
+| `0x00000`–`0x06FFF` | `flash` | b0 | `tessera_boot_chain.repl` |
+| `0x07000`–`0x07FFF` | `flash_provision`, flash model | b0 provision data | `tessera_boot_chain.repl` |
+| `0x08000`–`0xF7FFF` | `flash_images` | MCUboot S0 and S1, application slots | `tessera_boot_chain.repl` |
+| `0xF8000`–`0xFFFFF` | `flash_settings`, flash model | Settings storage | Both |
+
+An application built without bootloaders starts at `0x0` and runs over the b0 partitions, so only
+the boot chain platform splits the provision data page.
+
+| Function | Behaviour |
+|----------|-----------|
+| Read, 1, 2 or 4 bytes | The stored content |
+| Write, 1, 2 or 4 bytes | Stores the old content AND the written value |
+| Storage | The memory `<name>_storage`, at a reserved address of the nRF52840 (`0x3E000000` provision data, `0x3E001000` settings) that no firmware uses. The NVMC model erases it and `flash_state.py` keeps it in `flash.bin` without the bit-clearing rule |
+
+Not modelled: writes are accepted whatever the NVMC `CONFIG` is, and a word can be written any
+number of times between erases (two on the chip).
+
+### 5.5 FICR
+
+The Renode platform sets only the device address. `tessera_platform.resc` adds, with the values
+of the nRF52840 QIAA:
+
+| Register | Value | Read by |
+|----------|-------|---------|
+| `CODEPAGESIZE` | `0x1000` | The flash protection of b0 and MCUboot (`fprotect`): without it b0 refuses to start |
+| `CODESIZE` | `0x100` | Flash size checks |
+| `INFO.PART`, `INFO.RAM`, `INFO.FLASH` | `0x52840`, `0x100`, `0x400` | Part information |
 
 ## 6. Gaps and workarounds
 
@@ -188,22 +251,22 @@ Renode maps the flash as plain memory and has no NVMC model, so page erases are 
 | UICR | SVD register stubs only, writes are lost | UICR memory (§5.1), kept in `uicr.bin` | None |
 | POWER | Not modelled, the clock model owns the page | POWER model (§5.2) | VBUS, power-mode transitions and the boot mode can be tested |
 | NVMC page erase | Not modelled | NVMC model (§5.3) | Settings and image swaps can be tested |
-| Flash write rules | Writes are plain memory writes: accepted whatever `CONFIG` is, and they can set bits to 1 | None | Firmware that writes without erasing, or with writes disabled, passes on Renode. Caught by the hardware tests only |
-| ACL (flash protection) | Registers stored, protection not enforced | None | Tests of flash protection (S0/S1 lock by MCUboot) are tagged `needs-hw` |
+| Flash write rules | Writes are plain memory writes: accepted whatever `CONFIG` is, and they can set bits to 1 | Flash model of the data partitions (§5.4): b0 provision data and settings | Key revocation and the monotonic counters of b0, and the settings storage, behave as on the chip. In the code partitions, firmware that writes without erasing, and in every partition firmware that writes with writes disabled, passes on Renode: caught by the hardware tests only |
+| ACL (flash protection) | Registers stored, protection not enforced | The tests read the ACL configuration back | The protection set by b0 (b0 and provision data, write-protected) is checked on Renode. Its enforcement, and the S0/S1 lock by MCUboot, are tested on hardware (`needs-hw`) |
 | APPROTECT | UICR value stored, no debug-port effect | None | Checked by inspection of the release build and on hardware |
 | System OFF | `SYSTEMOFF` stored, the CPU keeps running | None | Deep sleep entry is tested up to the `sys_poweroff()` call. Wake-up from System OFF is `needs-hw` |
 | `RESETREAS` | Reads 0 (power-on reset) after every reset | None | Reset-cause handling is tested on `native_sim` (`hwinfo`) and on hardware |
 | Brown-out, sleep events | Not raised | None | Not tested virtually |
-| CryptoCell CC310 | Not modelled (`0x5002A000` unmapped). An image that initialises it fails its start-up and resets in a loop | The application keeps the CryptoCell driver off (`CONFIG_HW_CC3XX=n` in `app/boards/tessera_nrf52840.conf`) and takes its system entropy from the RNG peripheral, which Renode models. Build without CryptoCell acceleration for Renode if a test needs crypto (to be decided with the crypto service and the bootloader images) | Crypto latency measured on Renode is not representative of the CC310 |
+| CryptoCell CC310 | Not modelled (`0x5002A000` unmapped). An image that initialises it fails its start-up and resets in a loop | The application keeps the CryptoCell driver off (`CONFIG_HW_CC3XX=n` in `app/boards/tessera_nrf52840.conf`) and takes its system entropy from the RNG peripheral, which Renode models. b0 verifies MCUboot with the Oberon software backend (`boards/tessera/Kconfig.sysbuild`), so Renode runs the same b0 as the badge. Build without CryptoCell acceleration for Renode if a test needs crypto (to be decided with the crypto service and MCUboot) | Crypto latency measured on Renode, including the boot verification, is not representative of the hardware |
 | USBD | No nRF52840 USBD model. Renode 1.17 contains `NRF_USBD` and `NRF_USBREG` models for other nRF SoCs, not evaluated for the nRF52840 | USB is tested on `native_sim` over USB/IP | USB functions are not tested on Renode. To verify when the application enables USB: its initialisation must not block when VBUS is present and the USBD does not answer |
 | Hardware watchdog | Renode has a WDT model (`NRF52840_Watchdog`) | — | To be validated when the supervisor feeds the watchdog; until then watchdog expiry tests are `needs-hw` |
-| FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | None | Code that reads the FICR (part variant, device ID) sees zeros |
+| FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | Flash geometry and part information set (§5.5) | Code that reads other FICR values (device ID, variant) sees zeros |
 | Clock, RTC overflow | Some writes logged as unhandled (`TRACECONFIG`, RTC `OVRFLW`) | None | No effect seen on the application |
 | Timing | Instruction-accurate, not cycle-accurate. Virtual time advances with the emulation | None | Timing tests use virtual time and generous margins; real timing is measured on hardware |
 
-The bootloader images (b0 and MCUboot) can add gaps, for example the b0 key provisioning in the
-UICR (OTP) and the CryptoCell acceleration. They are recorded here when the signed boot chain is
-run on Renode.
+The signed boot chain (b0, MCUboot, application) runs on Renode with the workarounds above: the
+FICR flash geometry, the flash model of the b0 provision data (on the nRF52840 b0 keeps its keys
+and counters in that flash page, not in OTP) and the software crypto backend of b0.
 
 ## 7. Updating Renode
 
@@ -213,5 +276,8 @@ update:
 1. Check whether `platforms/cpus/nrf52840.repl` still registers `clock` on `0x40000000` and has
    no POWER, NVMC or UICR model. A native model replaces the Python one: remove the model and the
    relocation from `tessera.repl`.
-2. Run the platform self-test (§2).
-3. Review the gaps of §6.
+2. Check that it still declares the flash as one memory named `flash` at `0x0`, which
+   `tessera.repl` and `tessera_boot_chain.repl` resize (§5.4), and whether it sets more FICR
+   values (§5.5).
+3. Run the platform self-test and the boot chain suite (§2).
+4. Review the gaps of §6.

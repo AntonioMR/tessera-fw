@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Antonio Morales
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+// Tessera badge platform for the signed boot chain (b0, MCUboot, application): tessera.repl with
+// the b0 provision data page served by the flash model too, where b0 revokes keys and counts
+// versions with writes that only clear bits. Loaded by tessera_boot_chain.resc.
+//   0x00000 flash             b0                                  plain memory
+//   0x07000 flash_provision   b0 provision data                   flash model
+//   0x08000 flash_images      MCUboot S0 and S1, application slots plain memory
+//   0xF8000 flash_settings    settings storage                    flash model
+
+using "tessera.repl"
+
+flash:
+    size: 0x7000
+
+flash_images: Memory.MappedMemory @ sysbus 0x8000
+    size: 0xF0000
+
+flash_provision_storage: Memory.MappedMemory @ sysbus 0x3E000000
+    size: 0x1000

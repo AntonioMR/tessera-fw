@@ -5,12 +5,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Creates the machine from tessera.repl, adds the Python peripheral models and loads the flash
-# and the UICR from $state_directory (erased when there are no files yet). The including script
-# programs the image.
+# Creates the machine from $platform_description, adds the Python peripheral models and loads
+# the flash and the UICR from $state_directory (erased when there are no files yet). The
+# including script programs the image.
 #
 # Variables (set them before including this script to override the defaults):
-#   $state_directory  files that hold the flash and the UICR between sessions
+#   $state_directory       files that hold the flash and the UICR between sessions
+#   $platform_description  tessera.repl, or tessera_boot_chain.repl for the signed boot chain
 #
 # The flash and the UICR are saved back on every reset of the firmware and by the
 # save_flash_state macro: run it before quitting to keep the changes of the last session.
@@ -23,11 +24,22 @@ include $ORIGIN/board_inputs.py
 
 # Absolute path: Python resolves relative paths against the Renode installation directory
 $state_directory?=$ORIGIN/../build/renode-state
+$platform_description?=$ORIGIN/tessera.repl
 
 mach create "tessera"
-machine LoadPlatformDescription $ORIGIN/tessera.repl
+machine LoadPlatformDescription $platform_description
 machine PyDevFromFile $ORIGIN/models/nrf52840_nvmc.py 0x4001E000 0x1000 true "nvmc"
 machine PyDevFromFile $ORIGIN/models/nrf52840_power.py 0x40000000 0x1000 true "power"
+# Settings partition of the flash, where a write clears bits only (see tessera.repl)
+machine PyDevFromFile $ORIGIN/models/nrf52840_flash_nor.py 0xF8000 0x8000 true "flash_settings"
+
+# FICR values of the nRF52840 (QIAA) beyond the device address set by the Renode platform: flash
+# geometry, read by the flash protection of the bootloaders, and part information
+sysbus Tag <0x10000010, 0x10000013> "CODEPAGESIZE" 0x1000
+sysbus Tag <0x10000014, 0x10000017> "CODESIZE" 0x100
+sysbus Tag <0x10000100, 0x10000103> "INFO.PART" 0x52840
+sysbus Tag <0x1000010C, 0x1000010F> "INFO.RAM" 0x100
+sysbus Tag <0x10000110, 0x10000113> "INFO.FLASH" 0x400
 
 showAnalyzer sysbus.uart0
 

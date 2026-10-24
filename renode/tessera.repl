@@ -7,10 +7,28 @@
 // Gaps and workarounds: docs/renode_platform.md.
 //
 // Load it with tessera_platform.resc, which also adds the Python models of the NVMC
-// (0x4001E000) and POWER (0x40000000) peripherals: a platform description cannot locate their
-// scripts relative to this directory.
+// (0x4001E000) and POWER (0x40000000) peripherals and of the data partitions of the flash: a
+// platform description cannot locate their scripts relative to this directory.
 
 using "platforms/cpus/nrf52840.repl"
+
+// ── Flash ─────────────────────────────────────────────────────────────────────────────────────
+
+// The CPU executes code only from plain memory, whose writes cannot clear bits only as the
+// flash does. The data partitions, where no code runs, are served by a flash model instead
+// (models/nrf52840_flash_nor.py, added by tessera_platform.resc): a write clears bits, as on the
+// chip. The flash is split at the partitions of boards/tessera/tessera_nrf52840-partitions.dtsi:
+//   0x00000 flash             code: application, or b0 ... application slots   plain memory
+//   0xF8000 flash_settings    settings storage                                 flash model
+// An application built without bootloaders starts at 0x0 and runs over the b0 partitions, so
+// the b0 provision data page is split only by tessera_boot_chain.repl.
+flash:
+    size: 0xF8000
+
+// Storage of the flash models, at a reserved address of the nRF52840 that no firmware uses: the
+// NVMC model erases it and flash_state.py keeps it in flash.bin without the bit-clearing rule.
+flash_settings_storage: Memory.MappedMemory @ sysbus 0x3E001000
+    size: 0x8000
 
 // ── SoC peripherals missing from the Renode nRF52840 platform ─────────────────────────────────
 

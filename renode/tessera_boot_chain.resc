@@ -1,0 +1,31 @@
+:name: Tessera badge, signed boot chain
+:description: Runs the merged image of a tessera/nrf52840 sysbuild build: b0, MCUboot and the application.
+
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Run from the repository root:
+#   west build -b tessera/nrf52840 -d build/tessera app
+#   renode renode/tessera_boot_chain.resc
+#
+# Variables (set them before including this script to override the defaults):
+#   $hex              merged hex file of the build: b0, provision data, MCUboot S0 and S1,
+#                     signed application
+#   $state_directory  see tessera_platform.resc
+#
+# The image is programmed over the flash state once, like `west flash`. Firmware resets do not
+# reprogram it. More hex files (another MCUboot image, an erased slot) can be programmed over it
+# with `sysbus LoadHEX` before the start. Then type `start`.
+
+$hex?=$ORIGIN/../build/tessera/merged_tessera_nrf52840.hex
+$platform_description=$ORIGIN/tessera_boot_chain.repl
+
+include $ORIGIN/tessera_platform.resc
+# b0 provision data page, where a write clears bits only (see tessera_boot_chain.repl)
+machine PyDevFromFile $ORIGIN/models/nrf52840_flash_nor.py 0x7000 0x1000 true "flash_provision"
+
+# A programmer erases the pages it writes. The code partitions are plain memory, overwritten by
+# the load; the provision data page has the flash model, where a write only clears bits.
+flash_erase 0x7000 0x1000
+sysbus LoadHEX $hex
