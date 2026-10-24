@@ -4,8 +4,9 @@
 #
 # Coverage layers of tessera-fw, used by scripts/summarize_coverage.py.
 #
-# Only app/, lib/ and drivers/ count. Every source file under them must belong to a layer:
-# a file is assigned to the layer with the longest matching path prefix.
+# Only app/, lib/ and drivers/ count, except the files that match an excluded path pattern
+# (fnmatch, on the path from the repository root). Every counted source file must belong to a
+# layer: a file is assigned to the layer with the longest matching path prefix.
 #
 # Targets are in percent. During firmware development a layer may not drop by more than
 # max_drop_points compared with master. The absolute targets apply afterwards
@@ -15,6 +16,10 @@ counted_paths:
   - app/
   - lib/
   - drivers/
+
+# Test support under drivers/: the device emulators of the native_sim tests.
+excluded_paths:
+  - drivers/*/*/emulator/*
 
 max_drop_points: 0.5
 

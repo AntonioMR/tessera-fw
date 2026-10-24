@@ -2,4 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Out-of-tree drivers. Add one add_subdirectory_ifdef() per driver class.
+# Out-of-tree drivers. Add one add_subdirectory() per driver class. Each class adds its drivers
+# with add_subdirectory_ifdef().
+
+add_subdirectory(nfc)

@@ -7,6 +7,10 @@
 
 zephyr_include_directories(include)
 
+# Driver classes defined here (__subsystem driver API structures), so that Zephyr generates their
+# device API sections. Harmless in the images that do not use them.
+zephyr_syscall_header(include/tessera/drivers/st25dv.h)
+
 add_subdirectory(drivers)
 add_subdirectory(lib)
 

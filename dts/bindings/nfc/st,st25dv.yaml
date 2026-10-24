@@ -3,11 +3,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 description: |
-  STMicroelectronics ST25DVxxKC dynamic NFC/RFID tag (I2C side).
+  STMicroelectronics ST25DV04KC, ST25DV16KC and ST25DV64KC dynamic NFC tags (I2C side).
 
-  The node address is the user-memory / dynamic-register device select
-  (E2 = 0, 0x53). The system configuration area uses E2 = 1 (0x57); the
-  driver derives it from the node address.
+  The node address is the device select of the user memory and dynamic registers (E2 = 0,
+  0x53 with the factory device code). The system configuration area uses E2 = 1 (0x57); the
+  driver derives it from the node address. The three variants differ only in user memory size,
+  which the driver reads from the device.
+
+  The driver controls the low-power-down line through device power management. With
+  "zephyr,pm-device-runtime-auto" and CONFIG_PM_DEVICE_RUNTIME, the device stays in low power
+  down between accesses (about 1 uA instead of about 75 uA from VCC).
 
 compatible: "st,st25dv"
 
@@ -25,4 +30,5 @@ properties:
     type: phandle-array
     description: |
       Low-power-down input (LPD). Asserted (high) puts the device in low
-      power down mode. The device boots when LPD goes low.
+      power down mode. The device boots when LPD goes low. The device has
+      an internal pull-down. 10-ball and 12-pin packages only.

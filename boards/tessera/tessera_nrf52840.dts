@@ -147,6 +147,8 @@
 		/* 12-pin package: CMOS GPO, interrupt = high level or positive pulse */
 		gpo-gpios = <&gpio0 31 GPIO_ACTIVE_HIGH>;
 		lpd-gpios = <&gpio0 15 GPIO_ACTIVE_HIGH>;
+		/* Low power down between accesses (with CONFIG_PM_DEVICE_RUNTIME) */
+		zephyr,pm-device-runtime-auto;
 	};
 };
 

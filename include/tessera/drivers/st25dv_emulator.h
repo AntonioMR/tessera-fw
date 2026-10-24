@@ -1,0 +1,157 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * ST25DV emulator: backend API for the tests (native_sim). The emulator answers on the I2C
+ * emulation controller in place of the device of the "st,st25dv" devicetree node. Get it with
+ * EMUL_DT_GET(). What it models is described in drivers/nfc/st25dv/emulator/README.md.
+ */
+
+#ifndef TESSERA_DRIVERS_ST25DV_EMULATOR_H_
+#define TESSERA_DRIVERS_ST25DV_EMULATOR_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/drivers/emul.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Emulated variant. */
+enum st25dv_emulator_variant {
+	/** ST25DV04KC: 512 bytes of user memory. */
+	ST25DV_EMULATOR_VARIANT_04KC,
+	/** ST25DV16KC: 2048 bytes of user memory. */
+	ST25DV_EMULATOR_VARIANT_16KC,
+	/** ST25DV64KC: 8192 bytes of user memory, the part of the bill of materials. */
+	ST25DV_EMULATOR_VARIANT_64KC,
+};
+
+/** Counters of the I2C traffic since the last reset. */
+struct st25dv_emulator_statistics {
+	/** Accepted write transfers that carried data (device selects alone are not counted). */
+	unsigned int write_transfers;
+	/** EEPROM rows programmed, one write cycle each. */
+	unsigned int programmed_rows;
+	/** Largest number of data bytes in one accepted write transfer. */
+	size_t largest_write;
+	/** Accepted read transfers (current or random address reads). */
+	unsigned int read_transfers;
+	/** Largest number of bytes in one accepted read transfer. */
+	size_t largest_read;
+	/** Transfers not acknowledged, for any reason. */
+	unsigned int refused_transfers;
+};
+
+/**
+ * @brief Reset the emulator to a factory-new device of a variant.
+ *
+ * Restores the factory values of every register, fills the user memory with 0x00, ends any write
+ * cycle, clears the injected conditions and the statistics. The power state follows the
+ * low-power-down line.
+ *
+ * @param target ST25DV emulator.
+ * @param variant Variant to emulate.
+ */
+void st25dv_emulator_reset(const struct emul *target, enum st25dv_emulator_variant variant);
+
+/**
+ * @brief Read the user memory directly, as the RF side would see it without protection.
+ *
+ * @param target ST25DV emulator.
+ * @param offset Offset of the first byte.
+ * @param[out] buffer Data read.
+ * @param length Number of bytes.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL The range is outside the user memory.
+ */
+int st25dv_emulator_read_memory(const struct emul *target, uint16_t offset, void *buffer,
+				size_t length);
+
+/**
+ * @brief Write the user memory directly, without protection checks or write cycle.
+ *
+ * @param target ST25DV emulator.
+ * @param offset Offset of the first byte.
+ * @param data Data to write.
+ * @param length Number of bytes.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL The range is outside the user memory.
+ */
+int st25dv_emulator_write_memory(const struct emul *target, uint16_t offset, const void *data,
+				 size_t length);
+
+/**
+ * @brief Set a static register directly, without access checks or write cycle.
+ *
+ * Used to prepare unusual or protected states, for example an unknown IC reference.
+ *
+ * @param target ST25DV emulator.
+ * @param address Address of the register in the system configuration area (0x0000–0x0023).
+ * @param value New value.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No static register at this address.
+ */
+int st25dv_emulator_set_static_register(const struct emul *target, uint16_t address, uint8_t value);
+
+/**
+ * @brief Make the RF interface busy or free.
+ *
+ * While the RF interface is busy the device acknowledges no I2C transfer.
+ *
+ * @param target ST25DV emulator.
+ * @param busy true while an RF request is in progress.
+ */
+void st25dv_emulator_set_rf_busy(const struct emul *target, bool busy);
+
+/**
+ * @brief Set the write time of one EEPROM row.
+ *
+ * The default is the datasheet maximum (tW, 5 ms).
+ *
+ * @param target ST25DV emulator.
+ * @param write_time_us Write time of one row, in microseconds.
+ */
+void st25dv_emulator_set_write_time(const struct emul *target, uint32_t write_time_us);
+
+/**
+ * @brief Refuse the next transfers, as a bus fault would.
+ *
+ * Device selects without data count as transfers.
+ *
+ * @param target ST25DV emulator.
+ * @param count Number of transfers to refuse.
+ */
+void st25dv_emulator_refuse_next_transfers(const struct emul *target, unsigned int count);
+
+/**
+ * @brief Check whether the device is in low power down.
+ *
+ * @param target ST25DV emulator.
+ *
+ * @retval true  The low-power-down line is high: the device is not powered from VCC.
+ * @retval false The device is powered from VCC.
+ */
+bool st25dv_emulator_is_low_power_down(const struct emul *target);
+
+/**
+ * @brief Read the I2C traffic counters since the last reset.
+ *
+ * @param target ST25DV emulator.
+ * @param[out] statistics Counters.
+ */
+void st25dv_emulator_get_statistics(const struct emul *target,
+				    struct st25dv_emulator_statistics *statistics);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TESSERA_DRIVERS_ST25DV_EMULATOR_H_ */

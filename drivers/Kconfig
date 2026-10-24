@@ -3,3 +3,5 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Out-of-tree drivers. Add one rsource per driver class.
+
+rsource "nfc/Kconfig"

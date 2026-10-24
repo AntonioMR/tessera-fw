@@ -150,6 +150,29 @@ def test_files_outside_the_counted_paths_are_ignored(coverage, tmp_path, layers_
     assert all("include/tessera/version.h" not in layer["files"] for layer in summary["layers"])
 
 
+def test_files_matching_an_excluded_path_are_ignored(coverage, tmp_path):
+    layers_file = write_file(
+        tmp_path / "layers.yaml", LAYERS + "excluded_paths: [drivers/*/*/emulator/*]\n"
+    )
+
+    exit_status, output_dir = run_summarize(
+        coverage,
+        tmp_path,
+        layers_file,
+        [
+            gcovr_file("drivers/nfc/st25dv/st25dv.c", 1, 2),
+            gcovr_file("drivers/nfc/st25dv/emulator/st25dv_emulator.c", 2, 2),
+        ],
+    )
+
+    assert exit_status == 0
+    summary = json.loads((output_dir / "coverage_by_layer.json").read_text())
+    assert summary["ignored_files"] == ["drivers/nfc/st25dv/emulator/st25dv_emulator.c"]
+    drivers = next(layer for layer in summary["layers"] if layer["name"] == "Drivers")
+    assert drivers["files"] == ["drivers/nfc/st25dv/st25dv.c"]
+    assert drivers["lines"]["total"] == 2
+
+
 def test_counted_file_outside_every_layer_is_an_error(coverage, tmp_path, capsys):
     layers_file = write_file(
         tmp_path / "layers.yaml",
@@ -329,6 +352,13 @@ def test_every_firmware_source_file_belongs_to_a_layer(coverage, repository_root
 
     assert sources, "no source file found"
     assert unassigned == []
+
+
+def test_repository_configuration_does_not_count_the_device_emulators(coverage):
+    configuration = coverage.load_configuration(coverage.DEFAULT_LAYERS_FILE)
+
+    assert not configuration.counts("drivers/nfc/st25dv/emulator/st25dv_emulator.c")
+    assert configuration.counts("drivers/nfc/st25dv/st25dv.c")
 
 
 def test_repository_configuration_assigns_the_version_module_to_platform(coverage):

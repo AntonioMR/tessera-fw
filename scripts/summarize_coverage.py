@@ -14,6 +14,8 @@ Commands:
 
 - summarize: assigns every counted file (app/, lib/, drivers/) to a layer of
   scripts/coverage_layers.yaml and writes coverage_by_layer.md and coverage_by_layer.json.
+  Files that match an excluded path pattern (test support such as device emulators) are not
+  counted.
   With --enforce-targets it fails when a layer with code is below its targets.
 - compare: compares two coverage_by_layer.json files (baseline, current) and fails when a
   layer drops by more than max_drop_points, in lines or in branches.
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fnmatch
 import json
 import sys
 from dataclasses import dataclass, field
@@ -94,6 +97,13 @@ class Configuration:
     counted_paths: list[str]
     max_drop_points: float
     layers: list[Layer]
+    excluded_paths: list[str] = field(default_factory=list)
+
+    def counts(self, file_name: str) -> bool:
+        """Whether the file is under a counted path and matches no excluded path pattern."""
+        return file_name.startswith(tuple(self.counted_paths)) and not any(
+            fnmatch.fnmatchcase(file_name, pattern) for pattern in self.excluded_paths
+        )
 
 
 # ── Configuration ────────────────────────────────────────────────────────────────────────────
@@ -144,6 +154,7 @@ def load_configuration(path: Path) -> Configuration:
         counted_paths=list(data["counted_paths"]),
         max_drop_points=float(data["max_drop_points"]),
         layers=layers,
+        excluded_paths=list(data.get("excluded_paths") or []),
     )
 
 
@@ -173,7 +184,7 @@ def summarize(gcovr_summary: dict, configuration: Configuration) -> tuple[list[L
                 f"file '{file_name}' is outside the repository: run Twister with "
                 "--coverage-basedir set to the tessera-fw root"
             )
-        if not file_name.startswith(tuple(configuration.counted_paths)):
+        if not configuration.counts(file_name):
             ignored.append(file_name)
             continue
         layer = layer_for(file_name, configuration.layers)
