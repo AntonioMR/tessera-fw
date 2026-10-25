@@ -19,7 +19,7 @@ BUILD_ASSERT(sizeof(struct nfc_state_message) <=
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 ZBUS_CHAN_DEFINE(nfc_state_channel, struct nfc_state_message, NULL, NULL, ZBUS_OBSERVERS_EMPTY,
-		 ZBUS_MSG_INIT(.healthy = true, .quiesced = false));
+		 ZBUS_MSG_INIT(.healthy = true, .quiesced = false, .configured = false));
 
 BUILD_ASSERT(sizeof(struct nfc_event_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,

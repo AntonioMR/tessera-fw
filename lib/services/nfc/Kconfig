@@ -11,5 +11,38 @@ config TESSERA_NFC
 	select TESSERA_MODULE_RUNTIME
 	help
 	  NDEF content, RF events and BLE OOB data of the ST25DV tag.
-	  Defines the zbus channels of the module; it runs on the module
-	  runtime.
+	  Defines the zbus channels of the module and, with the ST25DV
+	  driver, the module itself.
+
+if TESSERA_NFC
+
+config TESSERA_NFC_MODULE
+	bool "NFC content module"
+	default y
+	depends on TESSERA_ST25DV
+	help
+	  Work queue of the NFC content service, which owns the ST25DV: tag
+	  configuration and vCard. Without the ST25DV driver only the zbus
+	  channels of the service are built.
+
+if TESSERA_NFC_MODULE
+
+config TESSERA_NFC_QUEUE_PRIORITY
+	int "Priority of the NFC content queue"
+	default 7
+	help
+	  Priority of the work queue of the NFC content service.
+
+config TESSERA_NFC_QUEUE_STACK_SIZE
+	int "Stack size of the NFC content queue"
+	default 1536
+	help
+	  Stack size of the work queue of the NFC content service, in bytes.
+
+module = TESSERA_NFC
+module-str = NFC content
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_NFC_MODULE
+
+endif # TESSERA_NFC

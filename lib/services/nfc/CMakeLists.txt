@@ -7,3 +7,7 @@ zephyr_library_sources(
   nfc_channels.c
   nfc_tag_content.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_NFC_MODULE
+  nfc_module.c
+  nfc_tag.c
+)
