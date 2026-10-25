@@ -1,0 +1,150 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Unit tests of the emulated provisioning data.
+ */
+
+#include <errno.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/ztest.h>
+
+#include <tessera/drivers/provisioning_data.h>
+#include <tessera/drivers/provisioning_data_emulated.h>
+
+/** Provisioning data of the test devicetree. */
+static const struct device *const provisioning_data_test_device =
+	DEVICE_DT_GET(DT_CHOSEN(tessera_provisioning_data));
+
+/** ST25DV passwords: the one of a provisioned unit, and a replacement. */
+static const uint8_t provisioning_data_test_passwords[][PROVISIONING_DATA_ST25DV_PASSWORD_SIZE] = {
+	{0x3c, 0x9a, 0x51, 0xe7, 0x08, 0xd4, 0x6b, 0x22},
+	{0x91, 0x0e, 0xc5, 0x37, 0xfa, 0x62, 0x1b, 0x84},
+};
+
+/**
+ * @brief Suite setup before each test: a unit before production, without provisioning data.
+ *
+ * @param fixture Unused.
+ */
+static void provisioning_data_test_erase(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	provisioning_data_emulated_erase(provisioning_data_test_device);
+}
+
+ZTEST_SUITE(provisioning_data_emulated, NULL, NULL, provisioning_data_test_erase, NULL, NULL);
+
+ZTEST(provisioning_data_emulated, test_device_is_ready)
+{
+	zassert_true(device_is_ready(provisioning_data_test_device));
+}
+
+ZTEST(provisioning_data_emulated, test_item_sizes_are_known)
+{
+	zassert_equal(provisioning_data_item_size(PROVISIONING_DATA_ITEM_ST25DV_PASSWORD),
+		      PROVISIONING_DATA_ST25DV_PASSWORD_SIZE);
+	zassert_equal(provisioning_data_item_size(PROVISIONING_DATA_ITEM_COUNT), 0);
+}
+
+ZTEST(provisioning_data_emulated, test_unwritten_item_is_not_provisioned)
+{
+	uint8_t buffer[PROVISIONING_DATA_ST25DV_PASSWORD_SIZE];
+	const uint8_t unchanged[sizeof(buffer)] = {0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa};
+
+	(void)memcpy(buffer, unchanged, sizeof(buffer));
+
+	zassert_equal(provisioning_data_read(provisioning_data_test_device,
+					     PROVISIONING_DATA_ITEM_ST25DV_PASSWORD, buffer,
+					     sizeof(buffer)),
+		      -ENOENT);
+	zassert_mem_equal(buffer, unchanged, sizeof(buffer));
+}
+
+ZTEST(provisioning_data_emulated, test_written_item_reads_back)
+{
+	uint8_t buffer[PROVISIONING_DATA_ST25DV_PASSWORD_SIZE] = {0};
+
+	zassert_ok(provisioning_data_emulated_write(
+		provisioning_data_test_device, PROVISIONING_DATA_ITEM_ST25DV_PASSWORD,
+		provisioning_data_test_passwords[0], sizeof(provisioning_data_test_passwords[0])));
+
+	zassert_ok(provisioning_data_read(provisioning_data_test_device,
+					  PROVISIONING_DATA_ITEM_ST25DV_PASSWORD, buffer,
+					  sizeof(buffer)));
+	zassert_mem_equal(buffer, provisioning_data_test_passwords[0], sizeof(buffer));
+}
+
+ZTEST(provisioning_data_emulated, test_new_write_replaces_the_value)
+{
+	uint8_t buffer[PROVISIONING_DATA_ST25DV_PASSWORD_SIZE] = {0};
+
+	zassert_ok(provisioning_data_emulated_write(
+		provisioning_data_test_device, PROVISIONING_DATA_ITEM_ST25DV_PASSWORD,
+		provisioning_data_test_passwords[0], sizeof(provisioning_data_test_passwords[0])));
+	zassert_ok(provisioning_data_emulated_write(
+		provisioning_data_test_device, PROVISIONING_DATA_ITEM_ST25DV_PASSWORD,
+		provisioning_data_test_passwords[1], sizeof(provisioning_data_test_passwords[1])));
+
+	zassert_ok(provisioning_data_read(provisioning_data_test_device,
+					  PROVISIONING_DATA_ITEM_ST25DV_PASSWORD, buffer,
+					  sizeof(buffer)));
+	zassert_mem_equal(buffer, provisioning_data_test_passwords[1], sizeof(buffer));
+}
+
+ZTEST(provisioning_data_emulated, test_erase_removes_every_item)
+{
+	uint8_t buffer[PROVISIONING_DATA_ST25DV_PASSWORD_SIZE];
+
+	zassert_ok(provisioning_data_emulated_write(
+		provisioning_data_test_device, PROVISIONING_DATA_ITEM_ST25DV_PASSWORD,
+		provisioning_data_test_passwords[0], sizeof(provisioning_data_test_passwords[0])));
+
+	provisioning_data_emulated_erase(provisioning_data_test_device);
+
+	zassert_equal(provisioning_data_read(provisioning_data_test_device,
+					     PROVISIONING_DATA_ITEM_ST25DV_PASSWORD, buffer,
+					     sizeof(buffer)),
+		      -ENOENT);
+}
+
+ZTEST(provisioning_data_emulated, test_wrong_size_is_rejected)
+{
+	uint8_t buffer[PROVISIONING_DATA_ST25DV_PASSWORD_SIZE + 1U] = {0};
+	const size_t sizes[] = {0, PROVISIONING_DATA_ST25DV_PASSWORD_SIZE - 1U,
+				PROVISIONING_DATA_ST25DV_PASSWORD_SIZE + 1U};
+
+	zassert_ok(provisioning_data_emulated_write(
+		provisioning_data_test_device, PROVISIONING_DATA_ITEM_ST25DV_PASSWORD,
+		provisioning_data_test_passwords[0], sizeof(provisioning_data_test_passwords[0])));
+
+	for (size_t index = 0; index < ARRAY_SIZE(sizes); index++) {
+		zassert_equal(provisioning_data_read(provisioning_data_test_device,
+						     PROVISIONING_DATA_ITEM_ST25DV_PASSWORD, buffer,
+						     sizes[index]),
+			      -EINVAL, "size %zu", sizes[index]);
+		zassert_equal(provisioning_data_emulated_write(
+				      provisioning_data_test_device,
+				      PROVISIONING_DATA_ITEM_ST25DV_PASSWORD, buffer, sizes[index]),
+			      -EINVAL, "size %zu", sizes[index]);
+	}
+}
+
+ZTEST(provisioning_data_emulated, test_unknown_item_is_rejected)
+{
+	uint8_t buffer[PROVISIONING_DATA_ITEM_SIZE_MAX] = {0};
+
+	zassert_equal(provisioning_data_read(provisioning_data_test_device,
+					     PROVISIONING_DATA_ITEM_COUNT, buffer, sizeof(buffer)),
+		      -EINVAL);
+	zassert_equal(provisioning_data_emulated_write(provisioning_data_test_device,
+						       PROVISIONING_DATA_ITEM_COUNT, buffer,
+						       sizeof(buffer)),
+		      -EINVAL);
+}

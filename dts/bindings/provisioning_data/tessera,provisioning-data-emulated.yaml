@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Emulated provisioning data, for native_sim. The items are held in RAM and the tests write them
+  through <tessera/drivers/provisioning_data_emulated.h>. After boot no item is provisioned, as
+  on a unit before production.
+
+  The firmware finds the provisioning data through the chosen node "tessera,provisioning-data".
+
+compatible: "tessera,provisioning-data-emulated"
+
+include: base.yaml

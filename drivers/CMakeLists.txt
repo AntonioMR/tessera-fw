@@ -6,3 +6,4 @@
 # with add_subdirectory_ifdef().
 
 add_subdirectory(nfc)
+add_subdirectory(provisioning_data)

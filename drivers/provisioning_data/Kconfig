@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Provisioning-data drivers: the factory data of the unit.
+
+config TESSERA_PROVISIONING_DATA
+	bool
+	help
+	  Provisioning-data driver class. Selected by each backend.
+
+config TESSERA_PROVISIONING_DATA_EMULATED
+	bool "Emulated provisioning data"
+	default y
+	depends on DT_HAS_TESSERA_PROVISIONING_DATA_EMULATED_ENABLED
+	select TESSERA_PROVISIONING_DATA
+	help
+	  Provisioning data held in RAM and written by the tests, for
+	  native_sim. Enabled when the devicetree has a
+	  "tessera,provisioning-data-emulated" node.
