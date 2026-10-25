@@ -94,6 +94,64 @@ extern "C" {
 #define ST25DV_REGISTER_WRITABLE_LAST ST25DV_REGISTER_LOCK_CFG
 
 /**
+ * @name GPO1: RF events signalled on the GPO, and the GPO output enable after boot
+ * @{
+ */
+#define ST25DV_GPO1_GPO_EN          BIT(0) /**< GPO output enabled */
+#define ST25DV_GPO1_RF_USER_EN      BIT(1) /**< GPO level set by the RF Manage GPO command */
+#define ST25DV_GPO1_RF_ACTIVITY_EN  BIT(2) /**< GPO active during RF commands */
+#define ST25DV_GPO1_RF_INTERRUPT_EN BIT(3) /**< Pulse on the RF Manage GPO command */
+#define ST25DV_GPO1_FIELD_CHANGE_EN BIT(4) /**< Pulse when the RF field appears or disappears */
+#define ST25DV_GPO1_RF_PUT_MSG_EN   BIT(5) /**< Pulse when RF writes a mailbox message */
+#define ST25DV_GPO1_RF_GET_MSG_EN   BIT(6) /**< Pulse when RF has read a mailbox message */
+#define ST25DV_GPO1_RF_WRITE_EN     BIT(7) /**< Pulse after an RF write in EEPROM */
+/** @} */
+
+/**
+ * @name GPO2: I2C events signalled on the GPO, and the pulse duration
+ * @{
+ */
+#define ST25DV_GPO2_I2C_WRITE_EN   BIT(0) /**< Pulse at the end of an I2C write in EEPROM */
+#define ST25DV_GPO2_I2C_RF_OFF_EN  BIT(1) /**< Pulse when I2C has switched the RF off */
+/** Pulse duration: 301 us - 37.65 us x value (value 0 to 7, factory value 3). */
+#define ST25DV_GPO2_IT_TIME(value) (((value) & 0x7U) << 2)
+/** @} */
+
+/** EH_MODE: energy harvesting on demand only (factory value); 0 forces it after boot. */
+#define ST25DV_EH_MODE_ON_DEMAND BIT(0)
+
+/**
+ * @name RF_MNGT and RF_MNGT_Dyn: RF interface modes
+ * @{
+ */
+#define ST25DV_RF_MNGT_RF_DISABLE BIT(0) /**< RF commands answered with an error */
+#define ST25DV_RF_MNGT_RF_SLEEP   BIT(1) /**< RF interface silent */
+#define ST25DV_RF_MNGT_RF_OFF     BIT(2) /**< RF switched off from I2C (RF_MNGT_Dyn only) */
+/** @} */
+
+/**
+ * @name RFAnSS: RF access protection of an area
+ * @{
+ */
+/** RF user password (1 to 3) that opens the RF user session of the area. 0: none. */
+#define ST25DV_RFASS_PASSWORD(number)   ((number) & 0x3U)
+/** Writes need the RF user session. */
+#define ST25DV_RFASS_WRITE_SESSION      (0x1U << 2)
+/** Reads (not in area 1) and writes need the RF user session. */
+#define ST25DV_RFASS_READ_WRITE_SESSION (0x2U << 2)
+/** Writes forbidden. Reads need the RF user session, except in area 1. */
+#define ST25DV_RFASS_WRITE_FORBIDDEN    (0x3U << 2)
+/** Mask of the protection bits. */
+#define ST25DV_RFASS_PROTECTION_MASK    (0x3U << 2)
+/** @} */
+
+/** FTM: fast transfer mode authorised. */
+#define ST25DV_FTM_MB_MODE BIT(0)
+
+/** LOCK_CFG: static registers locked against RF writes. */
+#define ST25DV_LOCK_CFG_LOCKED BIT(0)
+
+/**
  * @name I2CSS: I2C access protection of each area, two bits per area
  * @{
  */
@@ -143,6 +201,36 @@ extern "C" {
 /** I2C_SSO_Dyn: the I2C security session is open. */
 #define ST25DV_I2C_SSO_OPEN BIT(0)
 
+/** GPO_CTRL_Dyn: GPO output enabled. Prevails over GPO1.GPO_EN. */
+#define ST25DV_GPO_CTRL_GPO_EN BIT(0)
+
+/**
+ * @name EH_CTRL_Dyn: energy harvesting and power state
+ * @{
+ */
+#define ST25DV_EH_CTRL_EH_EN    BIT(0) /**< Energy harvesting enabled (writable) */
+#define ST25DV_EH_CTRL_EH_ON    BIT(1) /**< Energy harvesting on */
+#define ST25DV_EH_CTRL_FIELD_ON BIT(2) /**< RF field present */
+#define ST25DV_EH_CTRL_VCC_ON   BIT(3) /**< VCC present and not in low power down */
+/** @} */
+
+/**
+ * @name IT_STS_Dyn: events since the last read (cleared by the read)
+ * @{
+ */
+#define ST25DV_IT_STS_RF_USER       BIT(0)
+#define ST25DV_IT_STS_RF_ACTIVITY   BIT(1)
+#define ST25DV_IT_STS_RF_INTERRUPT  BIT(2)
+#define ST25DV_IT_STS_FIELD_FALLING BIT(3)
+#define ST25DV_IT_STS_FIELD_RISING  BIT(4)
+#define ST25DV_IT_STS_RF_PUT_MSG    BIT(5)
+#define ST25DV_IT_STS_RF_GET_MSG    BIT(6)
+#define ST25DV_IT_STS_RF_WRITE      BIT(7)
+/** @} */
+
+/** MB_CTRL_Dyn: fast transfer mode enabled. */
+#define ST25DV_MB_CTRL_MB_EN BIT(0)
+
 /** Size of the I2C password: 64 bits. */
 #define ST25DV_PASSWORD_SIZE 8
 
@@ -168,6 +256,18 @@ struct st25dv_information {
 };
 
 /**
+ * @brief Callback of a GPO event.
+ *
+ * Runs in interrupt context: it only hands the event over, for example by submitting a work item.
+ * The cause of the event is in IT_STS_Dyn, read from a thread with
+ * st25dv_read_dynamic_register().
+ *
+ * @param dev ST25DV device.
+ * @param user_data User data given to st25dv_set_gpo_callback().
+ */
+typedef void (*st25dv_gpo_callback_t)(const struct device *dev, void *user_data);
+
+/**
  * @cond INTERNAL_HIDDEN
  *
  * Driver API. Use the functions below instead.
@@ -187,6 +287,12 @@ typedef int (*st25dv_read_configuration_t)(const struct device *dev, uint16_t ad
 typedef int (*st25dv_write_configuration_t)(const struct device *dev, uint16_t address,
 					    uint8_t value);
 typedef int (*st25dv_set_area_ends_t)(const struct device *dev, const uint8_t *area_ends);
+typedef int (*st25dv_read_dynamic_register_t)(const struct device *dev, uint16_t address,
+					      uint8_t *value);
+typedef int (*st25dv_write_dynamic_register_t)(const struct device *dev, uint16_t address,
+					       uint8_t value);
+typedef int (*st25dv_set_gpo_callback_t)(const struct device *dev, st25dv_gpo_callback_t callback,
+					 void *user_data);
 
 __subsystem struct st25dv_driver_api {
 	st25dv_get_information_t get_information;
@@ -198,6 +304,9 @@ __subsystem struct st25dv_driver_api {
 	st25dv_read_configuration_t read_configuration;
 	st25dv_write_configuration_t write_configuration;
 	st25dv_set_area_ends_t set_area_ends;
+	st25dv_read_dynamic_register_t read_dynamic_register;
+	st25dv_write_dynamic_register_t write_dynamic_register;
+	st25dv_set_gpo_callback_t set_gpo_callback;
 };
 
 /** @endcond */
@@ -408,6 +517,75 @@ static inline int st25dv_write_configuration(const struct device *dev, uint16_t 
 static inline int st25dv_set_area_ends(const struct device *dev, const uint8_t *area_ends)
 {
 	return DEVICE_API_GET(st25dv, dev)->set_area_ends(dev, area_ends);
+}
+
+/**
+ * @brief Read a dynamic register.
+ *
+ * Dynamic registers need no security session. Reading IT_STS_Dyn clears it.
+ *
+ * @param dev ST25DV device.
+ * @param address Register address, ST25DV_DYNAMIC_REGISTER_GPO_CTRL to
+ *                ST25DV_DYNAMIC_REGISTER_MB_LEN.
+ * @param[out] value Register value.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No dynamic register at this address.
+ * @retval -EBUSY  The device does not answer.
+ * @retval -ENODEV The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
+ * @retval <0      Other error from the I2C or GPIO driver.
+ */
+static inline int st25dv_read_dynamic_register(const struct device *dev, uint16_t address,
+					       uint8_t *value)
+{
+	return DEVICE_API_GET(st25dv, dev)->read_dynamic_register(dev, address, value);
+}
+
+/**
+ * @brief Write a dynamic register.
+ *
+ * Takes effect at once, without write cycle and without security session. Dynamic registers are
+ * volatile: in low power down without RF field they return to the values of their static images
+ * (see the power notes at the top of this file).
+ *
+ * @param dev ST25DV device.
+ * @param address ST25DV_DYNAMIC_REGISTER_GPO_CTRL, ST25DV_DYNAMIC_REGISTER_EH_CTRL or
+ *                ST25DV_DYNAMIC_REGISTER_RF_MNGT. The fast transfer mode (MB_CTRL_Dyn) is not
+ *                supported.
+ * @param value New value.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Not a writable dynamic register.
+ * @retval -EACCES The device refused the write.
+ * @retval -EBUSY  The device does not answer.
+ * @retval -ENODEV The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
+ * @retval <0      Other error from the I2C or GPIO driver.
+ */
+static inline int st25dv_write_dynamic_register(const struct device *dev, uint16_t address,
+						uint8_t value)
+{
+	return DEVICE_API_GET(st25dv, dev)->write_dynamic_register(dev, address, value);
+}
+
+/**
+ * @brief Set the callback of the GPO events.
+ *
+ * The callback runs on each rising edge of the GPO line: a pulse, or the start of a level, of the
+ * events enabled in GPO1 and GPO2. The GPO keeps signalling RF events in low power down, as long
+ * as the RF field powers the device. No I2C transfer.
+ *
+ * @param dev ST25DV device.
+ * @param callback Callback, or NULL to stop the GPO interrupt.
+ * @param user_data Passed to the callback.
+ *
+ * @retval 0        Success.
+ * @retval -ENOTSUP The devicetree node has no gpo-gpios.
+ * @retval <0       Error from the GPIO driver.
+ */
+static inline int st25dv_set_gpo_callback(const struct device *dev, st25dv_gpo_callback_t callback,
+					  void *user_data)
+{
+	return DEVICE_API_GET(st25dv, dev)->set_gpo_callback(dev, callback, user_data);
 }
 
 #ifdef __cplusplus

@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Fake ST25DV for unit tests (L1) of the modules that use the ST25DV driver.
+
+  Every driver API function is an FFF fake declared in <tessera/test/fake_st25dv.h>. Test builds
+  only (tests/common/mocks/).
+
+compatible: "tessera,fake-st25dv"
+
+include: base.yaml

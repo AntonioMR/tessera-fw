@@ -22,3 +22,11 @@ config TESSERA_FAKE_I2C
 	depends on I2C
 	help
 	  FFF-based I2C controller driver (compatible "tessera,fake-i2c").
+
+config TESSERA_FAKE_ST25DV
+	bool "Fake ST25DV"
+	default y
+	depends on TESSERA_TEST_COMMON
+	depends on DT_HAS_TESSERA_FAKE_ST25DV_ENABLED
+	help
+	  FFF-based ST25DV driver (compatible "tessera,fake-st25dv").

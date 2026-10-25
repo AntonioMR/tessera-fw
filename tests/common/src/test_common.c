@@ -18,6 +18,9 @@
 #ifdef CONFIG_TESSERA_FAKE_I2C
 #include <tessera/test/fake_i2c.h>
 #endif
+#ifdef CONFIG_TESSERA_FAKE_ST25DV
+#include <tessera/test/fake_st25dv.h>
+#endif
 
 DEFINE_FFF_GLOBALS;
 
@@ -31,6 +34,9 @@ static void test_common_reset_shared_fakes(const struct ztest_unit_test *test, v
 #endif
 #ifdef CONFIG_TESSERA_FAKE_I2C
 	fake_i2c_reset();
+#endif
+#ifdef CONFIG_TESSERA_FAKE_ST25DV
+	fake_st25dv_reset();
 #endif
 	FFF_RESET_HISTORY();
 }

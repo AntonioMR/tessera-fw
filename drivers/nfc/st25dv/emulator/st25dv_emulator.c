@@ -51,18 +51,19 @@ static const uint8_t st25dv_emulator_serial_number[] = {0x10, 0x32, 0x54, 0x76, 
 /* IC revision of the emulated device: any value, the datasheet gives none. */
 #define ST25DV_EMULATOR_IC_REVISION 0x12
 
-/* Distance between two area end registers (ENDA1, ENDA2, ENDA3). */
-#define ST25DV_EMULATOR_AREA_END_REGISTER_STEP 2U
+/* Distance between two area end registers (ENDA1, ENDA2, ENDA3), and between two RFAnSS. */
+#define ST25DV_EMULATOR_AREA_REGISTER_STEP 2U
 
-/* EH_CTRL_Dyn bits. */
-#define ST25DV_EMULATOR_EH_CTRL_EH_EN  BIT(0)
-#define ST25DV_EMULATOR_EH_CTRL_EH_ON  BIT(1)
-#define ST25DV_EMULATOR_EH_CTRL_VCC_ON BIT(3)
+/* RF block size and the largest RF write (Write Multiple Blocks: four blocks). */
+#define ST25DV_EMULATOR_RF_BLOCK_SIZE 4U
+#define ST25DV_EMULATOR_RF_WRITE_MAX  16U
 
 /** Constant configuration of one emulator, from the devicetree. */
 struct st25dv_emulator_configuration {
 	/** Low-power-down line. No port if the devicetree has no lpd-gpios. */
 	struct gpio_dt_spec low_power_down;
+	/** GPO line, an input of the GPIO emulator. No port if the devicetree has no gpo-gpios. */
+	struct gpio_dt_spec gpo;
 };
 
 /** Run-time state of one emulated device. */
@@ -77,7 +78,10 @@ struct st25dv_emulator_data {
 	uint8_t user_memory[ST25DV_MEMORY_SIZE_64KC];
 	/** Static registers of the system configuration area. */
 	uint8_t static_registers[ST25DV_STATIC_REGISTER_COUNT];
-	/** Dynamic registers, except I2C_SSO_Dyn (session_open). */
+	/**
+	 * Dynamic registers. I2C_SSO_Dyn follows session_open; the FIELD_ON and VCC_ON bits of
+	 * EH_CTRL_Dyn follow rf_field and low_power_down.
+	 */
 	uint8_t dynamic_registers[ST25DV_DYNAMIC_REGISTER_COUNT];
 	/** I2C password, most significant byte first (I2C_PWD at 0x0900 to 0x0907). */
 	uint8_t password[ST25DV_PASSWORD_SIZE];
@@ -87,8 +91,10 @@ struct st25dv_emulator_data {
 	uint16_t memory_size;
 	/** Internal address counter, shared by every device select. */
 	uint16_t address_counter;
-	/** The low-power-down line is high. */
+	/** The low-power-down line is high: no power from VCC. */
 	bool low_power_down;
+	/** An RF field is present: power from the field. */
+	bool rf_field;
 	/** An RF request is in progress. */
 	bool rf_busy;
 	/** End of the current write cycle or boot, in system ticks. */
@@ -115,47 +121,79 @@ static void st25dv_emulator_busy_for(struct st25dv_emulator_data *data, uint64_t
 }
 
 /**
+ * @brief Storage of a dynamic register.
+ *
+ * @param data Emulator state.
+ * @param address Dynamic register address.
+ *
+ * @return The stored value of the register.
+ */
+static uint8_t *st25dv_emulator_dynamic_register(struct st25dv_emulator_data *data,
+						 uint16_t address)
+{
+	return &data->dynamic_registers[address - ST25DV_DYNAMIC_REGISTERS_START];
+}
+
+/**
  * @brief Set the dynamic registers from their static images, as at boot.
+ *
+ * The interrupt status is cleared.
  *
  * @param data Emulator state.
  */
 static void st25dv_emulator_load_dynamic_registers(struct st25dv_emulator_data *data)
 {
 	const uint8_t *registers = data->static_registers;
-	uint8_t *dynamic = data->dynamic_registers;
-	uint8_t energy_harvesting = 0;
 
-	if ((registers[ST25DV_REGISTER_EH_MODE] & BIT(0)) == 0) {
-		/* EH_MODE = 0: energy harvesting forced after boot. */
-		energy_harvesting = ST25DV_EMULATOR_EH_CTRL_EH_EN | ST25DV_EMULATOR_EH_CTRL_EH_ON;
+	memset(data->dynamic_registers, 0, ST25DV_DYNAMIC_REGISTER_COUNT);
+	*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_GPO_CTRL) =
+		registers[ST25DV_REGISTER_GPO1] & ST25DV_GPO1_GPO_EN;
+	*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_RF_MNGT) =
+		registers[ST25DV_REGISTER_RF_MNGT] &
+		(ST25DV_RF_MNGT_RF_DISABLE | ST25DV_RF_MNGT_RF_SLEEP);
+	if ((registers[ST25DV_REGISTER_EH_MODE] & ST25DV_EH_MODE_ON_DEMAND) == 0) {
+		/* Energy harvesting forced after boot. */
+		*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_EH_CTRL) =
+			ST25DV_EH_CTRL_EH_EN | ST25DV_EH_CTRL_EH_ON;
 	}
-
-	memset(dynamic, 0, ST25DV_DYNAMIC_REGISTER_COUNT);
-	dynamic[ST25DV_DYNAMIC_REGISTER_GPO_CTRL - ST25DV_DYNAMIC_REGISTERS_START] =
-		registers[ST25DV_REGISTER_GPO1] & BIT(0);
-	dynamic[ST25DV_DYNAMIC_REGISTER_EH_CTRL - ST25DV_DYNAMIC_REGISTERS_START] =
-		energy_harvesting | ST25DV_EMULATOR_EH_CTRL_VCC_ON;
-	dynamic[ST25DV_DYNAMIC_REGISTER_RF_MNGT - ST25DV_DYNAMIC_REGISTERS_START] =
-		registers[ST25DV_REGISTER_RF_MNGT] & (BIT(0) | BIT(1));
 }
 
 /**
- * @brief Boot the device from VCC: dynamic registers loaded, session closed, boot time.
+ * @brief Change the power sources: VCC (low-power-down line low) and the RF field.
+ *
+ * The device boots when the first source appears: its dynamic registers are loaded. It needs its
+ * boot time before I2C answers, unless the RF field had already booted it. The I2C security
+ * session needs VCC. Without any source, the volatile state is lost at the next boot.
  *
  * @param data Emulator state.
+ * @param low_power_down The low-power-down line is high.
+ * @param rf_field An RF field is present.
  */
-static void st25dv_emulator_boot(struct st25dv_emulator_data *data)
+static void st25dv_emulator_change_power(struct st25dv_emulator_data *data, bool low_power_down,
+					 bool rf_field)
 {
-	st25dv_emulator_load_dynamic_registers(data);
-	data->session_open = false;
-	st25dv_emulator_busy_for(data, ST25DV_BOOT_TIME_MAX_US);
+	bool was_powered = !data->low_power_down || data->rf_field;
+	bool powered = !low_power_down || rf_field;
+
+	if (!was_powered && powered) {
+		st25dv_emulator_load_dynamic_registers(data);
+	}
+
+	if (data->low_power_down != low_power_down) {
+		data->session_open = false;
+		if (!low_power_down && !was_powered) {
+			st25dv_emulator_busy_for(data, ST25DV_BOOT_TIME_MAX_US);
+		}
+	}
+
+	data->low_power_down = low_power_down;
+	data->rf_field = rf_field;
 }
 
 /**
  * @brief Follow the low-power-down line.
  *
- * A line that is not an output reads low: the device has an internal pull-down. Releasing the
- * line boots the device, which then needs its boot time before it answers.
+ * A line that is not an output reads low: the device has an internal pull-down.
  *
  * @param data Emulator state.
  */
@@ -168,16 +206,52 @@ static void st25dv_emulator_update_power(struct st25dv_emulator_data *data)
 		low_power_down = gpio_emul_output_get_dt(&configuration->low_power_down) == 1;
 	}
 
-	if (low_power_down == data->low_power_down) {
+	st25dv_emulator_change_power(data, low_power_down, data->rf_field);
+}
+
+/**
+ * @brief Emit one pulse on the GPO line.
+ *
+ * @param data Emulator state.
+ */
+static void st25dv_emulator_pulse_gpo(struct st25dv_emulator_data *data)
+{
+	const struct st25dv_emulator_configuration *configuration = data->target->cfg;
+
+	data->statistics.gpo_pulses++;
+	if (configuration->gpo.port != NULL) {
+		(void)gpio_emul_input_set_dt(&configuration->gpo, 1);
+		(void)gpio_emul_input_set_dt(&configuration->gpo, 0);
+	}
+}
+
+/**
+ * @brief Report an RF event: interrupt status and GPO pulse.
+ *
+ * The event must be enabled in GPO1. RF off: nothing is reported. RF sleep: the status is set
+ * but the GPO does not move. The GPO pulses only while GPO_CTRL_Dyn enables it.
+ *
+ * @param data Emulator state.
+ * @param enable GPO1 bit that enables the event.
+ * @param status IT_STS_Dyn bit of the event.
+ */
+static void st25dv_emulator_report_rf_event(struct st25dv_emulator_data *data, uint8_t enable,
+					    uint8_t status)
+{
+	uint8_t rf_management =
+		*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_RF_MNGT);
+
+	if (((data->static_registers[ST25DV_REGISTER_GPO1] & enable) == 0) ||
+	    ((rf_management & ST25DV_RF_MNGT_RF_OFF) != 0)) {
 		return;
 	}
 
-	data->low_power_down = low_power_down;
-	if (low_power_down) {
-		/* The I2C security session needs VCC. */
-		data->session_open = false;
-	} else {
-		st25dv_emulator_boot(data);
+	*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_IT_STS) |= status;
+
+	if (((rf_management & ST25DV_RF_MNGT_RF_SLEEP) == 0) &&
+	    ((*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_GPO_CTRL) &
+	      ST25DV_GPO_CTRL_GPO_EN) != 0)) {
+		st25dv_emulator_pulse_gpo(data);
 	}
 }
 
@@ -233,8 +307,8 @@ static unsigned int st25dv_emulator_area_of(const struct st25dv_emulator_data *d
 					    uint16_t address)
 {
 	for (unsigned int area = 1; area < 4U; area++) {
-		uint16_t end_register = ST25DV_REGISTER_ENDA1 +
-					((area - 1U) * ST25DV_EMULATOR_AREA_END_REGISTER_STEP);
+		uint16_t end_register =
+			ST25DV_REGISTER_ENDA1 + ((area - 1U) * ST25DV_EMULATOR_AREA_REGISTER_STEP);
 		uint32_t last_byte =
 			((uint32_t)data->static_registers[end_register] * ST25DV_AREA_GRANULARITY) +
 			ST25DV_AREA_GRANULARITY - 1U;
@@ -285,6 +359,24 @@ static bool st25dv_emulator_memory_is_readable(const struct st25dv_emulator_data
 }
 
 /**
+ * @brief Check whether a user memory byte is in a block locked by LOCK_CCFILE (blocks 0 and 1).
+ *
+ * @param data Emulator state.
+ * @param address User memory address.
+ *
+ * @retval true  The byte is locked against writes, from RF and from I2C.
+ * @retval false The byte is not locked.
+ */
+static bool st25dv_emulator_block_is_locked(const struct st25dv_emulator_data *data,
+					    uint16_t address)
+{
+	uint8_t locks = data->static_registers[ST25DV_REGISTER_LOCK_CCFILE];
+
+	return ((address < 4U) && ((locks & ST25DV_LOCK_CCFILE_BLOCK0) != 0)) ||
+	       ((address >= 4U) && (address < 8U) && ((locks & ST25DV_LOCK_CCFILE_BLOCK1) != 0));
+}
+
+/**
  * @brief Check whether a user memory byte can be written over I2C.
  *
  * @param data Emulator state.
@@ -296,10 +388,7 @@ static bool st25dv_emulator_memory_is_readable(const struct st25dv_emulator_data
 static bool st25dv_emulator_memory_is_writable(const struct st25dv_emulator_data *data,
 					       uint16_t address)
 {
-	uint8_t locks = data->static_registers[ST25DV_REGISTER_LOCK_CCFILE];
-
-	if (((address < 4U) && ((locks & ST25DV_LOCK_CCFILE_BLOCK0) != 0)) ||
-	    ((address >= 4U) && (address < 8U) && ((locks & ST25DV_LOCK_CCFILE_BLOCK1) != 0))) {
+	if (st25dv_emulator_block_is_locked(data, address)) {
 		return false;
 	}
 
@@ -315,14 +404,33 @@ static bool st25dv_emulator_memory_is_writable(const struct st25dv_emulator_data
  *
  * @return Register value.
  */
-static uint8_t st25dv_emulator_read_dynamic_register(const struct st25dv_emulator_data *data,
+static uint8_t st25dv_emulator_read_dynamic_register(struct st25dv_emulator_data *data,
 						     uint16_t address)
 {
-	if (address == ST25DV_DYNAMIC_REGISTER_I2C_SSO) {
-		return data->session_open ? ST25DV_I2C_SSO_OPEN : 0;
+	uint8_t *stored = st25dv_emulator_dynamic_register(data, address);
+	uint8_t value = *stored;
+
+	switch (address) {
+	case ST25DV_DYNAMIC_REGISTER_I2C_SSO:
+		value = data->session_open ? ST25DV_I2C_SSO_OPEN : 0;
+		break;
+	case ST25DV_DYNAMIC_REGISTER_EH_CTRL:
+		if (data->rf_field) {
+			value |= ST25DV_EH_CTRL_FIELD_ON;
+		}
+		if (!data->low_power_down) {
+			value |= ST25DV_EH_CTRL_VCC_ON;
+		}
+		break;
+	case ST25DV_DYNAMIC_REGISTER_IT_STS:
+		/* Cleared by the read. */
+		*stored = 0;
+		break;
+	default:
+		break;
 	}
 
-	return data->dynamic_registers[address - ST25DV_DYNAMIC_REGISTERS_START];
+	return value;
 }
 
 /**
@@ -336,7 +444,7 @@ static uint8_t st25dv_emulator_read_dynamic_register(const struct st25dv_emulato
  * @retval true  The address can be read.
  * @retval false The address cannot be read.
  */
-static bool st25dv_emulator_read_byte(const struct st25dv_emulator_data *data, bool system_area,
+static bool st25dv_emulator_read_byte(struct st25dv_emulator_data *data, bool system_area,
 				      uint16_t address, uint8_t *value)
 {
 	if (system_area) {
@@ -435,6 +543,12 @@ static int st25dv_emulator_write_user_memory(struct st25dv_emulator_data *data,
 		return -EIO;
 	}
 
+	if ((*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_MB_CTRL) &
+	     ST25DV_MB_CTRL_MB_EN) != 0) {
+		LOG_DBG("EEPROM write refused: fast transfer mode enabled");
+		return -EIO;
+	}
+
 	for (uint32_t address = start; address < end; address++) {
 		if (!st25dv_emulator_memory_is_writable(data, address)) {
 			LOG_DBG("Write at 0x%04x refused: protected", address);
@@ -489,6 +603,108 @@ static bool st25dv_emulator_area_end_is_accepted(const struct st25dv_emulator_da
 }
 
 /**
+ * @brief Update the dynamic image of a static register that has just been written.
+ *
+ * @param data Emulator state.
+ * @param address Register address.
+ * @param value New value.
+ */
+static void st25dv_emulator_apply_static_register(struct st25dv_emulator_data *data,
+						  uint16_t address, uint8_t value)
+{
+	uint8_t *rf_management;
+
+	switch (address) {
+	case ST25DV_REGISTER_GPO1:
+		*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_GPO_CTRL) =
+			value & ST25DV_GPO1_GPO_EN;
+		break;
+	case ST25DV_REGISTER_RF_MNGT:
+		rf_management =
+			st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_RF_MNGT);
+		*rf_management = (*rf_management & ST25DV_RF_MNGT_RF_OFF) |
+				 (value & (ST25DV_RF_MNGT_RF_DISABLE | ST25DV_RF_MNGT_RF_SLEEP));
+		break;
+	case ST25DV_REGISTER_EH_MODE:
+		/* Writing 0 enables energy harvesting at once; writing 1 changes nothing now. */
+		if ((value & ST25DV_EH_MODE_ON_DEMAND) == 0) {
+			*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_EH_CTRL) =
+				ST25DV_EH_CTRL_EH_EN | ST25DV_EH_CTRL_EH_ON;
+		}
+		break;
+	case ST25DV_REGISTER_FTM:
+		if ((value & ST25DV_FTM_MB_MODE) == 0) {
+			*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_MB_CTRL) =
+				0;
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+/**
+ * @brief Write a dynamic register: one byte, immediate, no session needed.
+ *
+ * Writable: GPO_CTRL_Dyn, EH_CTRL_Dyn and RF_MNGT_Dyn (bit 0, bits 0 and 1), and MB_CTRL_Dyn
+ * bit 0 when the fast transfer mode is authorised.
+ *
+ * @param data Emulator state.
+ * @param address Register address.
+ * @param bytes Data bytes.
+ * @param length Number of data bytes.
+ *
+ * @retval 0    The register is written.
+ * @retval -EIO A byte is not acknowledged: nothing is written.
+ */
+static int st25dv_emulator_write_dynamic_register(struct st25dv_emulator_data *data,
+						  uint16_t address, const uint8_t *bytes,
+						  uint32_t length)
+{
+	uint8_t *stored;
+	uint8_t value;
+
+	if ((length != 1U) ||
+	    (address >= (ST25DV_DYNAMIC_REGISTERS_START + ST25DV_DYNAMIC_REGISTER_COUNT))) {
+		LOG_DBG("Write of %u bytes at 0x%04x refused", length, address);
+		return -EIO;
+	}
+
+	stored = st25dv_emulator_dynamic_register(data, address);
+	value = bytes[0];
+
+	switch (address) {
+	case ST25DV_DYNAMIC_REGISTER_GPO_CTRL:
+		*stored = value & ST25DV_GPO_CTRL_GPO_EN;
+		break;
+	case ST25DV_DYNAMIC_REGISTER_EH_CTRL:
+		*stored = ((value & ST25DV_EH_CTRL_EH_EN) != 0)
+				  ? (ST25DV_EH_CTRL_EH_EN | ST25DV_EH_CTRL_EH_ON)
+				  : 0;
+		break;
+	case ST25DV_DYNAMIC_REGISTER_RF_MNGT:
+		*stored = (*stored & ST25DV_RF_MNGT_RF_OFF) |
+			  (value & (ST25DV_RF_MNGT_RF_DISABLE | ST25DV_RF_MNGT_RF_SLEEP));
+		break;
+	case ST25DV_DYNAMIC_REGISTER_MB_CTRL:
+		if ((data->static_registers[ST25DV_REGISTER_FTM] & ST25DV_FTM_MB_MODE) == 0) {
+			LOG_DBG("MB_CTRL_Dyn write refused: fast transfer mode not authorised");
+			return -EIO;
+		}
+		*stored =
+			(*stored & (uint8_t)~ST25DV_MB_CTRL_MB_EN) | (value & ST25DV_MB_CTRL_MB_EN);
+		break;
+	default:
+		LOG_DBG("Write at 0x%04x refused: read-only register", address);
+		return -EIO;
+	}
+
+	data->statistics.write_transfers++;
+
+	return 0;
+}
+
+/**
  * @brief Write a static register: one byte, with the I2C security session.
  *
  * @param data Emulator state.
@@ -524,6 +740,7 @@ static int st25dv_emulator_write_static_register(struct st25dv_emulator_data *da
 	}
 
 	data->static_registers[address] = bytes[0];
+	st25dv_emulator_apply_static_register(data, address, bytes[0]);
 	st25dv_emulator_busy_for(data, data->write_time_us);
 	data->statistics.write_transfers++;
 	data->statistics.programmed_rows++;
@@ -648,8 +865,9 @@ static int st25dv_emulator_process(struct st25dv_emulator_data *data, bool syste
 	}
 
 	if (data->address_counter >= ST25DV_DYNAMIC_REGISTERS_START) {
-		LOG_DBG("Write at 0x%04x refused", data->address_counter);
-		return -EIO;
+		return st25dv_emulator_write_dynamic_register(data, data->address_counter,
+							      &first->buf[ST25DV_ADDRESS_SIZE],
+							      first->len - ST25DV_ADDRESS_SIZE);
 	}
 
 	return st25dv_emulator_write_user_memory(data, &first->buf[ST25DV_ADDRESS_SIZE],
@@ -760,6 +978,7 @@ void st25dv_emulator_reset(const struct emul *target, enum st25dv_emulator_varia
 	memset(data->user_memory, 0, sizeof(data->user_memory));
 	memset(data->password, 0, sizeof(data->password));
 	data->session_open = false;
+	data->rf_field = false;
 	st25dv_emulator_load_dynamic_registers(data);
 
 	data->address_counter = 0;
@@ -887,6 +1106,112 @@ void st25dv_emulator_set_rf_busy(const struct emul *target, bool busy)
 }
 
 /**
+ * @brief Make an RF field appear or disappear.
+ *
+ * @param target ST25DV emulator.
+ * @param present true while a reader field couples to the antenna.
+ */
+void st25dv_emulator_set_rf_field(const struct emul *target, bool present)
+{
+	struct st25dv_emulator_data *data = target->data;
+	bool vcc = !data->low_power_down;
+
+	if (present == data->rf_field) {
+		return;
+	}
+
+	st25dv_emulator_change_power(data, data->low_power_down, present);
+
+	/* A field that disappears is only reported with VCC: without it, the device stops. */
+	if (present) {
+		st25dv_emulator_report_rf_event(data, ST25DV_GPO1_FIELD_CHANGE_EN,
+						ST25DV_IT_STS_FIELD_RISING);
+	} else if (vcc) {
+		st25dv_emulator_report_rf_event(data, ST25DV_GPO1_FIELD_CHANGE_EN,
+						ST25DV_IT_STS_FIELD_FALLING);
+	} else {
+		/* Nothing is reported. */
+	}
+}
+
+/**
+ * @brief Check whether an RF reader may write a range of the user memory.
+ *
+ * @param data Emulator state.
+ * @param offset Offset of the first byte.
+ * @param length Number of bytes.
+ *
+ * @retval true  The write is allowed.
+ * @retval false RF disabled, asleep or off, fast transfer mode enabled, range across an area
+ *               border, area protected for RF, or locked block.
+ */
+static bool st25dv_emulator_rf_write_is_allowed(struct st25dv_emulator_data *data, uint16_t offset,
+						size_t length)
+{
+	uint8_t rf_management =
+		*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_RF_MNGT);
+	uint16_t last = (uint16_t)(offset + length - 1U);
+	unsigned int area = st25dv_emulator_area_of(data, offset);
+	uint16_t protection_register =
+		ST25DV_REGISTER_RFA1SS + ((area - 1U) * ST25DV_EMULATOR_AREA_REGISTER_STEP);
+
+	if ((rf_management != 0) ||
+	    ((*st25dv_emulator_dynamic_register(data, ST25DV_DYNAMIC_REGISTER_MB_CTRL) &
+	      ST25DV_MB_CTRL_MB_EN) != 0) ||
+	    (area != st25dv_emulator_area_of(data, last))) {
+		return false;
+	}
+
+	/* The RF user session is not modelled: any protection refuses the write. */
+	if ((data->static_registers[protection_register] & ST25DV_RFASS_PROTECTION_MASK) != 0) {
+		return false;
+	}
+
+	return !st25dv_emulator_block_is_locked(data, offset) &&
+	       !st25dv_emulator_block_is_locked(data, last);
+}
+
+/**
+ * @brief Write the user memory as an RF reader would (Write Single or Multiple Blocks).
+ *
+ * @param target ST25DV emulator.
+ * @param offset Offset of the first byte, a multiple of the 4-byte RF block.
+ * @param data Data, one to four RF blocks.
+ * @param length Number of bytes.
+ *
+ * @retval 0       The data is written and the RF_WRITE event reported.
+ * @retval -ENODEV No RF field.
+ * @retval -EINVAL Not whole RF blocks, more than four blocks, or outside the user memory.
+ * @retval -EACCES The device refuses the write.
+ */
+int st25dv_emulator_rf_write(const struct emul *target, uint16_t offset, const void *data,
+			     size_t length)
+{
+	struct st25dv_emulator_data *emulator_data = target->data;
+
+	if (!emulator_data->rf_field) {
+		return -ENODEV;
+	}
+
+	if (((offset % ST25DV_EMULATOR_RF_BLOCK_SIZE) != 0U) || (length == 0U) ||
+	    ((length % ST25DV_EMULATOR_RF_BLOCK_SIZE) != 0U) ||
+	    (length > ST25DV_EMULATOR_RF_WRITE_MAX) ||
+	    !st25dv_emulator_range_is_valid(emulator_data, offset, length)) {
+		return -EINVAL;
+	}
+
+	if (!st25dv_emulator_rf_write_is_allowed(emulator_data, offset, length)) {
+		return -EACCES;
+	}
+
+	memcpy(&emulator_data->user_memory[offset], data, length);
+	st25dv_emulator_report_rf_event(emulator_data, ST25DV_GPO1_RF_WRITE_EN,
+					ST25DV_IT_STS_RF_WRITE);
+
+	return 0;
+}
+
+/**
  * @brief Set the write time of one EEPROM row.
  *
  * @param target ST25DV emulator.
@@ -982,6 +1307,7 @@ static int st25dv_emulator_init(const struct emul *target, const struct device *
 #define ST25DV_EMULATOR_DEFINE(inst)                                                               \
 	static const struct st25dv_emulator_configuration st25dv_emulator_configuration_##inst = { \
 		.low_power_down = GPIO_DT_SPEC_INST_GET_OR(inst, lpd_gpios, {0}),                  \
+		.gpo = GPIO_DT_SPEC_INST_GET_OR(inst, gpo_gpios, {0}),                             \
 	};                                                                                         \
                                                                                                    \
 	static struct st25dv_emulator_data st25dv_emulator_data_##inst;                            \

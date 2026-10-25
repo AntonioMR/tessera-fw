@@ -56,6 +56,8 @@ struct st25dv_configuration {
 	struct i2c_dt_spec i2c;
 	/** Low-power-down line. No port if the devicetree has no lpd-gpios. */
 	struct gpio_dt_spec low_power_down;
+	/** GPO interrupt line. No port if the devicetree has no gpo-gpios. */
+	struct gpio_dt_spec gpo;
 };
 
 /** Run-time data of one device. */
@@ -68,6 +70,14 @@ struct st25dv_data {
 	bool identified;
 	/** The open I2C security session holds a power management reference. */
 	bool session_holds_power;
+	/** The device, for the GPO interrupt. */
+	const struct device *dev;
+	/** GPIO callback of the GPO line. */
+	struct gpio_callback gpo_line_callback;
+	/** Callback of the GPO events, NULL when none is set. */
+	st25dv_gpo_callback_t gpo_callback;
+	/** User data of the GPO callback. */
+	void *gpo_user_data;
 };
 
 /*
@@ -952,6 +962,179 @@ static int st25dv_api_set_area_ends(const struct device *dev, const uint8_t *are
 }
 
 /**
+ * @brief Driver API: read a dynamic register.
+ *
+ * @param dev ST25DV device.
+ * @param address Register address.
+ * @param[out] value Register value.
+ *
+ * @retval 0  Success.
+ * @retval <0 See st25dv_read_dynamic_register().
+ */
+static int st25dv_api_read_dynamic_register(const struct device *dev, uint16_t address,
+					    uint8_t *value)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	int result;
+
+	__ASSERT_NO_MSG(value != NULL);
+
+	if ((address < ST25DV_DYNAMIC_REGISTERS_START) ||
+	    (address >= (ST25DV_DYNAMIC_REGISTERS_START + ST25DV_DYNAMIC_REGISTER_COUNT))) {
+		return -EINVAL;
+	}
+
+	result = st25dv_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result = st25dv_read_bytes(configuration, configuration->i2c.addr, address, value, 1);
+
+	st25dv_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: write a dynamic register.
+ *
+ * @param dev ST25DV device.
+ * @param address Register address.
+ * @param value New value.
+ *
+ * @retval 0  Success.
+ * @retval <0 See st25dv_write_dynamic_register().
+ */
+static int st25dv_api_write_dynamic_register(const struct device *dev, uint16_t address,
+					     uint8_t value)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	uint8_t frame[ST25DV_ADDRESS_SIZE + 1U];
+	int result;
+
+	/* The fast transfer mode is not supported: MB_CTRL_Dyn stays as it is. */
+	if ((address != ST25DV_DYNAMIC_REGISTER_GPO_CTRL) &&
+	    (address != ST25DV_DYNAMIC_REGISTER_EH_CTRL) &&
+	    (address != ST25DV_DYNAMIC_REGISTER_RF_MNGT)) {
+		return -EINVAL;
+	}
+
+	result = st25dv_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	/* A dynamic register write takes effect at the stop condition, without write cycle. */
+	sys_put_be16(address, frame);
+	frame[ST25DV_ADDRESS_SIZE] = value;
+	result = st25dv_write_frame(configuration, configuration->i2c.addr, frame, sizeof(frame));
+
+	st25dv_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief GPIO callback of the GPO line: calls the callback of the GPO events.
+ *
+ * Interrupt context.
+ *
+ * @param port GPIO controller of the GPO line.
+ * @param callback GPIO callback of the device.
+ * @param pins Pins that triggered the interrupt.
+ */
+static void st25dv_gpo_line_changed(const struct device *port, struct gpio_callback *callback,
+				    gpio_port_pins_t pins)
+{
+	struct st25dv_data *data = CONTAINER_OF(callback, struct st25dv_data, gpo_line_callback);
+	st25dv_gpo_callback_t gpo_callback = data->gpo_callback;
+
+	ARG_UNUSED(port);
+	ARG_UNUSED(pins);
+
+	if (gpo_callback != NULL) {
+		gpo_callback(data->dev, data->gpo_user_data);
+	}
+}
+
+/**
+ * @brief Driver API: set the callback of the GPO events.
+ *
+ * The interrupt is disabled while the callback changes, so that it never runs with the user data
+ * of another callback.
+ *
+ * @param dev ST25DV device.
+ * @param callback Callback, or NULL.
+ * @param user_data User data of the callback.
+ *
+ * @retval 0  Success.
+ * @retval <0 See st25dv_set_gpo_callback().
+ */
+static int st25dv_api_set_gpo_callback(const struct device *dev, st25dv_gpo_callback_t callback,
+				       void *user_data)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	struct st25dv_data *data = dev->data;
+	int result;
+
+	if (configuration->gpo.port == NULL) {
+		return -ENOTSUP;
+	}
+
+	(void)k_mutex_lock(&data->lock, K_FOREVER);
+
+	result = gpio_pin_interrupt_configure_dt(&configuration->gpo, GPIO_INT_DISABLE);
+	if (result == 0) {
+		data->gpo_callback = callback;
+		data->gpo_user_data = user_data;
+		if (callback != NULL) {
+			result = gpio_pin_interrupt_configure_dt(&configuration->gpo,
+								 GPIO_INT_EDGE_TO_ACTIVE);
+		}
+	}
+
+	(void)k_mutex_unlock(&data->lock);
+
+	return result;
+}
+
+/**
+ * @brief Configure the GPO line as an input with its GPIO callback, interrupt disabled.
+ *
+ * @param dev ST25DV device.
+ *
+ * @retval 0       Success, or the devicetree has no GPO line.
+ * @retval -ENODEV The GPIO controller of the GPO line is not ready.
+ * @retval <0      Error from the GPIO driver.
+ */
+static int st25dv_init_gpo(const struct device *dev)
+{
+	const struct st25dv_configuration *configuration = dev->config;
+	struct st25dv_data *data = dev->data;
+	int result;
+
+	if (configuration->gpo.port == NULL) {
+		return 0;
+	}
+
+	if (!gpio_is_ready_dt(&configuration->gpo)) {
+		LOG_ERR("GPO GPIO not ready");
+		return -ENODEV;
+	}
+
+	result = gpio_pin_configure_dt(&configuration->gpo, GPIO_INPUT);
+	if (result < 0) {
+		return result;
+	}
+
+	gpio_init_callback(&data->gpo_line_callback, st25dv_gpo_line_changed,
+			   BIT(configuration->gpo.pin));
+
+	return gpio_add_callback_dt(&configuration->gpo, &data->gpo_line_callback);
+}
+
+/**
  * @brief Drive the low-power-down line.
  *
  * @param configuration Device configuration.
@@ -1019,20 +1202,23 @@ static int st25dv_pm_action(const struct device *dev, enum pm_device_action acti
  * @brief Initialise the device.
  *
  * Does no I2C transfer: the RF interface may keep the device busy at boot, which would leave the
- * device not ready until the next reset. The device is identified on the first call.
+ * device not ready until the next reset. The device is identified on the first call. The GPO line
+ * is configured with its interrupt disabled until a GPO callback is set.
  *
  * @param dev ST25DV device.
  *
  * @retval 0       Success.
- * @retval -ENODEV The I2C bus or the low-power-down GPIO controller is not ready.
- * @retval <0      Error from power management.
+ * @retval -ENODEV The I2C bus or a GPIO controller is not ready.
+ * @retval <0      Error from the GPIO driver or from power management.
  */
 static int st25dv_init(const struct device *dev)
 {
 	const struct st25dv_configuration *configuration = dev->config;
 	struct st25dv_data *data = dev->data;
+	int result;
 
 	(void)k_mutex_init(&data->lock);
+	data->dev = dev;
 
 	if (!i2c_is_ready_dt(&configuration->i2c)) {
 		LOG_ERR("I2C bus not ready");
@@ -1043,6 +1229,11 @@ static int st25dv_init(const struct device *dev)
 	    !gpio_is_ready_dt(&configuration->low_power_down)) {
 		LOG_ERR("Low-power-down GPIO not ready");
 		return -ENODEV;
+	}
+
+	result = st25dv_init_gpo(dev);
+	if (result < 0) {
+		return result;
 	}
 
 	return pm_device_driver_init(dev, st25dv_pm_action);
@@ -1058,6 +1249,9 @@ static DEVICE_API(st25dv, st25dv_api) = {
 	.read_configuration = st25dv_api_read_configuration,
 	.write_configuration = st25dv_api_write_configuration,
 	.set_area_ends = st25dv_api_set_area_ends,
+	.read_dynamic_register = st25dv_api_read_dynamic_register,
+	.write_dynamic_register = st25dv_api_write_dynamic_register,
+	.set_gpo_callback = st25dv_api_set_gpo_callback,
 };
 
 #define ST25DV_DEFINE(inst)                                                                        \
@@ -1069,6 +1263,7 @@ static DEVICE_API(st25dv, st25dv_api) = {
 	static const struct st25dv_configuration st25dv_configuration_##inst = {                   \
 		.i2c = I2C_DT_SPEC_INST_GET(inst),                                                 \
 		.low_power_down = GPIO_DT_SPEC_INST_GET_OR(inst, lpd_gpios, {0}),                  \
+		.gpo = GPIO_DT_SPEC_INST_GET_OR(inst, gpo_gpios, {0}),                             \
 	};                                                                                         \
                                                                                                    \
 	static struct st25dv_data st25dv_data_##inst;                                              \

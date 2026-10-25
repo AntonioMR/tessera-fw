@@ -10,4 +10,5 @@ project(tessera_test_mocks_unit)
 target_sources(app PRIVATE
   src/test_fake_gpio.c
   src/test_fake_i2c.c
+  src/test_fake_st25dv.c
 )

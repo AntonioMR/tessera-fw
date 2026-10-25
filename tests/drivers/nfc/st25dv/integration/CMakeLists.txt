@@ -9,6 +9,7 @@ project(tessera_test_st25dv_integration)
 
 target_sources(app PRIVATE
   src/test_configuration.c
+  src/test_events.c
   src/test_identification.c
   src/test_memory.c
   src/test_power.c

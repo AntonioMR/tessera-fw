@@ -48,6 +48,8 @@ struct st25dv_emulator_statistics {
 	size_t largest_read;
 	/** Transfers not acknowledged, for any reason. */
 	unsigned int refused_transfers;
+	/** Pulses emitted on the GPO line. */
+	unsigned int gpo_pulses;
 };
 
 /**
@@ -133,6 +135,38 @@ bool st25dv_emulator_is_session_open(const struct emul *target);
  * @param busy true while an RF request is in progress.
  */
 void st25dv_emulator_set_rf_busy(const struct emul *target, bool busy);
+
+/**
+ * @brief Make an RF field appear or disappear.
+ *
+ * The field powers the device, also in low power down. Reports FIELD_RISING, or FIELD_FALLING
+ * when VCC powers the device, if GPO1 enables FIELD_CHANGE: interrupt status and GPO pulse
+ * (see the fidelity sheet for the RF modes).
+ *
+ * @param target ST25DV emulator.
+ * @param present true while a reader field couples to the antenna.
+ */
+void st25dv_emulator_set_rf_field(const struct emul *target, bool present);
+
+/**
+ * @brief Write the user memory as an RF reader would (Write Single or Multiple Blocks).
+ *
+ * Needs the RF field. Refused in the RF disable, sleep and off modes, while the fast transfer
+ * mode is enabled, across an area border, in an area protected for RF (the RF user session is
+ * not modelled) and in a block locked by LOCK_CCFILE. Reports RF_WRITE if GPO1 enables it.
+ *
+ * @param target ST25DV emulator.
+ * @param offset Offset of the first byte, a multiple of the 4-byte RF block.
+ * @param data Data, one to four RF blocks.
+ * @param length Number of bytes.
+ *
+ * @retval 0       The data is written.
+ * @retval -ENODEV No RF field.
+ * @retval -EINVAL Not whole RF blocks, more than four blocks, or outside the user memory.
+ * @retval -EACCES The device refuses the write.
+ */
+int st25dv_emulator_rf_write(const struct emul *target, uint16_t offset, const void *data,
+			     size_t length);
 
 /**
  * @brief Set the write time of one EEPROM row.
