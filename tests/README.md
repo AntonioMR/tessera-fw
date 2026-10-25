@@ -19,7 +19,8 @@ test.
 ```
 tests/
 ├── common/                         shared test support (FFF globals, fakes), not a suite
-│   └── mocks/                      fake GPIO and I2C controllers, with their own unit suite
+│   └── mocks/                      fake GPIO and I2C controllers and fake drivers, with their
+│                                   own unit suite
 ├── lib/
 │   ├── platform/<module>/
 │   │   ├── unit/                   L1
@@ -28,7 +29,8 @@ tests/
 │   └── transport/<module>/         same layout
 ├── drivers/<class>/<driver>/
 │   ├── unit/                       L1
-│   └── integration/                L2, the driver against its emulator
+│   ├── integration/                L2, the driver against its emulator
+│   └── hardware/                   L4, the driver on the prototype (needs-hw)
 ├── integration/                    L2, scenarios spanning several modules
 ├── system/                         L3 and L4, Robot Framework suites and keywords
 ├── build/                          pytest checks on the release build output
@@ -266,14 +268,82 @@ and the target address. A test supplies read data with a custom fake
 (`fake_i2c_transfer_fake.custom_fake`) and injects errors with
 `fake_i2c_transfer_fake.return_val`.
 
+### ST25DV: `tessera,fake-st25dv`
+
+For the modules that use the ST25DV driver. The node replaces the `st,st25dv` node of the board.
+
+```dts
+/ {
+	fake_st25dv: fake-st25dv {
+		compatible = "tessera,fake-st25dv";
+		status = "okay";
+	};
+};
+```
+
+Header `<tessera/test/fake_st25dv.h>`:
+
+- `fake_st25dv_read_fake`, `fake_st25dv_open_session_fake`, …: call history and return values of
+  every driver API function. By default every function returns 0.
+- `st25dv_set_gpo_callback()` stores the callback. `fake_st25dv_trigger_gpo(dev)` calls it, as a
+  GPO event would.
+
 Mocks of the module interfaces (services, transports) are added to `tests/common/mocks/` together
 with the module they mock.
+
+## Device emulators
+
+The L2 suites of a driver run against an emulator of the device, in
+`drivers/<class>/<driver>/emulator/` next to the driver:
+
+- The emulator is a Zephyr device emulator on the emulated bus of `native_sim`. Its devicetree
+  node is the node of the real device, with the same compatible.
+- Its backend API (`<tessera/drivers/<driver>_emulator.h>`) sets the device state, injects faults
+  and reports transfer statistics. Only the L2 suites use it.
+- Its `README.md` is the fidelity sheet: what is modelled and what is not, timing, fault injection
+  and the known deviations from the real device.
+- It does not count in the coverage figures (see [Coverage](#coverage)).
+
+Emulators: ST25DV (`drivers/nfc/st25dv/emulator/`, suite `tests/drivers/nfc/st25dv/integration/`).
+
+## Hardware suites
+
+A hardware suite (L4) runs a Ztest suite on the prototype. It uses the public API of the module
+only, never an emulator backend, and lives in its own `hardware/` directory: a `needs-hw`
+scenario applies to every test of its directory. Its `testcase.yaml`:
+
+```yaml
+tests:
+  tessera.drivers.nfc.st25dv.hardware:
+    platform_allow:
+      - tessera/nrf52840
+    tags:
+      - integration
+      - st25dv
+      - needs-hw
+    sysbuild: true
+    extra_args:
+      - SB_APPLICATION_CONFIG_DIR=../../../../../app
+```
+
+- `sysbuild: true` with `SB_APPLICATION_CONFIG_DIR` builds the boot chain of the badge (b0 and
+  MCUboot, signed with the keys of `app/sysbuild.conf`) around the test image.
+- `prj.conf` sets `CONFIG_LOG_USE_VLA=n`, as `app/debug.conf` does: the drivers are built with
+  `-Wvla`.
+- CI does not build these suites. Build one locally with:
+
+```bash
+west twister -T firmware/tests/drivers/nfc/st25dv/hardware -p tessera/nrf52840 --build-only \
+  --outdir twister-out-hardware
+```
 
 ## Coverage
 
 - Measured with gcov on `native_sim`, over the L1 and L2 suites together.
 - Only `app/`, `lib/` and `drivers/` count. Lines and branches of `LOG_*` and `__ASSERT` macros
   are excluded by Twister.
+- The device emulators (`drivers/*/*/emulator/`) are test code: `excluded_paths` in
+  `scripts/coverage_layers.yaml` leaves them out of the summary.
 - `scripts/coverage_layers.yaml` assigns every counted file to a layer and sets the layer
   targets. A new directory under `app/`, `lib/` or `drivers/` must belong to a layer, or the
   summary fails.

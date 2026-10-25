@@ -86,3 +86,10 @@ on the real device:
   RF disable but not in RF sleep, and reports nothing in RF off.
 - **Field rising in low power down.** The RF field boots the device, which reports the field
   change on the GPO (VDCG supplied).
+
+## Validation against the real device
+
+Not validated yet: the emulator was written before the first prototype. The hardware suite
+`tests/drivers/nfc/st25dv/hardware/` checks the identification and the user memory access on the
+prototype. The points of this sheet are checked on the bench, and the emulator and this sheet are
+corrected where the device differs.
