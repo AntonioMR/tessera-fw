@@ -1274,4 +1274,5 @@ static DEVICE_API(st25dv, st25dv_api) = {
 			      &st25dv_configuration_##inst, POST_KERNEL,                           \
 			      CONFIG_TESSERA_ST25DV_INIT_PRIORITY, &st25dv_api);
 
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-4: Zephyr device macros */
 DT_INST_FOREACH_STATUS_OKAY(ST25DV_DEFINE)
