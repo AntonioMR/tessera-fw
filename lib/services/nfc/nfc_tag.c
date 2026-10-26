@@ -44,6 +44,7 @@
 #include "nfc_tag.h"
 #include "nfc_tag_content.h"
 
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(nfc, CONFIG_TESSERA_NFC_LOG_LEVEL);
 
 /* EEPROM row of the ST25DV: the unit of one write cycle. */
