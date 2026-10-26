@@ -149,7 +149,7 @@ All other GPIOs are unconnected.
 | `zephyr/module.yml` | Zephyr module definition (board root, dts root, drivers) |
 | `app/` | Application: state machine and wiring between modules |
 | `boards/` | Out-of-tree board definitions (Tessera badge) |
-| `drivers/` | Out-of-tree device drivers, one directory per class (`crypto/stsafe_a120/`, `nfc/st25dv/`, …), each with its `native_sim` emulator |
+| `drivers/` | Out-of-tree device drivers, one directory per class (`crypto/stsafe_a120/`, `nfc/st25dv/`, `provisioning_data/`, …), each with its `native_sim` emulator or emulated backend |
 | `dts/bindings/` | Devicetree bindings for out-of-tree drivers |
 | `lib/` | Kconfig-gated libraries: `platform/` (platform services), `services/` (domain services), `transport/` (USB, BLE) |
 | `include/tessera/` | Public headers, one per module |

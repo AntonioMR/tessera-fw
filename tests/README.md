@@ -167,7 +167,19 @@ target_sources(app PRIVATE src/test_debounce.c)
 `src/test_<topic>.c`: the tests.
 
 The module source is not listed in `CMakeLists.txt`: it is built by the tessera Zephyr module
-because the suite enables its Kconfig option. Coverage is measured on that build.
+because the suite enables its Kconfig option. Coverage is measured on that build. A suite that
+tests a module-internal header adds the module directory to its include path
+(`target_include_directories`), as `tests/lib/services/nfc/unit/` does.
+
+### Suites of a module with a work queue
+
+A module defined with `MODULE_RUNTIME_DEFINE()` is started by the application, which a module
+suite does not contain. The suite starts the module itself in its suite setup, once per image:
+`module_runtime_prepare()` then `module_runtime_start()`. Before it is prepared, the module
+refuses the work submitted to it (`-ENODEV`), and if its init function fails it drops it. A
+module that observes `application_state_channel` needs
+`app/src/application_channels.c` in the suite sources, and the suite publishes the application
+states itself. Example: `tests/lib/services/nfc/integration/src/nfc_test.c`.
 
 ## Conventions
 
@@ -304,7 +316,31 @@ The L2 suites of a driver run against an emulator of the device, in
   and the known deviations from the real device.
 - It does not count in the coverage figures (see [Coverage](#coverage)).
 
-Emulators: ST25DV (`drivers/nfc/st25dv/emulator/`, suite `tests/drivers/nfc/st25dv/integration/`).
+Emulators: ST25DV (`drivers/nfc/st25dv/emulator/`, suites `tests/drivers/nfc/st25dv/integration/`
+and `tests/lib/services/nfc/integration/`).
+
+### Emulated provisioning data
+
+The provisioning data of `native_sim` is a backend of the provisioning-data driver, not an
+emulator: `drivers/provisioning_data/provisioning_data_emulated.c` holds the items in RAM. It is
+product code and counts in the coverage. After boot no item is provisioned, as on a unit before
+production. A suite selects it as the provisioning data of the system:
+
+```dts
+/ {
+	chosen {
+		tessera,provisioning-data = &provisioning_data;
+	};
+
+	provisioning_data: provisioning-data {
+		compatible = "tessera,provisioning-data-emulated";
+	};
+};
+```
+
+Header `<tessera/drivers/provisioning_data_emulated.h>`: `provisioning_data_emulated_write()`
+provisions an item, as production would, and `provisioning_data_emulated_erase()` erases every
+item. The shared test support does not reset it: a suite erases it in its setup.
 
 ## Hardware suites
 
