@@ -1,0 +1,43 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * STSAFE-A120 on the fake I2C controller, with its supply switch and RESET line on the fake
+ * GPIO controller, at the pins of the tessera/nrf52840 board.
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	fake_gpio: fake-gpio {
+		compatible = "tessera,fake-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+		status = "okay";
+	};
+
+	stsafe_power: stsafe-power {
+		compatible = "power-domain-gpio";
+		enable-gpios = <&fake_gpio 17 GPIO_ACTIVE_LOW>;
+		startup-delay-us = <1000>;
+		off-on-delay-us = <50000>;
+		#power-domain-cells = <0>;
+		zephyr,pm-device-runtime-auto;
+	};
+
+	fake_i2c: fake-i2c {
+		compatible = "tessera,fake-i2c";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		stsafe: stsafe-a120@20 {
+			compatible = "st,stsafe-a120";
+			reg = <0x20>;
+			reset-gpios = <&fake_gpio 8 GPIO_ACTIVE_LOW>;
+			power-domains = <&stsafe_power>;
+			zephyr,pm-device-runtime-auto;
+		};
+	};
+};

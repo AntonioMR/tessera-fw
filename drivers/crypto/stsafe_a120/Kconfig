@@ -1,0 +1,35 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# STSAFE-A120 secure element driver.
+
+config TESSERA_STSAFE_A120
+	bool "STSAFE-A120 secure element driver"
+	default y
+	depends on DT_HAS_ST_STSAFE_A120_ENABLED
+	depends on I2C
+	depends on GPIO
+	select POWER_DOMAIN
+	help
+	  Driver for the STMicroelectronics STSAFE-A120 secure element on I2C:
+	  power and reset sequencing of its switched supply, and frame
+	  transfers. Enabled when the devicetree has an "st,stsafe-a120" node
+	  and I2C is enabled. The supply is a power domain of the devicetree,
+	  so the power domain drivers are enabled too.
+
+if TESSERA_STSAFE_A120
+
+config TESSERA_STSAFE_A120_INIT_PRIORITY
+	int "STSAFE-A120 init priority"
+	default 80
+	help
+	  Initialisation priority of the STSAFE-A120 devices. The I2C and GPIO
+	  controllers and the power domain of the device
+	  (POWER_DOMAIN_INIT_PRIORITY) must be initialised before.
+
+module = TESSERA_STSAFE_A120
+module-str = STSAFE-A120
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_STSAFE_A120

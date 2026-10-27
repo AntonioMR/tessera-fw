@@ -5,9 +5,20 @@
 description: |
   STMicroelectronics STSAFE-A120 secure element.
 
-  Power-on sequence (DS14609, section 7.2): RESET must be low before or
-  together with VCC, must stay low while VCC is removed, and the device
-  accepts I2C commands at most 20 ms (tI2C_READY) after the reset sequence.
+  The supply of the device is switched: its power domain (power-domains) is
+  on while the device is in use. With device runtime power management the
+  driver powers the device on demand, and the power domain applies the
+  supply rise time (startup-delay-us) and the minimum off time before a new
+  power-on (off-on-delay-us), in which VCC must fall to 0.3 V or less.
+
+  Power sequence (DS14609, section 7.2), applied by the driver: RESET is low
+  before and while VCC rises, the device accepts I2C commands at most 20 ms
+  (tI2C_READY) after RESET is released, and RESET is low again before VCC is
+  removed and while it is off.
+
+  The I2C pins of the bus must have no internal pull-up: it would power the
+  device through its I/O pins while its supply is off. The driver checks the
+  pin control states of the bus at build time.
 
 compatible: "st,stsafe-a120"
 
@@ -16,10 +27,9 @@ include: i2c-device.yaml
 properties:
   reset-gpios:
     type: phandle-array
+    required: true
     description: Active-low RESET input.
 
-  vcc-supply:
-    type: phandle
-    description: |
-      Regulator (load switch) that gates the device VCC supply, so the
-      firmware can remove power when the secure element is not in use.
+  power-domains:
+    required: true
+    description: Power domain that switches the device supply (VCC).

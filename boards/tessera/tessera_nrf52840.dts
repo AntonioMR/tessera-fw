@@ -54,14 +54,19 @@
 
 	/*
 	 * STSAFE-A120 supply (VCC_SEC): P-MOSFET Q1 high-side switch, gate pulled
-	 * up to VCC (R27 100k), so the rail is off at reset (HW-16). Power-up
-	 * sequencing (RESET low before VCC, tI2C_READY) is handled by the driver.
+	 * up to VCC (R27 100k), so the rail is off at reset (HW-16). Switched by
+	 * device runtime power management of the STSAFE-A120, whose driver drives
+	 * RESET around it (DS14609 section 7.2).
 	 */
-	stsafe_pwr: stsafe-pwr {
-		compatible = "regulator-fixed";
-		regulator-name = "VCC_SEC";
+	stsafe_power: stsafe-power {
+		compatible = "power-domain-gpio";
 		enable-gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
-		regulator-boot-off;
+		/* VCC_SEC rise to 90 %, with margin. To be measured on the prototype. */
+		startup-delay-us = <1000>;
+		/* VCC_SEC fall to 0.3 V before a new power-on. To be measured on the prototype. */
+		off-on-delay-us = <50000>;
+		#power-domain-cells = <0>;
+		zephyr,pm-device-runtime-auto;
 	};
 
 	/* Board signals without a dedicated driver binding */
@@ -152,7 +157,11 @@
 	};
 };
 
-/* I2C bus B: STSAFE-A120 secure element (dedicated bus, R12/R8 fitted) */
+/*
+ * I2C bus B: STSAFE-A120 secure element (dedicated bus, R12/R8 fitted). The pull-ups
+ * (R3/R4) are on VCC_SEC and the pins have no internal pull-up, so the bus never powers
+ * the device while VCC_SEC is off.
+ */
 &i2c1 {
 	compatible = "nordic,nrf-twim";
 	status = "okay";
@@ -164,8 +173,11 @@
 	stsafe: stsafe-a120@20 {
 		compatible = "st,stsafe-a120";
 		reg = <0x20>;
+		/* R42 100k pull-down: held in reset while the pin is not driven */
 		reset-gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
-		vcc-supply = <&stsafe_pwr>;
+		power-domains = <&stsafe_power>;
+		/* Off between uses (with CONFIG_PM_DEVICE_RUNTIME) */
+		zephyr,pm-device-runtime-auto;
 	};
 };
 
