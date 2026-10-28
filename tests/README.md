@@ -316,8 +316,18 @@ The L2 suites of a driver run against an emulator of the device, in
   and the known deviations from the real device.
 - It does not count in the coverage figures (see [Coverage](#coverage)).
 
-Emulators: ST25DV (`drivers/nfc/st25dv/emulator/`, suites `tests/drivers/nfc/st25dv/integration/`
-and `tests/lib/services/nfc/integration/`).
+Emulators:
+
+- ST25DV (`drivers/nfc/st25dv/emulator/`, suites `tests/drivers/nfc/st25dv/integration/` and
+  `tests/lib/services/nfc/integration/`).
+- STSAFE-A120 (`drivers/crypto/stsafe_a120/emulator/`, suite
+  `tests/drivers/crypto/stsafe_a120/integration/`): the power sequence on the supply switch and
+  RESET lines, for now without the command set. A suite that uses it has the power domain of the
+  node in its devicetree (`power-domain-gpio`, as in `app/boards/native_sim.overlay`).
+
+An emulator that checks a sequence also has tests that break the sequence on purpose and expect
+the emulator to report it, so that a passing driver test proves something: see
+`tests/drivers/crypto/stsafe_a120/integration/src/test_emulator.c`.
 
 ### Emulated provisioning data
 

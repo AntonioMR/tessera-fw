@@ -101,8 +101,8 @@ nets must update the table and the board devicetree
 |-----|--------------|-------------|--------------|----------------------------|-----|
 | SCL1 / SDA1 | P0.06 / P0.03 | 34 / 38 | ST25DV (U6) SCL/SDA | 10 kΩ pull-ups to VCC (R1/R2) | `&i2c0`, 400 kHz |
 | SCL2 / SDA2 | P0.05 / P0.02 | 36 / 40 | STSAFE-A120 (U7) via R12/R8 (0 Ω) | 10 kΩ pull-ups to switched VCC_SEC (R3/R4). Shared-bus option R9/R5 is DNP | `&i2c1`, 400 kHz |
-| SEC_PW_CTRL | P0.17 | 27 | Q1 P-MOSFET gate (STSAFE load switch) | Active low; R27 100 kΩ pull-up → SE off at reset | `stsafe_pwr` (`regulator-fixed`) |
-| SEC_RST | P0.08 | 32 | STSAFE-A120 RESET | Active low; R42 100 kΩ pull-up to SE VCC | `stsafe` `reset-gpios` |
+| SEC_PW_CTRL | P0.17 | 27 | Q1 P-MOSFET gate (STSAFE load switch) | Active low; R27 100 kΩ pull-up → SE off at reset | `stsafe_power` (`power-domain-gpio`) |
+| SEC_RST | P0.08 | 32 | STSAFE-A120 RESET | Active low; R42 100 kΩ pull-down → SE held in reset while the pin is not driven | `stsafe` `reset-gpios` |
 | NFC_INT | P0.31 | 42 | ST25DV GPO | CMOS output (12-pin package, VDCG supplied): event = high level / positive pulse → active high | `st25dv` `gpo-gpios` |
 | NFC_LOW_PWR | P0.15 | 37 | ST25DV LPD | Active high (low-power-down); no external pull | `st25dv` `lpd-gpios` |
 | SYS_LED | P0.23 | 47 | LED-2 via Q3 N-MOSFET | Active high; 510 kΩ gate pull-down | `sys_led` (`led0`) |
@@ -136,10 +136,14 @@ All other GPIOs are unconnected.
 - **DC/DC:** the ISP1807 integrates the REG1 DC/DC inductor → `&reg1` in DC/DC mode.
 - **REG0 / UICR.REGOUT0:** not applicable. The module exposes no VDDH pad, so the nRF52840 runs in
   normal-voltage mode with VCC_nRF supplied by the TPS62840 buck. `&reg0` stays disabled.
-- **STSAFE-A120 supply:** VCC_SEC is gated by Q1 and off at reset. Per DS14609 §7.2, RESET
-  must be low before or together with VCC, stay low while VCC is removed, and I2C is ready at most
-  20 ms (tI2C_READY) after reset release. The `i2c1` sleep pin state disconnects the bus so the SoC
-  never back-powers the secure element.
+- **STSAFE-A120 supply:** VCC_SEC is gated by Q1 and off at reset. It is the power domain
+  `stsafe_power` of the `stsafe` node, switched by device runtime power management. Per DS14609
+  §7.2, RESET must be low before or together with VCC, stay low while VCC is removed, and I2C is
+  ready at most 20 ms (tI2C_READY) after reset release. The driver drives RESET around the
+  supply, and the `i2c1` pins have no internal pull-up (checked at build time), so the SoC never
+  powers the secure element while VCC_SEC is off. The supply rise time (`startup-delay-us`, 1 ms)
+  and the time VCC_SEC takes to fall to 0.3 V (`off-on-delay-us`, 50 ms) are estimates, to be
+  measured on the prototype.
 
 ## Repository layout
 
