@@ -8,6 +8,8 @@
  * - Hardware-revision straps (HW_VER_0, HW_VER_1, HW_VER_2) on the GPIO emulator. The emulated
  *   inputs read 0: revision 0.
  * - ST25DV NFC tag on the I2C emulation controller, with its GPO and low-power-down lines.
+ * - STSAFE-A120 secure element on the same controller (a dedicated bus on the badge), with its
+ *   supply switch and RESET line, and the supply timing of the badge.
  * - Provisioning data, emulated and empty: a unit before production.
  */
 
@@ -28,6 +30,15 @@
 	provisioning_data: provisioning-data {
 		compatible = "tessera,provisioning-data-emulated";
 	};
+
+	stsafe_power: stsafe-power {
+		compatible = "power-domain-gpio";
+		enable-gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
+		startup-delay-us = <1000>;
+		off-on-delay-us = <50000>;
+		#power-domain-cells = <0>;
+		zephyr,pm-device-runtime-auto;
+	};
 };
 
 &i2c0 {
@@ -38,6 +49,14 @@
 		reg = <0x53>;
 		gpo-gpios = <&gpio0 31 GPIO_ACTIVE_HIGH>;
 		lpd-gpios = <&gpio0 15 GPIO_ACTIVE_HIGH>;
+		zephyr,pm-device-runtime-auto;
+	};
+
+	stsafe: stsafe-a120@20 {
+		compatible = "st,stsafe-a120";
+		reg = <0x20>;
+		reset-gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+		power-domains = <&stsafe_power>;
 		zephyr,pm-device-runtime-auto;
 	};
 };
