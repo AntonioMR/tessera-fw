@@ -28,6 +28,18 @@ config TESSERA_STSAFE_A120_INIT_PRIORITY
 	  controllers and the power domain of the device
 	  (POWER_DOMAIN_INIT_PRIORITY) must be initialised before.
 
+config TESSERA_STSAFE_A120_EMULATOR
+	bool "STSAFE-A120 emulator"
+	default y
+	depends on EMUL
+	depends on I2C_EMUL
+	depends on GPIO_EMUL
+	help
+	  Emulator of the STSAFE-A120 on the I2C emulation controller, for the
+	  native_sim tests. It replaces the device of each "st,stsafe-a120"
+	  devicetree node and checks the power sequence on the supply switch
+	  and RESET lines of the GPIO emulator.
+
 module = TESSERA_STSAFE_A120
 module-str = STSAFE-A120
 source "subsys/logging/Kconfig.template.log_config"

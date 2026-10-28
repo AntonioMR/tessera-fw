@@ -4,3 +4,4 @@
 
 zephyr_library_named(tessera_stsafe_a120)
 zephyr_library_sources(stsafe_a120.c)
+zephyr_library_sources_ifdef(CONFIG_TESSERA_STSAFE_A120_EMULATOR emulator/stsafe_a120_emulator.c)

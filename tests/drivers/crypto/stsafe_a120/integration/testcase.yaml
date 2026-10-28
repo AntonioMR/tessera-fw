@@ -1,0 +1,19 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - integration
+    - stsafe_a120
+
+tests:
+  tessera.drivers.crypto.stsafe_a120.integration: {}
+  # Without runtime power management the device is powered at initialisation and stays powered.
+  tessera.drivers.crypto.stsafe_a120.integration.always_powered:
+    extra_configs:
+      - CONFIG_PM_DEVICE_RUNTIME=n
