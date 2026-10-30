@@ -11,14 +11,52 @@ config TESSERA_STSAFE_A120
 	depends on I2C
 	depends on GPIO
 	select POWER_DOMAIN
+	select CRC
 	help
 	  Driver for the STMicroelectronics STSAFE-A120 secure element on I2C:
-	  power and reset sequencing of its switched supply, and frame
-	  transfers. Enabled when the devicetree has an "st,stsafe-a120" node
-	  and I2C is enabled. The supply is a power domain of the devicetree,
-	  so the power domain drivers are enabled too.
+	  power and reset sequencing of its switched supply, frame transfers,
+	  and the platform layer of STSELib, the STSAFE-A middleware of
+	  STMicroelectronics, which the driver builds. Enabled when the
+	  devicetree has an "st,stsafe-a120" node and I2C is enabled. The
+	  supply is a power domain of the devicetree, so the power domain
+	  drivers are enabled too, and the frames carry a CRC-16, computed
+	  with the CRC library.
 
 if TESSERA_STSAFE_A120
+
+config TESSERA_STSAFE_A120_FIRST_POLL_DELAY_MS
+	int "Delay before the first read of a response, in milliseconds"
+	default 2
+	range 1 1000
+	help
+	  Time from the request to the first read of its response. The device
+	  does not acknowledge a read while it processes the command, and the
+	  read is retried (TESSERA_STSAFE_A120_RETRY_INTERVAL_MS). The default
+	  is the shortest processing time of STSELib for the STSAFE-A120:
+	  2 ms, for Echo and Reset.
+
+config TESSERA_STSAFE_A120_RETRY_INTERVAL_MS
+	int "Interval between two attempts of a refused transfer, in milliseconds"
+	default 2
+	range 1 49
+	help
+	  Interval between two attempts of a request or of a response read
+	  that the device does not acknowledge, while it processes a command
+	  or wakes from standby. It must be longer than the wake-up time from
+	  standby (tWAKE-STDBY, 60 us typical) and shorter than the shortest
+	  idle bus time to standby (50 ms), or the device could fall back into
+	  standby between two attempts (DS14609, section 5).
+
+config TESSERA_STSAFE_A120_RETRY_COUNT
+	int "Attempts of a refused transfer"
+	default 500
+	range 1 65535
+	help
+	  Number of attempts of a request or of a response read that the
+	  device does not acknowledge. With the retry interval it bounds the
+	  wait for a response: 1 s by default, like the STSELib defaults
+	  (100 attempts, 10 ms apart). The longest processing time of STSELib
+	  for the STSAFE-A120 is 83 ms, for Establish Key.
 
 config TESSERA_STSAFE_A120_INIT_PRIORITY
 	int "STSAFE-A120 init priority"

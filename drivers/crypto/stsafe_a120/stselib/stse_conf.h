@@ -1,0 +1,30 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Configuration of STSELib (the stse_conf.h of its porting guide), from the Kconfig options of the
+ * STSAFE-A120 driver.
+ *
+ * STSAFE-A services on I2C only. No host session, curve or hash: the services that need host-side
+ * cryptography are enabled together with their platform functions.
+ *
+ * Responses are polled. The device does not acknowledge a read while it processes a command:
+ * STSELib waits STSE_FIRST_POLLING_INTERVAL after the request, then reads again every
+ * STSE_POLLING_RETRY_INTERVAL, at most STSE_MAX_POLLING_RETRY times. It retries a request that the
+ * device does not acknowledge in the same way, which also wakes the device from standby.
+ */
+
+#ifndef TESSERA_DRIVERS_CRYPTO_STSAFE_A120_STSELIB_STSE_CONF_H_
+#define TESSERA_DRIVERS_CRYPTO_STSAFE_A120_STSELIB_STSE_CONF_H_
+
+#include "stse_platform_generic.h"
+
+#define STSE_CONF_STSAFE_A_SUPPORT
+
+#define STSE_USE_RSP_POLLING
+#define STSE_FIRST_POLLING_INTERVAL CONFIG_TESSERA_STSAFE_A120_FIRST_POLL_DELAY_MS
+#define STSE_POLLING_RETRY_INTERVAL CONFIG_TESSERA_STSAFE_A120_RETRY_INTERVAL_MS
+#define STSE_MAX_POLLING_RETRY      CONFIG_TESSERA_STSAFE_A120_RETRY_COUNT
+
+#endif /* TESSERA_DRIVERS_CRYPTO_STSAFE_A120_STSELIB_STSE_CONF_H_ */

@@ -36,7 +36,8 @@ set(TESSERA_EXTRA_WARNINGS
 )
 
 # Every library target defined under this repository, so that a new library gets the warnings
-# without opting in.
+# without opting in. A library built here from third-party sources (STSELib) sets the target
+# property TESSERA_THIRD_PARTY and keeps the Zephyr warning set.
 function(tessera_collect_library_targets directory result)
   get_property(targets DIRECTORY ${directory} PROPERTY BUILDSYSTEM_TARGETS)
   get_property(subdirectories DIRECTORY ${directory} PROPERTY SUBDIRECTORIES)
@@ -50,7 +51,8 @@ endfunction()
 tessera_collect_library_targets(${CMAKE_CURRENT_SOURCE_DIR} tessera_library_targets)
 foreach(target ${tessera_library_targets})
   get_target_property(target_type ${target} TYPE)
-  if(target_type MATCHES "^(STATIC_LIBRARY|OBJECT_LIBRARY)$")
+  get_target_property(third_party ${target} TESSERA_THIRD_PARTY)
+  if(target_type MATCHES "^(STATIC_LIBRARY|OBJECT_LIBRARY)$" AND NOT third_party)
     target_compile_options(${target} PRIVATE ${TESSERA_EXTRA_WARNINGS})
   endif()
 endforeach()

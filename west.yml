@@ -4,9 +4,10 @@
 #
 # West manifest for tessera-fw (T2 topology: this repository is the manifest).
 #
-# The nRF Connect SDK is pinned to a release tag. Never use a branch or
-# floating revision here. Every imported project is placed under deps/ so
-# the workspace root only contains firmware/, deps/ and .west/.
+# The nRF Connect SDK is pinned to a release tag, and the other projects to
+# the commit of a release tag. Never use a branch or floating revision here.
+# Every project is placed under deps/ so the workspace root only contains
+# firmware/, deps/ and .west/.
 #
 # Note: path-prefix also applies to the importing project itself, so the
 # nrf project's path is "nrf" (resolved to deps/nrf), not "deps/nrf".
@@ -24,6 +25,8 @@ manifest:
   remotes:
     - name: ncs
       url-base: https://github.com/nrfconnect
+    - name: stmicroelectronics
+      url-base: https://github.com/STMicroelectronics
 
   projects:
     - name: nrf
@@ -77,3 +80,13 @@ manifest:
           - mipi-sys-t
           - percepio
           - coremark
+
+    # STSAFE-A middleware (STSELib), release v1.1.11, unmodified. It has no
+    # Zephyr module description: the STSAFE-A120 driver builds it
+    # (drivers/crypto/stsafe_a120/stselib/). The revision is the commit of the
+    # release tag, which cannot be moved like a tag.
+    - name: stselib
+      remote: stmicroelectronics
+      repo-path: STSELib
+      revision: 01f494046ee1df593601e40371224969e20402d4
+      path: deps/modules/crypto/stselib
