@@ -126,7 +126,7 @@ All other GPIOs are unconnected.
 | Device | Bus | 7-bit address | Notes |
 |--------|-----|---------------|-------|
 | ST25DV (user memory / dynamic registers, E2 = 0) | `i2c0` | `0x53` | System configuration area at `0x57` (E2 = 1) |
-| STSAFE-A120 | `i2c1` | `0x20` | Default address, to be confirmed against STSELib |
+| STSAFE-A120 | `i2c1` | `0x20` | Default address of the device, which STSELib also uses |
 
 #### Clocks and power
 
@@ -149,7 +149,7 @@ All other GPIOs are unconnected.
 
 | Path | Contents |
 |------|----------|
-| `west.yml` | West manifest, imports the pinned NCS release into `deps/` |
+| `west.yml` | West manifest: the pinned NCS release, and STSELib (the STSAFE-A middleware of STMicroelectronics, built by the STSAFE-A120 driver), both in `deps/` |
 | `zephyr/module.yml` | Zephyr module definition (board root, dts root, drivers) |
 | `app/` | Application: state machine and wiring between modules |
 | `boards/` | Out-of-tree board definitions (Tessera badge) |
@@ -171,3 +171,7 @@ and the projects fetched by `west.yml`.
 
 Apache-2.0, see [LICENSE](LICENSE). Each file states its license with an SPDX identifier
 (docs/coding_standard.md, P9).
+
+The projects in `deps/` keep their own licenses. STSELib, built into the application, is under the
+BSD-3-Clause license: a binary distribution reproduces its copyright notice, conditions and
+disclaimer (`deps/modules/crypto/stselib/LICENSE.txt`) in its documentation.

@@ -322,8 +322,22 @@ Emulators:
   `tests/lib/services/nfc/integration/`).
 - STSAFE-A120 (`drivers/crypto/stsafe_a120/emulator/`, suite
   `tests/drivers/crypto/stsafe_a120/integration/`): the power sequence on the supply switch and
-  RESET lines, for now without the command set. A suite that uses it has the power domain of the
-  node in its devicetree (`power-domain-gpio`, as in `app/boards/native_sim.overlay`).
+  RESET lines, and the frames and commands of STSELib that the driver sends. A suite that uses it
+  has the power domain of the node in its devicetree (`power-domain-gpio`, as in
+  `app/boards/native_sim.overlay`). What it models and infers is in its fidelity sheet,
+  `drivers/crypto/stsafe_a120/emulator/README.md`.
+
+An emulator that answers commands also has self-tests that send command frames on the bus
+directly, without the driver: see
+`tests/drivers/crypto/stsafe_a120/integration/src/test_emulator_commands.c`.
+
+A driver that keeps state across the tests of a binary, such as the identification of the
+STSAFE-A120 on its first call, is tested in the setup of the only suite that calls it: the setup
+makes the first calls and keeps their results, and a test checks them
+(`tests/drivers/crypto/stsafe_a120/integration/src/test_driver.c`).
+
+A suite that calls STSELib sets `CONFIG_ZTEST_STACK_SIZE=4096`: STSELib keeps its frames on the
+stack of the caller.
 
 An emulator that checks a sequence also has tests that break the sequence on purpose and expect
 the emulator to report it, so that a passing driver test proves something: see
@@ -382,6 +396,14 @@ tests:
 west twister -T firmware/tests/drivers/nfc/st25dv/hardware -p tessera/nrf52840 --build-only \
   --outdir twister-out-hardware
 ```
+
+Suites:
+
+- ST25DV (`tests/drivers/nfc/st25dv/hardware/`): identification of the variant of the bill of
+  materials, user memory round trip.
+- STSAFE-A120 (`tests/drivers/crypto/stsafe_a120/hardware/`): echo, with the time of a call that
+  powers the device; serial number; the serial number is the INTEGER of 11 bytes at offset 15 of
+  the device certificate, where STSELib reads it.
 
 ## Coverage
 

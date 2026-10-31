@@ -120,7 +120,10 @@ with these extra warnings: `-Wextra -Wshadow -Wformat=2 -Wpointer-arith -Wvla -W
 
 - The extra warnings are set in the module `CMakeLists.txt` on every library target of this
   repository and on the application or test suite, so a new library gets them without opting in.
-  The sysbuild images (MCUboot, b0) and third-party code keep their own warning set.
+  The sysbuild images (MCUboot, b0) and third-party code keep their own warning set. A library
+  target built here from third-party sources, such as STSELib
+  (`drivers/crypto/stsafe_a120/stselib/`), sets the target property `TESSERA_THIRD_PARTY` and is
+  left out.
 - They also apply to the Zephyr, CMSIS and nrfx headers that our code includes, which rules out
   `-Wundef` (those headers test undefined `CONFIG_` symbols), `-Wcast-align` (`CONTAINER_OF()`)
   and `-Wstrict-prototypes` (`cbprintf_cb`). `-Wold-style-definition` covers our own definitions
