@@ -11,6 +11,8 @@ project(tessera_test_stsafe_a120_integration)
 target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../drivers/crypto/stsafe_a120)
 target_sources(app PRIVATE
+  src/stsafe_a120_test.c
   src/test_emulator.c
+  src/test_emulator_commands.c
   src/test_power_sequence.c
 )

@@ -7,6 +7,10 @@
  * switched supply, checked by the emulator on the supply switch and RESET lines.
  */
 
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/kernel.h>
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/ztest.h>
 
@@ -71,12 +75,19 @@ ZTEST(stsafe_a120_power_sequence, test_boot_follows_the_datasheet_sequence)
 /** @verifies SW-09 */
 ZTEST(stsafe_a120_power_sequence, test_command_follows_the_datasheet_sequence)
 {
-	const uint8_t request[] = {0x00, 0x14, 0x3b, 0xc1};
+	const uint8_t message[] = {0x14};
 	struct stsafe_a120_emulator_statistics statistics;
-	uint8_t response[sizeof(request)] = {0};
+	uint8_t request[sizeof(message) + 3];
+	size_t request_length;
+	/* Status, length, the echoed byte and the CRC. */
+	uint8_t response[6] = {0};
+
+	request_length = stsafe_a120_test_build_command(STSAFE_A120_EMULATOR_COMMAND_ECHO, message,
+							sizeof(message), request);
 
 	zassert_ok(pm_device_runtime_get(stsafe_a120_test_device));
-	zassert_ok(stsafe_a120_send(stsafe_a120_test_device, request, sizeof(request)));
+	zassert_ok(stsafe_a120_send(stsafe_a120_test_device, request, request_length));
+	k_sleep(K_MSEC(STSAFE_A120_TEST_PROCESSING_TIME_MAX_MS));
 	zassert_ok(stsafe_a120_receive(stsafe_a120_test_device, response, sizeof(response)));
 	zassert_ok(pm_device_runtime_put(stsafe_a120_test_device));
 
@@ -84,8 +95,8 @@ ZTEST(stsafe_a120_power_sequence, test_command_follows_the_datasheet_sequence)
 	zassert_equal(statistics.accepted_transfers, 2);
 	zassert_equal(statistics.refused_transfers, 0, "transfer before tI2C_READY");
 	zassert_equal(stsafe_a120_emulator_violations(stsafe_a120_test_emulator), 0);
-	/* The emulator returns the last frame written. */
-	zassert_mem_equal(response, request, sizeof(request));
+	zassert_equal(response[0], STSAFE_A120_EMULATOR_STATUS_OK);
+	zassert_equal(response[3], message[0]);
 }
 
 /** @verifies SW-09 */

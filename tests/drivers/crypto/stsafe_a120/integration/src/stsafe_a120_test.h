@@ -9,6 +9,10 @@
 #ifndef STSAFE_A120_TEST_H_
 #define STSAFE_A120_TEST_H_
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/emul.h>
@@ -50,5 +54,75 @@ static const struct gpio_dt_spec stsafe_a120_test_supply_control =
 
 /** I2C bus and address of the device, for transfers that bypass the driver. */
 static const struct i2c_dt_spec stsafe_a120_test_bus = I2C_DT_SPEC_GET(STSAFE_A120_TEST_NODE);
+
+/** Longest frame of the STSAFE-A120: command code or status, and data. */
+#define STSAFE_A120_TEST_FRAME_SIZE_MAX 752U
+
+/** Size of the CRC of a frame. */
+#define STSAFE_A120_TEST_CRC_SIZE 2U
+
+/** Longest command frame: the longest frame and its CRC. */
+#define STSAFE_A120_TEST_COMMAND_SIZE_MAX                                                          \
+	(STSAFE_A120_TEST_FRAME_SIZE_MAX + STSAFE_A120_TEST_CRC_SIZE)
+
+/** Largest response data: the longest frame without its status. */
+#define STSAFE_A120_TEST_RESPONSE_DATA_SIZE_MAX (STSAFE_A120_TEST_FRAME_SIZE_MAX - 1U)
+
+/** Longest processing time of the emulator: Read. */
+#define STSAFE_A120_TEST_PROCESSING_TIME_MAX_MS 23
+
+/** Response of the emulator, read by stsafe_a120_test_read_response(). */
+struct stsafe_a120_test_response {
+	/** Status. */
+	uint8_t status;
+	/** Length of the data. */
+	size_t length;
+	/** Data. */
+	uint8_t data[STSAFE_A120_TEST_RESPONSE_DATA_SIZE_MAX];
+	/** The CRC of the response is correct. */
+	bool crc_is_valid;
+};
+
+/**
+ * @brief Build a command frame: command code, data and CRC.
+ *
+ * @param command Command code.
+ * @param data Data of the command, or NULL when there is none.
+ * @param length Length of the data.
+ * @param[out] frame Command frame, at least length + 3 bytes.
+ *
+ * @return Length of the frame.
+ */
+size_t stsafe_a120_test_build_command(uint8_t command, const uint8_t *data, size_t length,
+				      uint8_t *frame);
+
+/**
+ * @brief Read the response of the emulator, bypassing the driver.
+ *
+ * Reads as STSELib does: the status and length first, then the whole response.
+ *
+ * @param[out] response Response.
+ *
+ * @retval 0         Success.
+ * @retval -EMSGSIZE The length of the response is invalid.
+ * @retval <0        Error of the I2C transfers: the device did not acknowledge.
+ */
+int stsafe_a120_test_read_response(struct stsafe_a120_test_response *response);
+
+/**
+ * @brief Send a command to the emulator and read its response after the longest processing
+ * time, bypassing the driver. The device must be powered.
+ *
+ * @param command Command code.
+ * @param data Data of the command, or NULL when there is none.
+ * @param length Length of the data: at most the longest frame, so that the frame can be one byte
+ *               too long.
+ * @param[out] response Response.
+ *
+ * @retval 0  Success.
+ * @retval <0 Error of the I2C transfers or of the response length.
+ */
+int stsafe_a120_test_command(uint8_t command, const uint8_t *data, size_t length,
+			     struct stsafe_a120_test_response *response);
 
 #endif /* STSAFE_A120_TEST_H_ */

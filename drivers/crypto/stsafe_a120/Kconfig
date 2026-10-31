@@ -75,8 +75,9 @@ config TESSERA_STSAFE_A120_EMULATOR
 	help
 	  Emulator of the STSAFE-A120 on the I2C emulation controller, for the
 	  native_sim tests. It replaces the device of each "st,stsafe-a120"
-	  devicetree node and checks the power sequence on the supply switch
-	  and RESET lines of the GPIO emulator.
+	  devicetree node, checks the power sequence on the supply switch and
+	  RESET lines of the GPIO emulator, and answers the frames and
+	  commands of STSELib that the driver uses.
 
 module = TESSERA_STSAFE_A120
 module-str = STSAFE-A120
