@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  tessera.drivers.crypto.stsafe_a120.hardware:
+    platform_allow:
+      - tessera/nrf52840
+    tags:
+      - integration
+      - stsafe_a120
+      - needs-hw
+    # The prototype runs the boot chain: b0 and MCUboot, signed with the keys of the
+    # application (app/sysbuild.conf).
+    sysbuild: true
+    extra_args:
+      - SB_APPLICATION_CONFIG_DIR=../../../../../app

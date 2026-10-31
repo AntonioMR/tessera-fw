@@ -11,6 +11,7 @@ zephyr_include_directories(include)
 # device API sections. Harmless in the images that do not use them.
 zephyr_syscall_header(include/tessera/drivers/provisioning_data.h)
 zephyr_syscall_header(include/tessera/drivers/st25dv.h)
+zephyr_syscall_header(include/tessera/drivers/stsafe_a120.h)
 
 add_subdirectory(drivers)
 add_subdirectory(lib)

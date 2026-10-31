@@ -14,6 +14,7 @@ target_include_directories(app PRIVATE
 )
 target_sources(app PRIVATE
   src/stsafe_a120_test.c
+  src/test_api.c
   src/test_platform.c
   src/test_power.c
   src/test_transfer.c

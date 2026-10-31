@@ -243,7 +243,14 @@ ZTEST(stsafe_a120_emulator_commands, test_product_data_starts_with_the_mask_iden
 	/* Mask identification entry: sub-tag 0x01, 3 bytes, an STSAFE-A120 mask number. */
 	zassert_equal(test_response.data[0], 0x01);
 	zassert_equal(test_response.data[1], 3);
+	zassert_equal(sys_get_be16(&test_response.data[3]),
+		      STSAFE_A120_EMULATOR_DEFAULT_MASK_NUMBER);
 	zassert_true(sys_get_be16(&test_response.data[3]) >= 0x6000U, "not an STSAFE-A120");
+
+	/* Another model. */
+	stsafe_a120_emulator_set_mask_number(stsafe_a120_test_emulator, 0x4600U);
+	zassert_ok(test_query(STSAFE_A120_EMULATOR_QUERY_PRODUCT_DATA));
+	zassert_equal(sys_get_be16(&test_response.data[3]), 0x4600U);
 }
 
 ZTEST(stsafe_a120_emulator_commands, test_command_authorization_grants_every_modelled_command)

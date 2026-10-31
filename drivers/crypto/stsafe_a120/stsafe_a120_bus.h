@@ -24,6 +24,9 @@
 extern "C" {
 #endif
 
+/** Bus identifier of the device in STSELib: the driver supports one device. */
+#define STSAFE_A120_BUS_IDENTIFIER 0U
+
 /**
  * @brief Send a frame to the device.
  *

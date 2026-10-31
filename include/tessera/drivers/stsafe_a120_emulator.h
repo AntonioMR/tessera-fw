@@ -226,6 +226,20 @@ void stsafe_a120_emulator_refuse_next_transfers(const struct emul *target, unsig
  */
 void stsafe_a120_emulator_corrupt_next_response(const struct emul *target);
 
+/** Mask number of a new device: an STSAFE-A120 (0x6000 and above in STSELib). */
+#define STSAFE_A120_EMULATOR_DEFAULT_MASK_NUMBER 0x6010U
+
+/**
+ * @brief Change the mask number of the product data, to emulate another model.
+ *
+ * STSELib takes the model from it: STSAFE-A100 from 0x4000, STSAFE-A110 from 0x4600, STSAFE-A120
+ * from 0x6000, and no known model below 0x4000.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param mask_number Mask number.
+ */
+void stsafe_a120_emulator_set_mask_number(const struct emul *target, uint16_t mask_number);
+
 #ifdef __cplusplus
 }
 #endif

@@ -51,9 +51,6 @@
 BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1,
 	     "st,stsafe-a120: the platform layer of STSELib supports one device");
 
-/* Bus identifier of the device in STSELib. */
-#define STSAFE_A120_PLATFORM_BUS_IDENTIFIER 0U
-
 /* I2C address of the device. */
 #define STSAFE_A120_PLATFORM_ADDRESS DT_INST_REG_ADDR(0)
 
@@ -95,7 +92,7 @@ static uint16_t stsafe_a120_platform_crc;
  */
 static bool stsafe_a120_platform_is_device(uint8_t bus_identifier, uint8_t device_address)
 {
-	return (bus_identifier == STSAFE_A120_PLATFORM_BUS_IDENTIFIER) &&
+	return (bus_identifier == STSAFE_A120_BUS_IDENTIFIER) &&
 	       (device_address == STSAFE_A120_PLATFORM_ADDRESS);
 }
 
@@ -345,9 +342,8 @@ stse_ReturnCode_t stse_platform_generate_random_init(void)
  */
 stse_ReturnCode_t stse_platform_i2c_init(uint8_t bus_identifier)
 {
-	return (bus_identifier == STSAFE_A120_PLATFORM_BUS_IDENTIFIER)
-		       ? STSE_OK
-		       : STSE_PLATFORM_INVALID_PARAMETER;
+	return (bus_identifier == STSAFE_A120_BUS_IDENTIFIER) ? STSE_OK
+							      : STSE_PLATFORM_INVALID_PARAMETER;
 }
 
 /**

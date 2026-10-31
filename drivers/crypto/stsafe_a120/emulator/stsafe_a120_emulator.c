@@ -155,9 +155,12 @@ static const uint8_t stsafe_a120_emulator_certificate_start[] = {
  * in STSELib. A second entry with arbitrary content follows, which a host must skip.
  */
 static const uint8_t stsafe_a120_emulator_product_data[] = {
-	0x01, 0x03, 0x00, 0x60, 0x10, /* Mask identification: mask number 0x6010 */
+	0x01, 0x03, 0x00, 0x00, 0x00, /* Mask identification: the mask number goes in bytes 3-4 */
 	0x02, 0x02, 0x5a, 0xa5,       /* Further entry */
 };
+
+/* Offset of the mask number in the product data. */
+#define STSAFE_A120_EMULATOR_MASK_NUMBER_OFFSET 3U
 
 /*
  * Command authorization: change rights, number of records, then a code, an access condition and
@@ -228,6 +231,8 @@ struct stsafe_a120_emulator_data {
 	bool corrupt_next_response;
 	/** State of the random byte generator. */
 	uint32_t random_state;
+	/** Mask number in the product data. */
+	uint16_t mask_number;
 	/** Response of the last command: status, length, data and CRC. */
 	uint8_t response[STSAFE_A120_EMULATOR_RESPONSE_SIZE_MAX];
 	/** Length of the response, 0 when there is none. */
@@ -704,8 +709,6 @@ static uint8_t stsafe_a120_emulator_query(struct stsafe_a120_emulator_data *data
 					  const uint8_t *command_data, size_t command_length,
 					  uint8_t *response_data, size_t *response_length)
 {
-	ARG_UNUSED(data);
-
 	if (command_length != 1U) {
 		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
 	}
@@ -714,6 +717,8 @@ static uint8_t stsafe_a120_emulator_query(struct stsafe_a120_emulator_data *data
 	case STSAFE_A120_EMULATOR_QUERY_PRODUCT_DATA:
 		memcpy(response_data, stsafe_a120_emulator_product_data,
 		       sizeof(stsafe_a120_emulator_product_data));
+		sys_put_be16(data->mask_number,
+			     &response_data[STSAFE_A120_EMULATOR_MASK_NUMBER_OFFSET]);
 		*response_length = sizeof(stsafe_a120_emulator_product_data);
 		return STSAFE_A120_EMULATOR_STATUS_OK;
 	case STSAFE_A120_EMULATOR_QUERY_DATA_PARTITION:
@@ -944,6 +949,7 @@ void stsafe_a120_emulator_reset(const struct emul *target)
 	data->refusals_to_inject = 0;
 	data->corrupt_next_response = false;
 	data->random_state = STSAFE_A120_EMULATOR_RANDOM_SEED;
+	data->mask_number = STSAFE_A120_EMULATOR_DEFAULT_MASK_NUMBER;
 }
 
 void stsafe_a120_emulator_get_statistics(const struct emul *target,
@@ -1029,6 +1035,13 @@ void stsafe_a120_emulator_corrupt_next_response(const struct emul *target)
 	struct stsafe_a120_emulator_data *data = target->data;
 
 	data->corrupt_next_response = true;
+}
+
+void stsafe_a120_emulator_set_mask_number(const struct emul *target, uint16_t mask_number)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+
+	data->mask_number = mask_number;
 }
 
 /**
