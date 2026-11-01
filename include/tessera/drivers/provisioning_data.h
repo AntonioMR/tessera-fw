@@ -30,13 +30,26 @@ extern "C" {
 /** Size of the I2C password of the ST25DV NFC tag: 64 bits. */
 #define PROVISIONING_DATA_ST25DV_PASSWORD_SIZE 8
 
+/** Size of one host key of the STSAFE-A120 secure element: AES-128. */
+#define PROVISIONING_DATA_STSAFE_A120_HOST_KEY_SIZE 16
+
+/** Size of the host keys of the STSAFE-A120: the host MAC key, then the host cipher key. */
+#define PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE                                               \
+	(2 * PROVISIONING_DATA_STSAFE_A120_HOST_KEY_SIZE)
+
 /** Largest item, in bytes. */
-#define PROVISIONING_DATA_ITEM_SIZE_MAX PROVISIONING_DATA_ST25DV_PASSWORD_SIZE
+#define PROVISIONING_DATA_ITEM_SIZE_MAX PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE
 
 /** Item of the provisioning data. */
 enum provisioning_data_item {
 	/** I2C password of the ST25DV NFC tag, most significant byte first. A secret. */
 	PROVISIONING_DATA_ITEM_ST25DV_PASSWORD,
+	/**
+	 * Host keys of the STSAFE-A120 secure element, which protect the commands and responses on
+	 * I2C: the host MAC key, then the host cipher key, AES-128. Written in the device once,
+	 * when the unit is paired with it. A secret.
+	 */
+	PROVISIONING_DATA_ITEM_STSAFE_A120_HOST_KEYS,
 	/** Number of items. Not an item. */
 	PROVISIONING_DATA_ITEM_COUNT,
 };
@@ -53,6 +66,8 @@ static inline size_t provisioning_data_item_size(enum provisioning_data_item ite
 	switch (item) {
 	case PROVISIONING_DATA_ITEM_ST25DV_PASSWORD:
 		return PROVISIONING_DATA_ST25DV_PASSWORD_SIZE;
+	case PROVISIONING_DATA_ITEM_STSAFE_A120_HOST_KEYS:
+		return PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE;
 	default:
 		return 0;
 	}

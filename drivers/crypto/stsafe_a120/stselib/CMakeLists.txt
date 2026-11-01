@@ -49,10 +49,12 @@ zephyr_library_sources(
   ${STSELIB_DIR}/services/stsafea/stsafea_data_partition.c
   ${STSELIB_DIR}/services/stsafea/stsafea_echo.c
   ${STSELIB_DIR}/services/stsafea/stsafea_frame_transfer.c
+  ${STSELIB_DIR}/services/stsafea/stsafea_host_key_slot.c
   ${STSELIB_DIR}/services/stsafea/stsafea_low_power.c
   ${STSELIB_DIR}/services/stsafea/stsafea_password.c
   ${STSELIB_DIR}/services/stsafea/stsafea_put_query.c
   ${STSELIB_DIR}/services/stsafea/stsafea_reset.c
+  ${STSELIB_DIR}/services/stsafea/stsafea_sessions.c
   ${STSELIB_DIR}/services/stsafea/stsafea_timings.c
 )
 target_include_directories(stselib PUBLIC

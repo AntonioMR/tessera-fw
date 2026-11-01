@@ -6,7 +6,9 @@
  * Configuration of STSELib (the stse_conf.h of its porting guide), from the Kconfig options of the
  * STSAFE-A120 driver.
  *
- * STSAFE-A services on I2C only. No host session, curve or hash: the services that need host-side
+ * STSAFE-A services on I2C only, with the host session: the commands that the access conditions of
+ * the device protect carry a MAC (C-MAC, R-MAC) and, when the device asks for it, encrypted data,
+ * computed with the host keys. No curve or hash: the services that need more host-side
  * cryptography are enabled together with their platform functions.
  *
  * Responses are polled. The device does not acknowledge a read while it processes a command:
@@ -21,6 +23,7 @@
 #include "stse_platform_generic.h"
 
 #define STSE_CONF_STSAFE_A_SUPPORT
+#define STSE_CONF_USE_HOST_SESSION
 
 #define STSE_USE_RSP_POLLING
 #define STSE_FIRST_POLLING_INTERVAL CONFIG_TESSERA_STSAFE_A120_FIRST_POLL_DELAY_MS

@@ -27,6 +27,15 @@ static const uint8_t provisioning_data_test_passwords[][PROVISIONING_DATA_ST25DV
 	{0x91, 0x0e, 0xc5, 0x37, 0xfa, 0x62, 0x1b, 0x84},
 };
 
+/** STSAFE-A120 host keys of a provisioned unit: host MAC key, then host cipher key. */
+static const uint8_t provisioning_data_test_host_keys[] = {
+	0x5e, 0x13, 0xa8, 0x47, 0xd0, 0x2b, 0x96, 0x7c, 0xe1, 0x34, 0x8f,
+	0x0a, 0xb5, 0x69, 0xc2, 0x1d, 0x72, 0xfb, 0x06, 0x9d, 0x4a, 0xe3,
+	0x18, 0xc7, 0x5b, 0x80, 0x2e, 0xd9, 0x67, 0x11, 0xac, 0x35,
+};
+BUILD_ASSERT(sizeof(provisioning_data_test_host_keys) ==
+	     PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE);
+
 /**
  * @brief Suite setup before each test: a unit before production, without provisioning data.
  *
@@ -50,7 +59,38 @@ ZTEST(provisioning_data_emulated, test_item_sizes_are_known)
 {
 	zassert_equal(provisioning_data_item_size(PROVISIONING_DATA_ITEM_ST25DV_PASSWORD),
 		      PROVISIONING_DATA_ST25DV_PASSWORD_SIZE);
+	zassert_equal(provisioning_data_item_size(PROVISIONING_DATA_ITEM_STSAFE_A120_HOST_KEYS),
+		      PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE);
+	zassert_equal(PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE, 32);
 	zassert_equal(provisioning_data_item_size(PROVISIONING_DATA_ITEM_COUNT), 0);
+}
+
+ZTEST(provisioning_data_emulated, test_items_are_independent)
+{
+	uint8_t password[PROVISIONING_DATA_ST25DV_PASSWORD_SIZE] = {0};
+	uint8_t host_keys[PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE] = {0};
+
+	zassert_ok(provisioning_data_emulated_write(
+		provisioning_data_test_device, PROVISIONING_DATA_ITEM_STSAFE_A120_HOST_KEYS,
+		provisioning_data_test_host_keys, sizeof(provisioning_data_test_host_keys)));
+
+	zassert_equal(provisioning_data_read(provisioning_data_test_device,
+					     PROVISIONING_DATA_ITEM_ST25DV_PASSWORD, password,
+					     sizeof(password)),
+		      -ENOENT);
+
+	zassert_ok(provisioning_data_emulated_write(
+		provisioning_data_test_device, PROVISIONING_DATA_ITEM_ST25DV_PASSWORD,
+		provisioning_data_test_passwords[0], sizeof(provisioning_data_test_passwords[0])));
+
+	zassert_ok(provisioning_data_read(provisioning_data_test_device,
+					  PROVISIONING_DATA_ITEM_STSAFE_A120_HOST_KEYS, host_keys,
+					  sizeof(host_keys)));
+	zassert_mem_equal(host_keys, provisioning_data_test_host_keys, sizeof(host_keys));
+	zassert_ok(provisioning_data_read(provisioning_data_test_device,
+					  PROVISIONING_DATA_ITEM_ST25DV_PASSWORD, password,
+					  sizeof(password)));
+	zassert_mem_equal(password, provisioning_data_test_passwords[0], sizeof(password));
 }
 
 ZTEST(provisioning_data_emulated, test_unwritten_item_is_not_provisioned)

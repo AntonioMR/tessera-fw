@@ -4,23 +4,37 @@
 #
 # STSAFE-A120 secure element driver.
 
+# The host session of the driver needs the PSA Crypto API. A driver that depends on I2C cannot
+# select PSA_CRYPTO: Kconfig finds a dependency loop from PSA_CRYPTO back to I2C. PSA Crypto is
+# enabled by default instead, like nrf_security does, in the images whose devicetree has the
+# device, except the bootloaders.
+config PSA_CRYPTO
+	default y if DT_HAS_ST_STSAFE_A120_ENABLED && !IS_BOOTLOADER_IMG
+
 config TESSERA_STSAFE_A120
 	bool "STSAFE-A120 secure element driver"
 	default y
 	depends on DT_HAS_ST_STSAFE_A120_ENABLED
 	depends on I2C
 	depends on GPIO
+	depends on PSA_CRYPTO
 	select POWER_DOMAIN
 	select CRC
+	select PSA_WANT_KEY_TYPE_AES
+	select PSA_WANT_ALG_CMAC
+	select PSA_WANT_ALG_CBC_NO_PADDING
+	select PSA_WANT_ALG_ECB_NO_PADDING
 	help
 	  Driver for the STMicroelectronics STSAFE-A120 secure element on I2C:
 	  power and reset sequencing of its switched supply, frame transfers,
 	  and the platform layer of STSELib, the STSAFE-A middleware of
 	  STMicroelectronics, which the driver builds. Enabled when the
-	  devicetree has an "st,stsafe-a120" node and I2C is enabled. The
-	  supply is a power domain of the devicetree, so the power domain
-	  drivers are enabled too, and the frames carry a CRC-16, computed
-	  with the CRC library.
+	  devicetree has an "st,stsafe-a120" node and I2C and PSA Crypto are
+	  enabled. The supply is a power domain of the devicetree, so the
+	  power domain drivers are enabled too, and the frames carry a CRC-16,
+	  computed with the CRC library. The host session with the device
+	  (command and response MACs, encrypted command and response data)
+	  uses AES-CMAC, AES-CBC and AES-ECB of the PSA Crypto API.
 
 if TESSERA_STSAFE_A120
 
