@@ -1,9 +1,10 @@
-# Development signing keys — INSECURE
+# Development keys — INSECURE
 
 The keys in this directory are public: anyone can sign an image that a device provisioned with
-them accepts. They exist so that every development build, local or in CI, is signed and verified
-with the same keys, and so that the tests can sign images with a known key. Never provision them
-on a device that leaves development.
+them accepts, and read the secure channel of a device paired with them. They exist so that every
+development build, local or in CI, is signed and verified with the same keys, so that the tests can
+sign images with a known key, and so that the development units share known host keys. Never
+provision them on a device that leaves development.
 
 Production keys are generated offline and are never committed.
 
@@ -34,3 +35,23 @@ The keys are ECDSA P-256 in PEM format, generated with the NCS key generator:
 python3 deps/nrf/scripts/bootloader/keygen.py --private --out <name>_private.pem
 python3 deps/nrf/scripts/bootloader/keygen.py --public --in <name>_private.pem --out <name>_public.pem
 ```
+
+## STSAFE-A120 host keys
+
+`stsafe_a120_host_keys.txt`: the host keys of the development units, 64 hexadecimal digits on the
+one line that does not start with `#`. The first 32 digits are the host MAC key, the last 32 the
+host cipher key, both AES-128.
+
+- The pairing tool (`tests/drivers/crypto/stsafe_a120/pairing/`) writes them in the STSAFE-A120 of
+  a development unit, once: the host key slot of the device cannot be written again, so the unit
+  stays a development unit.
+- The hardware suite of the STSAFE-A120 checks the pairing with them.
+- With these keys, a logic analyser capture of the I2C bus of a development unit can be decoded:
+  the C-MACs and R-MACs checked, the encrypted data decrypted.
+- The images read the file at build time (`tests/drivers/crypto/stsafe_a120/common/
+  development_host_keys.cmake`), which checks that it holds 32 bytes.
+
+A production unit gets host keys of its own, random, from the production station.
+
+The 32 bytes were generated with `python3 -c "import os; print(os.urandom(32).hex())"`, below a
+license header in comment lines.

@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Development host keys of the STSAFE-A120: INSECURE, public (README.md). One line of 64
+# hexadecimal digits: the host MAC key, then the host cipher key, both AES-128.
+bcd7dd27eb04428387c56631ee6315d4ea7f6c7ff6a1560456a529c1ce72527e

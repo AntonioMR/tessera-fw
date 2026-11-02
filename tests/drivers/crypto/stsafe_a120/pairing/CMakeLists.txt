@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+cmake_minimum_required(VERSION 3.20.0)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(tessera_tool_stsafe_a120_pairing)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../common/development_host_keys.cmake)
+
+target_sources(app PRIVATE src/main.c)

@@ -161,7 +161,7 @@ All other GPIOs are unconnected.
 | `renode/` | Renode platform, peripheral models and scripts. See [docs/renode_platform.md](docs/renode_platform.md) |
 | `scripts/` | Helper scripts: coverage, traceability, static checks; `gitlint/` holds the commit message rules |
 | `app/sysbuild.conf`, `app/sysbuild/` | Sysbuild configuration of the application (signing keys) and configuration fragments of the bootloader images; board defaults are in `boards/tessera/Kconfig.sysbuild` |
-| `keys/dev/` | **Development-only, insecure** signing keys. See [keys/dev/README.md](keys/dev/README.md). Production keys are never committed |
+| `keys/dev/` | **Development-only, insecure** keys: signing keys, and the STSAFE-A120 host keys of the development units. See [keys/dev/README.md](keys/dev/README.md). Production keys are never committed |
 | `docs/` | Firmware documentation |
 
 The repository is self-contained: building it needs only this repository

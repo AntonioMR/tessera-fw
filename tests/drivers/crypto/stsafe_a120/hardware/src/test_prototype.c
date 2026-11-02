@@ -3,11 +3,16 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Tests of the STSAFE-A120 driver on the prototype: communication, serial number and device
- * certificate of the real device, through the public driver API only. The device is powered for
- * each call and off between calls.
+ * Tests of the STSAFE-A120 driver on the prototype: communication, serial number, device
+ * certificate and pairing of the real device, through the public driver API only. The device is
+ * powered for each call and off between calls.
+ *
+ * The pairing check expects a development unit, paired with the development host keys by the
+ * pairing tool (tests/drivers/crypto/stsafe_a120/pairing). Until the provisioning data have a
+ * backend in the UICR, the suite holds these keys in the emulated provisioning data.
  */
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -17,7 +22,11 @@
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
+#include <tessera/drivers/provisioning_data.h>
+#include <tessera/drivers/provisioning_data_emulated.h>
 #include <tessera/drivers/stsafe_a120.h>
+
+#include <stsafe_a120_development_host_keys.h>
 
 /* Bytes of the echo test. */
 #define STSAFE_A120_PROTOTYPE_ECHO_LENGTH 32
@@ -29,6 +38,12 @@
 
 static const struct device *const stsafe_a120_prototype_device =
 	DEVICE_DT_GET(DT_NODELABEL(stsafe));
+
+static const struct device *const stsafe_a120_prototype_provisioning_data =
+	DEVICE_DT_GET(DT_CHOSEN(tessera_provisioning_data));
+
+/* Development host keys: the host MAC key, then the host cipher key. */
+static const uint8_t stsafe_a120_prototype_host_keys[] = STSAFE_A120_DEVELOPMENT_HOST_KEYS;
 
 /** @verifies SW-09, COM-06 */
 ZTEST(stsafe_a120_prototype, test_device_echoes_a_message)
@@ -89,6 +104,29 @@ ZTEST(stsafe_a120_prototype, test_serial_number_is_that_of_the_device_certificat
 	zassert_equal(start[13], 0x02, "no INTEGER before the serial number");
 	zassert_equal(start[14], STSAFE_A120_SERIAL_NUMBER_SIZE, "serial number of another size");
 	zassert_mem_equal(&start[15], serial_number, sizeof(serial_number));
+}
+
+/** @verifies SW-09 */
+ZTEST(stsafe_a120_prototype, test_device_is_paired_with_the_development_host_keys)
+{
+	int64_t start;
+	int result;
+
+	zassert_ok(provisioning_data_emulated_write(stsafe_a120_prototype_provisioning_data,
+						    PROVISIONING_DATA_ITEM_STSAFE_A120_HOST_KEYS,
+						    stsafe_a120_prototype_host_keys,
+						    sizeof(stsafe_a120_prototype_host_keys)));
+
+	/* An Echo with a C-MAC and an R-MAC: the device and the unit share the host keys. */
+	start = k_uptime_get();
+	result = stsafe_a120_check_pairing(stsafe_a120_prototype_device);
+	TC_PRINT("Pairing check: %d in %lld ms\n", result, k_uptime_get() - start);
+
+	if (result == -ENOTCONN) {
+		TC_PRINT("Not paired: run the pairing tool first\n");
+		ztest_test_skip();
+	}
+	zassert_ok(result, "the device refuses the development host keys");
 }
 
 ZTEST_SUITE(stsafe_a120_prototype, NULL, NULL, NULL, NULL, NULL);

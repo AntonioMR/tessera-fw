@@ -1,0 +1,18 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Emulated provisioning data on the badge, for the development host keys of the run: the
+ * provisioning data have no backend in the UICR yet.
+ */
+
+/ {
+	chosen {
+		tessera,provisioning-data = &provisioning_data;
+	};
+
+	provisioning_data: provisioning-data {
+		compatible = "tessera,provisioning-data-emulated";
+	};
+};

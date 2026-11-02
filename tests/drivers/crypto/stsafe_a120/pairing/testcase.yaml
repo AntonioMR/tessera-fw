@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  # A tool, not a test: it writes the host key slot of the device for good. Twister only builds
+  # it; it is flashed by hand on a development unit (tests/README.md, "Pairing a development
+  # unit").
+  tessera.drivers.crypto.stsafe_a120.pairing:
+    platform_allow:
+      - tessera/nrf52840
+    tags:
+      - stsafe_a120
+      - needs-hw
+    build_only: true
+    # The development unit runs the boot chain: b0 and MCUboot, signed with the keys of the
+    # application (app/sysbuild.conf).
+    sysbuild: true
+    extra_args:
+      - SB_APPLICATION_CONFIG_DIR=../../../../../app
