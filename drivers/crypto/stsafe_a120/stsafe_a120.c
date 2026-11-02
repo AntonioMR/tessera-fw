@@ -28,6 +28,16 @@
  * (stse_init()): it identifies the device from its mask number and reads the access conditions of
  * its commands, which then stay valid across power cycles. The driver never calls
  * stse_device_power_on(): the power reference already applies the power sequence.
+ *
+ * Host session. Each call reads the host keys from the provisioning data into a buffer of the
+ * driver, which the session of STSELib points to, and erases it at its end. The session holds
+ * the MAC sequence counter, which the device keeps across power cycles: the driver reads it from
+ * the host key slot of the device (Query) at the first call after boot, and again after a failed
+ * call, since the device may have counted a command whose response was lost. A device whose slot
+ * is empty is not paired: its slot is read again only by stsafe_a120_pair(). STSELib protects the
+ * commands that the access conditions of the device mark; the driver itself authenticates an
+ * Echo to check the pairing. C-MACs refused in a row stop the session until the next boot, before
+ * the device blocks its host MAC key.
  */
 
 #define DT_DRV_COMPAT st_stsafe_a120
@@ -36,6 +46,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -47,12 +58,17 @@
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/util.h>
 
+#include <tessera/drivers/provisioning_data.h>
 #include <tessera/drivers/stsafe_a120.h>
 
 #include "api/stse_data_storage.h"
 #include "api/stse_device_management.h"
 #include "core/stse_device.h"
+#include "core/stse_frame.h"
 #include "services/stsafea/stsafea_commands.h"
+#include "services/stsafea/stsafea_host_key_slot.h"
+#include "services/stsafea/stsafea_sessions.h"
+#include "services/stsafea/stsafea_timings.h"
 
 #include "stsafe_a120_bus.h"
 
@@ -74,6 +90,14 @@ LOG_MODULE_REGISTER(stsafe_a120, CONFIG_TESSERA_STSAFE_A120_LOG_LEVEL);
 /* Bus speed passed to STSELib when the bus node has no clock-frequency, in hertz. */
 #define STSAFE_A120_DEFAULT_BUS_SPEED_HZ 100000U
 
+/* Size of one host key: the host MAC key comes first, then the host cipher key. */
+#define STSAFE_A120_HOST_KEY_SIZE PROVISIONING_DATA_STSAFE_A120_HOST_KEY_SIZE
+
+/* Provisioning data of the unit, which holds the host keys: none without the chosen node. */
+#define STSAFE_A120_PROVISIONING_DATA_DEVICE                                                       \
+	COND_CODE_1(DT_HAS_CHOSEN(tessera_provisioning_data),                                      \
+		    (DEVICE_DT_GET(DT_CHOSEN(tessera_provisioning_data))), (NULL))
+
 /* A pin group of a pin control state has the pull-up bias. */
 #define STSAFE_A120_GROUP_HAS_PULL_UP(group) DT_PROP_OR(group, bias_pull_up, 0)
 
@@ -94,6 +118,18 @@ struct stsafe_a120_configuration {
 	uint16_t bus_speed_khz;
 };
 
+/** State of the host session with the device. */
+enum stsafe_a120_session_state {
+	/** The MAC sequence counter must be read from the device: after boot or a failed call. */
+	STSAFE_A120_SESSION_UNKNOWN,
+	/** Open: the counter of the device is known. */
+	STSAFE_A120_SESSION_OPEN,
+	/** The device holds no host keys. */
+	STSAFE_A120_SESSION_NOT_PAIRED,
+	/** Stopped until the next boot: C-MACs refused in a row, or host keys not AES-128. */
+	STSAFE_A120_SESSION_STOPPED,
+};
+
 /** Run-time state of one device. */
 struct stsafe_a120_data {
 	/** Serialises the calls: STSELib and its platform layer have a single user. */
@@ -102,7 +138,26 @@ struct stsafe_a120_data {
 	stse_Handler_t handler;
 	/** STSELib is initialised: device identified and access conditions read. */
 	bool identified;
+	/** Host session of STSELib: MAC sequence counter, and pointers to host_keys. */
+	stse_session_t session;
+	/** State of the host session. */
+	enum stsafe_a120_session_state session_state;
+	/** Counter of the open session at the start of the call. */
+	uint32_t counter_at_start;
+	/** C-MACs refused in a row by the device. */
+	unsigned int consecutive_c_mac_refusals;
+	/** Host keys from the provisioning data, loaded for a call and erased at its end. */
+	uint8_t host_keys[PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE];
+	/** The host keys are loaded for the current call. */
+	bool host_keys_loaded;
 };
+
+/* Provisioning data of the unit, or NULL. */
+static const struct device *const stsafe_a120_provisioning_data =
+	STSAFE_A120_PROVISIONING_DATA_DEVICE;
+
+/* Message of the Echo that checks the pairing: its C-MAC and R-MAC differ at each call. */
+static const uint8_t stsafe_a120_pairing_message[] = {'p', 'a', 'i', 'r', 'i', 'n', 'g'};
 
 /**
  * @brief Check whether the device takes frame transfers.
@@ -150,11 +205,13 @@ int stsafe_a120_receive(const struct device *dev, uint8_t *buffer, size_t length
  * @param operation Name of the operation, for the log.
  *
  * @retval 0        Success.
- * @retval -EACCES  Access condition not satisfied, or command not authorised.
+ * @retval -EACCES  Access condition not satisfied, command not authorised, or host session refused
+ *                  or not open: wrong C-MAC, host MAC key blocked or missing, counter at its
+ *                  maximum.
  * @retval -ENOENT  No such entry, for example no such zone.
  * @retval -EINVAL  Inconsistent command data, value out of range or beyond a boundary.
  * @retval -ENOTSUP Command not supported by the device.
- * @retval -EBADMSG Corrupted response: wrong CRC, inconsistent frame or length.
+ * @retval -EBADMSG Corrupted response: wrong CRC, inconsistent frame or length, or wrong R-MAC.
  * @retval -ENODEV  The device is not an STSAFE-A120.
  * @retval -EIO     Any other status: no answer, bus error or other error of the device.
  */
@@ -167,6 +224,12 @@ static int stsafe_a120_result(stse_ReturnCode_t status, const char *operation)
 		return 0;
 	case STSE_ACCESS_CONDITION_NOT_SATISFIED:
 	case STSE_COMMAND_NOT_AUTHORIZED:
+	case STSE_INVALID_C_MAC:
+	case STSE_KEY_BLOCKED:
+	case STSE_KEY_NOT_FOUND:
+	case STSE_C_MAC_COUNTER_MAXIMUM_REACHED:
+	case STSE_SESSION_ERROR:
+	case STSE_SERVICE_SESSION_ERROR:
 		result = -EACCES;
 		break;
 	case STSE_ENTRY_NOT_FOUND:
@@ -186,6 +249,7 @@ static int stsafe_a120_result(stse_ReturnCode_t status, const char *operation)
 	case STSE_SERVICE_FRAME_CRC_ERROR:
 	case STSE_SERVICE_INVALID_FRAME:
 	case STSE_SERVICE_FRAME_SIZE_ERROR:
+	case STSE_PLATFORM_AES_CMAC_VERIFY_ERROR:
 		result = -EBADMSG;
 		break;
 	case STSE_SERVICE_INCOMPATIBLE_DEVICE_TYPE:
@@ -234,9 +298,138 @@ static int stsafe_a120_identify(struct stsafe_a120_data *data)
 }
 
 /**
+ * @brief Erase a buffer that held host keys, so that no copy stays in memory.
+ *
+ * Volatile accesses: the compiler cannot drop the stores to a buffer that is not used again.
+ *
+ * @param buffer Buffer to erase.
+ * @param length Length of the buffer in bytes.
+ */
+static void stsafe_a120_erase(uint8_t *buffer, size_t length)
+{
+	volatile uint8_t *byte = buffer;
+
+	for (size_t index = 0; index < length; index++) {
+		byte[index] = 0;
+	}
+}
+
+/**
+ * @brief Load the host keys of the provisioning data for the call.
+ *
+ * Without provisioning data, or without the host keys item, no key is loaded: the call has no
+ * host session.
+ *
+ * @param data Device data.
+ */
+static void stsafe_a120_load_host_keys(struct stsafe_a120_data *data)
+{
+	int result;
+
+	data->host_keys_loaded = false;
+	if ((stsafe_a120_provisioning_data == NULL) ||
+	    !device_is_ready(stsafe_a120_provisioning_data)) {
+		return;
+	}
+
+	result = provisioning_data_read(stsafe_a120_provisioning_data,
+					PROVISIONING_DATA_ITEM_STSAFE_A120_HOST_KEYS,
+					data->host_keys, sizeof(data->host_keys));
+	if (result == 0) {
+		data->host_keys_loaded = true;
+	} else if (result != -ENOENT) {
+		LOG_WRN("Cannot read the host keys (%d)", result);
+	}
+}
+
+/**
+ * @brief Prepare the host session for the call: read the MAC sequence counter from the device if
+ * it is unknown, and make the session active in STSELib if it is open.
+ *
+ * @param data Device data, host keys loaded or not.
+ */
+static void stsafe_a120_open_session(struct stsafe_a120_data *data)
+{
+	stse_ReturnCode_t status;
+
+	data->handler.pActive_host_session = NULL;
+	if (!data->host_keys_loaded) {
+		return;
+	}
+
+	if (data->session_state == STSAFE_A120_SESSION_UNKNOWN) {
+		/* Reads the host key slot: presence, key type and counter. */
+		status = stsafea_open_host_session(&data->handler, &data->session,
+						   &data->host_keys[0],
+						   &data->host_keys[STSAFE_A120_HOST_KEY_SIZE]);
+		data->handler.pActive_host_session = NULL;
+		if (status == STSE_SERVICE_SESSION_ERROR) {
+			data->session_state = STSAFE_A120_SESSION_NOT_PAIRED;
+		} else if (status != STSE_OK) {
+			LOG_WRN("Cannot read the host key slot: STSELib status 0x%04x",
+				(unsigned int)status);
+		} else if (data->session.context.host.key_type != STSE_AES_128_KT) {
+			/* The key buffer holds two AES-128 keys only. */
+			LOG_ERR("Host keys of the device are not AES-128: no host session");
+			stsafea_session_clear_context(&data->session);
+			data->session_state = STSAFE_A120_SESSION_STOPPED;
+		} else {
+			data->session_state = STSAFE_A120_SESSION_OPEN;
+		}
+	}
+
+	if (data->session_state == STSAFE_A120_SESSION_OPEN) {
+		data->handler.pActive_host_session = &data->session;
+		data->counter_at_start = data->session.context.host.MAC_counter;
+	}
+}
+
+/**
+ * @brief Complete a call: follow the host session, then convert the status of STSELib.
+ *
+ * A failed call leaves the counter of the device unknown: the device may have counted a command
+ * whose response was lost, so the next call reads the counter again. A valid C-MAC (the counter
+ * moved during a successful call) restarts the count of refused C-MACs; too many refusals in a
+ * row, or a blocked host MAC key, stop the session until the next boot.
+ *
+ * @param data Device data.
+ * @param status Status returned by STSELib.
+ * @param operation Name of the operation, for the log.
+ *
+ * @return Result of stsafe_a120_result().
+ */
+static int stsafe_a120_complete(struct stsafe_a120_data *data, stse_ReturnCode_t status,
+				const char *operation)
+{
+	if (data->session_state == STSAFE_A120_SESSION_OPEN) {
+		if (status == STSE_OK) {
+			if (data->session.context.host.MAC_counter != data->counter_at_start) {
+				data->consecutive_c_mac_refusals = 0;
+			}
+		} else {
+			data->session_state = STSAFE_A120_SESSION_UNKNOWN;
+			if ((status == STSE_INVALID_C_MAC) || (status == STSE_KEY_BLOCKED)) {
+				data->consecutive_c_mac_refusals++;
+			}
+			if ((status == STSE_KEY_BLOCKED) ||
+			    (data->consecutive_c_mac_refusals >=
+			     CONFIG_TESSERA_STSAFE_A120_C_MAC_REFUSAL_LIMIT)) {
+				LOG_ERR("Host session stopped until the next boot: %u C-MACs "
+					"refused",
+					data->consecutive_c_mac_refusals);
+				data->session_state = STSAFE_A120_SESSION_STOPPED;
+			}
+		}
+	}
+
+	return stsafe_a120_result(status, operation);
+}
+
+/**
  * @brief Take the device for a call: lock it, power it and initialise STSELib if needed.
  *
- * On success the caller must release the device with stsafe_a120_release().
+ * Then loads the host keys and prepares the host session. On success the caller must release the
+ * device with stsafe_a120_release().
  *
  * @param dev STSAFE-A120 device.
  *
@@ -268,11 +461,15 @@ static int stsafe_a120_acquire(const struct device *dev)
 		data->identified = true;
 	}
 
+	stsafe_a120_load_host_keys(data);
+	stsafe_a120_open_session(data);
+
 	return 0;
 }
 
 /**
- * @brief Release the device taken by stsafe_a120_acquire().
+ * @brief Release the device taken by stsafe_a120_acquire(): erase the host keys, then release
+ * the power and the lock.
  *
  * @param dev STSAFE-A120 device.
  */
@@ -280,6 +477,10 @@ static void stsafe_a120_release(const struct device *dev)
 {
 	struct stsafe_a120_data *data = dev->data;
 	int result;
+
+	data->handler.pActive_host_session = NULL;
+	stsafe_a120_erase(data->host_keys, sizeof(data->host_keys));
+	data->host_keys_loaded = false;
 
 	result = pm_device_runtime_put(dev);
 	if (result < 0) {
@@ -298,12 +499,13 @@ static void stsafe_a120_release(const struct device *dev)
  * @param[out] buffer Bytes read.
  * @param length Number of bytes, 1 to 65535, ending at most at offset 65535.
  *
- * @return 0 on success, or the error of stsafe_a120_result().
+ * @return 0 on success, or the error of stsafe_a120_complete().
  */
 static int stsafe_a120_read_zone_taken(struct stsafe_a120_data *data, uint8_t zone, uint16_t offset,
 				       void *buffer, uint16_t length)
 {
-	return stsafe_a120_result(
+	return stsafe_a120_complete(
+		data,
 		stse_data_storage_read_data_zone(&data->handler, zone, offset, buffer, length,
 						 STSAFE_A120_READ_CHUNK_SIZE, STSE_NO_PROT),
 		"Read");
@@ -335,9 +537,10 @@ static int stsafe_a120_api_echo(const struct device *dev, const uint8_t *message
 	}
 
 	/* STSELib does not write the message: its parameter is not const only. */
-	result = stsafe_a120_result(stse_device_echo(&data->handler, (uint8_t *)message,
-						     echoed_message, (uint16_t)length),
-				    "Echo");
+	result = stsafe_a120_complete(data,
+				      stse_device_echo(&data->handler, (uint8_t *)message,
+						       echoed_message, (uint16_t)length),
+				      "Echo");
 
 	stsafe_a120_release(dev);
 
@@ -403,6 +606,213 @@ static int stsafe_a120_api_read_zone(const struct device *dev, uint8_t zone, uin
 	stsafe_a120_release(dev);
 
 	return result;
+}
+
+/**
+ * @brief Send an Echo authenticated by the open host session: C-MAC on the command, R-MAC on the
+ * response.
+ *
+ * STSELib protects only the commands that the access conditions of the device mark, so the
+ * driver builds this one itself and sends it through the session.
+ *
+ * @param data Device data, session open.
+ *
+ * @retval STSE_OK                    The device accepted the C-MAC, the R-MAC is valid and the
+ *                                    message came back.
+ * @retval STSE_SERVICE_INVALID_FRAME The message came back different.
+ * @retval Other                      Status of the session transfer.
+ */
+static stse_ReturnCode_t stsafe_a120_authenticated_echo(struct stsafe_a120_data *data)
+{
+	uint8_t command_header = STSAFEA_CMD_ECHO;
+	uint8_t response_header = 0;
+	uint8_t echoed_message[sizeof(stsafe_a120_pairing_message)] = {0};
+	stse_frame_t command_frame = {0};
+	stse_frame_t response_frame = {0};
+	/* STSELib does not write the message: its element is not const only. */
+	stse_frame_element_t command_elements[] = {
+		{.length = STSAFEA_HEADER_SIZE, .pData = &command_header},
+		{.length = sizeof(stsafe_a120_pairing_message),
+		 .pData = (uint8_t *)stsafe_a120_pairing_message},
+	};
+	stse_frame_element_t response_elements[] = {
+		{.length = STSAFEA_HEADER_SIZE, .pData = &response_header},
+		{.length = sizeof(echoed_message), .pData = echoed_message},
+	};
+	stse_ReturnCode_t status;
+
+	for (size_t index = 0; index < ARRAY_SIZE(command_elements); index++) {
+		stse_frame_push_element(&command_frame, &command_elements[index]);
+		stse_frame_push_element(&response_frame, &response_elements[index]);
+	}
+
+	status = stsafea_session_authenticated_transfer(
+		&data->session, &command_frame, &response_frame, STSE_CMD_AC_HOST,
+		stsafea_cmd_timings[data->handler.device_type][STSAFEA_CMD_ECHO]);
+	if ((status == STSE_OK) &&
+	    (memcmp(echoed_message, stsafe_a120_pairing_message, sizeof(echoed_message)) != 0)) {
+		status = STSE_SERVICE_INVALID_FRAME;
+	}
+
+	return status;
+}
+
+/**
+ * @brief Write the host keys in a device that holds none, then check them, the device taken.
+ *
+ * @param data Device data, host keys loaded, device not paired.
+ *
+ * @retval 0       Paired and checked.
+ * @retval -EACCES Plaintext provisioning forbidden by the device, or the check refused.
+ * @retval -EIO    The host session did not open after the write.
+ * @retval <0      Other error of stsafe_a120_complete().
+ */
+static int stsafe_a120_write_host_keys(struct stsafe_a120_data *data)
+{
+	stsafea_host_key_provisioning_ctrl_fields_t control_fields = {0};
+	stsafea_host_keys_t host_keys;
+	stse_ReturnCode_t status;
+	int result;
+
+	status = stsafea_query_host_key_provisioning_ctrl_fields(&data->handler, &control_fields);
+	if (status != STSE_OK) {
+		return stsafe_a120_complete(data, status, "Host key provisioning query");
+	}
+	if (control_fields.plaintext == 0U) {
+		LOG_ERR("The device forbids writing host keys in plaintext");
+		return -EACCES;
+	}
+
+	memset(&host_keys, 0, sizeof(host_keys));
+	memcpy(host_keys.aes_128_key.host_mac_key, &data->host_keys[0], STSAFE_A120_HOST_KEY_SIZE);
+	memcpy(host_keys.aes_128_key.host_cipher_key, &data->host_keys[STSAFE_A120_HOST_KEY_SIZE],
+	       STSAFE_A120_HOST_KEY_SIZE);
+	status =
+		stsafea_host_key_provisioning(&data->handler, STSAFEA_AES_128_HOST_KEY, &host_keys);
+	stsafe_a120_erase((uint8_t *)&host_keys, sizeof(host_keys));
+	if (status != STSE_OK) {
+		return stsafe_a120_complete(data, status, "Write host key");
+	}
+
+	/* Read the new host key slot and its counter, then check the keys. */
+	data->session_state = STSAFE_A120_SESSION_UNKNOWN;
+	stsafe_a120_open_session(data);
+	if (data->session_state != STSAFE_A120_SESSION_OPEN) {
+		LOG_ERR("No host session after writing the host keys");
+		return -EIO;
+	}
+
+	result = stsafe_a120_complete(data, stsafe_a120_authenticated_echo(data), "Pairing check");
+	if (result == 0) {
+		LOG_INF("Paired with the host keys of the provisioning data");
+	}
+
+	return result;
+}
+
+/**
+ * @brief Driver API: pair the device with the unit.
+ *
+ * @param dev STSAFE-A120 device.
+ *
+ * @return See stsafe_a120_pair().
+ */
+static int stsafe_a120_api_pair(const struct device *dev)
+{
+	struct stsafe_a120_data *data = dev->data;
+	int result;
+
+	result = stsafe_a120_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	if (!data->host_keys_loaded) {
+		result = -ENOENT;
+	} else if (data->session_state == STSAFE_A120_SESSION_NOT_PAIRED) {
+		result = stsafe_a120_write_host_keys(data);
+	} else if (data->session_state == STSAFE_A120_SESSION_UNKNOWN) {
+		/* The host key slot could not be read. */
+		result = -EIO;
+	} else {
+		/* Open or stopped: the device holds host keys. */
+		result = -EALREADY;
+	}
+
+	stsafe_a120_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: check that the device is paired with the unit.
+ *
+ * @param dev STSAFE-A120 device.
+ *
+ * @return See stsafe_a120_check_pairing().
+ */
+static int stsafe_a120_api_check_pairing(const struct device *dev)
+{
+	struct stsafe_a120_data *data = dev->data;
+	int result;
+
+	result = stsafe_a120_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	if (!data->host_keys_loaded) {
+		result = -ENOENT;
+	} else {
+		switch (data->session_state) {
+		case STSAFE_A120_SESSION_OPEN:
+			result = stsafe_a120_complete(data, stsafe_a120_authenticated_echo(data),
+						      "Pairing check");
+			break;
+		case STSAFE_A120_SESSION_NOT_PAIRED:
+			result = -ENOTCONN;
+			break;
+		case STSAFE_A120_SESSION_STOPPED:
+			result = -EACCES;
+			break;
+		default:
+			/* The host key slot could not be read. */
+			result = -EIO;
+			break;
+		}
+	}
+
+	stsafe_a120_release(dev);
+
+	return result;
+}
+
+void stsafe_a120_forget_device(const struct device *dev)
+{
+	struct stsafe_a120_data *data = dev->data;
+
+	(void)k_mutex_lock(&data->lock, K_FOREVER);
+	data->identified = false;
+	stsafea_session_clear_context(&data->session);
+	data->session_state = STSAFE_A120_SESSION_UNKNOWN;
+	data->consecutive_c_mac_refusals = 0;
+	data->handler.pActive_host_session = NULL;
+	(void)k_mutex_unlock(&data->lock);
+}
+
+bool stsafe_a120_holds_host_keys(const struct device *dev)
+{
+	struct stsafe_a120_data *data = dev->data;
+	bool holds = false;
+
+	(void)k_mutex_lock(&data->lock, K_FOREVER);
+	for (size_t index = 0; index < sizeof(data->host_keys); index++) {
+		holds = holds || (data->host_keys[index] != 0U);
+	}
+	holds = holds || data->host_keys_loaded;
+	(void)k_mutex_unlock(&data->lock);
+
+	return holds;
 }
 
 /**
@@ -481,6 +891,9 @@ static int stsafe_a120_init(const struct device *dev)
 	data->handler.io.Devaddr = (uint8_t)configuration->i2c.addr;
 	data->handler.io.BusSpeed = configuration->bus_speed_khz;
 	data->identified = false;
+	data->session_state = STSAFE_A120_SESSION_UNKNOWN;
+	data->consecutive_c_mac_refusals = 0;
+	data->host_keys_loaded = false;
 
 	result = gpio_pin_configure_dt(&configuration->reset, GPIO_OUTPUT_ACTIVE);
 	if (result < 0) {
@@ -494,6 +907,8 @@ static DEVICE_API(stsafe_a120, stsafe_a120_api) = {
 	.echo = stsafe_a120_api_echo,
 	.read_serial_number = stsafe_a120_api_read_serial_number,
 	.read_zone = stsafe_a120_api_read_zone,
+	.pair = stsafe_a120_api_pair,
+	.check_pairing = stsafe_a120_api_check_pairing,
 };
 
 #define STSAFE_A120_DEFINE(inst)                                                                   \

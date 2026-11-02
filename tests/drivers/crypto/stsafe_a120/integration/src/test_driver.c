@@ -18,6 +18,7 @@
 
 #include <tessera/drivers/stsafe_a120.h>
 
+#include "stsafe_a120_bus.h"
 #include "stsafe_a120_test.h"
 
 /** Offset of the serial number in the device certificate. */
@@ -442,16 +443,18 @@ static int test_first_call(void)
 }
 
 /**
- * @brief Suite setup: the first calls of the binary, each one an identification.
+ * @brief Suite setup: the first calls after a simulated boot, each one an identification.
  *
- * Only this suite calls the driver API, so its setup makes the first calls: the driver identifies
- * the device on each of them until one succeeds.
+ * The driver forgets the device, as after a boot, so its setup makes the first calls: the driver
+ * identifies the device on each of them until one succeeds.
  * test_identification_is_tried_again_until_it_succeeds checks the results.
  *
  * @return No fixture.
  */
 static void *stsafe_a120_driver_setup(void)
 {
+	stsafe_a120_forget_device(stsafe_a120_test_device);
+
 	stsafe_a120_emulator_reset(stsafe_a120_test_emulator);
 	stsafe_a120_emulator_corrupt_next_response(stsafe_a120_test_emulator);
 	test_first_calls.corrupted_response = test_first_call();

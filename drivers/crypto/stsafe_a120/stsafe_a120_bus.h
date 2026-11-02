@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * STSAFE-A120 driver, internal: frame transfers on the I2C bus, for the platform layer of the
- * secure element middleware.
+ * secure element middleware, and access to the state of the driver for the tests.
  *
  * A command is a request frame sent to the device and a response frame read back after its
  * processing time. The device must stay powered for the whole command, so the transfers do not
@@ -15,6 +15,7 @@
 #ifndef TESSERA_DRIVERS_CRYPTO_STSAFE_A120_BUS_H_
 #define TESSERA_DRIVERS_CRYPTO_STSAFE_A120_BUS_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -56,6 +57,25 @@ int stsafe_a120_send(const struct device *dev, const uint8_t *frame, size_t leng
  *                its address.
  */
 int stsafe_a120_receive(const struct device *dev, uint8_t *buffer, size_t length);
+
+/**
+ * @brief Forget what the driver has learnt about the device, as a reboot would: its
+ * identification, the host session and the count of refused C-MACs. For the tests.
+ *
+ * @param dev STSAFE-A120 device.
+ */
+void stsafe_a120_forget_device(const struct device *dev);
+
+/**
+ * @brief Check whether the driver holds the host keys in memory. For the tests: the keys are
+ * erased at the end of each call.
+ *
+ * @param dev STSAFE-A120 device.
+ *
+ * @retval true  A byte of the host key buffer is not zero.
+ * @retval false The buffer is erased.
+ */
+bool stsafe_a120_holds_host_keys(const struct device *dev);
 
 #ifdef __cplusplus
 }

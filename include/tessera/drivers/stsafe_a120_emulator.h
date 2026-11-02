@@ -305,6 +305,14 @@ void stsafe_a120_emulator_refuse_next_transfers(const struct emul *target, unsig
  */
 void stsafe_a120_emulator_corrupt_next_response(const struct emul *target);
 
+/**
+ * @brief Send the next R-MAC with a wrong bit, as a response forged on the bus would. The CRC of
+ * the response stays correct.
+ *
+ * @param target STSAFE-A120 emulator.
+ */
+void stsafe_a120_emulator_corrupt_next_response_mac(const struct emul *target);
+
 /** Mask number of a new device: an STSAFE-A120 (0x6000 and above in STSELib). */
 #define STSAFE_A120_EMULATOR_DEFAULT_MASK_NUMBER 0x6010U
 

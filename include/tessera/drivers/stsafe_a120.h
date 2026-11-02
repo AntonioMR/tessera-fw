@@ -17,13 +17,25 @@
  * - Timing: each call waits for the responses of the device, which it polls: from 2 ms for Echo to
  *   about 25 ms for a Read.
  * - Concurrency: the calls on one device are serialised.
+ * - Host session: the device and the unit share two host keys (AES-128), written in the device
+ *   once by stsafe_a120_pair(). The commands that the access conditions of the device protect
+ *   carry a MAC computed with the host MAC key (C-MAC) and a MAC sequence counter, and their
+ *   responses a MAC of the device (R-MAC); their data may be encrypted with the host cipher key.
+ *   The keys come from the provisioning data (PROVISIONING_DATA_ITEM_STSAFE_A120_HOST_KEYS): they
+ *   are read at the start of each call and erased at its end. The first call after boot reads the
+ *   counter of the device; the driver reads it again after any failed call. After
+ *   CONFIG_TESSERA_STSAFE_A120_C_MAC_REFUSAL_LIMIT C-MACs refused in a row, the driver sends no
+ *   C-MAC until the next boot: the device blocks its host MAC key after 50.
  *
  * Errors common to every call:
  * - -EIO: the device does not answer after every retry, a bus error, or the device reports an
  *   error other than those of each call.
- * - -EBADMSG: a response is corrupted: wrong CRC, or inconsistent length.
+ * - -EBADMSG: a response is corrupted: wrong CRC, inconsistent length, or wrong R-MAC.
  * - -ENODEV: the device is not an STSAFE-A120. STSELib v1.1.11 also reports this error when the
  *   device does not answer its identification.
+ * - -EACCES: a command that needs the host session is refused: no session (no host keys in the
+ *   provisioning data, device not paired, or session stopped after refused C-MACs), wrong C-MAC,
+ *   or host MAC key blocked.
  */
 
 #ifndef TESSERA_DRIVERS_STSAFE_A120_H_
@@ -58,11 +70,15 @@ typedef int (*stsafe_a120_echo_t)(const struct device *dev, const uint8_t *messa
 typedef int (*stsafe_a120_read_serial_number_t)(const struct device *dev, uint8_t *serial_number);
 typedef int (*stsafe_a120_read_zone_t)(const struct device *dev, uint8_t zone, uint16_t offset,
 				       void *buffer, size_t length);
+typedef int (*stsafe_a120_pair_t)(const struct device *dev);
+typedef int (*stsafe_a120_check_pairing_t)(const struct device *dev);
 
 __subsystem struct stsafe_a120_driver_api {
 	stsafe_a120_echo_t echo;
 	stsafe_a120_read_serial_number_t read_serial_number;
 	stsafe_a120_read_zone_t read_zone;
+	stsafe_a120_pair_t pair;
+	stsafe_a120_check_pairing_t check_pairing;
 };
 
 /** @endcond */
@@ -120,7 +136,7 @@ static inline int stsafe_a120_read_serial_number(const struct device *dev, uint8
  * @retval 0       Success.
  * @retval -EINVAL Length 0, or the range goes beyond the end of the zone.
  * @retval -EACCES The access condition of the zone is not satisfied: for example a zone protected
- *                 by the host session, which the driver does not open.
+ *                 by the host session, which the Read commands of this call do not use.
  * @retval -ENOENT No such zone.
  * @retval <0      Error common to every call (see the top of this file).
  */
@@ -128,6 +144,50 @@ static inline int stsafe_a120_read_zone(const struct device *dev, uint8_t zone, 
 					void *buffer, size_t length)
 {
 	return DEVICE_API_GET(stsafe_a120, dev)->read_zone(dev, zone, offset, buffer, length);
+}
+
+/**
+ * @brief Pair the device with the unit: write the host keys of the provisioning data in it.
+ *
+ * Writes the host keys in plaintext (Write host key), then checks them with an Echo authenticated
+ * by the host session. The host key slot of the device is written once: the call leaves a device
+ * that already holds host keys untouched. The keys cross the I2C bus in plaintext: pair the unit
+ * once, in production, in a trusted environment.
+ *
+ * @param dev STSAFE-A120 device.
+ *
+ * @retval 0         Paired: the device holds the host keys of the provisioning data.
+ * @retval -ENOENT   No host keys in the provisioning data.
+ * @retval -EALREADY The device already holds host keys. Nothing is written.
+ * @retval -EACCES   The device forbids writing host keys in plaintext, or refuses the C-MAC of
+ *                   the check.
+ * @retval <0        Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_pair(const struct device *dev)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->pair(dev);
+}
+
+/**
+ * @brief Check that the device is paired with the unit: an Echo authenticated by the host session.
+ *
+ * A device paired with other keys refuses the C-MAC; each refusal counts towards the block of its
+ * host MAC key.
+ *
+ * @param dev STSAFE-A120 device.
+ *
+ * @retval 0         Paired: the device accepts the C-MAC and answers with a valid R-MAC.
+ * @retval -ENOENT   No host keys in the provisioning data.
+ * @retval -ENOTCONN The device holds no host keys: not paired.
+ * @retval -EACCES   The device refuses the C-MAC (paired with other keys, or host MAC key
+ *                   blocked), its host keys are not AES-128, or the driver has stopped the host
+ *                   session after refused C-MACs.
+ * @retval -EBADMSG  Wrong R-MAC or echoed message: the response did not come from the device.
+ * @retval <0        Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_check_pairing(const struct device *dev)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->check_pairing(dev);
 }
 
 #ifdef __cplusplus

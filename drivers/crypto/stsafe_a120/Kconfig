@@ -72,6 +72,18 @@ config TESSERA_STSAFE_A120_RETRY_COUNT
 	  (100 attempts, 10 ms apart). The longest processing time of STSELib
 	  for the STSAFE-A120 is 83 ms, for Establish Key.
 
+config TESSERA_STSAFE_A120_C_MAC_REFUSAL_LIMIT
+	int "C-MACs refused in a row before the host session stops"
+	default 3
+	range 1 49
+	help
+	  Number of C-MACs that the device may refuse in a row before the
+	  driver stops sending C-MACs, until the next boot. The device blocks
+	  its host MAC key for good after 50 wrong C-MACs in a row (DS14609,
+	  section 3): the limit keeps a fault of the unit, such as wrong host
+	  keys in the provisioning data, from using them up. A valid C-MAC
+	  restarts the count.
+
 config TESSERA_STSAFE_A120_INIT_PRIORITY
 	int "STSAFE-A120 init priority"
 	default 80

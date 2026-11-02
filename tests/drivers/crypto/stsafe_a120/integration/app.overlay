@@ -4,12 +4,21 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * STSAFE-A120 on the I2C emulation controller, with its supply switch and RESET line on the
- * GPIO emulator, at the pins and with the timing of the tessera/nrf52840 board.
+ * GPIO emulator, at the pins and with the timing of the tessera/nrf52840 board. Emulated
+ * provisioning data hold the host keys that the tests write.
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
 
 / {
+	chosen {
+		tessera,provisioning-data = &provisioning_data;
+	};
+
+	provisioning_data: provisioning-data {
+		compatible = "tessera,provisioning-data-emulated";
+	};
+
 	stsafe_power: stsafe-power {
 		compatible = "power-domain-gpio";
 		enable-gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;

@@ -134,6 +134,8 @@ transfer during the wake-up time, tWAKE-STDBY (60 us typical).
 - `stsafe_a120_emulator_refuse_next_transfers()`: the next transfers are not acknowledged, as a bus
   fault would.
 - `stsafe_a120_emulator_corrupt_next_response()`: the next response has a wrong CRC.
+- `stsafe_a120_emulator_corrupt_next_response_mac()`: the next R-MAC has a wrong bit, with a
+  correct CRC, as a response forged on the bus would.
 
 ## Not modelled
 

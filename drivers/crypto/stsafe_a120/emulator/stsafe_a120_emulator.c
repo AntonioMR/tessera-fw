@@ -292,6 +292,8 @@ struct stsafe_a120_emulator_data {
 	unsigned int refusals_to_inject;
 	/** The next response gets a wrong CRC. */
 	bool corrupt_next_response;
+	/** The next R-MAC gets a wrong bit. */
+	bool corrupt_next_response_mac;
 	/** State of the random byte generator. */
 	uint32_t random_state;
 	/** Mask number in the product data. */
@@ -1382,6 +1384,10 @@ static uint8_t stsafe_a120_emulator_protect_response(struct stsafe_a120_emulator
 		    ARRAY_SIZE(segments), &response_data[padded_length])) {
 		return STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR;
 	}
+	if (data->corrupt_next_response_mac) {
+		data->corrupt_next_response_mac = false;
+		response_data[padded_length] ^= 0x01U;
+	}
 	*response_length = padded_length + STSAFE_A120_EMULATOR_MAC_SIZE;
 
 	return STSAFE_A120_EMULATOR_STATUS_OK;
@@ -1661,6 +1667,7 @@ void stsafe_a120_emulator_reset(const struct emul *target)
 	data->awake_at = 0;
 	data->refusals_to_inject = 0;
 	data->corrupt_next_response = false;
+	data->corrupt_next_response_mac = false;
 	data->random_state = STSAFE_A120_EMULATOR_RANDOM_SEED;
 	data->mask_number = STSAFE_A120_EMULATOR_DEFAULT_MASK_NUMBER;
 	memset(&data->host_key_slot, 0, sizeof(data->host_key_slot));
@@ -1753,6 +1760,13 @@ void stsafe_a120_emulator_corrupt_next_response(const struct emul *target)
 	struct stsafe_a120_emulator_data *data = target->data;
 
 	data->corrupt_next_response = true;
+}
+
+void stsafe_a120_emulator_corrupt_next_response_mac(const struct emul *target)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+
+	data->corrupt_next_response_mac = true;
 }
 
 void stsafe_a120_emulator_set_mask_number(const struct emul *target, uint16_t mask_number)
