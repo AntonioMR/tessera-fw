@@ -10,10 +10,15 @@ real device.
 
 ## Sources
 
-The datasheet describes the supply, RESET, tI2C_READY and the standby mode, but not the command
-set. The frames and the commands follow their encoding in STSELib v1.1.11, the middleware of
-STMicroelectronics that the driver uses. The emulator does not include STSELib: its constants are
-written again from the encoding, in `<tessera/drivers/stsafe_a120_emulator.h>`.
+The datasheet describes the supply, RESET, tI2C_READY, the standby mode and the principles of the
+host session (section 3: host keys, 32-bit MAC sequence counter, host MAC key blocked after 50 wrong
+C-MACs), but not the command set. Application note AN6053 describes the SPL05 personalization of
+the part of the badge (STSAFA120DFSPL05): host key slot empty, plaintext provisioning allowed,
+reprovisioning forbidden, every command free and without encryption. The frames, the commands and
+the computation of the host session follow their encoding in STSELib v1.1.11, the middleware of
+STMicroelectronics that the driver uses. The emulator does not include STSELib: its constants and
+its session computation are written again from the encoding, in
+`<tessera/drivers/stsafe_a120_emulator.h>` and in the emulator.
 
 The emulator and the driver therefore share any error in that encoding, or in its reading. Only the
 real device can reveal it (see [Validation](#validation-against-the-real-device)).
@@ -47,14 +52,31 @@ real device can reveal it (see [Validation](#validation-against-the-real-device)
 | Code | Command | Behaviour |
 |------|---------|-----------|
 | 0x00 | Echo | Answers the data of the command |
-| 0x01 | Reset | No data. Nothing to end: the emulator models no session |
+| 0x01 | Reset | No data. Nothing to end: the host session keeps no volatile state in the device |
 | 0x02 | Generate Random | Subject 0x00 and a number of bytes (1 to 255). Answers bytes of a fixed pseudo-random sequence, restarted by the reset of the emulator |
 | 0x05 | Read | Option, zone, offset and length (offsets and lengths most significant byte first). Answers the bytes of the zone |
 | 0x06 | Update | Option, zone, offset and the bytes to write. Writes the zone, always atomically |
-| 0x14 | Query | One subject tag: product data (0x11), data partition (0x12) or command authorization (0x24) |
+| 0x14 | Query | One subject tag: product data (0x11), data partition (0x12), command authorization (0x24), host key slot V2 (0x47) or host key provisioning control fields (0x4A) |
+| 0x1F 0x07 | Write host key V2 in plaintext | Three bytes of padding, the key type (0: AES-128, 1: AES-256), then the host MAC key and the host cipher key (32 or 64 bytes). Written when the control fields allow plaintext provisioning, and the slot is empty or reprovisioning is allowed. The MAC sequence counter starts at 0 |
 
-Any other command, any other Query tag and a change of access condition in the option of Read or
-Update are answered with status 0x04: not modelled.
+The five low bits of the first byte are the command code; 0x1F announces an extended command, whose
+code is the second byte. Any other command, any other Query tag and a change of access condition in
+the option of Read or Update are answered with status 0x04: not modelled.
+
+### Host key slot and host session
+
+| Feature | Behaviour |
+|---------|-----------|
+| Host key slot | Empty on a new device. Holds the key type, the host MAC key, the host cipher key, the MAC sequence counter (32 bits) and the count of consecutive wrong C-MACs. Keeps its content across power cycles: the counter is non-volatile. Tests read it with `stsafe_a120_emulator_get_host_key_slot()` and provision it directly with `stsafe_a120_emulator_provision_host_keys()` |
+| Provisioning control fields | Plaintext allowed, reprovisioning forbidden, as the SPL05 profile. Tests change them with `stsafe_a120_emulator_set_host_key_provisioning()` |
+| Protected command | The three high bits of the first byte set (C-MAC, R-MAC requested, host session), and a 4-byte C-MAC after the data. A command with some of these bits only is answered with status 0x04: not modelled |
+| C-MAC | AES-CMAC with the host MAC key, truncated to 4 bytes, over a subject block (counter before the command, most significant byte first; subject 0x00; 0x80 and zeros to one block), then 0x00, the first bytes of the frame as sent, the length of the data (2 bytes) and the data as sent. A valid C-MAC increments the counter and clears the count of wrong ones, whatever the outcome of the command |
+| Wrong C-MAC | Status 0x16, the command is not executed and the counter does not move. The 50th wrong C-MAC in a row blocks the host MAC key: any later C-MAC is answered with status 0x0B |
+| Replay | A command recorded and sent again carries the C-MAC of a counter value already used: it is refused as a wrong C-MAC |
+| R-MAC | Appended after the response data of a successful protected command: AES-CMAC over a subject block (counter after the command, subject 0x40), then 0x80, the first bytes, the length and the data of the command as sent, the status, the length and the data of the response as sent. Error responses carry no R-MAC |
+| Encryption | AES-CBC with the host cipher key, under the AES-ECB encryption of a subject block with the counter after the command: subject 0x80 for the command data, 0xC0 for the response data. Data padded with 0x80 and zeros to whole blocks, a full block when it already fills its last block; empty response data stays empty. The MACs cover the encrypted data |
+| Command authorization | One record per command modelled: free and without encryption on a new device. `stsafe_a120_emulator_set_command_authorization()` changes a record, as a reprogramming of the table would: access condition host (a valid C-MAC is needed), never, or free; command and response encryption |
+| Cryptography | PSA, with each key imported as a volatile key and destroyed after the operation. The CBC chaining is done by the emulator over single AES-ECB blocks, independently of the CBC mode of PSA used by the driver |
 
 ### Data partition
 
@@ -64,10 +86,10 @@ Update are answered with status 0x04: not modelled.
 | 1 | Data | 512 bytes | Always | Always |
 | 2 | Data protected by the host session | 64 bytes | Host | Host |
 
-The emulator models no host session, so an access to zone 2 is always refused. Zone 0 holds the
-start of an X.509 certificate up to its serial number, the 11 bytes at offset 15 that STSELib
-reads as the device identifier; the rest of the zone is 0. Zones keep their content across power
-cycles. Tests read and write them directly, without access conditions.
+Zone 2 is granted to a command with a valid C-MAC only. Zone 0 holds the start of an X.509
+certificate up to its serial number, the 11 bytes at offset 15 that STSELib reads as the device
+identifier; the rest of the zone is 0. Zones keep their content across power cycles. Tests read and
+write them directly, without access conditions.
 
 ### Query answers
 
@@ -75,19 +97,27 @@ cycles. Tests read and write them directly, without access conditions.
 |-----|--------|
 | Product data | The mask identification entry (sub-tag 0x01, 3 bytes, mask number 0x6010: an STSAFE-A120 for STSELib), then a further entry with arbitrary content that the host must skip |
 | Data partition | Number of zones, then index, type (data zone), access conditions (read in bits 6 to 4, update in bits 2 to 0) and size of each zone |
-| Command authorization | No change right, then one record per command modelled: code, access condition free, no host encryption |
+| Command authorization | No change right, number of records, then per command: its code, the extended code for an extended command, its access condition (1 free, 3 host, 0 never) and its host encryption flags (bit 1 command data, bit 0 response data) |
+| Host key slot V2 | Presence flag, key type, then the MAC sequence counter, most significant byte first (6 bytes). All zero for an empty slot |
+| Host key provisioning control fields | Flags in the bit order that STSELib declares (bit 0 wrapped or derived anonymous, bit 1 plaintext, bit 2 reprovision, bit 3 change right), then the authentication key slot (0) |
 
 ### Errors
 
 | Status | Case |
 |--------|------|
 | 0x01 Communication error | Invalid frame |
-| 0x02 Inconsistent command data | Data of the wrong length; Read of 0 bytes; Update without bytes; Generate Random of 0 bytes |
-| 0x04 Command code not supported | Not modelled |
-| 0x06 Buffer length exceeded | Read of more bytes than a response holds (751) |
+| 0x02 Inconsistent command data | Data of the wrong length; Read of 0 bytes; Update without bytes; Generate Random of 0 bytes; protected command shorter than a C-MAC; extended command prefix without code; host keys of the wrong length or type |
+| 0x04 Command code not supported | Not modelled, including partial protection bits |
+| 0x05 Unexpected error | PSA failed in the emulator |
+| 0x06 Buffer length exceeded | Read of more bytes than a response holds (751); protected response that does not fit with its padding and R-MAC |
+| 0x09 C-MAC counter maximum reached | C-MAC with the counter at 2^32 - 1 |
+| 0x0A Key not found | C-MAC with an empty host key slot |
+| 0x0B Key blocked | C-MAC after the host MAC key was blocked |
 | 0x10 Entry not found | No such zone |
-| 0x11 Access condition not satisfied | Read or Update not granted by the zone |
+| 0x11 Access condition not satisfied | Read or Update not granted by the zone; command with access condition host without a valid C-MAC, or never; encrypted command or response without a C-MAC; Write host key in plaintext forbidden, or over provisioned keys without reprovisioning |
 | 0x14 Boundary exceeded | Read or Update beyond the end of the zone |
+| 0x16 Invalid C-MAC | Wrong C-MAC |
+| 0x18 Command decryption error | Encrypted command data that is not whole blocks, or without valid padding |
 
 An error response has no data.
 
@@ -108,8 +138,11 @@ transfer during the wake-up time, tWAKE-STDBY (60 us typical).
 ## Not modelled
 
 - The cryptographic commands (key generation, signature, encryption, key establishment), the
-  extended commands, the host session (C-MAC, R-MAC, encrypted commands), counter zones, password,
-  life cycle and attributes (PUT_ATTRIBUTE).
+  extended commands other than Write host key in plaintext, counter zones, password, life cycle
+  and attributes (PUT_ATTRIBUTE): the control fields and the command authorization change only
+  through the backend API.
+- Host key provisioning wrapped with a key encryption key, or derived by ECDH (Establish host key);
+  sessions with a remote host or with an admin key.
 - The I2C pins: the emulated bus has no pin levels, so powering the device through SDA or SCL is
   not checked. The driver checks at build time that the bus pins have no internal pull-up.
 - The minimum RESET pulse (tWL), the supply current, the VCC slope and the security detectors of
@@ -126,10 +159,17 @@ expects, or are conventions of the emulator.
 | Each read returns the response from its first byte | STSELib reads the first bytes of the response to learn its length, then the whole response |
 | Read with no response not acknowledged | Convention |
 | Bytes beyond the response are 0x00 | Convention |
-| Status of each error case | The names of the STSELib status codes. The datasheet does not give the status of each case |
-| Processing times | The execution times that STSELib waits for on the STSAFE-A120 when it does not poll: Echo and Reset 2 ms, Generate Random 4 ms, Query 5 ms, Update 22 ms, Read 23 ms; 2 ms for an invalid frame or a command not modelled |
+| Status of each error case | The names of the STSELib status codes. The datasheet does not give the status of each case: refused Write host key (0x11), C-MAC without host keys (0x0A), blocked key (0x0B) are guesses |
+| Processing times | The execution times that STSELib waits for on the STSAFE-A120 when it does not poll: Echo and Reset 2 ms, Generate Random 4 ms, Query 5 ms, Update 22 ms, Read 23 ms; 2 ms for an invalid frame or a command not modelled. STSELib gives none for Write host key: 22 ms, like Update |
 | Product data after the mask identification | Unknown: one arbitrary entry |
-| Data partition and command authorization | The layout of the emulator, not of the personalization of the part of the badge (STSAFA120DFSPL05), which is known only from the part itself |
+| Data partition | The layout of the emulator, not of the part of the badge (AN6053 gives twelve zones) |
+| Command authorization | The commands of the emulator, free and without encryption as in AN6053; the record format is the one STSELib parses |
+| MAC sequence counter after Write host key | 0 |
+| C-MAC on a free command | Checked and counted, with an R-MAC in the response, as for a protected command. STSELib only protects the commands that the table marks, so the driver sends it on purpose (authenticated Echo) |
+| Counter incremented by a valid C-MAC whatever the outcome | STSELib increments its copy for every status except a wrong C-MAC and a communication error |
+| No R-MAC on an error response | STSELib checks the R-MAC of successful responses only |
+| Encryption flag without a C-MAC refused | STSELib only encrypts within the host session |
+| Bit order of the provisioning control fields | The bit fields of the STSELib structure, first field in bit 0 |
 
 ## Timing
 
@@ -149,14 +189,17 @@ sleep lasts at least one tick (30.5 us) longer than asked.
 | `refused_by_injection` | Transfers refused by `stsafe_a120_emulator_refuse_next_transfers()` |
 | `commands` | Command frames processed, valid or not |
 | `invalid_frames` | Command frames too short, too long or with a wrong CRC |
+| `valid_c_macs` | Commands with a valid C-MAC |
+| `invalid_c_macs` | Commands with a wrong C-MAC |
 | `supply_on_with_reset_released` | RESET was high when the supply was switched on |
 | `supply_on_before_discharge` | The supply was switched on before VCC fell to 0.3 V |
 | `supply_off_with_reset_released` | RESET was high when the supply was switched off |
 | `reset_released_without_supply` | RESET was driven high while the supply was off |
 
 `stsafe_a120_emulator_violations()` returns the sum of the four violation counters.
-`stsafe_a120_emulator_reset()` clears the statistics and restores a new device: zone content,
-standby disabled, no response, no injected fault.
+`stsafe_a120_emulator_reset()` clears the statistics and restores a new device: zone content, empty
+host key slot, provisioning control fields and command authorization of the SPL05 profile, standby
+disabled, no response, no injected fault.
 
 ## Deviations from the real device
 
@@ -167,7 +210,10 @@ standby disabled, no response, no injected fault.
 - **Violations do not break the emulated device.** The real device may be damaged, latch up or
   stay in reset after a violation. The emulator counts it and goes on.
 - **Shared encoding.** The emulator and the driver both follow the encoding of STSELib (see
-  [Sources](#sources)).
+  [Sources](#sources)), the host session included: a wrong reading of the MAC inputs, of the
+  initial values or of the counter would be shared.
+- **The 50 wrong C-MACs are tried freely.** On the real device the block is permanent: a test of
+  it destroys the host session of the part.
 
 ## Validation against the real device
 
@@ -180,4 +226,9 @@ Not validated yet: the emulator was written before the first prototype. On the b
 - the product data, the data partition and the command authorization of the part are queried, and
   the emulator takes the same layout;
 - the processing time of each command is measured;
-- with the LOW POWER MODE attribute set, the wake-up from standby is checked.
+- with the LOW POWER MODE attribute set, the wake-up from standby is checked;
+- on a development unit paired with the development host keys: the host key slot and its counter
+  after Write host key, an authenticated Echo (accepted on a free command, its C-MAC and R-MAC
+  bytes in a logic analyser capture, decoded with the known keys), the counter after a power
+  cycle, and the status of a wrong C-MAC. The block after 50 wrong C-MACs is checked only on a
+  part set aside for it.

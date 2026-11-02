@@ -255,28 +255,39 @@ ZTEST(stsafe_a120_emulator_commands, test_product_data_starts_with_the_mask_iden
 
 ZTEST(stsafe_a120_emulator_commands, test_command_authorization_grants_every_modelled_command)
 {
-	const uint8_t commands[] = {
-		STSAFE_A120_EMULATOR_COMMAND_ECHO,
-		STSAFE_A120_EMULATOR_COMMAND_RESET,
-		STSAFE_A120_EMULATOR_COMMAND_GENERATE_RANDOM,
-		STSAFE_A120_EMULATOR_COMMAND_READ,
-		STSAFE_A120_EMULATOR_COMMAND_UPDATE,
-		STSAFE_A120_EMULATOR_COMMAND_QUERY,
+	/* Command code, and the extended command code for the extended command prefix. */
+	const uint8_t commands[][2] = {
+		{STSAFE_A120_EMULATOR_COMMAND_ECHO, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_RESET, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_GENERATE_RANDOM, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_READ, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_UPDATE, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_QUERY, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
+		 STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT},
 	};
+	size_t offset = 2;
 
 	zassert_ok(test_query(STSAFE_A120_EMULATOR_QUERY_COMMAND_AUTHORIZATION));
 
 	test_assert_status(STSAFE_A120_EMULATOR_STATUS_OK);
-	/* Change rights, number of records, then code, access condition and encryption flags. */
+	/* Change rights, number of records, then code (and extended code), access condition and
+	 * encryption flags.
+	 */
 	zassert_equal(test_response.data[1], ARRAY_SIZE(commands));
-	zassert_equal(test_response.length, 2U + 3U * ARRAY_SIZE(commands));
 	for (size_t index = 0; index < ARRAY_SIZE(commands); index++) {
-		const uint8_t *record = &test_response.data[2U + 3U * index];
-
-		zassert_equal(record[0], commands[index], "record %zu", index);
-		zassert_equal(record[1], 1, "record %zu: access condition not free", index);
-		zassert_equal(record[2], 0, "record %zu: encrypted", index);
+		zassert_equal(test_response.data[offset++], commands[index][0], "record %zu",
+			      index);
+		if (commands[index][0] == STSAFE_A120_EMULATOR_COMMAND_EXTENDED) {
+			zassert_equal(test_response.data[offset++], commands[index][1],
+				      "record %zu", index);
+		}
+		zassert_equal(test_response.data[offset++],
+			      STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE,
+			      "record %zu: access condition not free", index);
+		zassert_equal(test_response.data[offset++], 0, "record %zu: encrypted", index);
 	}
+	zassert_equal(test_response.length, offset);
 }
 
 ZTEST(stsafe_a120_emulator_commands, test_data_partition_describes_the_zones)

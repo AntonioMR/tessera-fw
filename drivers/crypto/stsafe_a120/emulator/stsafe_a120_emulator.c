@@ -16,6 +16,15 @@
  * CRC-16/X-25 of the code or status and of the data, most significant byte first. A command is
  * processed when its frame is written; the device does not acknowledge any transfer until the end
  * of the processing time, then each read returns the response from its start.
+ *
+ * Host session, as STSELib computes it. A protected command has the three high bits of its first
+ * byte set and a C-MAC after its data. The MACs are AES-CMAC with the host MAC key, truncated to
+ * 4 bytes, over a subject block (MAC sequence counter, subject, padding) and the frame: the
+ * C-MAC over the command, with the counter before the command; the R-MAC over the command and the
+ * response, with the counter after it. A valid C-MAC increments the counter. Encrypted data is
+ * AES-CBC with the host cipher key, padded with 0x80 and zeros, under an initial value that is the
+ * AES-ECB encryption of a subject block with the counter after the command. The MACs cover the
+ * encrypted data. The cryptography uses PSA, with volatile keys destroyed after each operation.
  */
 
 #define DT_DRV_COMPAT st_stsafe_a120
@@ -36,6 +45,8 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/crc.h>
 #include <zephyr/sys/util.h>
+
+#include <psa/crypto.h>
 
 #include <tessera/drivers/stsafe_a120_emulator.h>
 
@@ -76,8 +87,40 @@
 #define STSAFE_A120_EMULATOR_ACCESS_HOST   1U
 #define STSAFE_A120_EMULATOR_ACCESS_NEVER  7U
 
-/* Access condition of a command in the command authorization records: free. */
-#define STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE 1U
+/* Host encryption flags of a command authorization record. */
+#define STSAFE_A120_EMULATOR_ENCRYPT_COMMAND  BIT(1)
+#define STSAFE_A120_EMULATOR_ENCRYPT_RESPONSE BIT(0)
+
+/* All the protection bits: what STSELib sets on a command of the host session. */
+#define STSAFE_A120_EMULATOR_PROTECTION_ALL                                                        \
+	(STSAFE_A120_EMULATOR_PROTECTION_COMMAND_MAC |                                             \
+	 STSAFE_A120_EMULATOR_PROTECTION_RESPONSE_MAC | STSAFE_A120_EMULATOR_PROTECTION_HOST)
+
+/* First byte of the MAC input, after the subject block: C-MAC or R-MAC. */
+#define STSAFE_A120_EMULATOR_MAC_TYPE_COMMAND  0x00U
+#define STSAFE_A120_EMULATOR_MAC_TYPE_RESPONSE 0x80U
+
+/* Subjects of the subject block: C-MAC, R-MAC, command encryption, response encryption. */
+#define STSAFE_A120_EMULATOR_SUBJECT_COMMAND_MAC         0x00U
+#define STSAFE_A120_EMULATOR_SUBJECT_RESPONSE_MAC        0x40U
+#define STSAFE_A120_EMULATOR_SUBJECT_COMMAND_ENCRYPTION  0x80U
+#define STSAFE_A120_EMULATOR_SUBJECT_RESPONSE_ENCRYPTION 0xc0U
+
+/* First padding byte: of the subject block and of encrypted data. */
+#define STSAFE_A120_EMULATOR_PADDING_START 0x80U
+
+/* AES block, and size of one host key of each type. */
+#define STSAFE_A120_EMULATOR_AES_BLOCK_SIZE   16U
+#define STSAFE_A120_EMULATOR_AES_128_KEY_SIZE 16U
+#define STSAFE_A120_EMULATOR_AES_256_KEY_SIZE 32U
+
+/* Write host key V2 in plaintext: padding and key type before the keys. */
+#define STSAFE_A120_EMULATOR_HOST_KEY_HEADER_LENGTH 4U
+
+/* Provisioning control fields: bits of the first byte, as STSELib declares them. */
+#define STSAFE_A120_EMULATOR_PROVISIONING_PLAINTEXT    BIT(1)
+#define STSAFE_A120_EMULATOR_PROVISIONING_REPROVISION  BIT(2)
+#define STSAFE_A120_EMULATOR_PROVISIONING_CHANGE_RIGHT BIT(3)
 
 /* Bit of the Read and Update options that requests a change of access condition. */
 #define STSAFE_A120_EMULATOR_OPTION_CHANGE_ACCESS BIT(4)
@@ -162,31 +205,51 @@ static const uint8_t stsafe_a120_emulator_product_data[] = {
 /* Offset of the mask number in the product data. */
 #define STSAFE_A120_EMULATOR_MASK_NUMBER_OFFSET 3U
 
+/** Command authorization record of one command. */
+struct stsafe_a120_emulator_authorization {
+	/** Command code. */
+	uint8_t command;
+	/** Code of the extended command, when the command is the extended command prefix. */
+	uint8_t extended_command;
+	/** Access condition: enum stsafe_a120_emulator_command_access. */
+	uint8_t access;
+	/** Host encryption flags: STSAFE_A120_EMULATOR_ENCRYPT_*. */
+	uint8_t encryption;
+};
+
 /*
- * Command authorization: change rights, number of records, then a code, an access condition and
- * host encryption flags per command. Every command modelled is free, without encryption.
+ * Command authorization of a new device: every command modelled is free, without encryption, like
+ * the SPL05 profile (AN6053 table 5).
  */
-static const uint8_t stsafe_a120_emulator_command_authorization[] = {
-	0x00,
-	6,
-	STSAFE_A120_EMULATOR_COMMAND_ECHO,
-	STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE,
-	0x00,
-	STSAFE_A120_EMULATOR_COMMAND_RESET,
-	STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE,
-	0x00,
-	STSAFE_A120_EMULATOR_COMMAND_GENERATE_RANDOM,
-	STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE,
-	0x00,
-	STSAFE_A120_EMULATOR_COMMAND_READ,
-	STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE,
-	0x00,
-	STSAFE_A120_EMULATOR_COMMAND_UPDATE,
-	STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE,
-	0x00,
-	STSAFE_A120_EMULATOR_COMMAND_QUERY,
-	STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE,
-	0x00,
+static const struct stsafe_a120_emulator_authorization
+	stsafe_a120_emulator_default_authorizations[] = {
+		{.command = STSAFE_A120_EMULATOR_COMMAND_ECHO,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_RESET,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_GENERATE_RANDOM,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_READ,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_UPDATE,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_QUERY,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
+		 .extended_command = STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+};
+
+/* Number of commands modelled. */
+#define STSAFE_A120_EMULATOR_AUTHORIZATION_COUNT                                                   \
+	ARRAY_SIZE(stsafe_a120_emulator_default_authorizations)
+
+/** Piece of the input of a MAC. */
+struct stsafe_a120_emulator_segment {
+	/** Bytes. */
+	const uint8_t *bytes;
+	/** Number of bytes. */
+	size_t length;
 };
 
 /** Constant configuration of one emulator, from the devicetree. */
@@ -233,6 +296,17 @@ struct stsafe_a120_emulator_data {
 	uint32_t random_state;
 	/** Mask number in the product data. */
 	uint16_t mask_number;
+	/** Host key slot. */
+	struct stsafe_a120_emulator_host_key_slot host_key_slot;
+	/** Provisioning control field: write host key in plaintext allowed. */
+	bool plaintext_provisioning_allowed;
+	/** Provisioning control field: host keys may be written over provisioned ones. */
+	bool reprovisioning_allowed;
+	/** Command authorization records, in the order of the default records. */
+	struct stsafe_a120_emulator_authorization
+		authorizations[STSAFE_A120_EMULATOR_AUTHORIZATION_COUNT];
+	/** Command data in plaintext, when the command data is encrypted. */
+	uint8_t command_plaintext[STSAFE_A120_EMULATOR_FRAME_SIZE_MAX];
 	/** Response of the last command: status, length, data and CRC. */
 	uint8_t response[STSAFE_A120_EMULATOR_RESPONSE_SIZE_MAX];
 	/** Length of the response, 0 when there is none. */
@@ -413,13 +487,15 @@ static bool stsafe_a120_emulator_wakes_up(struct stsafe_a120_emulator_data *data
  * @brief Processing time of a command.
  *
  * The execution times that STSELib waits for on the STSAFE-A120 when it does not poll the
- * response.
+ * response. STSELib gives none for Write host key: the time of Update, which also writes the
+ * non-volatile memory, is assumed.
  *
  * @param command Command code.
+ * @param extended_command Code of the extended command, for the extended command prefix.
  *
  * @return Processing time in milliseconds.
  */
-static uint32_t stsafe_a120_emulator_processing_time_ms(uint8_t command)
+static uint32_t stsafe_a120_emulator_processing_time_ms(uint8_t command, uint8_t extended_command)
 {
 	switch (command) {
 	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_RANDOM:
@@ -430,10 +506,234 @@ static uint32_t stsafe_a120_emulator_processing_time_ms(uint8_t command)
 		return 22U;
 	case STSAFE_A120_EMULATOR_COMMAND_QUERY:
 		return 5U;
+	case STSAFE_A120_EMULATOR_COMMAND_EXTENDED:
+		return (extended_command == STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT)
+			       ? 22U
+			       : 2U;
 	default:
 		/* Echo, Reset, and the frames and commands that are refused. */
 		return 2U;
 	}
+}
+
+/**
+ * @brief Find the command authorization record of a command.
+ *
+ * @param data Emulator state.
+ * @param command Command code.
+ * @param extended_command Code of the extended command, for the extended command prefix.
+ *
+ * @return The record, or NULL if the command is not modelled.
+ */
+static struct stsafe_a120_emulator_authorization *
+stsafe_a120_emulator_find_authorization(struct stsafe_a120_emulator_data *data, uint8_t command,
+					uint8_t extended_command)
+{
+	for (size_t index = 0; index < STSAFE_A120_EMULATOR_AUTHORIZATION_COUNT; index++) {
+		struct stsafe_a120_emulator_authorization *record = &data->authorizations[index];
+
+		if ((record->command == command) &&
+		    ((command != STSAFE_A120_EMULATOR_COMMAND_EXTENDED) ||
+		     (record->extended_command == extended_command))) {
+			return record;
+		}
+	}
+
+	return NULL;
+}
+
+/**
+ * @brief Size of one host key of the host key slot.
+ *
+ * @param slot Host key slot.
+ *
+ * @return Size of the host MAC key, and of the host cipher key, in bytes.
+ */
+static size_t
+stsafe_a120_emulator_host_key_size(const struct stsafe_a120_emulator_host_key_slot *slot)
+{
+	return (slot->key_type == STSAFE_A120_EMULATOR_HOST_KEY_AES_256)
+		       ? STSAFE_A120_EMULATOR_AES_256_KEY_SIZE
+		       : STSAFE_A120_EMULATOR_AES_128_KEY_SIZE;
+}
+
+/**
+ * @brief Import a host key as a volatile PSA key.
+ *
+ * PSA is initialised first: the tests may send frames before the driver initialises it.
+ *
+ * @param key Key material.
+ * @param key_size Size of the key in bytes.
+ * @param usage Usage of the key.
+ * @param algorithm Algorithm of the key.
+ * @param[out] key_identifier Identifier of the key, to destroy after use.
+ *
+ * @return Status of psa_crypto_init() or of psa_import_key().
+ */
+static psa_status_t stsafe_a120_emulator_import_key(const uint8_t *key, size_t key_size,
+						    psa_key_usage_t usage,
+						    psa_algorithm_t algorithm,
+						    psa_key_id_t *key_identifier)
+{
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	psa_status_t status;
+
+	status = psa_crypto_init();
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	psa_set_key_type(&attributes, PSA_KEY_TYPE_AES);
+	psa_set_key_bits(&attributes, PSA_BYTES_TO_BITS(key_size));
+	psa_set_key_usage_flags(&attributes, usage);
+	psa_set_key_algorithm(&attributes, algorithm);
+	status = psa_import_key(&attributes, key, key_size, key_identifier);
+	psa_reset_key_attributes(&attributes);
+
+	return status;
+}
+
+/**
+ * @brief Fill a subject block: MAC sequence counter, most significant byte first, subject, then
+ * the padding 0x80 and zeros.
+ *
+ * @param[out] block Subject block, one AES block.
+ * @param counter MAC sequence counter.
+ * @param subject Subject: MAC or encryption, of the command or of the response.
+ */
+static void stsafe_a120_emulator_subject_block(uint8_t *block, uint32_t counter, uint8_t subject)
+{
+	memset(block, 0, STSAFE_A120_EMULATOR_AES_BLOCK_SIZE);
+	sys_put_be32(counter, block);
+	block[sizeof(counter)] = subject;
+	block[sizeof(counter) + 1U] = STSAFE_A120_EMULATOR_PADDING_START;
+}
+
+/**
+ * @brief Compute a MAC of the host session: AES-CMAC with the host MAC key over a subject block
+ * and segments, truncated to STSAFE_A120_EMULATOR_MAC_SIZE bytes.
+ *
+ * @param slot Host key slot, provisioned.
+ * @param counter MAC sequence counter of the subject block.
+ * @param subject Subject of the subject block: C-MAC or R-MAC.
+ * @param segments Pieces of the MAC input after the subject block.
+ * @param segment_count Number of pieces.
+ * @param[out] mac MAC, STSAFE_A120_EMULATOR_MAC_SIZE bytes.
+ *
+ * @retval true  Success.
+ * @retval false PSA failed.
+ */
+static bool stsafe_a120_emulator_session_mac(const struct stsafe_a120_emulator_host_key_slot *slot,
+					     uint32_t counter, uint8_t subject,
+					     const struct stsafe_a120_emulator_segment *segments,
+					     size_t segment_count, uint8_t *mac)
+{
+	psa_mac_operation_t operation = PSA_MAC_OPERATION_INIT;
+	psa_key_id_t key_identifier = PSA_KEY_ID_NULL;
+	uint8_t block[STSAFE_A120_EMULATOR_AES_BLOCK_SIZE];
+	uint8_t full_mac[STSAFE_A120_EMULATOR_AES_BLOCK_SIZE];
+	size_t length = 0;
+	psa_status_t status;
+
+	stsafe_a120_emulator_subject_block(block, counter, subject);
+
+	status = stsafe_a120_emulator_import_key(
+		slot->keys, stsafe_a120_emulator_host_key_size(slot), PSA_KEY_USAGE_SIGN_MESSAGE,
+		PSA_ALG_CMAC, &key_identifier);
+	if (status == PSA_SUCCESS) {
+		status = psa_mac_sign_setup(&operation, key_identifier, PSA_ALG_CMAC);
+	}
+	if (status == PSA_SUCCESS) {
+		status = psa_mac_update(&operation, block, sizeof(block));
+	}
+	for (size_t index = 0; (status == PSA_SUCCESS) && (index < segment_count); index++) {
+		status = psa_mac_update(&operation, segments[index].bytes, segments[index].length);
+	}
+	if (status == PSA_SUCCESS) {
+		status = psa_mac_sign_finish(&operation, full_mac, sizeof(full_mac), &length);
+	}
+	(void)psa_mac_abort(&operation);
+	(void)psa_destroy_key(key_identifier);
+
+	if (status != PSA_SUCCESS) {
+		return false;
+	}
+	memcpy(mac, full_mac, STSAFE_A120_EMULATOR_MAC_SIZE);
+
+	return true;
+}
+
+/**
+ * @brief Encrypt or decrypt data of the host session in place: AES-CBC with the host cipher key,
+ * under the AES-ECB encryption of a subject block as initial value.
+ *
+ * The CBC chaining is done here over single AES-ECB blocks, not with the CBC mode of PSA that the
+ * platform layer of the driver uses: a misuse of either is not hidden by the other.
+ *
+ * @param slot Host key slot, provisioned.
+ * @param counter MAC sequence counter of the subject block.
+ * @param subject Subject of the subject block: command or response encryption.
+ * @param encrypt True to encrypt, false to decrypt.
+ * @param[in,out] buffer Data, whole blocks.
+ * @param length Length of the data in bytes.
+ *
+ * @retval true  Success.
+ * @retval false PSA failed.
+ */
+static bool
+stsafe_a120_emulator_session_cipher(const struct stsafe_a120_emulator_host_key_slot *slot,
+				    uint32_t counter, uint8_t subject, bool encrypt,
+				    uint8_t *buffer, size_t length)
+{
+	const size_t key_size = stsafe_a120_emulator_host_key_size(slot);
+	psa_key_id_t key_identifier = PSA_KEY_ID_NULL;
+	uint8_t chaining[STSAFE_A120_EMULATOR_AES_BLOCK_SIZE];
+	uint8_t input[STSAFE_A120_EMULATOR_AES_BLOCK_SIZE];
+	uint8_t output[STSAFE_A120_EMULATOR_AES_BLOCK_SIZE];
+	size_t output_length = 0;
+	psa_status_t status;
+
+	status = stsafe_a120_emulator_import_key(&slot->keys[key_size], key_size,
+						 PSA_KEY_USAGE_ENCRYPT | PSA_KEY_USAGE_DECRYPT,
+						 PSA_ALG_ECB_NO_PADDING, &key_identifier);
+
+	/* Initial value: the subject block encrypted with AES-ECB. */
+	stsafe_a120_emulator_subject_block(input, counter, subject);
+	if (status == PSA_SUCCESS) {
+		status = psa_cipher_encrypt(key_identifier, PSA_ALG_ECB_NO_PADDING, input,
+					    sizeof(input), chaining, sizeof(chaining),
+					    &output_length);
+	}
+
+	for (size_t offset = 0; (status == PSA_SUCCESS) && (offset < length);
+	     offset += STSAFE_A120_EMULATOR_AES_BLOCK_SIZE) {
+		uint8_t *block = &buffer[offset];
+
+		if (encrypt) {
+			/* C(i) = E(P(i) xor C(i-1)) */
+			for (size_t index = 0; index < sizeof(input); index++) {
+				input[index] = block[index] ^ chaining[index];
+			}
+			status = psa_cipher_encrypt(key_identifier, PSA_ALG_ECB_NO_PADDING, input,
+						    sizeof(input), output, sizeof(output),
+						    &output_length);
+			memcpy(block, output, sizeof(output));
+			memcpy(chaining, output, sizeof(chaining));
+		} else {
+			/* P(i) = D(C(i)) xor C(i-1) */
+			memcpy(input, block, sizeof(input));
+			status = psa_cipher_decrypt(key_identifier, PSA_ALG_ECB_NO_PADDING, input,
+						    sizeof(input), output, sizeof(output),
+						    &output_length);
+			for (size_t index = 0; index < sizeof(output); index++) {
+				block[index] = output[index] ^ chaining[index];
+			}
+			memcpy(chaining, input, sizeof(chaining));
+		}
+	}
+	(void)psa_destroy_key(key_identifier);
+
+	return status == PSA_SUCCESS;
 }
 
 /**
@@ -462,6 +762,21 @@ static bool stsafe_a120_emulator_fits_in_zone(const struct stsafe_a120_emulator_
 					      size_t offset, size_t length)
 {
 	return (offset <= zone->size) && (length <= (zone->size - offset));
+}
+
+/**
+ * @brief Check the access condition of a data zone.
+ *
+ * @param access Access condition of the zone.
+ * @param authenticated The command carried a valid C-MAC.
+ *
+ * @retval true  Always granted, or host access with a valid C-MAC.
+ * @retval false Not granted.
+ */
+static bool stsafe_a120_emulator_access_is_granted(uint8_t access, bool authenticated)
+{
+	return (access == STSAFE_A120_EMULATOR_ACCESS_ALWAYS) ||
+	       ((access == STSAFE_A120_EMULATOR_ACCESS_HOST) && authenticated);
 }
 
 /**
@@ -570,6 +885,7 @@ static uint8_t stsafe_a120_emulator_generate_random(struct stsafe_a120_emulator_
  * first.
  *
  * @param data Emulator state.
+ * @param authenticated The command carried a valid C-MAC.
  * @param command_data Data of the command.
  * @param command_length Length of the data of the command.
  * @param[out] response_data Data of the response.
@@ -577,7 +893,7 @@ static uint8_t stsafe_a120_emulator_generate_random(struct stsafe_a120_emulator_
  *
  * @return Response status.
  */
-static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
+static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data, bool authenticated,
 					 const uint8_t *command_data, size_t command_length,
 					 uint8_t *response_data, size_t *response_length)
 {
@@ -605,7 +921,7 @@ static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
 	if (length > STSAFE_A120_EMULATOR_RESPONSE_DATA_SIZE_MAX) {
 		return STSAFE_A120_EMULATOR_STATUS_BUFFER_LENGTH_EXCEEDED;
 	}
-	if (zone->read_access != STSAFE_A120_EMULATOR_ACCESS_ALWAYS) {
+	if (!stsafe_a120_emulator_access_is_granted(zone->read_access, authenticated)) {
 		return STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED;
 	}
 	if (!stsafe_a120_emulator_fits_in_zone(zone, offset, length)) {
@@ -623,6 +939,7 @@ static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
  * write. The update is atomic whatever the option.
  *
  * @param data Emulator state.
+ * @param authenticated The command carried a valid C-MAC.
  * @param command_data Data of the command.
  * @param command_length Length of the data of the command.
  * @param[out] response_data Data of the response.
@@ -631,8 +948,9 @@ static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
  * @return Response status.
  */
 static uint8_t stsafe_a120_emulator_update(struct stsafe_a120_emulator_data *data,
-					   const uint8_t *command_data, size_t command_length,
-					   uint8_t *response_data, size_t *response_length)
+					   bool authenticated, const uint8_t *command_data,
+					   size_t command_length, uint8_t *response_data,
+					   size_t *response_length)
 {
 	const struct stsafe_a120_emulator_zone *zone;
 	size_t offset;
@@ -655,7 +973,7 @@ static uint8_t stsafe_a120_emulator_update(struct stsafe_a120_emulator_data *dat
 
 	offset = sys_get_be16(&command_data[2]);
 	length = command_length - STSAFE_A120_EMULATOR_UPDATE_HEADER_LENGTH;
-	if (zone->update_access != STSAFE_A120_EMULATOR_ACCESS_ALWAYS) {
+	if (!stsafe_a120_emulator_access_is_granted(zone->update_access, authenticated)) {
 		return STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED;
 	}
 	if (!stsafe_a120_emulator_fits_in_zone(zone, offset, length)) {
@@ -695,6 +1013,61 @@ static size_t stsafe_a120_emulator_data_partition(uint8_t *response_data)
 }
 
 /**
+ * @brief Command authorization: change rights (none), number of records, then per command its
+ * code, the code of the extended command for the extended command prefix, its access condition
+ * and its host encryption flags.
+ *
+ * @param data Emulator state.
+ * @param[out] response_data Response data.
+ *
+ * @return Length of the response data.
+ */
+static size_t
+stsafe_a120_emulator_command_authorization(const struct stsafe_a120_emulator_data *data,
+					   uint8_t *response_data)
+{
+	size_t length = 0;
+
+	response_data[length++] = 0x00;
+	response_data[length++] = STSAFE_A120_EMULATOR_AUTHORIZATION_COUNT;
+	for (size_t index = 0; index < STSAFE_A120_EMULATOR_AUTHORIZATION_COUNT; index++) {
+		const struct stsafe_a120_emulator_authorization *record =
+			&data->authorizations[index];
+
+		response_data[length++] = record->command;
+		if (record->command == STSAFE_A120_EMULATOR_COMMAND_EXTENDED) {
+			response_data[length++] = record->extended_command;
+		}
+		response_data[length++] = record->access;
+		response_data[length++] = record->encryption;
+	}
+
+	return length;
+}
+
+/**
+ * @brief Host key slot V2: presence flag, key type, then the MAC sequence counter most significant
+ * byte first.
+ *
+ * @param data Emulator state.
+ * @param[out] response_data Response data.
+ *
+ * @return Length of the response data.
+ */
+static size_t
+stsafe_a120_emulator_host_key_slot_record(const struct stsafe_a120_emulator_data *data,
+					  uint8_t *response_data)
+{
+	const struct stsafe_a120_emulator_host_key_slot *slot = &data->host_key_slot;
+
+	response_data[0] = slot->provisioned ? 1U : 0U;
+	response_data[1] = slot->provisioned ? (uint8_t)slot->key_type : 0U;
+	sys_put_be32(slot->provisioned ? slot->counter : 0U, &response_data[2]);
+
+	return 2U + sizeof(uint32_t);
+}
+
+/**
  * @brief Query command: a subject tag.
  *
  * @param data Emulator state.
@@ -725,9 +1098,24 @@ static uint8_t stsafe_a120_emulator_query(struct stsafe_a120_emulator_data *data
 		*response_length = stsafe_a120_emulator_data_partition(response_data);
 		return STSAFE_A120_EMULATOR_STATUS_OK;
 	case STSAFE_A120_EMULATOR_QUERY_COMMAND_AUTHORIZATION:
-		memcpy(response_data, stsafe_a120_emulator_command_authorization,
-		       sizeof(stsafe_a120_emulator_command_authorization));
-		*response_length = sizeof(stsafe_a120_emulator_command_authorization);
+		*response_length = stsafe_a120_emulator_command_authorization(data, response_data);
+		return STSAFE_A120_EMULATOR_STATUS_OK;
+	case STSAFE_A120_EMULATOR_QUERY_HOST_KEY_SLOT:
+		*response_length = stsafe_a120_emulator_host_key_slot_record(data, response_data);
+		return STSAFE_A120_EMULATOR_STATUS_OK;
+	case STSAFE_A120_EMULATOR_QUERY_HOST_KEY_PROVISIONING:
+		/* Flags in the bit order of STSELib, change right still available; no
+		 * authentication key slot.
+		 */
+		response_data[0] = STSAFE_A120_EMULATOR_PROVISIONING_CHANGE_RIGHT |
+				   (data->plaintext_provisioning_allowed
+					    ? STSAFE_A120_EMULATOR_PROVISIONING_PLAINTEXT
+					    : 0U) |
+				   (data->reprovisioning_allowed
+					    ? STSAFE_A120_EMULATOR_PROVISIONING_REPROVISION
+					    : 0U);
+		response_data[1] = 0x00;
+		*response_length = 2U;
 		return STSAFE_A120_EMULATOR_STATUS_OK;
 	default:
 		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
@@ -735,18 +1123,65 @@ static uint8_t stsafe_a120_emulator_query(struct stsafe_a120_emulator_data *data
 }
 
 /**
+ * @brief Write host key V2 in plaintext: three bytes of padding, the key type, then the host MAC
+ * key and the host cipher key. The MAC sequence counter starts at 0.
+ *
+ * @param data Emulator state.
+ * @param command_data Data of the command.
+ * @param command_length Length of the data of the command.
+ *
+ * @return Response status.
+ */
+static uint8_t stsafe_a120_emulator_write_host_key_plaintext(struct stsafe_a120_emulator_data *data,
+							     const uint8_t *command_data,
+							     size_t command_length)
+{
+	struct stsafe_a120_emulator_host_key_slot *slot = &data->host_key_slot;
+	uint8_t key_type;
+	size_t keys_length;
+
+	if (command_length <= STSAFE_A120_EMULATOR_HOST_KEY_HEADER_LENGTH) {
+		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
+	}
+
+	key_type = command_data[STSAFE_A120_EMULATOR_HOST_KEY_HEADER_LENGTH - 1U];
+	keys_length = command_length - STSAFE_A120_EMULATOR_HOST_KEY_HEADER_LENGTH;
+	if (((key_type == STSAFE_A120_EMULATOR_HOST_KEY_AES_128) &&
+	     (keys_length != (2U * STSAFE_A120_EMULATOR_AES_128_KEY_SIZE))) ||
+	    ((key_type == STSAFE_A120_EMULATOR_HOST_KEY_AES_256) &&
+	     (keys_length != (2U * STSAFE_A120_EMULATOR_AES_256_KEY_SIZE))) ||
+	    (key_type > STSAFE_A120_EMULATOR_HOST_KEY_AES_256)) {
+		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
+	}
+	if (!data->plaintext_provisioning_allowed ||
+	    (slot->provisioned && !data->reprovisioning_allowed)) {
+		return STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED;
+	}
+
+	memset(slot, 0, sizeof(*slot));
+	memcpy(slot->keys, &command_data[STSAFE_A120_EMULATOR_HOST_KEY_HEADER_LENGTH], keys_length);
+	slot->key_type = (enum stsafe_a120_emulator_host_key_type)key_type;
+	slot->provisioned = true;
+
+	return STSAFE_A120_EMULATOR_STATUS_OK;
+}
+
+/**
  * @brief Execute a command.
  *
  * @param data Emulator state.
  * @param command Command code.
- * @param command_data Data of the command.
+ * @param extended_command Code of the extended command, for the extended command prefix.
+ * @param authenticated The command carried a valid C-MAC.
+ * @param command_data Data of the command, in plaintext.
  * @param command_length Length of the data of the command.
- * @param[out] response_data Data of the response.
+ * @param[out] response_data Data of the response, in plaintext.
  * @param[out] response_length Length of the data of the response.
  *
  * @return Response status.
  */
 static uint8_t stsafe_a120_emulator_execute(struct stsafe_a120_emulator_data *data, uint8_t command,
+					    uint8_t extended_command, bool authenticated,
 					    const uint8_t *command_data, size_t command_length,
 					    uint8_t *response_data, size_t *response_length)
 {
@@ -761,17 +1196,295 @@ static uint8_t stsafe_a120_emulator_execute(struct stsafe_a120_emulator_data *da
 		return stsafe_a120_emulator_generate_random(data, command_data, command_length,
 							    response_data, response_length);
 	case STSAFE_A120_EMULATOR_COMMAND_READ:
-		return stsafe_a120_emulator_read(data, command_data, command_length, response_data,
-						 response_length);
+		return stsafe_a120_emulator_read(data, authenticated, command_data, command_length,
+						 response_data, response_length);
 	case STSAFE_A120_EMULATOR_COMMAND_UPDATE:
-		return stsafe_a120_emulator_update(data, command_data, command_length,
-						   response_data, response_length);
+		return stsafe_a120_emulator_update(data, authenticated, command_data,
+						   command_length, response_data, response_length);
 	case STSAFE_A120_EMULATOR_COMMAND_QUERY:
 		return stsafe_a120_emulator_query(data, command_data, command_length, response_data,
 						  response_length);
+	case STSAFE_A120_EMULATOR_COMMAND_EXTENDED:
+		if (extended_command == STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT) {
+			return stsafe_a120_emulator_write_host_key_plaintext(data, command_data,
+									     command_length);
+		}
+		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
 	default:
 		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
 	}
+}
+
+/**
+ * @brief Check the C-MAC of a command and count it: a valid C-MAC increments the MAC sequence
+ * counter and clears the count of wrong ones; the last allowed wrong C-MAC blocks the host MAC key.
+ *
+ * C-MAC input after the subject block (counter before the command, C-MAC subject): 0x00, the
+ * first bytes of the frame as sent, the length of the command data most significant byte first,
+ * the command data as sent.
+ *
+ * @param data Emulator state.
+ * @param header First bytes of the frame: command code, and the extended command code if any.
+ * @param header_length Number of first bytes.
+ * @param command_data Command data as sent, encrypted or not, without the C-MAC.
+ * @param command_length Length of the command data.
+ * @param mac C-MAC of the command.
+ *
+ * @return STSAFE_A120_EMULATOR_STATUS_OK for a valid C-MAC, or the status of the refusal.
+ */
+static uint8_t stsafe_a120_emulator_check_command_mac(struct stsafe_a120_emulator_data *data,
+						      const uint8_t *header, size_t header_length,
+						      const uint8_t *command_data,
+						      size_t command_length, const uint8_t *mac)
+{
+	struct stsafe_a120_emulator_host_key_slot *slot = &data->host_key_slot;
+	const uint8_t mac_type = STSAFE_A120_EMULATOR_MAC_TYPE_COMMAND;
+	uint8_t length_field[sizeof(uint16_t)];
+	uint8_t expected[STSAFE_A120_EMULATOR_MAC_SIZE];
+	volatile uint8_t difference = 0U;
+	const struct stsafe_a120_emulator_segment segments[] = {
+		{&mac_type, sizeof(mac_type)},
+		{header, header_length},
+		{length_field, sizeof(length_field)},
+		{command_data, command_length},
+	};
+
+	if (!slot->provisioned) {
+		return STSAFE_A120_EMULATOR_STATUS_KEY_NOT_FOUND;
+	}
+	if (slot->blocked) {
+		return STSAFE_A120_EMULATOR_STATUS_KEY_BLOCKED;
+	}
+	if (slot->counter == STSAFE_A120_EMULATOR_MAC_COUNTER_MAX) {
+		return STSAFE_A120_EMULATOR_STATUS_MAC_COUNTER_MAXIMUM_REACHED;
+	}
+
+	sys_put_be16((uint16_t)command_length, length_field);
+	if (!stsafe_a120_emulator_session_mac(slot, slot->counter,
+					      STSAFE_A120_EMULATOR_SUBJECT_COMMAND_MAC, segments,
+					      ARRAY_SIZE(segments), expected)) {
+		return STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR;
+	}
+	for (size_t index = 0; index < sizeof(expected); index++) {
+		difference |= expected[index] ^ mac[index];
+	}
+
+	if (difference != 0U) {
+		data->statistics.invalid_c_macs++;
+		slot->consecutive_invalid_c_macs++;
+		if (slot->consecutive_invalid_c_macs >= STSAFE_A120_EMULATOR_C_MAC_FAILURE_LIMIT) {
+			slot->blocked = true;
+		}
+		return STSAFE_A120_EMULATOR_STATUS_INVALID_C_MAC;
+	}
+
+	data->statistics.valid_c_macs++;
+	slot->consecutive_invalid_c_macs = 0;
+	slot->counter++;
+
+	return STSAFE_A120_EMULATOR_STATUS_OK;
+}
+
+/**
+ * @brief Remove the padding of decrypted command data: 0x80, then zeros up to the end of the last
+ * block.
+ *
+ * @param plaintext Decrypted command data.
+ * @param[in,out] length Length with the padding, then without it.
+ *
+ * @retval true  Valid padding, removed.
+ * @retval false No valid padding in the last block.
+ */
+static bool stsafe_a120_emulator_remove_padding(const uint8_t *plaintext, size_t *length)
+{
+	size_t end = *length;
+
+	while ((end > 0U) && ((*length - end) < STSAFE_A120_EMULATOR_AES_BLOCK_SIZE)) {
+		end--;
+		if (plaintext[end] == STSAFE_A120_EMULATOR_PADDING_START) {
+			*length = end;
+			return true;
+		}
+		if (plaintext[end] != 0x00U) {
+			return false;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * @brief Protect the response data of a command of the host session: encrypt it if the command
+ * authorization says so, then append the R-MAC.
+ *
+ * Encryption pads the data with 0x80 and zeros to whole blocks (a full block when the data fills
+ * its last block); empty data stays empty. R-MAC input after the subject block (counter after the
+ * command, R-MAC subject): 0x80, the first bytes of the command frame, the length and the data of
+ * the command as sent, the status, the length and the data of the response as sent.
+ *
+ * @param data Emulator state, with the response data in place.
+ * @param encrypt The response data is encrypted.
+ * @param header First bytes of the command frame.
+ * @param header_length Number of first bytes.
+ * @param command_data Command data as sent, without the C-MAC.
+ * @param command_length Length of the command data.
+ * @param[in,out] response_length Length of the response data, then of the protected response data.
+ *
+ * @return STSAFE_A120_EMULATOR_STATUS_OK, or the status of the failure.
+ */
+static uint8_t stsafe_a120_emulator_protect_response(struct stsafe_a120_emulator_data *data,
+						     bool encrypt, const uint8_t *header,
+						     size_t header_length,
+						     const uint8_t *command_data,
+						     size_t command_length, size_t *response_length)
+{
+	const struct stsafe_a120_emulator_host_key_slot *slot = &data->host_key_slot;
+	uint8_t *response_data = &data->response[STSAFE_A120_EMULATOR_RESPONSE_DATA_OFFSET];
+	const uint8_t mac_type = STSAFE_A120_EMULATOR_MAC_TYPE_RESPONSE;
+	const uint8_t status = STSAFE_A120_EMULATOR_STATUS_OK;
+	const size_t length = *response_length;
+	const size_t padded_length =
+		(encrypt && (length > 0U))
+			? ROUND_UP(length + 1U, STSAFE_A120_EMULATOR_AES_BLOCK_SIZE)
+			: length;
+	uint8_t command_length_field[sizeof(uint16_t)];
+	uint8_t response_length_field[sizeof(uint16_t)];
+	const struct stsafe_a120_emulator_segment segments[] = {
+		{&mac_type, sizeof(mac_type)},
+		{header, header_length},
+		{command_length_field, sizeof(command_length_field)},
+		{command_data, command_length},
+		{&status, sizeof(status)},
+		{response_length_field, sizeof(response_length_field)},
+		{response_data, padded_length},
+	};
+
+	if ((padded_length + STSAFE_A120_EMULATOR_MAC_SIZE) >
+	    STSAFE_A120_EMULATOR_RESPONSE_DATA_SIZE_MAX) {
+		return STSAFE_A120_EMULATOR_STATUS_BUFFER_LENGTH_EXCEEDED;
+	}
+
+	if (padded_length > length) {
+		response_data[length] = STSAFE_A120_EMULATOR_PADDING_START;
+		memset(&response_data[length + 1U], 0, padded_length - length - 1U);
+		if (!stsafe_a120_emulator_session_cipher(
+			    slot, slot->counter, STSAFE_A120_EMULATOR_SUBJECT_RESPONSE_ENCRYPTION,
+			    true, response_data, padded_length)) {
+			return STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR;
+		}
+	}
+
+	sys_put_be16((uint16_t)command_length, command_length_field);
+	sys_put_be16((uint16_t)padded_length, response_length_field);
+
+	if (!stsafe_a120_emulator_session_mac(
+		    slot, slot->counter, STSAFE_A120_EMULATOR_SUBJECT_RESPONSE_MAC, segments,
+		    ARRAY_SIZE(segments), &response_data[padded_length])) {
+		return STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR;
+	}
+	*response_length = padded_length + STSAFE_A120_EMULATOR_MAC_SIZE;
+
+	return STSAFE_A120_EMULATOR_STATUS_OK;
+}
+
+/**
+ * @brief Handle a command frame with a valid CRC: protection, access condition, decryption,
+ * execution, then protection of the response.
+ *
+ * @param data Emulator state.
+ * @param frame Command frame without its CRC.
+ * @param length Length of the frame without its CRC.
+ * @param[out] command Command code, for the processing time.
+ * @param[out] extended_command Code of the extended command, for the processing time.
+ * @param[out] response_length Length of the response data.
+ *
+ * @return Response status.
+ */
+static uint8_t stsafe_a120_emulator_handle(struct stsafe_a120_emulator_data *data,
+					   const uint8_t *frame, size_t length, uint8_t *command,
+					   uint8_t *extended_command, size_t *response_length)
+{
+	uint8_t *response_data = &data->response[STSAFE_A120_EMULATOR_RESPONSE_DATA_OFFSET];
+	const struct stsafe_a120_emulator_authorization *authorization;
+	const uint8_t protection = frame[0] & (uint8_t)~STSAFE_A120_EMULATOR_COMMAND_MASK;
+	const uint8_t *command_data;
+	size_t header_length = 1U;
+	size_t command_length;
+	bool authenticated = false;
+	uint8_t status;
+
+	*command = frame[0] & STSAFE_A120_EMULATOR_COMMAND_MASK;
+	if (*command == STSAFE_A120_EMULATOR_COMMAND_EXTENDED) {
+		if (length < 2U) {
+			return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
+		}
+		*extended_command = frame[1];
+		header_length = 2U;
+	}
+	command_data = &frame[header_length];
+	command_length = length - header_length;
+
+	authorization = stsafe_a120_emulator_find_authorization(data, *command, *extended_command);
+	if ((authorization == NULL) ||
+	    ((protection != 0U) && (protection != STSAFE_A120_EMULATOR_PROTECTION_ALL))) {
+		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
+	}
+
+	if (protection != 0U) {
+		if (command_length < STSAFE_A120_EMULATOR_MAC_SIZE) {
+			return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
+		}
+		command_length -= STSAFE_A120_EMULATOR_MAC_SIZE;
+		status = stsafe_a120_emulator_check_command_mac(data, frame, header_length,
+								command_data, command_length,
+								&command_data[command_length]);
+		if (status != STSAFE_A120_EMULATOR_STATUS_OK) {
+			return status;
+		}
+		authenticated = true;
+	}
+
+	if (((authorization->access == STSAFE_A120_EMULATOR_COMMAND_ACCESS_HOST) &&
+	     !authenticated) ||
+	    (authorization->access == STSAFE_A120_EMULATOR_COMMAND_ACCESS_NEVER) ||
+	    ((authorization->encryption != 0U) && !authenticated)) {
+		return STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED;
+	}
+
+	if ((authorization->encryption & STSAFE_A120_EMULATOR_ENCRYPT_COMMAND) != 0U) {
+		size_t plaintext_length = command_length;
+
+		if ((command_length == 0U) ||
+		    ((command_length % STSAFE_A120_EMULATOR_AES_BLOCK_SIZE) != 0U)) {
+			return STSAFE_A120_EMULATOR_STATUS_COMMAND_DECRYPTION_ERROR;
+		}
+		memcpy(data->command_plaintext, command_data, command_length);
+		if (!stsafe_a120_emulator_session_cipher(
+			    &data->host_key_slot, data->host_key_slot.counter,
+			    STSAFE_A120_EMULATOR_SUBJECT_COMMAND_ENCRYPTION, false,
+			    data->command_plaintext, command_length)) {
+			return STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR;
+		}
+		if (!stsafe_a120_emulator_remove_padding(data->command_plaintext,
+							 &plaintext_length)) {
+			return STSAFE_A120_EMULATOR_STATUS_COMMAND_DECRYPTION_ERROR;
+		}
+		status = stsafe_a120_emulator_execute(
+			data, *command, *extended_command, authenticated, data->command_plaintext,
+			plaintext_length, response_data, response_length);
+	} else {
+		status = stsafe_a120_emulator_execute(data, *command, *extended_command,
+						      authenticated, command_data, command_length,
+						      response_data, response_length);
+	}
+
+	if ((status != STSAFE_A120_EMULATOR_STATUS_OK) || !authenticated) {
+		return status;
+	}
+
+	return stsafe_a120_emulator_protect_response(
+		data, (authorization->encryption & STSAFE_A120_EMULATOR_ENCRYPT_RESPONSE) != 0U,
+		frame, header_length, command_data, command_length, response_length);
 }
 
 /**
@@ -841,18 +1554,17 @@ static void stsafe_a120_emulator_respond(struct stsafe_a120_emulator_data *data,
 static void stsafe_a120_emulator_process(struct stsafe_a120_emulator_data *data,
 					 const uint8_t *frame, size_t length, int64_t now)
 {
-	uint8_t *response_data = &data->response[STSAFE_A120_EMULATOR_RESPONSE_DATA_OFFSET];
 	size_t response_length = 0;
 	uint8_t command = 0;
+	uint8_t extended_command = 0;
 	uint8_t status;
 
 	data->statistics.commands++;
 
 	if (stsafe_a120_emulator_frame_is_valid(frame, length)) {
-		command = frame[0];
-		status = stsafe_a120_emulator_execute(data, command, &frame[1],
-						      length - 1U - STSAFE_A120_EMULATOR_CRC_SIZE,
-						      response_data, &response_length);
+		status = stsafe_a120_emulator_handle(data, frame,
+						     length - STSAFE_A120_EMULATOR_CRC_SIZE,
+						     &command, &extended_command, &response_length);
 	} else {
 		data->statistics.invalid_frames++;
 		status = STSAFE_A120_EMULATOR_STATUS_COMMUNICATION_ERROR;
@@ -863,8 +1575,9 @@ static void stsafe_a120_emulator_process(struct stsafe_a120_emulator_data *data,
 	}
 	stsafe_a120_emulator_respond(data, status, response_length);
 
-	data->processing_until = now + (int64_t)k_ms_to_ticks_ceil64(
-					       stsafe_a120_emulator_processing_time_ms(command));
+	data->processing_until =
+		now + (int64_t)k_ms_to_ticks_ceil64(
+			      stsafe_a120_emulator_processing_time_ms(command, extended_command));
 }
 
 /**
@@ -950,6 +1663,11 @@ void stsafe_a120_emulator_reset(const struct emul *target)
 	data->corrupt_next_response = false;
 	data->random_state = STSAFE_A120_EMULATOR_RANDOM_SEED;
 	data->mask_number = STSAFE_A120_EMULATOR_DEFAULT_MASK_NUMBER;
+	memset(&data->host_key_slot, 0, sizeof(data->host_key_slot));
+	data->plaintext_provisioning_allowed = true;
+	data->reprovisioning_allowed = false;
+	memcpy(data->authorizations, stsafe_a120_emulator_default_authorizations,
+	       sizeof(data->authorizations));
 }
 
 void stsafe_a120_emulator_get_statistics(const struct emul *target,
@@ -1042,6 +1760,67 @@ void stsafe_a120_emulator_set_mask_number(const struct emul *target, uint16_t ma
 	struct stsafe_a120_emulator_data *data = target->data;
 
 	data->mask_number = mask_number;
+}
+
+void stsafe_a120_emulator_get_host_key_slot(const struct emul *target,
+					    struct stsafe_a120_emulator_host_key_slot *slot)
+{
+	const struct stsafe_a120_emulator_data *data = target->data;
+
+	*slot = data->host_key_slot;
+}
+
+int stsafe_a120_emulator_provision_host_keys(const struct emul *target,
+					     enum stsafe_a120_emulator_host_key_type key_type,
+					     const uint8_t *keys, size_t length, uint32_t counter)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+	struct stsafe_a120_emulator_host_key_slot *slot = &data->host_key_slot;
+
+	if (((key_type != STSAFE_A120_EMULATOR_HOST_KEY_AES_128) ||
+	     (length != (2U * STSAFE_A120_EMULATOR_AES_128_KEY_SIZE))) &&
+	    ((key_type != STSAFE_A120_EMULATOR_HOST_KEY_AES_256) ||
+	     (length != (2U * STSAFE_A120_EMULATOR_AES_256_KEY_SIZE)))) {
+		return -EINVAL;
+	}
+
+	memset(slot, 0, sizeof(*slot));
+	memcpy(slot->keys, keys, length);
+	slot->key_type = key_type;
+	slot->counter = counter;
+	slot->provisioned = true;
+
+	return 0;
+}
+
+void stsafe_a120_emulator_set_host_key_provisioning(const struct emul *target,
+						    bool plaintext_allowed,
+						    bool reprovision_allowed)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+
+	data->plaintext_provisioning_allowed = plaintext_allowed;
+	data->reprovisioning_allowed = reprovision_allowed;
+}
+
+int stsafe_a120_emulator_set_command_authorization(const struct emul *target, uint8_t command,
+						   uint8_t extended_command,
+						   enum stsafe_a120_emulator_command_access access,
+						   bool encrypt_command, bool encrypt_response)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+	struct stsafe_a120_emulator_authorization *record =
+		stsafe_a120_emulator_find_authorization(data, command, extended_command);
+
+	if (record == NULL) {
+		return -ENOENT;
+	}
+
+	record->access = (uint8_t)access;
+	record->encryption = (encrypt_command ? STSAFE_A120_EMULATOR_ENCRYPT_COMMAND : 0U) |
+			     (encrypt_response ? STSAFE_A120_EMULATOR_ENCRYPT_RESPONSE : 0U);
+
+	return 0;
 }
 
 /**
