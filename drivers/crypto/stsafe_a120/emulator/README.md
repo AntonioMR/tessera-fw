@@ -184,6 +184,7 @@ sleep lasts at least one tick (30.5 us) longer than asked.
 
 | Counter | Meaning |
 |---------|---------|
+| `power_ups` | The supply was switched on |
 | `accepted_transfers` | Transfers acknowledged |
 | `refused_transfers` | Transfers not acknowledged: device not powered, in reset or before tI2C_READY |
 | `refused_while_processing` | Transfers not acknowledged during the processing of a command, and reads with no response to return |

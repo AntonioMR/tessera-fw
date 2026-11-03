@@ -11,4 +11,63 @@ config TESSERA_CRYPTO
 	select TESSERA_MODULE_RUNTIME
 	help
 	  STSAFE-A120 session, secure channel and key slots. Defines the
-	  zbus channels of the module; it runs on the module runtime.
+	  zbus channels of the module and, with the STSAFE-A120 driver, the
+	  module itself.
+
+if TESSERA_CRYPTO
+
+config TESSERA_CRYPTO_MODULE
+	bool "Crypto module"
+	default y
+	depends on TESSERA_STSAFE_A120
+	help
+	  Work queue of the crypto service, which owns the STSAFE-A120: the
+	  operations of the secure element run on it, one at a time. Without
+	  the STSAFE-A120 driver only the zbus channels of the service are
+	  built.
+
+if TESSERA_CRYPTO_MODULE
+
+config TESSERA_CRYPTO_QUEUE_PRIORITY
+	int "Priority of the crypto queue"
+	default 8
+	help
+	  Priority of the work queue of the crypto service: the lowest of the
+	  modules, so that the long I2C operations of the secure element do
+	  not delay the user interface.
+
+config TESSERA_CRYPTO_QUEUE_STACK_SIZE
+	int "Stack size of the crypto queue"
+	default 4096
+	help
+	  Stack size of the work queue of the crypto service, in bytes.
+	  STSELib keeps its command and response frames on the stack of the
+	  caller, with variable-length arrays.
+
+config TESSERA_CRYPTO_REQUEST_TIMEOUT_MS
+	int "Longest wait for an operation of the secure element"
+	default 3000
+	range 100 60000
+	help
+	  Time a caller waits for an operation of the secure element: for the
+	  request slot of the service, then for the end of the operation. The
+	  interface has the signatures of PSA Crypto, which take no timeout.
+	  An operation that the caller gives up on still runs to its end.
+
+config TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS
+	int "Idle time before the secure element is switched off"
+	default 1000
+	range 0 60000
+	help
+	  The service keeps the secure element powered between operations
+	  and switches it off after this time without an operation. A
+	  power-up takes at least 21 ms and waits for the discharge of the
+	  previous power-off, so close operations share one power-up.
+
+module = TESSERA_CRYPTO
+module-str = Crypto
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_CRYPTO_MODULE
+
+endif # TESSERA_CRYPTO

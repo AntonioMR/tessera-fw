@@ -362,6 +362,7 @@ stsafe_a120_emulator_update_power(struct stsafe_a120_emulator_data *data,
 	int64_t now = k_uptime_ticks();
 
 	if (supply_on && !data->supply_on) {
+		data->statistics.power_ups++;
 		if (!reset_low) {
 			data->statistics.supply_on_with_reset_released++;
 		}

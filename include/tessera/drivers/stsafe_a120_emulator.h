@@ -163,8 +163,10 @@ enum stsafe_a120_emulator_status {
 /** Number of data zones. */
 #define STSAFE_A120_EMULATOR_ZONE_COUNT 3U
 
-/** Counters since the last reset: I2C traffic, commands and power sequence violations. */
+/** Counters since the last reset: power-ups, I2C traffic, commands, power sequence violations. */
 struct stsafe_a120_emulator_statistics {
+	/** The supply was switched on. */
+	unsigned int power_ups;
 	/** Transfers acknowledged. */
 	unsigned int accepted_transfers;
 	/** Transfers not acknowledged: device not powered, in reset or before tI2C_READY. */
