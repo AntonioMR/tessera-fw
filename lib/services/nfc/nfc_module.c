@@ -6,12 +6,8 @@
  * NFC content service: module, requests and state. See <tessera/nfc.h>.
  *
  * Everything that touches the tag runs on the module queue: the start-up check of the tag
- * configuration, the requests of the API and the reaction to the application state.
- *
- * Requests: one request runs at a time, in a static request slot. The caller takes the slot,
- * copies its data into the module, queues the request and waits for its end. If the caller gives
- * up, the request still runs, so the caller must not touch the request again: the handler then
- * releases the slot itself. The state of the request decides who releases it.
+ * configuration, the requests of the API (module runtime request slot) and the reaction to the
+ * application state.
  */
 
 #include <errno.h>
@@ -22,7 +18,6 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/zbus/zbus.h>
 
@@ -55,39 +50,20 @@ enum nfc_module_operation {
 	NFC_MODULE_OPERATION_READ_VCARD,
 };
 
-/** State of the request in the slot. */
-enum nfc_module_request_state {
-	/** Queued or running, and the caller waits: the caller releases the slot. */
-	NFC_MODULE_REQUEST_STATE_PENDING,
-	/** Ended while the caller waited. */
-	NFC_MODULE_REQUEST_STATE_FINISHED,
-	/** The caller gave up: the handler releases the slot. */
-	NFC_MODULE_REQUEST_STATE_ABANDONED,
-};
-
-/** The request slot. */
+/** The request slot and the data of its request. */
 struct nfc_module_request {
-	/** Work item that runs the request on the module queue. */
-	struct module_runtime_work work;
-	/** Given by the handler when the request ends while the caller waits. */
-	struct k_sem done;
-	/** enum nfc_module_request_state. */
-	atomic_t state;
+	/** Request slot of the module runtime. */
+	struct module_runtime_request request;
 	/** Operation. */
 	enum nfc_module_operation operation;
 	/** Length of the vCard in nfc_module_vcard: written, or read. */
 	size_t length;
-	/** Result of the operation. */
-	int result;
 };
 
 static int nfc_module_init(void);
 
 MODULE_RUNTIME_DEFINE(nfc, NFC_MODULE_ORDER, CONFIG_TESSERA_NFC_QUEUE_PRIORITY,
 		      CONFIG_TESSERA_NFC_QUEUE_STACK_SIZE, false, nfc_module_init);
-
-/* Taken by the caller of a request, released when the request ends. */
-static K_SEM_DEFINE(nfc_module_request_slot, 1, 1);
 
 static struct nfc_module_request nfc_module_request;
 
@@ -288,80 +264,37 @@ static int nfc_module_run_operation(enum nfc_module_operation operation, size_t 
 }
 
 /**
- * @brief Run the request of the slot. Handler of the request work item.
+ * @brief Run the request of the slot. Handler of the request slot.
  *
- * @param work Work item of the request.
+ * @param request Request slot.
+ *
+ * @return Result of the operation.
  */
-static void nfc_module_handle_request(struct module_runtime_work *work)
+static int nfc_module_handle_request(struct module_runtime_request *request)
 {
-	struct nfc_module_request *request = CONTAINER_OF(work, struct nfc_module_request, work);
+	struct nfc_module_request *nfc_request =
+		CONTAINER_OF(request, struct nfc_module_request, request);
 
-	request->result = nfc_module_run_operation(request->operation, &request->length);
-
-	if (atomic_cas(&request->state, NFC_MODULE_REQUEST_STATE_PENDING,
-		       NFC_MODULE_REQUEST_STATE_FINISHED)) {
-		k_sem_give(&request->done);
-	} else {
-		/* Abandoned by its caller. */
-		k_sem_give(&nfc_module_request_slot);
-	}
+	return nfc_module_run_operation(nfc_request->operation, &nfc_request->length);
 }
 
 /**
- * @brief Take the request slot.
+ * @brief Queue the request of the held slot and wait for its end.
  *
- * @param end End of the time the caller waits.
- *
- * @retval 0       The caller holds the slot.
- * @retval -ENODEV The module is not initialised: it would never run the request.
- * @retval -EAGAIN The slot did not become free in time.
- */
-static int nfc_module_take_slot(k_timepoint_t end)
-{
-	struct module_runtime_status status;
-
-	module_runtime_status_get(MODULE_RUNTIME_GET(nfc), &status);
-	if (!status.initialised) {
-		return -ENODEV;
-	}
-
-	return (k_sem_take(&nfc_module_request_slot, sys_timepoint_timeout(end)) == 0) ? 0
-										       : -EAGAIN;
-}
-
-/**
- * @brief Queue the request of the slot and wait for its end.
- *
- * The caller holds the slot and has filled the request.
+ * The caller holds the slot and has filled the data of the request.
  *
  * @param operation Operation of the request.
  * @param end End of the time the caller waits.
  *
- * @retval true  The request ended: its result is in nfc_module_request.result, and the caller
- *               still holds the slot and releases it.
+ * @retval true  The request ended: its result is in nfc_module_request.request.result, and the
+ *               caller still holds the slot and releases it.
  * @retval false The caller gave up: the request runs later and releases the slot.
  */
 static bool nfc_module_run_request(enum nfc_module_operation operation, k_timepoint_t end)
 {
-	int result;
-
 	nfc_module_request.operation = operation;
-	atomic_set(&nfc_module_request.state, NFC_MODULE_REQUEST_STATE_PENDING);
-	k_sem_reset(&nfc_module_request.done);
 
-	result = module_runtime_work_submit(&nfc_module_request.work);
-	if (result < 0) {
-		nfc_module_request.result = result;
-		return true;
-	}
-
-	if (k_sem_take(&nfc_module_request.done, sys_timepoint_timeout(end)) == 0) {
-		return true;
-	}
-
-	/* Give up, unless the request ended meanwhile. */
-	return !atomic_cas(&nfc_module_request.state, NFC_MODULE_REQUEST_STATE_PENDING,
-			   NFC_MODULE_REQUEST_STATE_ABANDONED);
+	return module_runtime_request_run(&nfc_module_request.request, end) == 0;
 }
 
 int nfc_configure_tag(k_timeout_t timeout)
@@ -369,7 +302,7 @@ int nfc_configure_tag(k_timeout_t timeout)
 	const k_timepoint_t end = sys_timepoint_calc(timeout);
 	int result;
 
-	result = nfc_module_take_slot(end);
+	result = module_runtime_request_take(&nfc_module_request.request, end);
 	if (result != 0) {
 		return result;
 	}
@@ -378,8 +311,8 @@ int nfc_configure_tag(k_timeout_t timeout)
 		return -EAGAIN;
 	}
 
-	result = nfc_module_request.result;
-	k_sem_give(&nfc_module_request_slot);
+	result = nfc_module_request.request.result;
+	module_runtime_request_release(&nfc_module_request.request);
 
 	return result;
 }
@@ -396,7 +329,7 @@ int nfc_write_vcard(const uint8_t *vcard, size_t length, k_timeout_t timeout)
 		return -EMSGSIZE;
 	}
 
-	result = nfc_module_take_slot(end);
+	result = module_runtime_request_take(&nfc_module_request.request, end);
 	if (result != 0) {
 		return result;
 	}
@@ -410,8 +343,8 @@ int nfc_write_vcard(const uint8_t *vcard, size_t length, k_timeout_t timeout)
 		return -EAGAIN;
 	}
 
-	result = nfc_module_request.result;
-	k_sem_give(&nfc_module_request_slot);
+	result = nfc_module_request.request.result;
+	module_runtime_request_release(&nfc_module_request.request);
 
 	return result;
 }
@@ -421,7 +354,7 @@ int nfc_read_vcard(uint8_t *buffer, size_t size, size_t *length, k_timeout_t tim
 	const k_timepoint_t end = sys_timepoint_calc(timeout);
 	int result;
 
-	result = nfc_module_take_slot(end);
+	result = module_runtime_request_take(&nfc_module_request.request, end);
 	if (result != 0) {
 		return result;
 	}
@@ -430,7 +363,7 @@ int nfc_read_vcard(uint8_t *buffer, size_t size, size_t *length, k_timeout_t tim
 		return -EAGAIN;
 	}
 
-	result = nfc_module_request.result;
+	result = nfc_module_request.request.result;
 	if (result == 0) {
 		*length = nfc_module_request.length;
 		if (*length > size) {
@@ -439,7 +372,7 @@ int nfc_read_vcard(uint8_t *buffer, size_t size, size_t *length, k_timeout_t tim
 			(void)memcpy(buffer, nfc_module_vcard, *length);
 		}
 	}
-	k_sem_give(&nfc_module_request_slot);
+	module_runtime_request_release(&nfc_module_request.request);
 
 	return result;
 }
@@ -529,9 +462,8 @@ static int nfc_module_init(void)
 		return -ENODEV;
 	}
 
-	k_sem_init(&nfc_module_request.done, 0, 1);
-	module_runtime_work_init(&nfc_module_request.work, MODULE_RUNTIME_GET(nfc),
-				 nfc_module_handle_request);
+	module_runtime_request_init(&nfc_module_request.request, MODULE_RUNTIME_GET(nfc),
+				    nfc_module_handle_request);
 	module_runtime_work_init(&nfc_module_startup_work, MODULE_RUNTIME_GET(nfc),
 				 nfc_module_check_at_startup);
 

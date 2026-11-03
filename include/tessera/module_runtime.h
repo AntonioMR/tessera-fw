@@ -26,6 +26,9 @@
  * If the init function fails, the module stays uninitialised: its listeners are disabled and its
  * pending work items and messages are discarded.
  *
+ * API calls from another module run as requests on the queue of the module (struct
+ * module_runtime_request): one request at a time, in a static request slot of the module.
+ *
  * STRUCT_SECTION_FOREACH(module_runtime_module, module) iterates over the modules in start order.
  */
 
@@ -183,6 +186,35 @@ struct module_runtime_delayable_work {
 	module_runtime_delayable_work_handler_t handler;
 };
 
+struct module_runtime_request;
+
+/**
+ * Handler of a module request. Runs the request on the module queue.
+ *
+ * @return Result of the request, given to its caller.
+ */
+typedef int (*module_runtime_request_handler_t)(struct module_runtime_request *request);
+
+/**
+ * Request slot of a module: an API call from another module, run on the module queue.
+ *
+ * Embed it in a static structure with the data of the request and use CONTAINER_OF(). The
+ * caller takes the slot, copies its data into the module, runs the request and waits for its end,
+ * reads the result and releases the slot. If the caller gives up, the request still runs and its
+ * handler releases the slot: the caller must not touch the request again.
+ *
+ * Owned by the runtime, except result.
+ */
+struct module_runtime_request {
+	struct module_runtime_work work;
+	struct k_sem slot;
+	struct k_sem done;
+	atomic_t state;
+	module_runtime_request_handler_t handler;
+	/** Result of the handler. Valid when module_runtime_request_run() returned 0. */
+	int result;
+};
+
 /**
  * @brief Prepare a module: start its queue, hold its init function and enable its listeners.
  *
@@ -258,6 +290,49 @@ int module_runtime_delayable_work_reschedule(struct module_runtime_delayable_wor
 
 /** @brief Cancel a delayable work item. As k_work_cancel_delayable(). */
 int module_runtime_delayable_work_cancel(struct module_runtime_delayable_work *work);
+
+/**
+ * @brief Initialise the request slot of a module. Call it from the init function of the module.
+ *
+ * @param request Request slot.
+ * @param module  Module whose queue runs the requests.
+ * @param handler Function that runs a request.
+ */
+void module_runtime_request_init(struct module_runtime_request *request,
+				 const struct module_runtime_module *module,
+				 module_runtime_request_handler_t handler);
+
+/**
+ * @brief Take the request slot of a module.
+ *
+ * @param request Request slot.
+ * @param end     End of the time the caller waits.
+ *
+ * @retval 0       The caller holds the slot: it fills the request, then calls
+ *                 module_runtime_request_run().
+ * @retval -ENODEV The module is not initialised: it would never run the request.
+ * @retval -EAGAIN The slot did not become free in time.
+ */
+int module_runtime_request_take(struct module_runtime_request *request, k_timepoint_t end);
+
+/**
+ * @brief Queue the request of a held slot and wait for its end.
+ *
+ * @param request Request slot, held by the caller and filled.
+ * @param end     End of the time the caller waits.
+ *
+ * @retval 0       The request ended: its result is in request->result, and the caller still
+ *                 holds the slot and releases it with module_runtime_request_release().
+ * @retval -EAGAIN The caller gave up: the request runs later and its handler releases the slot.
+ */
+int module_runtime_request_run(struct module_runtime_request *request, k_timepoint_t end);
+
+/**
+ * @brief Release the request slot after module_runtime_request_run() returned 0.
+ *
+ * @param request Request slot.
+ */
+void module_runtime_request_release(struct module_runtime_request *request);
 
 /**
  * @brief Send a ping to a module: an empty work item that records activity when it runs.

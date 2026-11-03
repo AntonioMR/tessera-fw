@@ -3,8 +3,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Unit tests of the module runtime: queue per module, two-phase start, work items, listeners
- * and supervision records.
+ * Unit tests of the module runtime: queue per module, two-phase start, work items, listeners,
+ * request slots and supervision records.
  *
  * The suite setup runs the start-up sequence of the application Init once: it prepares every
  * module except "skipped", publishes a message, then starts the modules in order. The tests
@@ -100,9 +100,50 @@ static int slow_init(void)
 	return 0;
 }
 
+/** Request slot of "responder" and the data of its request. */
+struct test_request {
+	struct module_runtime_request request;
+	/** Input of the request: the handler returns twice its value. */
+	int input;
+	/** The handler waits for release_handler before it returns. */
+	bool hold;
+	/** Given by the test to let a held handler return. */
+	struct k_sem release_handler;
+	/** Thread that ran the handler. */
+	k_tid_t thread;
+	/** Number of handled requests. */
+	unsigned int handled;
+};
+
+static struct test_request responder_request;
+
+/**
+ * @brief Request handler of "responder": twice the input, after the release if held.
+ *
+ * @param request Request slot of responder_request.
+ *
+ * @return Twice the input of the request.
+ */
+static int responder_handle_request(struct module_runtime_request *request)
+{
+	struct test_request *test_request = CONTAINER_OF(request, struct test_request, request);
+
+	if (test_request->hold) {
+		(void)k_sem_take(&test_request->release_handler, K_FOREVER);
+	}
+
+	test_request->thread = k_current_get();
+	test_request->handled++;
+
+	return 2 * test_request->input;
+}
+
+static int responder_init(void);
+
 /*
- * Orders 1, 2, 10, 20, 25, 30, with names in reverse alphabetical order, so that neither a
- * text sort of the orders (1, 10, 2) nor a sort by name gives the expected order.
+ * Orders 1, 2, 10, 20, 25, 30, 40, with the names of the first three in reverse alphabetical
+ * order, so that neither a text sort of the orders (1, 10, 2) nor a sort by name gives the
+ * expected order.
  */
 MODULE_RUNTIME_DEFINE(charlie, 1, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, true, charlie_init);
 MODULE_RUNTIME_DEFINE(bravo, 2, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, NULL);
@@ -110,6 +151,22 @@ MODULE_RUNTIME_DEFINE(alpha, 10, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, fal
 MODULE_RUNTIME_DEFINE(failing, 20, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, failing_init);
 MODULE_RUNTIME_DEFINE(slow, 25, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, slow_init);
 MODULE_RUNTIME_DEFINE(skipped, 30, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, NULL);
+MODULE_RUNTIME_DEFINE(responder, 40, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false,
+		      responder_init);
+
+/**
+ * @brief Init of "responder": initialise its request slot.
+ *
+ * @retval 0 Always.
+ */
+static int responder_init(void)
+{
+	k_sem_init(&responder_request.release_handler, 0, 1);
+	module_runtime_request_init(&responder_request.request, MODULE_RUNTIME_GET(responder),
+				    responder_handle_request);
+
+	return 0;
+}
 
 /**
  * @brief Listener callback of "charlie".
@@ -249,7 +306,7 @@ ZTEST_SUITE(module_runtime, NULL, module_runtime_setup, NULL, NULL, NULL);
 
 ZTEST(module_runtime, test_modules_iterate_in_numeric_order)
 {
-	const uint32_t expected_orders[] = {1, 2, 10, 20, 25, 30};
+	const uint32_t expected_orders[] = {1, 2, 10, 20, 25, 30, 40};
 	size_t index = 0;
 
 	zassert_equal(module_runtime_count(), ARRAY_SIZE(expected_orders));
@@ -433,6 +490,91 @@ ZTEST(module_runtime, test_stack_unused_is_reported)
 	zassert_ok(module_runtime_stack_unused_get(charlie, &unused));
 	zassert_true(unused > 0);
 	zassert_true(unused < charlie->stack_size);
+}
+
+/**
+ * @brief Run a request of "responder" in a held slot and release the slot.
+ *
+ * @param input Input of the request.
+ *
+ * @return Result of the request.
+ */
+static int test_run_responder_request(int input)
+{
+	const k_timepoint_t end = sys_timepoint_calc(K_MSEC(100));
+	int result;
+
+	responder_request.input = input;
+	zassert_ok(module_runtime_request_run(&responder_request.request, end));
+	result = responder_request.request.result;
+	module_runtime_request_release(&responder_request.request);
+
+	return result;
+}
+
+/** @verifies FW-03 */
+ZTEST(module_runtime, test_request_runs_on_module_queue)
+{
+	zassert_ok(module_runtime_request_take(&responder_request.request,
+					       sys_timepoint_calc(K_NO_WAIT)));
+	zassert_equal(test_run_responder_request(21), 42);
+	zassert_equal(responder_request.thread, test_queue_thread(MODULE_RUNTIME_GET(responder)));
+}
+
+ZTEST(module_runtime, test_held_slot_refuses_another_request)
+{
+	const k_timepoint_t end = sys_timepoint_calc(K_MSEC(10));
+
+	zassert_ok(module_runtime_request_take(&responder_request.request, end));
+	zassert_equal(module_runtime_request_take(&responder_request.request, end), -EAGAIN);
+	zassert_equal(test_run_responder_request(1), 2);
+
+	zassert_ok(module_runtime_request_take(&responder_request.request,
+					       sys_timepoint_calc(K_NO_WAIT)));
+	module_runtime_request_release(&responder_request.request);
+}
+
+ZTEST(module_runtime, test_abandoned_request_still_runs_and_frees_the_slot)
+{
+	const unsigned int handled = responder_request.handled;
+
+	responder_request.hold = true;
+	zassert_ok(module_runtime_request_take(&responder_request.request,
+					       sys_timepoint_calc(K_NO_WAIT)));
+	zassert_equal(module_runtime_request_run(&responder_request.request,
+						 sys_timepoint_calc(K_MSEC(10))),
+		      -EAGAIN);
+
+	/* The abandoned request still holds the slot. */
+	zassert_equal(module_runtime_request_take(&responder_request.request,
+						  sys_timepoint_calc(K_MSEC(10))),
+		      -EAGAIN);
+	zassert_equal(responder_request.handled, handled);
+
+	/* Its handler ends and releases the slot itself. */
+	responder_request.hold = false;
+	k_sem_give(&responder_request.release_handler);
+	zassert_ok(module_runtime_request_take(&responder_request.request,
+					       sys_timepoint_calc(K_MSEC(100))));
+	zassert_equal(responder_request.handled, handled + 1U);
+	module_runtime_request_release(&responder_request.request);
+}
+
+ZTEST(module_runtime, test_request_to_module_not_initialised_is_refused)
+{
+	static struct test_request never_initialised;
+	static struct test_request of_failing;
+	static struct test_request of_skipped;
+	const k_timepoint_t end = sys_timepoint_calc(K_NO_WAIT);
+
+	module_runtime_request_init(&of_failing.request, MODULE_RUNTIME_GET(failing),
+				    responder_handle_request);
+	module_runtime_request_init(&of_skipped.request, MODULE_RUNTIME_GET(skipped),
+				    responder_handle_request);
+
+	zassert_equal(module_runtime_request_take(&never_initialised.request, end), -ENODEV);
+	zassert_equal(module_runtime_request_take(&of_failing.request, end), -ENODEV);
+	zassert_equal(module_runtime_request_take(&of_skipped.request, end), -ENODEV);
 }
 
 ZTEST(module_runtime, test_module_is_found_by_name)

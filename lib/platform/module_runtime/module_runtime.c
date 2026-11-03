@@ -37,6 +37,16 @@ enum module_runtime_flag {
 	MODULE_RUNTIME_FLAG_PING_PENDING,
 };
 
+/** State of the request in a request slot. */
+enum module_runtime_request_state {
+	/** Queued or running, and the caller waits: the caller releases the slot. */
+	MODULE_RUNTIME_REQUEST_STATE_PENDING,
+	/** Ended while the caller waited. */
+	MODULE_RUNTIME_REQUEST_STATE_FINISHED,
+	/** The caller gave up: the handler releases the slot. */
+	MODULE_RUNTIME_REQUEST_STATE_ABANDONED,
+};
+
 /**
  * @brief Test a flag of a module record.
  *
@@ -451,6 +461,122 @@ int module_runtime_delayable_work_reschedule(struct module_runtime_delayable_wor
 int module_runtime_delayable_work_cancel(struct module_runtime_delayable_work *work)
 {
 	return k_work_cancel_delayable(&work->work);
+}
+
+/**
+ * @brief Run a request and hand its end over: to the waiting caller, or release the slot.
+ *
+ * The state of the request decides who releases the slot.
+ *
+ * @param work work member of a struct module_runtime_request.
+ */
+static void module_runtime_request_work_handler(struct module_runtime_work *work)
+{
+	struct module_runtime_request *request =
+		CONTAINER_OF(work, struct module_runtime_request, work);
+
+	request->result = request->handler(request);
+
+	if (atomic_cas(&request->state, MODULE_RUNTIME_REQUEST_STATE_PENDING,
+		       MODULE_RUNTIME_REQUEST_STATE_FINISHED)) {
+		k_sem_give(&request->done);
+	} else {
+		/* Abandoned by its caller. */
+		k_sem_give(&request->slot);
+	}
+}
+
+/**
+ * @brief Initialise the request slot of a module.
+ *
+ * @param request Request slot.
+ * @param module  Module whose queue runs the requests.
+ * @param handler Function that runs a request.
+ */
+void module_runtime_request_init(struct module_runtime_request *request,
+				 const struct module_runtime_module *module,
+				 module_runtime_request_handler_t handler)
+{
+	__ASSERT_NO_MSG((request != NULL) && (module != NULL) && (handler != NULL));
+
+	(void)k_sem_init(&request->slot, 1, 1);
+	(void)k_sem_init(&request->done, 0, 1);
+	request->handler = handler;
+	module_runtime_work_init(&request->work, module, module_runtime_request_work_handler);
+}
+
+/**
+ * @brief Take the request slot of a module.
+ *
+ * @param request Request slot.
+ * @param end     End of the time the caller waits.
+ *
+ * @retval 0       The caller holds the slot.
+ * @retval -ENODEV The module is not initialised: it would never run the request.
+ * @retval -EAGAIN The slot did not become free in time.
+ */
+int module_runtime_request_take(struct module_runtime_request *request, k_timepoint_t end)
+{
+	__ASSERT_NO_MSG(request != NULL);
+
+	/* The slot is initialised by the init function of the module, before the module is
+	 * marked initialised: a slot of a module whose init has not run has no module yet.
+	 */
+	if ((request->work.module == NULL) ||
+	    !module_runtime_flag_test(request->work.module->record,
+				      MODULE_RUNTIME_FLAG_INITIALISED)) {
+		return -ENODEV;
+	}
+
+	return (k_sem_take(&request->slot, sys_timepoint_timeout(end)) == 0) ? 0 : -EAGAIN;
+}
+
+/**
+ * @brief Queue the request of a held slot and wait for its end.
+ *
+ * @param request Request slot, held by the caller and filled.
+ * @param end     End of the time the caller waits.
+ *
+ * @retval 0       The request ended: its result is in request->result, and the caller still
+ *                 holds the slot.
+ * @retval -EAGAIN The caller gave up: the request runs later and its handler releases the slot.
+ */
+int module_runtime_request_run(struct module_runtime_request *request, k_timepoint_t end)
+{
+	int result;
+
+	__ASSERT_NO_MSG(request != NULL);
+
+	atomic_set(&request->state, MODULE_RUNTIME_REQUEST_STATE_PENDING);
+	k_sem_reset(&request->done);
+
+	result = module_runtime_work_submit(&request->work);
+	if (result < 0) {
+		request->result = result;
+		return 0;
+	}
+
+	if (k_sem_take(&request->done, sys_timepoint_timeout(end)) == 0) {
+		return 0;
+	}
+
+	/* Give up, unless the request ended meanwhile. */
+	return atomic_cas(&request->state, MODULE_RUNTIME_REQUEST_STATE_PENDING,
+			  MODULE_RUNTIME_REQUEST_STATE_ABANDONED)
+		       ? -EAGAIN
+		       : 0;
+}
+
+/**
+ * @brief Release the request slot after module_runtime_request_run() returned 0.
+ *
+ * @param request Request slot.
+ */
+void module_runtime_request_release(struct module_runtime_request *request)
+{
+	__ASSERT_NO_MSG(request != NULL);
+
+	k_sem_give(&request->slot);
 }
 
 /**
