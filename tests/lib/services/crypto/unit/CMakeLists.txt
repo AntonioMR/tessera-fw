@@ -10,7 +10,14 @@ project(tessera_test_crypto_unit)
 # Module-internal sources of the crypto service, built without the module.
 set(CRYPTO_SOURCE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/services/crypto)
 target_include_directories(app PRIVATE ${CRYPTO_SOURCE_DIRECTORY})
+
+# The calls that reach the PSA engine are counted, so that the tests see the keys that the
+# interface refuses by itself: without a persistent storage, the engine refuses them as well.
+zephyr_ld_options(-Wl,--wrap=psa_generate_key -Wl,--wrap=psa_import_key)
+
 target_sources(app PRIVATE
+  src/test_interface.c
   src/test_status.c
+  ${CRYPTO_SOURCE_DIRECTORY}/crypto_interface.c
   ${CRYPTO_SOURCE_DIRECTORY}/crypto_status.c
 )

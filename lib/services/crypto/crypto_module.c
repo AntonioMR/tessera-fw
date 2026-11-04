@@ -334,11 +334,21 @@ static psa_status_t crypto_module_call(enum crypto_module_operation operation)
 	return crypto_status_from_error(result);
 }
 
+/**
+ * @brief Pair the secure element with the unit, as a request on the module queue.
+ *
+ * @return Status of the pairing, see <tessera/crypto_interface.h>.
+ */
 psa_status_t tessera_crypto_pair_secure_element(void)
 {
 	return crypto_module_call(CRYPTO_MODULE_OPERATION_PAIR);
 }
 
+/**
+ * @brief Check the pairing of the secure element, as a request on the module queue.
+ *
+ * @return Status of the check, see <tessera/crypto_interface.h>.
+ */
 psa_status_t tessera_crypto_check_secure_element_pairing(void)
 {
 	return crypto_module_call(CRYPTO_MODULE_OPERATION_CHECK_PAIRING);

@@ -7,12 +7,28 @@
  *
  * The functions have the form of PSA Crypto: PSA types, constants and status codes, with the
  * prefix tessera_crypto_ instead of psa_. The functions of the secure element without a PSA
- * counterpart are part of the same interface.
+ * counterpart are part of the same interface. The other modules call this interface only: no
+ * psa_ function other than the accessors of psa_key_attributes_t, and neither the driver of the
+ * secure element nor STSELib.
  *
- * The operations of the secure element (STSAFE-A120) run on the queue of the crypto service, one
- * at a time. A caller waits at most CONFIG_TESSERA_CRYPTO_REQUEST_TIMEOUT_MS for the service and
- * for the operation. The service keeps the secure element powered between close operations and
- * switches it off after CONFIG_TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS.
+ * Keys:
+ * - Keys of the secure element (STSAFE-A120): persistent, in its slots. Their lifetime has the
+ *   location TESSERA_CRYPTO_KEY_LOCATION_STSAFE_A120, and each slot has a fixed identifier in
+ *   the PSA user range (TESSERA_CRYPTO_KEY_ID_*): there is nothing to store about them.
+ * - Local keys: volatile, in the PSA engine of the build, with the identifier that it assigns.
+ *   They are lost at reset. The interface refuses persistent local keys, so no cryptographic
+ *   operation writes flash.
+ * - No private or secret key is exported, of the secure element or local: the interface exports
+ *   public keys only.
+ *
+ * Operations on local keys, random numbers and hashes run in the context of the caller, on the PSA
+ * engine, initialised by tessera_crypto_init(). The engine is thread-safe on the badge (Oberon);
+ * on native_sim, the PSA engine of Mbed TLS is not.
+ *
+ * The operations of the secure element run on the queue of the crypto service, one at a time. A
+ * caller waits at most CONFIG_TESSERA_CRYPTO_REQUEST_TIMEOUT_MS for the service and for the
+ * operation. The service keeps the secure element powered between close operations and switches it
+ * off after CONFIG_TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS.
  *
  * Status codes common to every operation of the secure element:
  * - PSA_ERROR_BAD_STATE: the service is not initialised, or it is stopped: the application is in
@@ -29,11 +45,354 @@
 #ifndef TESSERA_CRYPTO_INTERFACE_H_
 #define TESSERA_CRYPTO_INTERFACE_H_
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <psa/crypto.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** Key location of the STSAFE-A120: a vendor location, "SA". */
+#define TESSERA_CRYPTO_KEY_LOCATION_STSAFE_A120                                                    \
+	((psa_key_location_t)(PSA_KEY_LOCATION_VENDOR_FLAG | 0x5341U))
+
+/** Lifetime of the keys of the STSAFE-A120: persistent, in the secure element. */
+#define TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120                                                    \
+	PSA_KEY_LIFETIME_FROM_PERSISTENCE_AND_LOCATION(PSA_KEY_PERSISTENCE_DEFAULT,                \
+						       TESSERA_CRYPTO_KEY_LOCATION_STSAFE_A120)
+
+/** Last private key slot of the STSAFE-A120. Slot 0 holds the device key. */
+#define TESSERA_CRYPTO_PRIVATE_SLOT_LAST 4U
+
+/** Last symmetric key slot of the STSAFE-A120. The first one is 0. */
+#define TESSERA_CRYPTO_SYMMETRIC_SLOT_LAST 15U
+
+/** First generic public key slot of the STSAFE-A120. */
+#define TESSERA_CRYPTO_PUBLIC_SLOT_FIRST 1U
+
+/** Last generic public key slot of the STSAFE-A120. */
+#define TESSERA_CRYPTO_PUBLIC_SLOT_LAST 3U
+
+/**
+ * @brief Identifier of the key of a private key slot of the STSAFE-A120.
+ *
+ * @param slot Slot, 0 to TESSERA_CRYPTO_PRIVATE_SLOT_LAST.
+ */
+#define TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(slot) ((psa_key_id_t)(0x00000100U + (slot)))
+
+/**
+ * Identifier of the device key: private key slot 0, written by STMicroelectronics, with its
+ * certificate in data zone 0.
+ */
+#define TESSERA_CRYPTO_KEY_ID_DEVICE TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(0U)
+
+/**
+ * @brief Identifier of the key of a symmetric key slot of the STSAFE-A120.
+ *
+ * @param slot Slot, 0 to TESSERA_CRYPTO_SYMMETRIC_SLOT_LAST.
+ */
+#define TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(slot) ((psa_key_id_t)(0x00000200U + (slot)))
+
+/**
+ * @brief Identifier of the key of a generic public key slot of the STSAFE-A120.
+ *
+ * @param slot Slot, TESSERA_CRYPTO_PUBLIC_SLOT_FIRST to TESSERA_CRYPTO_PUBLIC_SLOT_LAST.
+ */
+#define TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(slot) ((psa_key_id_t)(0x00000300U + (slot)))
+
+/**
+ * @brief Initialise the PSA engine of the local keys. As psa_crypto_init().
+ *
+ * Call it before any operation on local keys, random numbers or hashes. It may be called again.
+ *
+ * @retval PSA_SUCCESS Initialised.
+ * @retval other       As psa_crypto_init().
+ */
+psa_status_t tessera_crypto_init(void);
+
+/**
+ * @brief Generate a key. As psa_generate_key().
+ *
+ * @param attributes Attributes of the key: a volatile local key, or a key of the secure element.
+ * @param[out] key Identifier of the key.
+ *
+ * @retval PSA_SUCCESS             Generated.
+ * @retval PSA_ERROR_NOT_SUPPORTED A persistent local key, a key of another location, or a key of
+ *                                 the secure element that it cannot generate.
+ * @retval other                   As psa_generate_key(), or common to the operations of the secure
+ *                                 element (see the top of this file).
+ */
+psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes, psa_key_id_t *key);
+
+/**
+ * @brief Import a key. As psa_import_key().
+ *
+ * @param attributes Attributes of the key: a volatile local key, or a key of the secure element.
+ * @param data Key material, in the format of psa_import_key().
+ * @param data_length Length of the key material.
+ * @param[out] key Identifier of the key.
+ *
+ * @retval PSA_SUCCESS             Imported.
+ * @retval PSA_ERROR_NOT_SUPPORTED A persistent local key, a key of another location, or a key of
+ *                                 the secure element that it cannot import.
+ * @retval other                   As psa_import_key(), or common to the operations of the secure
+ *                                 element (see the top of this file).
+ */
+psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, const uint8_t *data,
+				       size_t data_length, psa_key_id_t *key);
+
+/**
+ * @brief Export a public key. As psa_export_key(), restricted to public keys.
+ *
+ * @param key Identifier of a public key.
+ * @param[out] data Key material, in the format of psa_export_key().
+ * @param data_size Size of the buffer.
+ * @param[out] data_length Length of the key material.
+ *
+ * @retval PSA_SUCCESS             Exported.
+ * @retval PSA_ERROR_NOT_PERMITTED A private or secret key: never exported.
+ * @retval other                   As psa_export_key().
+ */
+psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t data_size,
+				       size_t *data_length);
+
+/**
+ * @brief Export the public key of a key pair, or a public key. As psa_export_public_key().
+ *
+ * @param key Identifier of the key.
+ * @param[out] data Public key, in the format of psa_export_public_key().
+ * @param data_size Size of the buffer.
+ * @param[out] data_length Length of the public key.
+ *
+ * @retval PSA_SUCCESS Exported.
+ * @retval other       As psa_export_public_key(), or common to the operations of the secure
+ *                     element (see the top of this file).
+ */
+psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, size_t data_size,
+					      size_t *data_length);
+
+/**
+ * @brief Destroy a key. As psa_destroy_key().
+ *
+ * @param key Identifier of the key.
+ *
+ * @retval PSA_SUCCESS             Destroyed.
+ * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element that it cannot erase.
+ * @retval other                   As psa_destroy_key(), or common to the operations of the secure
+ *                                 element (see the top of this file).
+ */
+psa_status_t tessera_crypto_destroy_key(psa_key_id_t key);
+
+/**
+ * @brief Read the attributes of a key. As psa_get_key_attributes().
+ *
+ * @param key Identifier of the key.
+ * @param[out] attributes Attributes of the key. Free them with psa_reset_key_attributes().
+ *
+ * @retval PSA_SUCCESS Read.
+ * @retval other       As psa_get_key_attributes(), or common to the operations of the secure
+ *                     element (see the top of this file).
+ */
+psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attributes_t *attributes);
+
+/**
+ * @brief Sign a hash. As psa_sign_hash().
+ *
+ * @param key Identifier of the key.
+ * @param alg Signature algorithm.
+ * @param hash Hash to sign.
+ * @param hash_length Length of the hash.
+ * @param[out] signature Signature.
+ * @param signature_size Size of the buffer.
+ * @param[out] signature_length Length of the signature.
+ *
+ * @retval PSA_SUCCESS Signed.
+ * @retval other       As psa_sign_hash(), or common to the operations of the secure element (see
+ *                     the top of this file).
+ */
+psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *hash,
+				      size_t hash_length, uint8_t *signature, size_t signature_size,
+				      size_t *signature_length);
+
+/**
+ * @brief Verify the signature of a hash. As psa_verify_hash().
+ *
+ * @param key Identifier of the key.
+ * @param alg Signature algorithm.
+ * @param hash Signed hash.
+ * @param hash_length Length of the hash.
+ * @param signature Signature.
+ * @param signature_length Length of the signature.
+ *
+ * @retval PSA_SUCCESS                 Valid signature.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong signature.
+ * @retval other                       As psa_verify_hash(), or common to the operations of the
+ *                                     secure element (see the top of this file).
+ */
+psa_status_t tessera_crypto_verify_hash(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *hash,
+					size_t hash_length, const uint8_t *signature,
+					size_t signature_length);
+
+/**
+ * @brief Encrypt with a cipher. As psa_cipher_encrypt().
+ *
+ * @param key Identifier of the key.
+ * @param alg Cipher algorithm.
+ * @param input Plaintext.
+ * @param input_length Length of the plaintext.
+ * @param[out] output Initial value, if the algorithm has one, then the ciphertext.
+ * @param output_size Size of the buffer.
+ * @param[out] output_length Length of the output.
+ *
+ * @retval PSA_SUCCESS Encrypted.
+ * @retval other       As psa_cipher_encrypt(), or common to the operations of the secure element
+ *                     (see the top of this file).
+ */
+psa_status_t tessera_crypto_cipher_encrypt(psa_key_id_t key, psa_algorithm_t alg,
+					   const uint8_t *input, size_t input_length,
+					   uint8_t *output, size_t output_size,
+					   size_t *output_length);
+
+/**
+ * @brief Decrypt with a cipher. As psa_cipher_decrypt().
+ *
+ * @param key Identifier of the key.
+ * @param alg Cipher algorithm.
+ * @param input Initial value, if the algorithm has one, then the ciphertext.
+ * @param input_length Length of the input.
+ * @param[out] output Plaintext.
+ * @param output_size Size of the buffer.
+ * @param[out] output_length Length of the plaintext.
+ *
+ * @retval PSA_SUCCESS Decrypted.
+ * @retval other       As psa_cipher_decrypt(), or common to the operations of the secure element
+ *                     (see the top of this file).
+ */
+psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg,
+					   const uint8_t *input, size_t input_length,
+					   uint8_t *output, size_t output_size,
+					   size_t *output_length);
+
+/**
+ * @brief Encrypt and authenticate. As psa_aead_encrypt().
+ *
+ * @param key Identifier of the key.
+ * @param alg AEAD algorithm.
+ * @param nonce Nonce.
+ * @param nonce_length Length of the nonce.
+ * @param additional_data Data authenticated but not encrypted.
+ * @param additional_data_length Length of the additional data.
+ * @param plaintext Plaintext.
+ * @param plaintext_length Length of the plaintext.
+ * @param[out] ciphertext Ciphertext, then the tag.
+ * @param ciphertext_size Size of the buffer.
+ * @param[out] ciphertext_length Length of the ciphertext and the tag.
+ *
+ * @retval PSA_SUCCESS Encrypted.
+ * @retval other       As psa_aead_encrypt(), or common to the operations of the secure element
+ *                     (see the top of this file).
+ */
+psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
+					 const uint8_t *nonce, size_t nonce_length,
+					 const uint8_t *additional_data,
+					 size_t additional_data_length, const uint8_t *plaintext,
+					 size_t plaintext_length, uint8_t *ciphertext,
+					 size_t ciphertext_size, size_t *ciphertext_length);
+
+/**
+ * @brief Check and decrypt. As psa_aead_decrypt().
+ *
+ * @param key Identifier of the key.
+ * @param alg AEAD algorithm.
+ * @param nonce Nonce.
+ * @param nonce_length Length of the nonce.
+ * @param additional_data Data authenticated but not encrypted.
+ * @param additional_data_length Length of the additional data.
+ * @param ciphertext Ciphertext, then the tag.
+ * @param ciphertext_length Length of the ciphertext and the tag.
+ * @param[out] plaintext Plaintext.
+ * @param plaintext_size Size of the buffer.
+ * @param[out] plaintext_length Length of the plaintext.
+ *
+ * @retval PSA_SUCCESS                 Decrypted.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong tag: nothing is returned.
+ * @retval other                       As psa_aead_decrypt(), or common to the operations of the
+ *                                     secure element (see the top of this file).
+ */
+psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
+					 const uint8_t *nonce, size_t nonce_length,
+					 const uint8_t *additional_data,
+					 size_t additional_data_length, const uint8_t *ciphertext,
+					 size_t ciphertext_length, uint8_t *plaintext,
+					 size_t plaintext_size, size_t *plaintext_length);
+
+/**
+ * @brief Compute a MAC. As psa_mac_compute().
+ *
+ * @param key Identifier of the key.
+ * @param alg MAC algorithm.
+ * @param input Message.
+ * @param input_length Length of the message.
+ * @param[out] mac MAC.
+ * @param mac_size Size of the buffer.
+ * @param[out] mac_length Length of the MAC.
+ *
+ * @retval PSA_SUCCESS Computed.
+ * @retval other       As psa_mac_compute(), or common to the operations of the secure element
+ *                     (see the top of this file).
+ */
+psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *input,
+					size_t input_length, uint8_t *mac, size_t mac_size,
+					size_t *mac_length);
+
+/**
+ * @brief Verify a MAC. As psa_mac_verify().
+ *
+ * @param key Identifier of the key.
+ * @param alg MAC algorithm.
+ * @param input Message.
+ * @param input_length Length of the message.
+ * @param mac MAC.
+ * @param mac_length Length of the MAC.
+ *
+ * @retval PSA_SUCCESS                 Valid MAC.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong MAC.
+ * @retval other                       As psa_mac_verify(), or common to the operations of the
+ *                                     secure element (see the top of this file).
+ */
+psa_status_t tessera_crypto_mac_verify(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *input,
+				       size_t input_length, const uint8_t *mac, size_t mac_length);
+
+/**
+ * @brief Generate random bytes. As psa_generate_random(): the random generator of the PSA engine,
+ * seeded by the entropy source of the system.
+ *
+ * @param[out] output Random bytes.
+ * @param output_size Number of bytes.
+ *
+ * @retval PSA_SUCCESS Generated.
+ * @retval other       As psa_generate_random().
+ */
+psa_status_t tessera_crypto_generate_random(uint8_t *output, size_t output_size);
+
+/**
+ * @brief Compute a hash. As psa_hash_compute().
+ *
+ * @param alg Hash algorithm.
+ * @param input Message.
+ * @param input_length Length of the message.
+ * @param[out] hash Hash.
+ * @param hash_size Size of the buffer.
+ * @param[out] hash_length Length of the hash.
+ *
+ * @retval PSA_SUCCESS Computed.
+ * @retval other       As psa_hash_compute().
+ */
+psa_status_t tessera_crypto_hash_compute(psa_algorithm_t alg, const uint8_t *input,
+					 size_t input_length, uint8_t *hash, size_t hash_size,
+					 size_t *hash_length);
 
 /**
  * @brief Pair the secure element with the unit: write the host keys of the provisioning data in

@@ -5,6 +5,7 @@
 zephyr_library_named(tessera_crypto)
 zephyr_library_sources(crypto_channels.c)
 zephyr_library_sources_ifdef(CONFIG_TESSERA_CRYPTO_MODULE
+  crypto_interface.c
   crypto_module.c
   crypto_status.c
 )
