@@ -85,7 +85,9 @@ comes from.
   a private header inside the module directory, never under `include/`.
 - **Test doubles** take the prefix `fake_` followed by the API they replace (`fake_gpio_reset()`).
 - **Exceptions:** names imposed by C or Zephyr: `main()`, `DT_DRV_COMPAT`, and the symbols that
-  Zephyr macros generate (`LOG_MODULE_REGISTER()`, `DEVICE_DT_DEFINE()`…).
+  Zephyr macros generate (`LOG_MODULE_REGISTER()`, `DEVICE_DT_DEFINE()`…). The cryptographic
+  interface of the crypto service (`<tessera/crypto_interface.h>`) has the form of PSA Crypto: its
+  functions and macros take the prefix `tessera_crypto_` (`TESSERA_CRYPTO_`) in place of `psa_`.
 - **Abbreviated roots:** a long root may be abbreviated only when agreed and listed below.
 
 | Module | Approved prefix |
@@ -195,6 +197,22 @@ project carry the copyright notice, with the year the file was created, and Apac
 
 The license text is in `LICENSE`. Checked by `scripts/check_license_header.py`.
 
+### 3.10 P10 — Cryptographic interface
+
+The modules above the crypto service reach cryptography through its interface only
+(`<tessera/crypto_interface.h>`), so that they depend neither on the cryptographic library of the
+build nor on the secure element. In `app/` and `lib/`, outside `lib/services/crypto/`:
+
+- No call of a PSA Crypto function. PSA types, constants and macros are allowed, and so are the
+  accessors of `psa_key_attributes_t` (`psa_set_key_*()`, `psa_get_key_*()` except
+  `psa_get_key_attributes()`, `psa_key_attributes_init()`, `psa_reset_key_attributes()`), which
+  the interface keeps.
+- No call of Mbed TLS, of the STSAFE-A120 driver or of STSELib, and no include of their headers.
+
+The drivers are not concerned: the platform layer of STSELib uses PSA for the host session. The
+Bluetooth and USB stacks of Zephyr use PSA inside their own code. Checked by
+`scripts/check_crypto_interface.py`.
+
 ## 4. Formatting and files
 
 ### 4.1 C code
@@ -233,6 +251,7 @@ checked with yamllint, using a copy of Zephyr's `.yamllint`.
 | Dynamic allocation check (`scripts/check_dynamic_allocation.py`) | P3, Rule 21.3 | Yes | Yes |
 | zbus channel check (`scripts/check_zbus_channels.py`) | P8 | Yes | Yes |
 | License header check (`scripts/check_license_header.py`) | P9 | Yes | Yes |
+| Cryptographic interface check (`scripts/check_crypto_interface.py`) | P10 | Yes | Yes |
 | ruff, yamllint | §4.3, §4.4 | Yes | Yes |
 | gitlint (`.gitlint`, body structure rule in `scripts/gitlint/`) | P7 | Yes (commit message) | Yes (commits of the pull request) |
 | Compiler warnings | P6 | — | Every build |

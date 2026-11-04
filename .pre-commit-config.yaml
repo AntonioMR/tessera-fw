@@ -72,6 +72,12 @@ repos:
         entry: scripts/check_dynamic_allocation.py
         types_or: [c]
 
+      - id: crypto-interface
+        name: cryptographic interface (rule P10)
+        language: python
+        entry: scripts/check_crypto_interface.py
+        types_or: [c]
+
       - id: license-header
         name: license header (rule P9)
         language: python
