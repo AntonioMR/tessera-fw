@@ -262,7 +262,9 @@ ZTEST(stsafe_a120_emulator_commands, test_command_authorization_grants_every_mod
 		{STSAFE_A120_EMULATOR_COMMAND_GENERATE_RANDOM, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_READ, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_UPDATE, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_GENERATE_KEY, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_QUERY, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_GENERATE_SIGNATURE, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
 		 STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT},
 	};
@@ -292,11 +294,24 @@ ZTEST(stsafe_a120_emulator_commands, test_command_authorization_grants_every_mod
 
 ZTEST(stsafe_a120_emulator_commands, test_data_partition_describes_the_zones)
 {
-	/* Index, type, access conditions (read in bits 6-4, update in bits 2-0) and size. */
+	/*
+	 * Index, type (0 data, 1 counter), access conditions (read change right in bit 7, read in
+	 * bits 6-4, update change right in bit 3, update in bits 2-0), size, and the value of the
+	 * counter of a counter zone: the SPL05 partition (AN6053 table 4).
+	 */
 	const uint8_t expected[] = {
-		3,    0x00, 0x00, 0x07, 0x04, 0x00, /* Certificate: read always, update never */
-		0x01, 0x00, 0x00, 0x02, 0x00,       /* Data: read and update always */
-		0x02, 0x00, 0x11, 0x00, 0x40,       /* Protected: host */
+		12,   0x00, 0x00, 0x07, 0x03, 0xe8,                   /* Certificate */
+		0x01, 0x00, 0x88, 0x03, 0xe8,                         /* Zones 1 to 4 */
+		0x02, 0x00, 0x88, 0x03, 0xe8,                         /* */
+		0x03, 0x00, 0x88, 0x03, 0xe8,                         /* */
+		0x04, 0x00, 0x88, 0x03, 0xe8,                         /* */
+		0x05, 0x01, 0x88, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, /* Counter zones */
+		0x06, 0x01, 0x88, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, /* */
+		0x07, 0x01, 0x88, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, /* */
+		0x08, 0x01, 0x88, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, /* */
+		0x09, 0x00, 0x88, 0x14, 0x00,                         /* 5120 bytes */
+		0x0a, 0x00, 0x88, 0x0c, 0x00,                         /* 3072 bytes */
+		0x0b, 0x00, 0x88, 0x0b, 0x80,                         /* 2944 bytes */
 	};
 
 	zassert_ok(test_query(STSAFE_A120_EMULATOR_QUERY_DATA_PARTITION));
@@ -344,7 +359,10 @@ ZTEST(stsafe_a120_emulator_commands, test_read_errors)
 				  STSAFE_A120_EMULATOR_DATA_ZONE_SIZE - 1U, 2));
 	test_assert_status(STSAFE_A120_EMULATOR_STATUS_BOUNDARY_EXCEEDED);
 
-	zassert_ok(test_read_zone(STSAFE_A120_EMULATOR_PROTECTED_ZONE, 0, 1));
+	zassert_ok(stsafe_a120_emulator_set_zone_access(
+		stsafe_a120_test_emulator, STSAFE_A120_TEST_PROTECTED_ZONE,
+		STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST, STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST));
+	zassert_ok(test_read_zone(STSAFE_A120_TEST_PROTECTED_ZONE, 0, 1));
 	test_assert_status(STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED);
 
 	zassert_ok(test_read_zone(STSAFE_A120_EMULATOR_DATA_ZONE, 0, 0));
@@ -387,9 +405,16 @@ ZTEST(stsafe_a120_emulator_commands, test_update_errors)
 				    sizeof(content)));
 	test_assert_status(STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED);
 
-	zassert_ok(
-		test_update_zone(STSAFE_A120_EMULATOR_PROTECTED_ZONE, 0, content, sizeof(content)));
+	zassert_ok(stsafe_a120_emulator_set_zone_access(
+		stsafe_a120_test_emulator, STSAFE_A120_TEST_PROTECTED_ZONE,
+		STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST, STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST));
+	zassert_ok(test_update_zone(STSAFE_A120_TEST_PROTECTED_ZONE, 0, content, sizeof(content)));
 	test_assert_status(STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED);
+
+	/* The data of a counter zone change with Decrement only. */
+	zassert_ok(
+		test_update_zone(STSAFE_A120_EMULATOR_COUNTER_ZONE, 0, content, sizeof(content)));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_WRONG_ZONE_TYPE);
 
 	zassert_ok(test_update_zone(STSAFE_A120_EMULATOR_DATA_ZONE,
 				    STSAFE_A120_EMULATOR_DATA_ZONE_SIZE - 1U, content,
@@ -595,8 +620,13 @@ ZTEST(stsafe_a120_emulator_commands, test_direct_zone_access_checks_the_bounds)
 						     STSAFE_A120_EMULATOR_ZONE_COUNT, 0, &byte, 1),
 		      -EINVAL);
 	zassert_equal(stsafe_a120_emulator_write_zone(
-			      stsafe_a120_test_emulator, STSAFE_A120_EMULATOR_PROTECTED_ZONE,
-			      STSAFE_A120_EMULATOR_PROTECTED_ZONE_SIZE, &byte, 1),
+			      stsafe_a120_test_emulator, STSAFE_A120_EMULATOR_COUNTER_ZONE,
+			      STSAFE_A120_EMULATOR_COUNTER_ZONE_SIZE, &byte, 1),
+		      -EINVAL);
+	zassert_equal(stsafe_a120_emulator_set_zone_access(stsafe_a120_test_emulator,
+							   STSAFE_A120_EMULATOR_ZONE_COUNT,
+							   STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST,
+							   STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST),
 		      -EINVAL);
 }
 

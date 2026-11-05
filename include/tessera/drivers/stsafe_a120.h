@@ -41,6 +41,7 @@
 #ifndef TESSERA_DRIVERS_STSAFE_A120_H_
 #define TESSERA_DRIVERS_STSAFE_A120_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -59,6 +60,55 @@ extern "C" {
 /** Data zone that holds the device certificate. */
 #define STSAFE_A120_CERTIFICATE_ZONE 0U
 
+/** Private key slot of the device key, whose certificate is in the certificate zone. */
+#define STSAFE_A120_DEVICE_KEY_SLOT 0U
+
+/** Ephemeral private key slot, for key establishment. */
+#define STSAFE_A120_EPHEMERAL_KEY_SLOT 0xffU
+
+/** Number of private key slots of the device: 0 to 4, and the ephemeral slot. */
+#define STSAFE_A120_PRIVATE_KEY_SLOT_COUNT 6U
+
+/** Largest public key: an uncompressed NIST P-521 point, 0x04 then X and Y of 66 bytes. */
+#define STSAFE_A120_PUBLIC_KEY_SIZE_MAX 133U
+
+/** Largest signature: R and S of NIST P-521, 66 bytes each. */
+#define STSAFE_A120_SIGNATURE_SIZE_MAX 132U
+
+/** Curve of a key pair of a private key slot. */
+enum stsafe_a120_curve {
+	/** NIST P-256. */
+	STSAFE_A120_CURVE_NIST_P256,
+	/** NIST P-384. */
+	STSAFE_A120_CURVE_NIST_P384,
+	/** NIST P-521. */
+	STSAFE_A120_CURVE_NIST_P521,
+	/** Another curve of the device (Brainpool, Edwards25519, Curve25519): not supported. */
+	STSAFE_A120_CURVE_OTHER,
+};
+
+/** Content of a private key slot, from the private key table of the device. */
+struct stsafe_a120_private_key_slot {
+	/** Slot number. */
+	uint8_t slot;
+	/** The slot holds a key pair. */
+	bool present;
+	/** Curve of the key pair, when present. */
+	enum stsafe_a120_curve curve;
+};
+
+/** Protection of a data zone access by the host session. */
+enum stsafe_a120_protection {
+	/** No MAC. */
+	STSAFE_A120_PROTECTION_NONE,
+	/**
+	 * The commands carry a C-MAC and the responses an R-MAC: the device checks that the
+	 * command comes from the unit, and the driver that the response comes from the device.
+	 * Needs the host session.
+	 */
+	STSAFE_A120_PROTECTION_HOST_MAC,
+};
+
 /**
  * @cond INTERNAL_HIDDEN
  *
@@ -69,16 +119,34 @@ typedef int (*stsafe_a120_echo_t)(const struct device *dev, const uint8_t *messa
 				  uint8_t *echoed_message, size_t length);
 typedef int (*stsafe_a120_read_serial_number_t)(const struct device *dev, uint8_t *serial_number);
 typedef int (*stsafe_a120_read_zone_t)(const struct device *dev, uint8_t zone, uint16_t offset,
-				       void *buffer, size_t length);
+				       void *buffer, size_t length,
+				       enum stsafe_a120_protection protection);
+typedef int (*stsafe_a120_update_zone_t)(const struct device *dev, uint8_t zone, uint16_t offset,
+					 const void *data, size_t length,
+					 enum stsafe_a120_protection protection);
 typedef int (*stsafe_a120_pair_t)(const struct device *dev);
 typedef int (*stsafe_a120_check_pairing_t)(const struct device *dev);
+typedef int (*stsafe_a120_read_private_key_table_t)(const struct device *dev,
+						    struct stsafe_a120_private_key_slot *slots,
+						    size_t size, size_t *count);
+typedef int (*stsafe_a120_generate_key_pair_t)(const struct device *dev, uint8_t slot,
+					       enum stsafe_a120_curve curve, uint8_t *public_key,
+					       size_t size, size_t *length);
+typedef int (*stsafe_a120_sign_digest_t)(const struct device *dev, uint8_t slot,
+					 enum stsafe_a120_curve curve, const uint8_t *digest,
+					 size_t digest_length, uint8_t *signature, size_t size,
+					 size_t *length);
 
 __subsystem struct stsafe_a120_driver_api {
 	stsafe_a120_echo_t echo;
 	stsafe_a120_read_serial_number_t read_serial_number;
 	stsafe_a120_read_zone_t read_zone;
+	stsafe_a120_update_zone_t update_zone;
 	stsafe_a120_pair_t pair;
 	stsafe_a120_check_pairing_t check_pairing;
+	stsafe_a120_read_private_key_table_t read_private_key_table;
+	stsafe_a120_generate_key_pair_t generate_key_pair;
+	stsafe_a120_sign_digest_t sign_digest;
 };
 
 /** @endcond */
@@ -132,18 +200,51 @@ static inline int stsafe_a120_read_serial_number(const struct device *dev, uint8
  * @param offset Offset of the first byte in the zone.
  * @param[out] buffer Bytes read.
  * @param length Number of bytes, at least 1.
+ * @param protection Protection of the Read commands by the host session.
  *
  * @retval 0       Success.
  * @retval -EINVAL Length 0, or the range goes beyond the end of the zone.
- * @retval -EACCES The access condition of the zone is not satisfied: for example a zone protected
- *                 by the host session, which the Read commands of this call do not use.
+ * @retval -EACCES The access condition of the zone is not satisfied (a zone protected by the host
+ *                 session, read without its protection), or the host session refuses or is not
+ *                 open.
  * @retval -ENOENT No such zone.
  * @retval <0      Error common to every call (see the top of this file).
  */
 static inline int stsafe_a120_read_zone(const struct device *dev, uint8_t zone, uint16_t offset,
-					void *buffer, size_t length)
+					void *buffer, size_t length,
+					enum stsafe_a120_protection protection)
 {
-	return DEVICE_API_GET(stsafe_a120, dev)->read_zone(dev, zone, offset, buffer, length);
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->read_zone(dev, zone, offset, buffer, length, protection);
+}
+
+/**
+ * @brief Write bytes of a data zone.
+ *
+ * A long write is split into several Update commands, each atomic on the device: a call that
+ * fails may leave the first commands written.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param zone Zone index.
+ * @param offset Offset of the first byte in the zone.
+ * @param data Bytes to write.
+ * @param length Number of bytes, at least 1.
+ * @param protection Protection of the Update commands by the host session.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Length 0, the range goes beyond the end of the zone, or a counter zone, whose
+ *                 data change with Decrement only.
+ * @retval -EACCES The access condition of the zone is not satisfied, or the host session refuses
+ *                 or is not open.
+ * @retval -ENOENT No such zone.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_update_zone(const struct device *dev, uint8_t zone, uint16_t offset,
+					  const void *data, size_t length,
+					  enum stsafe_a120_protection protection)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->update_zone(dev, zone, offset, data, length, protection);
 }
 
 /**
@@ -188,6 +289,84 @@ static inline int stsafe_a120_pair(const struct device *dev)
 static inline int stsafe_a120_check_pairing(const struct device *dev)
 {
 	return DEVICE_API_GET(stsafe_a120, dev)->check_pairing(dev);
+}
+
+/**
+ * @brief Read the private key table: the private key slots, whether each one holds a key pair,
+ * and on which curve.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param[out] slots Slots, in the order of the device.
+ * @param size Number of entries of the array, at least STSAFE_A120_PRIVATE_KEY_SLOT_COUNT.
+ * @param[out] count Number of slots of the device.
+ *
+ * @retval 0        Success.
+ * @retval -ENOBUFS The device has more slots than the array holds.
+ * @retval <0       Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_read_private_key_table(const struct device *dev,
+						     struct stsafe_a120_private_key_slot *slots,
+						     size_t size, size_t *count)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->read_private_key_table(dev, slots, size, count);
+}
+
+/**
+ * @brief Generate a key pair in a private key slot. The private key never leaves the device; the
+ * device answers the public key once, in this call.
+ *
+ * The key pair replaces the previous one of the slot. It gets the largest usage limit (0xFFFF):
+ * whether the device enforces a limit is not documented.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number.
+ * @param curve NIST P-256, P-384 or P-521.
+ * @param[out] public_key Uncompressed point: 0x04, X, then Y.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the public key.
+ *
+ * @retval 0        Success.
+ * @retval -EINVAL  Curve not supported.
+ * @retval -ENOBUFS The buffer is too small for the curve.
+ * @retval -ENOENT  No such slot.
+ * @retval -EACCES  The slot forbids key generation (the device key slot), or the host session
+ *                  refuses (a command protected by the access conditions of the device).
+ * @retval <0       Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_generate_key_pair(const struct device *dev, uint8_t slot,
+						enum stsafe_a120_curve curve, uint8_t *public_key,
+						size_t size, size_t *length)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->generate_key_pair(dev, slot, curve, public_key, size, length);
+}
+
+/**
+ * @brief Sign a digest with the key pair of a private key slot: ECDSA, computed by the device.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number.
+ * @param curve Curve of the key pair of the slot, which gives the size of the signature.
+ * @param digest Digest to sign.
+ * @param digest_length Length of the digest, at least 1.
+ * @param[out] signature R, then S, each of the size of a coordinate of the curve.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the signature.
+ *
+ * @retval 0        Success.
+ * @retval -EINVAL  Curve not supported, digest length 0, or a digest the device refuses.
+ * @retval -ENOBUFS The buffer is too small for the curve.
+ * @retval -ENOENT  The slot holds no key pair, or there is no such slot.
+ * @retval -EACCES  The slot forbids signatures (the ephemeral slot), or the host session refuses.
+ * @retval <0       Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_sign_digest(const struct device *dev, uint8_t slot,
+					  enum stsafe_a120_curve curve, const uint8_t *digest,
+					  size_t digest_length, uint8_t *signature, size_t size,
+					  size_t *length)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->sign_digest(dev, slot, curve, digest, digest_length, signature, size, length);
 }
 
 #ifdef __cplusplus

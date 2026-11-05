@@ -25,6 +25,10 @@
  * AES-CBC with the host cipher key, padded with 0x80 and zeros, under an initial value that is the
  * AES-ECB encryption of a subject block with the counter after the command. The MACs cover the
  * encrypted data. The cryptography uses PSA, with volatile keys destroyed after each operation.
+ *
+ * Private key slots, as the SPL05 profile configures them. Each key pair is a volatile PSA key
+ * that lives as long as the slot holds it: NIST P-256, P-384 or P-521, ECDSA signatures over the
+ * digest that the command gives.
  */
 
 #define DT_DRV_COMPAT st_stsafe_a120
@@ -82,11 +86,6 @@
 #define STSAFE_A120_EMULATOR_CRC_SEED      0xFFFFU
 #define STSAFE_A120_EMULATOR_CRC_FINAL_XOR 0xFFFFU
 
-/* Access conditions of a data zone. */
-#define STSAFE_A120_EMULATOR_ACCESS_ALWAYS 0U
-#define STSAFE_A120_EMULATOR_ACCESS_HOST   1U
-#define STSAFE_A120_EMULATOR_ACCESS_NEVER  7U
-
 /* Host encryption flags of a command authorization record. */
 #define STSAFE_A120_EMULATOR_ENCRYPT_COMMAND  BIT(1)
 #define STSAFE_A120_EMULATOR_ENCRYPT_RESPONSE BIT(0)
@@ -131,54 +130,154 @@
 /* Update command data before the bytes to write: option, zone and offset. */
 #define STSAFE_A120_EMULATOR_UPDATE_HEADER_LENGTH 4U
 
+/* Sizes of the zones of the SPL05 partition after zones 0 to 8 (AN6053 table 4). */
+#define STSAFE_A120_EMULATOR_ZONE_9_SIZE  5120U
+#define STSAFE_A120_EMULATOR_ZONE_10_SIZE 3072U
+#define STSAFE_A120_EMULATOR_ZONE_11_SIZE 2944U
+
 /* Total size of the data zones. */
 #define STSAFE_A120_EMULATOR_ZONES_SIZE                                                            \
-	(STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE + STSAFE_A120_EMULATOR_DATA_ZONE_SIZE +        \
-	 STSAFE_A120_EMULATOR_PROTECTED_ZONE_SIZE)
+	(STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE + (4U * STSAFE_A120_EMULATOR_DATA_ZONE_SIZE) + \
+	 (4U * STSAFE_A120_EMULATOR_COUNTER_ZONE_SIZE) + STSAFE_A120_EMULATOR_ZONE_9_SIZE +        \
+	 STSAFE_A120_EMULATOR_ZONE_10_SIZE + STSAFE_A120_EMULATOR_ZONE_11_SIZE)
+
+/* Value of the one-way counter of a counter zone of a new device: 2^32 - 1 (AN6053 table 4). */
+#define STSAFE_A120_EMULATOR_COUNTER_INITIAL_VALUE UINT32_MAX
+
+/* Bits of the access condition byte of a data partition record: change rights. */
+#define STSAFE_A120_EMULATOR_READ_CHANGE_RIGHT   BIT(7)
+#define STSAFE_A120_EMULATOR_UPDATE_CHANGE_RIGHT BIT(3)
 
 /* Seed of the random bytes: a fixed sequence, the same after each reset. */
 #define STSAFE_A120_EMULATOR_RANDOM_SEED 0x2545f491U
 
-/** One data zone of the partition. */
+/** One data zone of the partition, as on a new device. */
 struct stsafe_a120_emulator_zone {
-	/** Offset of the zone in the zone memory of the emulator. */
-	size_t start;
 	/** Size in bytes. */
 	size_t size;
+	/** Counter zone: a one-way counter, data written by Decrement only. */
+	bool counter;
+	/** The access conditions may be changed to stricter ones. */
+	bool change_right;
 	/** Access condition of Read. */
 	uint8_t read_access;
 	/** Access condition of Update. */
 	uint8_t update_access;
 };
 
-/* Data partition of the emulator, in zone order: certificate, data and protected zones. */
+/* Data partition of the SPL05 profile, in zone order (AN6053 table 4). */
 static const struct stsafe_a120_emulator_zone
 	stsafe_a120_emulator_zones[STSAFE_A120_EMULATOR_ZONE_COUNT] = {
-		{
-			.start = 0,
-			.size = STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE,
-			.read_access = STSAFE_A120_EMULATOR_ACCESS_ALWAYS,
-			.update_access = STSAFE_A120_EMULATOR_ACCESS_NEVER,
-		},
-		{
-			.start = STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE,
-			.size = STSAFE_A120_EMULATOR_DATA_ZONE_SIZE,
-			.read_access = STSAFE_A120_EMULATOR_ACCESS_ALWAYS,
-			.update_access = STSAFE_A120_EMULATOR_ACCESS_ALWAYS,
-		},
-		{
-			.start = STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE +
-				 STSAFE_A120_EMULATOR_DATA_ZONE_SIZE,
-			.size = STSAFE_A120_EMULATOR_PROTECTED_ZONE_SIZE,
-			.read_access = STSAFE_A120_EMULATOR_ACCESS_HOST,
-			.update_access = STSAFE_A120_EMULATOR_ACCESS_HOST,
-		},
+		{STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE, false, false,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_NEVER},
+		{STSAFE_A120_EMULATOR_DATA_ZONE_SIZE, false, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_DATA_ZONE_SIZE, false, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_DATA_ZONE_SIZE, false, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_DATA_ZONE_SIZE, false, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_COUNTER_ZONE_SIZE, true, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_COUNTER_ZONE_SIZE, true, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_COUNTER_ZONE_SIZE, true, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_COUNTER_ZONE_SIZE, true, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_ZONE_9_SIZE, false, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_ZONE_10_SIZE, false, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
+		{STSAFE_A120_EMULATOR_ZONE_11_SIZE, false, true,
+		 STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS},
 };
 
 BUILD_ASSERT((STSAFE_A120_EMULATOR_CERTIFICATE_ZONE == 0U) &&
 		     (STSAFE_A120_EMULATOR_DATA_ZONE == 1U) &&
-		     (STSAFE_A120_EMULATOR_PROTECTED_ZONE == 2U),
+		     (STSAFE_A120_EMULATOR_COUNTER_ZONE == 5U),
 	     "the zone table is in zone order");
+
+/* Generate Key: subject tag of a private key slot. */
+#define STSAFE_A120_EMULATOR_SUBJECT_PRIVATE_KEY_SLOT 0x13U
+
+/* Generate Key command data before the curve identifier: tag, slot, usage limit and filler. */
+#define STSAFE_A120_EMULATOR_GENERATE_KEY_HEADER_LENGTH 6U
+
+/* Generate Signature command data before the digest: slot and length of the digest. */
+#define STSAFE_A120_EMULATOR_SIGNATURE_HEADER_LENGTH 3U
+
+/* Point representation of an uncompressed point: the first byte of a NIST public key. */
+#define STSAFE_A120_EMULATOR_UNCOMPRESSED_POINT 0x04U
+
+/* Global usage limit of the private key table: its meaning is not documented. */
+#define STSAFE_A120_EMULATOR_GLOBAL_USAGE_LIMIT 0xffffU
+
+/* Access condition of key generation in a private key slot record: never, or free. */
+#define STSAFE_A120_EMULATOR_GENERATE_KEY_NEVER 0U
+#define STSAFE_A120_EMULATOR_GENERATE_KEY_FREE  1U
+
+/* Curve identifiers (OIDs) of NIST P-256, P-384 and P-521, as STSELib encodes them. */
+static const uint8_t stsafe_a120_emulator_p256_oid[] = {0x2a, 0x86, 0x48, 0xce,
+							0x3d, 0x03, 0x01, 0x07};
+static const uint8_t stsafe_a120_emulator_p384_oid[] = {0x2b, 0x81, 0x04, 0x00, 0x22};
+static const uint8_t stsafe_a120_emulator_p521_oid[] = {0x2b, 0x81, 0x04, 0x00, 0x23};
+
+/** A curve that the emulator generates key pairs on. */
+struct stsafe_a120_emulator_curve_description {
+	/** Curve identifier. */
+	const uint8_t *oid;
+	/** Length of the curve identifier. */
+	size_t oid_length;
+	/** Size of the curve in bits. */
+	size_t bits;
+	/** Size of one coordinate, and of R and S of a signature, in bytes. */
+	size_t coordinate_size;
+};
+
+/* Curves, in the order of enum stsafe_a120_emulator_curve. */
+static const struct stsafe_a120_emulator_curve_description stsafe_a120_emulator_curves[] = {
+	[STSAFE_A120_EMULATOR_CURVE_NIST_P256] = {stsafe_a120_emulator_p256_oid,
+						  sizeof(stsafe_a120_emulator_p256_oid), 256U, 32U},
+	[STSAFE_A120_EMULATOR_CURVE_NIST_P384] = {stsafe_a120_emulator_p384_oid,
+						  sizeof(stsafe_a120_emulator_p384_oid), 384U, 48U},
+	[STSAFE_A120_EMULATOR_CURVE_NIST_P521] = {stsafe_a120_emulator_p521_oid,
+						  sizeof(stsafe_a120_emulator_p521_oid), 521U, 66U},
+};
+
+/** Authorization flags of a private key slot of the SPL05 profile (AN6053 section 2). */
+struct stsafe_a120_emulator_private_key_policy {
+	/** Slot number. */
+	uint8_t slot;
+	/** Generate Key is allowed, without authentication. */
+	bool generation_allowed;
+	/** Generate Signature is allowed. */
+	bool signature_allowed;
+	/** Establish Key is allowed. Not modelled: only reported in the private key table. */
+	bool key_establishment_allowed;
+	/** The flags may be changed once. */
+	bool change_right;
+};
+
+/* Private key slots, in the order of the private key table. */
+static const struct stsafe_a120_emulator_private_key_policy
+	stsafe_a120_emulator_private_key_policies[STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT] = {
+		{STSAFE_A120_EMULATOR_DEVICE_KEY_SLOT, false, true, false, false},
+		{1U, true, true, false, true},
+		{2U, true, true, false, true},
+		{3U, true, true, false, true},
+		{4U, true, true, false, true},
+		{STSAFE_A120_EMULATOR_EPHEMERAL_KEY_SLOT, true, false, true, true},
+};
+
+/** Run-time content of a private key slot. */
+struct stsafe_a120_emulator_key_pair {
+	/** Content reported by the backend API. */
+	struct stsafe_a120_emulator_private_key_slot content;
+	/** Volatile PSA key of the key pair, PSA_KEY_ID_NULL when the slot is empty. */
+	psa_key_id_t key;
+};
 
 /*
  * Start of the device certificate in zone 0: an X.509 certificate up to its serial number, the
@@ -233,7 +332,11 @@ static const struct stsafe_a120_emulator_authorization
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 		{.command = STSAFE_A120_EMULATOR_COMMAND_UPDATE,
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_GENERATE_KEY,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 		{.command = STSAFE_A120_EMULATOR_COMMAND_QUERY,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_GENERATE_SIGNATURE,
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 		{.command = STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
 		 .extended_command = STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT,
@@ -315,6 +418,12 @@ struct stsafe_a120_emulator_data {
 	size_t response_length;
 	/** Content of the data zones. */
 	uint8_t zones[STSAFE_A120_EMULATOR_ZONES_SIZE];
+	/** Access condition of Read of each zone. */
+	uint8_t zone_read_access[STSAFE_A120_EMULATOR_ZONE_COUNT];
+	/** Access condition of Update of each zone. */
+	uint8_t zone_update_access[STSAFE_A120_EMULATOR_ZONE_COUNT];
+	/** Private key slots, in the order of stsafe_a120_emulator_private_key_policies. */
+	struct stsafe_a120_emulator_key_pair key_pairs[STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT];
 	/** Counters. */
 	struct stsafe_a120_emulator_statistics statistics;
 };
@@ -507,8 +616,12 @@ static uint32_t stsafe_a120_emulator_processing_time_ms(uint8_t command, uint8_t
 		return 23U;
 	case STSAFE_A120_EMULATOR_COMMAND_UPDATE:
 		return 22U;
+	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_KEY:
+		return 32U;
 	case STSAFE_A120_EMULATOR_COMMAND_QUERY:
 		return 5U;
+	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_SIGNATURE:
+		return 37U;
 	case STSAFE_A120_EMULATOR_COMMAND_EXTENDED:
 		return (extended_command == STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT)
 			       ? 22U
@@ -752,6 +865,25 @@ static const struct stsafe_a120_emulator_zone *stsafe_a120_emulator_find_zone(ui
 }
 
 /**
+ * @brief Offset of a data zone in the zone memory of the emulator: the sizes of the zones before
+ * it.
+ *
+ * @param zone Zone index, valid.
+ *
+ * @return Offset of the first byte of the zone.
+ */
+static size_t stsafe_a120_emulator_zone_start(uint8_t zone)
+{
+	size_t start = 0;
+
+	for (uint8_t index = 0; index < zone; index++) {
+		start += stsafe_a120_emulator_zones[index].size;
+	}
+
+	return start;
+}
+
+/**
  * @brief Check that an access stays inside a zone.
  *
  * @param zone Data zone.
@@ -778,8 +910,8 @@ static bool stsafe_a120_emulator_fits_in_zone(const struct stsafe_a120_emulator_
  */
 static bool stsafe_a120_emulator_access_is_granted(uint8_t access, bool authenticated)
 {
-	return (access == STSAFE_A120_EMULATOR_ACCESS_ALWAYS) ||
-	       ((access == STSAFE_A120_EMULATOR_ACCESS_HOST) && authenticated);
+	return (access == STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS) ||
+	       ((access == STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST) && authenticated);
 }
 
 /**
@@ -924,14 +1056,16 @@ static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
 	if (length > STSAFE_A120_EMULATOR_RESPONSE_DATA_SIZE_MAX) {
 		return STSAFE_A120_EMULATOR_STATUS_BUFFER_LENGTH_EXCEEDED;
 	}
-	if (!stsafe_a120_emulator_access_is_granted(zone->read_access, authenticated)) {
+	if (!stsafe_a120_emulator_access_is_granted(data->zone_read_access[command_data[1]],
+						    authenticated)) {
 		return STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED;
 	}
 	if (!stsafe_a120_emulator_fits_in_zone(zone, offset, length)) {
 		return STSAFE_A120_EMULATOR_STATUS_BOUNDARY_EXCEEDED;
 	}
 
-	memcpy(response_data, &data->zones[zone->start + offset], length);
+	memcpy(response_data,
+	       &data->zones[stsafe_a120_emulator_zone_start(command_data[1]) + offset], length);
 	*response_length = length;
 
 	return STSAFE_A120_EMULATOR_STATUS_OK;
@@ -939,7 +1073,8 @@ static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
 
 /**
  * @brief Update command: option, zone, offset most significant byte first, and the bytes to
- * write. The update is atomic whatever the option.
+ * write. The update is atomic whatever the option. The data of a counter zone are written by
+ * Decrement only.
  *
  * @param data Emulator state.
  * @param authenticated The command carried a valid C-MAC.
@@ -974,42 +1109,384 @@ static uint8_t stsafe_a120_emulator_update(struct stsafe_a120_emulator_data *dat
 		return STSAFE_A120_EMULATOR_STATUS_ENTRY_NOT_FOUND;
 	}
 
+	if (zone->counter) {
+		return STSAFE_A120_EMULATOR_STATUS_WRONG_ZONE_TYPE;
+	}
+
 	offset = sys_get_be16(&command_data[2]);
 	length = command_length - STSAFE_A120_EMULATOR_UPDATE_HEADER_LENGTH;
-	if (!stsafe_a120_emulator_access_is_granted(zone->update_access, authenticated)) {
+	if (!stsafe_a120_emulator_access_is_granted(data->zone_update_access[command_data[1]],
+						    authenticated)) {
 		return STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED;
 	}
 	if (!stsafe_a120_emulator_fits_in_zone(zone, offset, length)) {
 		return STSAFE_A120_EMULATOR_STATUS_BOUNDARY_EXCEEDED;
 	}
 
-	memcpy(&data->zones[zone->start + offset],
+	memcpy(&data->zones[stsafe_a120_emulator_zone_start(command_data[1]) + offset],
 	       &command_data[STSAFE_A120_EMULATOR_UPDATE_HEADER_LENGTH], length);
 
 	return STSAFE_A120_EMULATOR_STATUS_OK;
 }
 
 /**
- * @brief Data partition record of each zone: index, type (data zone), access conditions and
- * size, most significant byte first.
+ * @brief Find a private key slot.
  *
+ * @param data Emulator state.
+ * @param slot Slot number.
+ * @param[out] policy Authorization flags of the slot.
+ *
+ * @return The key pair of the slot, or NULL if there is no such slot.
+ */
+static struct stsafe_a120_emulator_key_pair *
+stsafe_a120_emulator_find_key_pair(struct stsafe_a120_emulator_data *data, uint8_t slot,
+				   const struct stsafe_a120_emulator_private_key_policy **policy)
+{
+	for (size_t index = 0; index < STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT; index++) {
+		if (stsafe_a120_emulator_private_key_policies[index].slot == slot) {
+			*policy = &stsafe_a120_emulator_private_key_policies[index];
+			return &data->key_pairs[index];
+		}
+	}
+
+	return NULL;
+}
+
+/**
+ * @brief Generate a key pair in a private key slot, in place of its previous key pair.
+ *
+ * PSA is initialised first: the tests may send frames before the driver initialises it.
+ *
+ * @param pair Private key slot.
+ * @param curve Curve of the key pair.
+ * @param usage_limit Usage limit given by the command.
+ *
+ * @return Status of psa_crypto_init() or of psa_generate_key(). On failure the slot is empty.
+ */
+static psa_status_t
+stsafe_a120_emulator_generate_key_pair(struct stsafe_a120_emulator_key_pair *pair,
+				       enum stsafe_a120_emulator_curve curve, uint16_t usage_limit)
+{
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	psa_status_t status;
+
+	status = psa_crypto_init();
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	if (pair->key != PSA_KEY_ID_NULL) {
+		(void)psa_destroy_key(pair->key);
+	}
+	memset(pair, 0, sizeof(*pair));
+
+	psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+	psa_set_key_bits(&attributes, stsafe_a120_emulator_curves[curve].bits);
+	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH);
+	psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA_ANY);
+	status = psa_generate_key(&attributes, &pair->key);
+	psa_reset_key_attributes(&attributes);
+	if (status != PSA_SUCCESS) {
+		pair->key = PSA_KEY_ID_NULL;
+		return status;
+	}
+
+	pair->content.present = true;
+	pair->content.curve = curve;
+	pair->content.usage_limit = usage_limit;
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Generate the device key of slot 0 if the slot is still empty, as the part is delivered
+ * with it.
+ *
+ * @param data Emulator state.
+ *
+ * @retval true  Slot 0 holds the device key.
+ * @retval false PSA failed.
+ */
+static bool stsafe_a120_emulator_prepare_device_key(struct stsafe_a120_emulator_data *data)
+{
+	const struct stsafe_a120_emulator_private_key_policy *policy;
+	struct stsafe_a120_emulator_key_pair *pair = stsafe_a120_emulator_find_key_pair(
+		data, STSAFE_A120_EMULATOR_DEVICE_KEY_SLOT, &policy);
+
+	if (pair->content.present) {
+		return true;
+	}
+
+	return stsafe_a120_emulator_generate_key_pair(pair, STSAFE_A120_EMULATOR_CURVE_NIST_P256,
+						      STSAFE_A120_EMULATOR_GLOBAL_USAGE_LIMIT) ==
+	       PSA_SUCCESS;
+}
+
+/**
+ * @brief Find a curve by its identifier.
+ *
+ * @param oid Curve identifier.
+ * @param oid_length Length of the curve identifier.
+ * @param[out] curve Curve.
+ *
+ * @retval true  A curve that the emulator generates key pairs on.
+ * @retval false Any other curve.
+ */
+static bool stsafe_a120_emulator_find_curve(const uint8_t *oid, size_t oid_length,
+					    enum stsafe_a120_emulator_curve *curve)
+{
+	for (size_t index = 0; index < ARRAY_SIZE(stsafe_a120_emulator_curves); index++) {
+		if ((stsafe_a120_emulator_curves[index].oid_length == oid_length) &&
+		    (memcmp(stsafe_a120_emulator_curves[index].oid, oid, oid_length) == 0)) {
+			*curve = (enum stsafe_a120_emulator_curve)index;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * @brief Generate Key command in a private key slot: subject tag, slot, usage limit and filler,
+ * then the curve identifier as a length and an OID, values most significant byte first. Answers
+ * the public key: point representation 0x04, then X and Y, each after its length.
+ *
+ * @param data Emulator state.
+ * @param command_data Data of the command.
+ * @param command_length Length of the data of the command.
+ * @param[out] response_data Data of the response.
+ * @param[out] response_length Length of the data of the response.
+ *
+ * @return Response status.
+ */
+static uint8_t stsafe_a120_emulator_generate_key(struct stsafe_a120_emulator_data *data,
+						 const uint8_t *command_data, size_t command_length,
+						 uint8_t *response_data, size_t *response_length)
+{
+	const size_t oid_offset =
+		STSAFE_A120_EMULATOR_GENERATE_KEY_HEADER_LENGTH + sizeof(uint16_t);
+	const struct stsafe_a120_emulator_private_key_policy *policy;
+	struct stsafe_a120_emulator_key_pair *pair;
+	enum stsafe_a120_emulator_curve curve;
+	uint8_t public_key[STSAFE_A120_EMULATOR_PUBLIC_KEY_SIZE_MAX];
+	size_t coordinate_size;
+	size_t public_key_length;
+	size_t length = 0;
+
+	if (command_length < oid_offset) {
+		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
+	}
+	if (command_data[0] != STSAFE_A120_EMULATOR_SUBJECT_PRIVATE_KEY_SLOT) {
+		/* Generation of other keys, for example local envelope keys. */
+		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
+	}
+	if (sys_get_be16(&command_data[STSAFE_A120_EMULATOR_GENERATE_KEY_HEADER_LENGTH]) !=
+	    (command_length - oid_offset)) {
+		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
+	}
+
+	pair = stsafe_a120_emulator_find_key_pair(data, command_data[1], &policy);
+	if (pair == NULL) {
+		return STSAFE_A120_EMULATOR_STATUS_ENTRY_NOT_FOUND;
+	}
+	if (!policy->generation_allowed) {
+		return STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED;
+	}
+	if (!stsafe_a120_emulator_find_curve(&command_data[oid_offset], command_length - oid_offset,
+					     &curve)) {
+		/* Brainpool, Edwards25519 and Curve25519 are not modelled. */
+		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
+	}
+
+	if ((stsafe_a120_emulator_generate_key_pair(pair, curve, sys_get_be16(&command_data[2])) !=
+	     PSA_SUCCESS) ||
+	    (psa_export_public_key(pair->key, public_key, sizeof(public_key), &public_key_length) !=
+	     PSA_SUCCESS)) {
+		return STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR;
+	}
+
+	coordinate_size = stsafe_a120_emulator_curves[curve].coordinate_size;
+	response_data[length++] = STSAFE_A120_EMULATOR_UNCOMPRESSED_POINT;
+	for (size_t coordinate = 0; coordinate < 2U; coordinate++) {
+		sys_put_be16((uint16_t)coordinate_size, &response_data[length]);
+		length += sizeof(uint16_t);
+		memcpy(&response_data[length], &public_key[1U + (coordinate * coordinate_size)],
+		       coordinate_size);
+		length += coordinate_size;
+	}
+	*response_length = length;
+
+	return STSAFE_A120_EMULATOR_STATUS_OK;
+}
+
+/**
+ * @brief Generate Signature command with a private key slot: slot, length of the digest (most
+ * significant byte first) and digest. Answers the ECDSA signature: R, then S, each after its
+ * length.
+ *
+ * @param data Emulator state.
+ * @param command_data Data of the command.
+ * @param command_length Length of the data of the command.
+ * @param[out] response_data Data of the response.
+ * @param[out] response_length Length of the data of the response.
+ *
+ * @return Response status.
+ */
+static uint8_t stsafe_a120_emulator_generate_signature(struct stsafe_a120_emulator_data *data,
+						       const uint8_t *command_data,
+						       size_t command_length,
+						       uint8_t *response_data,
+						       size_t *response_length)
+{
+	const struct stsafe_a120_emulator_private_key_policy *policy;
+	struct stsafe_a120_emulator_key_pair *pair;
+	uint8_t signature[PSA_SIGNATURE_MAX_SIZE];
+	size_t signature_length;
+	size_t coordinate_size;
+	size_t length = 0;
+	psa_status_t status;
+
+	if ((command_length <= STSAFE_A120_EMULATOR_SIGNATURE_HEADER_LENGTH) ||
+	    (sys_get_be16(&command_data[1]) !=
+	     (command_length - STSAFE_A120_EMULATOR_SIGNATURE_HEADER_LENGTH))) {
+		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
+	}
+
+	pair = stsafe_a120_emulator_find_key_pair(data, command_data[0], &policy);
+	if (pair == NULL) {
+		return STSAFE_A120_EMULATOR_STATUS_ENTRY_NOT_FOUND;
+	}
+	if ((command_data[0] == STSAFE_A120_EMULATOR_DEVICE_KEY_SLOT) &&
+	    !stsafe_a120_emulator_prepare_device_key(data)) {
+		return STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR;
+	}
+	if (!pair->content.present) {
+		return STSAFE_A120_EMULATOR_STATUS_KEY_NOT_FOUND;
+	}
+	if (!policy->signature_allowed) {
+		return STSAFE_A120_EMULATOR_STATUS_WRONG_KEY_USAGE;
+	}
+
+	status = psa_sign_hash(pair->key, PSA_ALG_ECDSA_ANY,
+			       &command_data[STSAFE_A120_EMULATOR_SIGNATURE_HEADER_LENGTH],
+			       command_length - STSAFE_A120_EMULATOR_SIGNATURE_HEADER_LENGTH,
+			       signature, sizeof(signature), &signature_length);
+	if (status == PSA_ERROR_INVALID_ARGUMENT) {
+		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
+	}
+	if (status != PSA_SUCCESS) {
+		return STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR;
+	}
+
+	/* PSA gives R then S, each of the size of a coordinate. */
+	coordinate_size = signature_length / 2U;
+	for (size_t half = 0; half < 2U; half++) {
+		sys_put_be16((uint16_t)coordinate_size, &response_data[length]);
+		length += sizeof(uint16_t);
+		memcpy(&response_data[length], &signature[half * coordinate_size], coordinate_size);
+		length += coordinate_size;
+	}
+	*response_length = length;
+
+	return STSAFE_A120_EMULATOR_STATUS_OK;
+}
+
+/**
+ * @brief Private key table: number of slots, filler, global usage limit, then per slot its number,
+ * a presence flag, two bytes of authorization flags and, for a slot that holds a key pair, the
+ * curve identifier as a length and an OID. Values most significant byte first.
+ *
+ * Authorization flags in the bit order of the STSELib structure, first field in bit 0. First
+ * byte: bit 7 change right. Second byte: bit 0 key establishment, bit 2 signature generation over
+ * a digest, bits 4 and 5 access condition of key generation (0 never, 1 free).
+ *
+ * @param data Emulator state.
+ * @param[out] response_data Response data.
+ * @param[out] response_length Length of the response data.
+ *
+ * @return Response status.
+ */
+static uint8_t stsafe_a120_emulator_private_key_table(struct stsafe_a120_emulator_data *data,
+						      uint8_t *response_data,
+						      size_t *response_length)
+{
+	size_t length = 0;
+
+	if (!stsafe_a120_emulator_prepare_device_key(data)) {
+		return STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR;
+	}
+
+	response_data[length++] = STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT;
+	response_data[length++] = 0x00;
+	sys_put_be16(STSAFE_A120_EMULATOR_GLOBAL_USAGE_LIMIT, &response_data[length]);
+	length += sizeof(uint16_t);
+
+	for (size_t index = 0; index < STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT; index++) {
+		const struct stsafe_a120_emulator_private_key_policy *policy =
+			&stsafe_a120_emulator_private_key_policies[index];
+		const struct stsafe_a120_emulator_private_key_slot *content =
+			&data->key_pairs[index].content;
+
+		response_data[length++] = policy->slot;
+		response_data[length++] = content->present ? 1U : 0U;
+		response_data[length++] = policy->change_right ? BIT(7) : 0U;
+		response_data[length++] =
+			(policy->key_establishment_allowed ? BIT(0) : 0U) |
+			(policy->signature_allowed ? BIT(2) : 0U) |
+			(uint8_t)((policy->generation_allowed
+					   ? STSAFE_A120_EMULATOR_GENERATE_KEY_FREE
+					   : STSAFE_A120_EMULATOR_GENERATE_KEY_NEVER)
+				  << 4);
+		if (content->present) {
+			const struct stsafe_a120_emulator_curve_description *curve =
+				&stsafe_a120_emulator_curves[content->curve];
+
+			sys_put_be16((uint16_t)curve->oid_length, &response_data[length]);
+			length += sizeof(uint16_t);
+			memcpy(&response_data[length], curve->oid, curve->oid_length);
+			length += curve->oid_length;
+		}
+	}
+	*response_length = length;
+
+	return STSAFE_A120_EMULATOR_STATUS_OK;
+}
+
+/**
+ * @brief Data partition record of each zone: index, type (0x00 data zone, 0x01 counter zone),
+ * access conditions with their change rights, size, and for a counter zone the counter value.
+ * Values most significant byte first.
+ *
+ * @param data Emulator state.
  * @param[out] response_data Number of zones, then the records.
  *
  * @return Length of the response data.
  */
-static size_t stsafe_a120_emulator_data_partition(uint8_t *response_data)
+static size_t stsafe_a120_emulator_data_partition(const struct stsafe_a120_emulator_data *data,
+						  uint8_t *response_data)
 {
 	size_t length = 0;
 
 	response_data[length++] = STSAFE_A120_EMULATOR_ZONE_COUNT;
 	for (uint8_t index = 0; index < STSAFE_A120_EMULATOR_ZONE_COUNT; index++) {
 		const struct stsafe_a120_emulator_zone *zone = &stsafe_a120_emulator_zones[index];
+		const uint8_t change_rights = zone->change_right
+						      ? (STSAFE_A120_EMULATOR_READ_CHANGE_RIGHT |
+							 STSAFE_A120_EMULATOR_UPDATE_CHANGE_RIGHT)
+						      : 0U;
 
 		response_data[length++] = index;
-		response_data[length++] = 0x00;
-		response_data[length++] = (uint8_t)((zone->read_access << 4) | zone->update_access);
+		response_data[length++] = zone->counter ? 0x01U : 0x00U;
+		response_data[length++] =
+			(uint8_t)(change_rights | (data->zone_read_access[index] << 4) |
+				  data->zone_update_access[index]);
 		sys_put_be16((uint16_t)zone->size, &response_data[length]);
 		length += sizeof(uint16_t);
+		if (zone->counter) {
+			sys_put_be32(STSAFE_A120_EMULATOR_COUNTER_INITIAL_VALUE,
+				     &response_data[length]);
+			length += sizeof(uint32_t);
+		}
 	}
 
 	return length;
@@ -1098,8 +1575,10 @@ static uint8_t stsafe_a120_emulator_query(struct stsafe_a120_emulator_data *data
 		*response_length = sizeof(stsafe_a120_emulator_product_data);
 		return STSAFE_A120_EMULATOR_STATUS_OK;
 	case STSAFE_A120_EMULATOR_QUERY_DATA_PARTITION:
-		*response_length = stsafe_a120_emulator_data_partition(response_data);
+		*response_length = stsafe_a120_emulator_data_partition(data, response_data);
 		return STSAFE_A120_EMULATOR_STATUS_OK;
+	case STSAFE_A120_EMULATOR_QUERY_PRIVATE_KEY_TABLE:
+		return stsafe_a120_emulator_private_key_table(data, response_data, response_length);
 	case STSAFE_A120_EMULATOR_QUERY_COMMAND_AUTHORIZATION:
 		*response_length = stsafe_a120_emulator_command_authorization(data, response_data);
 		return STSAFE_A120_EMULATOR_STATUS_OK;
@@ -1204,9 +1683,15 @@ static uint8_t stsafe_a120_emulator_execute(struct stsafe_a120_emulator_data *da
 	case STSAFE_A120_EMULATOR_COMMAND_UPDATE:
 		return stsafe_a120_emulator_update(data, authenticated, command_data,
 						   command_length, response_data, response_length);
+	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_KEY:
+		return stsafe_a120_emulator_generate_key(data, command_data, command_length,
+							 response_data, response_length);
 	case STSAFE_A120_EMULATOR_COMMAND_QUERY:
 		return stsafe_a120_emulator_query(data, command_data, command_length, response_data,
 						  response_length);
+	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_SIGNATURE:
+		return stsafe_a120_emulator_generate_signature(data, command_data, command_length,
+							       response_data, response_length);
 	case STSAFE_A120_EMULATOR_COMMAND_EXTENDED:
 		if (extended_command == STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT) {
 			return stsafe_a120_emulator_write_host_key_plaintext(data, command_data,
@@ -1676,6 +2161,18 @@ void stsafe_a120_emulator_reset(const struct emul *target)
 	data->reprovisioning_allowed = false;
 	memcpy(data->authorizations, stsafe_a120_emulator_default_authorizations,
 	       sizeof(data->authorizations));
+	for (uint8_t zone = 0; zone < STSAFE_A120_EMULATOR_ZONE_COUNT; zone++) {
+		data->zone_read_access[zone] = stsafe_a120_emulator_zones[zone].read_access;
+		data->zone_update_access[zone] = stsafe_a120_emulator_zones[zone].update_access;
+	}
+
+	/* The device key of a new device is generated when first needed. */
+	for (size_t index = 0; index < STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT; index++) {
+		if (data->key_pairs[index].key != PSA_KEY_ID_NULL) {
+			(void)psa_destroy_key(data->key_pairs[index].key);
+		}
+	}
+	memset(data->key_pairs, 0, sizeof(data->key_pairs));
 }
 
 void stsafe_a120_emulator_get_statistics(const struct emul *target,
@@ -1720,7 +2217,7 @@ int stsafe_a120_emulator_read_zone(const struct emul *target, uint8_t zone, size
 		return -EINVAL;
 	}
 
-	memcpy(buffer, &data->zones[found->start + offset], length);
+	memcpy(buffer, &data->zones[stsafe_a120_emulator_zone_start(zone) + offset], length);
 
 	return 0;
 }
@@ -1735,9 +2232,74 @@ int stsafe_a120_emulator_write_zone(const struct emul *target, uint8_t zone, siz
 		return -EINVAL;
 	}
 
-	memcpy(&data->zones[found->start + offset], content, length);
+	memcpy(&data->zones[stsafe_a120_emulator_zone_start(zone) + offset], content, length);
 
 	return 0;
+}
+
+int stsafe_a120_emulator_set_zone_access(const struct emul *target, uint8_t zone,
+					 enum stsafe_a120_emulator_zone_access read_access,
+					 enum stsafe_a120_emulator_zone_access update_access)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+
+	if (stsafe_a120_emulator_find_zone(zone) == NULL) {
+		return -EINVAL;
+	}
+
+	data->zone_read_access[zone] = (uint8_t)read_access;
+	data->zone_update_access[zone] = (uint8_t)update_access;
+
+	return 0;
+}
+
+int stsafe_a120_emulator_get_private_key_slot(const struct emul *target, uint8_t slot,
+					      struct stsafe_a120_emulator_private_key_slot *content)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+	const struct stsafe_a120_emulator_private_key_policy *policy;
+	const struct stsafe_a120_emulator_key_pair *pair =
+		stsafe_a120_emulator_find_key_pair(data, slot, &policy);
+
+	if (pair == NULL) {
+		return -EINVAL;
+	}
+	if ((slot == STSAFE_A120_EMULATOR_DEVICE_KEY_SLOT) &&
+	    !stsafe_a120_emulator_prepare_device_key(data)) {
+		return -EIO;
+	}
+
+	*content = pair->content;
+
+	return 0;
+}
+
+int stsafe_a120_emulator_get_public_key(const struct emul *target, uint8_t slot,
+					uint8_t *public_key, size_t size, size_t *length)
+{
+	struct stsafe_a120_emulator_private_key_slot content;
+	struct stsafe_a120_emulator_data *data = target->data;
+	const struct stsafe_a120_emulator_private_key_policy *policy;
+	const struct stsafe_a120_emulator_key_pair *pair;
+	int result;
+
+	result = stsafe_a120_emulator_get_private_key_slot(target, slot, &content);
+	if (result < 0) {
+		return result;
+	}
+	if (!content.present) {
+		return -ENOENT;
+	}
+
+	pair = stsafe_a120_emulator_find_key_pair(data, slot, &policy);
+	switch (psa_export_public_key(pair->key, public_key, size, length)) {
+	case PSA_SUCCESS:
+		return 0;
+	case PSA_ERROR_BUFFER_TOO_SMALL:
+		return -ENOBUFS;
+	default:
+		return -EIO;
+	}
 }
 
 void stsafe_a120_emulator_set_standby(const struct emul *target, bool enabled,

@@ -56,6 +56,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
 #include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
 #include <tessera/drivers/provisioning_data.h>
@@ -65,7 +66,10 @@
 #include "api/stse_device_management.h"
 #include "core/stse_device.h"
 #include "core/stse_frame.h"
+#include "core/stse_generic_typedef.h"
+#include "services/stsafea/stsafea_asymmetric_key_slots.h"
 #include "services/stsafea/stsafea_commands.h"
+#include "services/stsafea/stsafea_ecc.h"
 #include "services/stsafea/stsafea_host_key_slot.h"
 #include "services/stsafea/stsafea_sessions.h"
 #include "services/stsafea/stsafea_timings.h"
@@ -86,6 +90,35 @@ LOG_MODULE_REGISTER(stsafe_a120, CONFIG_TESSERA_STSAFE_A120_LOG_LEVEL);
 
 /* Longest read of one Read command: the longest response frame without its status. */
 #define STSAFE_A120_READ_CHUNK_SIZE (STSAFEA_MAX_FRAME_LENGTH_A120 - 1U)
+
+/* Length of the C-MAC and of the R-MAC of the host session. */
+#define STSAFE_A120_MAC_SIZE 4U
+
+/* Longest read of one Read command with the host session: the R-MAC follows the data. */
+#define STSAFE_A120_PROTECTED_READ_CHUNK_SIZE (STSAFE_A120_READ_CHUNK_SIZE - STSAFE_A120_MAC_SIZE)
+
+/* Update command before its data: command code, option, zone and offset (2 bytes). */
+#define STSAFE_A120_UPDATE_HEADER_SIZE 5U
+
+/* Longest write of one Update command: the longest command frame without its header. */
+#define STSAFE_A120_UPDATE_CHUNK_SIZE                                                              \
+	(STSAFEA_MAX_FRAME_LENGTH_A120 - STSAFE_A120_UPDATE_HEADER_SIZE)
+
+/* Longest write of one Update command with the host session: the C-MAC follows the data. */
+#define STSAFE_A120_PROTECTED_UPDATE_CHUNK_SIZE                                                    \
+	(STSAFE_A120_UPDATE_CHUNK_SIZE - STSAFE_A120_MAC_SIZE)
+
+/* Longest digest of Generate Signature: SHA-512. */
+#define STSAFE_A120_DIGEST_SIZE_MAX 64U
+
+/*
+ * Usage limit of a generated key pair: the largest value. The documentation does not say whether
+ * the device counts the uses of a key, nor what the value means.
+ */
+#define STSAFE_A120_KEY_USAGE_LIMIT 0xffffU
+
+/* First byte of an uncompressed point. */
+#define STSAFE_A120_UNCOMPRESSED_POINT 0x04U
 
 /* Bus speed passed to STSELib when the bus node has no clock-frequency, in hertz. */
 #define STSAFE_A120_DEFAULT_BUS_SPEED_HZ 100000U
@@ -205,11 +238,12 @@ int stsafe_a120_receive(const struct device *dev, uint8_t *buffer, size_t length
  * @param operation Name of the operation, for the log.
  *
  * @retval 0        Success.
- * @retval -EACCES  Access condition not satisfied, command not authorised, or host session refused
- *                  or not open: wrong C-MAC, host MAC key blocked or missing, counter at its
- *                  maximum.
+ * @retval -EACCES  Access condition not satisfied, command not authorised, key usage forbidden by
+ *                  its slot, or host session refused or not open: wrong C-MAC, host MAC key blocked
+ *                  or missing, counter at its maximum.
  * @retval -ENOENT  No such entry, for example no such zone.
- * @retval -EINVAL  Inconsistent command data, value out of range or beyond a boundary.
+ * @retval -EINVAL  Inconsistent command data, wrong zone type, value out of range or beyond a
+ *                  boundary.
  * @retval -ENOTSUP Command not supported by the device.
  * @retval -EBADMSG Corrupted response: wrong CRC, inconsistent frame or length, or wrong R-MAC.
  * @retval -ENODEV  The device is not an STSAFE-A120.
@@ -224,6 +258,7 @@ static int stsafe_a120_result(stse_ReturnCode_t status, const char *operation)
 		return 0;
 	case STSE_ACCESS_CONDITION_NOT_SATISFIED:
 	case STSE_COMMAND_NOT_AUTHORIZED:
+	case STSE_WRONG_KEY_USAGE:
 	case STSE_INVALID_C_MAC:
 	case STSE_KEY_BLOCKED:
 	case STSE_KEY_NOT_FOUND:
@@ -236,6 +271,7 @@ static int stsafe_a120_result(stse_ReturnCode_t status, const char *operation)
 		result = -ENOENT;
 		break;
 	case STSE_INCONSISTENT_COMMAND_DATA:
+	case STSE_WRONG_ZONE_TYPE:
 	case STSE_VALUE_OUT_OF_RANGE:
 	case STSE_BUFFER_LENGTH_EXCEEDED:
 	case STSE_BOUNDARY_EXCEEDED:
@@ -498,17 +534,23 @@ static void stsafe_a120_release(const struct device *dev)
  * @param offset Offset of the first byte in the zone.
  * @param[out] buffer Bytes read.
  * @param length Number of bytes, 1 to 65535, ending at most at offset 65535.
+ * @param protection Protection of the Read commands.
  *
  * @return 0 on success, or the error of stsafe_a120_complete().
  */
 static int stsafe_a120_read_zone_taken(struct stsafe_a120_data *data, uint8_t zone, uint16_t offset,
-				       void *buffer, uint16_t length)
+				       void *buffer, uint16_t length,
+				       enum stsafe_a120_protection protection)
 {
-	return stsafe_a120_complete(
-		data,
-		stse_data_storage_read_data_zone(&data->handler, zone, offset, buffer, length,
-						 STSAFE_A120_READ_CHUNK_SIZE, STSE_NO_PROT),
-		"Read");
+	const bool authenticated = (protection == STSAFE_A120_PROTECTION_HOST_MAC);
+
+	return stsafe_a120_complete(data,
+				    stse_data_storage_read_data_zone(
+					    &data->handler, zone, offset, buffer, length,
+					    authenticated ? STSAFE_A120_PROTECTED_READ_CHUNK_SIZE
+							  : STSAFE_A120_READ_CHUNK_SIZE,
+					    authenticated ? STSE_HOST_C_MAC_R_MAC : STSE_NO_PROT),
+				    "Read");
 }
 
 /**
@@ -565,9 +607,9 @@ static int stsafe_a120_api_read_serial_number(const struct device *dev, uint8_t 
 		return result;
 	}
 
-	result = stsafe_a120_read_zone_taken(data, STSAFE_A120_CERTIFICATE_ZONE,
-					     STSAFE_A120_SERIAL_NUMBER_OFFSET, serial_number,
-					     STSAFE_A120_SERIAL_NUMBER_SIZE);
+	result = stsafe_a120_read_zone_taken(
+		data, STSAFE_A120_CERTIFICATE_ZONE, STSAFE_A120_SERIAL_NUMBER_OFFSET, serial_number,
+		STSAFE_A120_SERIAL_NUMBER_SIZE, STSAFE_A120_PROTECTION_NONE);
 
 	stsafe_a120_release(dev);
 
@@ -582,11 +624,13 @@ static int stsafe_a120_api_read_serial_number(const struct device *dev, uint8_t 
  * @param offset Offset of the first byte in the zone.
  * @param[out] buffer Bytes read.
  * @param length Number of bytes.
+ * @param protection Protection of the Read commands.
  *
  * @return See stsafe_a120_read_zone().
  */
 static int stsafe_a120_api_read_zone(const struct device *dev, uint8_t zone, uint16_t offset,
-				     void *buffer, size_t length)
+				     void *buffer, size_t length,
+				     enum stsafe_a120_protection protection)
 {
 	struct stsafe_a120_data *data = dev->data;
 	int result;
@@ -601,7 +645,62 @@ static int stsafe_a120_api_read_zone(const struct device *dev, uint8_t zone, uin
 		return result;
 	}
 
-	result = stsafe_a120_read_zone_taken(data, zone, offset, buffer, (uint16_t)length);
+	result = stsafe_a120_read_zone_taken(data, zone, offset, buffer, (uint16_t)length,
+					     protection);
+
+	stsafe_a120_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: write bytes of a data zone, in Update commands of at most one frame each.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param zone Zone index.
+ * @param offset Offset of the first byte in the zone.
+ * @param bytes Bytes to write.
+ * @param length Number of bytes.
+ * @param protection Protection of the Update commands.
+ *
+ * @return See stsafe_a120_update_zone().
+ */
+static int stsafe_a120_api_update_zone(const struct device *dev, uint8_t zone, uint16_t offset,
+				       const void *bytes, size_t length,
+				       enum stsafe_a120_protection protection)
+{
+	struct stsafe_a120_data *data = dev->data;
+	const bool authenticated = (protection == STSAFE_A120_PROTECTION_HOST_MAC);
+	const size_t chunk_size_max = authenticated ? STSAFE_A120_PROTECTED_UPDATE_CHUNK_SIZE
+						    : STSAFE_A120_UPDATE_CHUNK_SIZE;
+	/* STSELib does not write the bytes: its parameter is not const only. */
+	uint8_t *next = (uint8_t *)bytes;
+	size_t remaining = length;
+	int result;
+
+	/* The offsets of the chunks are 16-bit: no zone goes beyond offset 65535. */
+	if ((length == 0U) || (length > (UINT16_MAX + 1U - offset))) {
+		return -EINVAL;
+	}
+
+	result = stsafe_a120_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	while ((result == 0) && (remaining > 0U)) {
+		const size_t chunk_size = MIN(remaining, chunk_size_max);
+
+		result = stsafe_a120_complete(
+			data,
+			stse_data_storage_update_data_zone(
+				&data->handler, zone, (uint16_t)(offset + (length - remaining)),
+				next, (uint16_t)chunk_size, STSE_ATOMIC_ACCESS,
+				authenticated ? STSE_HOST_C_MAC_R_MAC : STSE_NO_PROT),
+			"Update");
+		next += chunk_size;
+		remaining -= chunk_size;
+	}
 
 	stsafe_a120_release(dev);
 
@@ -787,6 +886,226 @@ static int stsafe_a120_api_check_pairing(const struct device *dev)
 	return result;
 }
 
+/**
+ * @brief Key type of STSELib of a curve.
+ *
+ * @param curve Curve of the driver API.
+ *
+ * @return Key type, or STSE_ECC_KT_INVALID for a curve that is not supported.
+ */
+static stse_ecc_key_type_t stsafe_a120_key_type(enum stsafe_a120_curve curve)
+{
+	switch (curve) {
+	case STSAFE_A120_CURVE_NIST_P256:
+		return STSE_ECC_KT_NIST_P_256;
+	case STSAFE_A120_CURVE_NIST_P384:
+		return STSE_ECC_KT_NIST_P_384;
+	case STSAFE_A120_CURVE_NIST_P521:
+		return STSE_ECC_KT_NIST_P_521;
+	default:
+		return STSE_ECC_KT_INVALID;
+	}
+}
+
+/**
+ * @brief Curve of the driver API of a curve identifier of the private key table.
+ *
+ * @param curve_id Curve identifier: length (2 bytes, most significant first) and OID.
+ *
+ * @return Curve, STSAFE_A120_CURVE_OTHER for a curve that is not supported.
+ */
+static enum stsafe_a120_curve stsafe_a120_curve_of(const stsafea_ecc_curve_id_t *curve_id)
+{
+	stse_ecc_key_type_t key_type = STSE_ECC_KT_INVALID;
+	const uint16_t length = sys_get_be16(curve_id->length);
+
+	if (length > sizeof(curve_id->value)) {
+		return STSAFE_A120_CURVE_OTHER;
+	}
+
+	(void)stse_get_ecc_key_type_from_curve_id((uint8_t)length, curve_id->value, &key_type);
+
+	switch (key_type) {
+	case STSE_ECC_KT_NIST_P_256:
+		return STSAFE_A120_CURVE_NIST_P256;
+	case STSE_ECC_KT_NIST_P_384:
+		return STSAFE_A120_CURVE_NIST_P384;
+	case STSE_ECC_KT_NIST_P_521:
+		return STSAFE_A120_CURVE_NIST_P521;
+	default:
+		return STSAFE_A120_CURVE_OTHER;
+	}
+}
+
+/**
+ * @brief Driver API: read the private key table.
+ *
+ * Two Query commands: the number of slots, then the table.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param[out] slots Slots.
+ * @param size Number of entries of the array.
+ * @param[out] count Number of slots of the device.
+ *
+ * @return See stsafe_a120_read_private_key_table().
+ */
+static int stsafe_a120_api_read_private_key_table(const struct device *dev,
+						  struct stsafe_a120_private_key_slot *slots,
+						  size_t size, size_t *count)
+{
+	struct stsafe_a120_data *data = dev->data;
+	stsafea_private_key_slot_information_t table[STSAFE_A120_PRIVATE_KEY_SLOT_COUNT];
+	uint16_t global_usage_limit = 0;
+	uint8_t slot_count = 0;
+	int result;
+
+	result = stsafe_a120_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result = stsafe_a120_complete(
+		data, stsafea_query_private_key_slots_count(&data->handler, &slot_count),
+		"Private key slot count");
+	if ((result == 0) && ((slot_count > ARRAY_SIZE(table)) || (slot_count > size))) {
+		LOG_ERR("%u private key slots: more than expected", slot_count);
+		result = -ENOBUFS;
+	}
+	if (result == 0) {
+		result = stsafe_a120_complete(
+			data,
+			stsafea_query_private_key_table(&data->handler, slot_count,
+							&global_usage_limit, table),
+			"Private key table");
+	}
+
+	stsafe_a120_release(dev);
+
+	if (result < 0) {
+		return result;
+	}
+
+	for (size_t index = 0; index < slot_count; index++) {
+		slots[index].slot = table[index].slot_number;
+		slots[index].present = (table[index].presence_flag != 0U);
+		slots[index].curve = slots[index].present
+					     ? stsafe_a120_curve_of(&table[index].curve_id)
+					     : STSAFE_A120_CURVE_OTHER;
+	}
+	*count = slot_count;
+
+	return 0;
+}
+
+/**
+ * @brief Driver API: generate a key pair in a private key slot.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number.
+ * @param curve Curve of the key pair.
+ * @param[out] public_key Uncompressed point.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the public key.
+ *
+ * @return See stsafe_a120_generate_key_pair().
+ */
+static int stsafe_a120_api_generate_key_pair(const struct device *dev, uint8_t slot,
+					     enum stsafe_a120_curve curve, uint8_t *public_key,
+					     size_t size, size_t *length)
+{
+	struct stsafe_a120_data *data = dev->data;
+	const stse_ecc_key_type_t key_type = stsafe_a120_key_type(curve);
+	size_t public_key_length;
+	int result;
+
+	if (key_type == STSE_ECC_KT_INVALID) {
+		return -EINVAL;
+	}
+
+	/* The point representation, then X and Y, which STSELib writes. */
+	public_key_length = 1U + stse_ecc_info_table[key_type].public_key_size;
+	if (size < public_key_length) {
+		return -ENOBUFS;
+	}
+
+	result = stsafe_a120_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result = stsafe_a120_complete(data,
+				      stsafea_generate_ecc_key_pair(&data->handler, slot, key_type,
+								    STSAFE_A120_KEY_USAGE_LIMIT,
+								    &public_key[1]),
+				      "Generate key");
+
+	stsafe_a120_release(dev);
+
+	if (result == 0) {
+		public_key[0] = STSAFE_A120_UNCOMPRESSED_POINT;
+		*length = public_key_length;
+	}
+
+	return result;
+}
+
+/**
+ * @brief Driver API: sign a digest with the key pair of a private key slot.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number.
+ * @param curve Curve of the key pair of the slot.
+ * @param digest Digest to sign.
+ * @param digest_length Length of the digest.
+ * @param[out] signature R, then S.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the signature.
+ *
+ * @return See stsafe_a120_sign_digest().
+ */
+static int stsafe_a120_api_sign_digest(const struct device *dev, uint8_t slot,
+				       enum stsafe_a120_curve curve, const uint8_t *digest,
+				       size_t digest_length, uint8_t *signature, size_t size,
+				       size_t *length)
+{
+	struct stsafe_a120_data *data = dev->data;
+	const stse_ecc_key_type_t key_type = stsafe_a120_key_type(curve);
+	stse_ReturnCode_t status;
+	size_t signature_length;
+	int result;
+
+	if ((key_type == STSE_ECC_KT_INVALID) || (digest_length == 0U) ||
+	    (digest_length > STSAFE_A120_DIGEST_SIZE_MAX)) {
+		return -EINVAL;
+	}
+
+	signature_length = stse_ecc_info_table[key_type].signature_size;
+	if (size < signature_length) {
+		return -ENOBUFS;
+	}
+
+	result = stsafe_a120_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	status = stsafea_ecc_generate_signature(&data->handler, slot, key_type, digest,
+						(uint16_t)digest_length, signature);
+	result = stsafe_a120_complete(data, status, "Generate signature");
+	if ((status == STSE_KEY_NOT_FOUND) || (status == STSE_ENTRY_NOT_FOUND)) {
+		/* An empty slot, not a missing host key: the session sends no C-MAC without one. */
+		result = -ENOENT;
+	}
+
+	stsafe_a120_release(dev);
+
+	if (result == 0) {
+		*length = signature_length;
+	}
+
+	return result;
+}
+
 void stsafe_a120_forget_device(const struct device *dev)
 {
 	struct stsafe_a120_data *data = dev->data;
@@ -907,8 +1226,12 @@ static DEVICE_API(stsafe_a120, stsafe_a120_api) = {
 	.echo = stsafe_a120_api_echo,
 	.read_serial_number = stsafe_a120_api_read_serial_number,
 	.read_zone = stsafe_a120_api_read_zone,
+	.update_zone = stsafe_a120_api_update_zone,
 	.pair = stsafe_a120_api_pair,
 	.check_pairing = stsafe_a120_api_check_pairing,
+	.read_private_key_table = stsafe_a120_api_read_private_key_table,
+	.generate_key_pair = stsafe_a120_api_generate_key_pair,
+	.sign_digest = stsafe_a120_api_sign_digest,
 };
 
 #define STSAFE_A120_DEFINE(inst)                                                                   \

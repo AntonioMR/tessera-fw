@@ -619,10 +619,12 @@ ZTEST(stsafe_a120_emulator_session, test_host_access_condition_needs_a_c_mac)
 ZTEST(stsafe_a120_emulator_session, test_protected_zone_is_granted_with_a_c_mac)
 {
 	const uint8_t content[] = {0x0f, 0x1e, 0x2d};
-	uint8_t update[4 + sizeof(content)] = {TEST_OPTION, STSAFE_A120_EMULATOR_PROTECTED_ZONE};
-	uint8_t read[] = {TEST_OPTION,    STSAFE_A120_EMULATOR_PROTECTED_ZONE, 0, 8, 0,
-			  sizeof(content)};
+	uint8_t update[4 + sizeof(content)] = {TEST_OPTION, STSAFE_A120_TEST_PROTECTED_ZONE};
+	uint8_t read[] = {TEST_OPTION, STSAFE_A120_TEST_PROTECTED_ZONE, 0, 8, 0, sizeof(content)};
 
+	zassert_ok(stsafe_a120_emulator_set_zone_access(
+		stsafe_a120_test_emulator, STSAFE_A120_TEST_PROTECTED_ZONE,
+		STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST, STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST));
 	test_provision(0);
 	sys_put_be16(8, &update[2]);
 	memcpy(&update[4], content, sizeof(content));

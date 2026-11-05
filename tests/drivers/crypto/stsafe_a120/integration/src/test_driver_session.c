@@ -437,6 +437,106 @@ ZTEST(stsafe_a120_driver_session, test_host_keys_are_erased_after_each_call)
 }
 
 /**
+ * @brief Protect a data zone with the host session, as production does for the zones of the
+ * keys.
+ *
+ * @param zone Zone index.
+ */
+static void test_protect_zone(uint8_t zone)
+{
+	zassert_ok(stsafe_a120_emulator_set_zone_access(stsafe_a120_test_emulator, zone,
+							STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST,
+							STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST));
+}
+
+/** @verifies SW-09 */
+ZTEST(stsafe_a120_driver_session, test_zone_protected_by_the_session_is_written_and_read)
+{
+	static uint8_t content[STSAFE_A120_EMULATOR_DATA_ZONE_SIZE];
+	static uint8_t read[STSAFE_A120_EMULATOR_DATA_ZONE_SIZE];
+	struct stsafe_a120_emulator_statistics statistics;
+
+	for (size_t index = 0; index < sizeof(content); index++) {
+		content[index] = (uint8_t)((index * 13U) ^ (index >> 8));
+	}
+	test_provision_unit(test_host_keys);
+	test_pair_device(test_host_keys, 0);
+	test_protect_zone(STSAFE_A120_TEST_PROTECTED_ZONE);
+
+	zassert_ok(stsafe_a120_update_zone(stsafe_a120_test_device, STSAFE_A120_TEST_PROTECTED_ZONE,
+					   0, content, sizeof(content),
+					   STSAFE_A120_PROTECTION_HOST_MAC));
+	zassert_ok(stsafe_a120_emulator_read_zone(
+		stsafe_a120_test_emulator, STSAFE_A120_TEST_PROTECTED_ZONE, 0, read, sizeof(read)));
+	zassert_mem_equal(read, content, sizeof(content));
+
+	memset(read, 0, sizeof(read));
+	zassert_ok(stsafe_a120_read_zone(stsafe_a120_test_device, STSAFE_A120_TEST_PROTECTED_ZONE,
+					 0, read, sizeof(read), STSAFE_A120_PROTECTION_HOST_MAC));
+	zassert_mem_equal(read, content, sizeof(content));
+
+	/* Each command one frame with its C-MAC: 743 then 257 bytes written, 747 then 253 read. */
+	test_get_statistics(&statistics);
+	zassert_equal(statistics.valid_c_macs, 4);
+	zassert_equal(statistics.invalid_c_macs, 0);
+}
+
+/** @verifies SW-09 */
+ZTEST(stsafe_a120_driver_session, test_protected_zone_access_needs_the_session)
+{
+	uint8_t byte = 0x5a;
+
+	test_protect_zone(STSAFE_A120_TEST_PROTECTED_ZONE);
+
+	/* No host keys in the provisioning data. */
+	zassert_equal(stsafe_a120_update_zone(stsafe_a120_test_device,
+					      STSAFE_A120_TEST_PROTECTED_ZONE, 0, &byte, 1,
+					      STSAFE_A120_PROTECTION_HOST_MAC),
+		      -EACCES);
+	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device,
+					    STSAFE_A120_TEST_PROTECTED_ZONE, 0, &byte, 1,
+					    STSAFE_A120_PROTECTION_HOST_MAC),
+		      -EACCES);
+
+	/* Host keys in the unit, none in the device: not paired. */
+	test_provision_unit(test_host_keys);
+	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device,
+					    STSAFE_A120_TEST_PROTECTED_ZONE, 0, &byte, 1,
+					    STSAFE_A120_PROTECTION_HOST_MAC),
+		      -EACCES);
+
+	/* Paired, but the zone read without the protection. */
+	test_pair_device(test_host_keys, 0);
+	stsafe_a120_forget_device(stsafe_a120_test_device);
+	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device,
+					    STSAFE_A120_TEST_PROTECTED_ZONE, 0, &byte, 1,
+					    STSAFE_A120_PROTECTION_NONE),
+		      -EACCES);
+}
+
+/** @verifies SW-09 */
+ZTEST(stsafe_a120_driver_session, test_forged_response_of_a_protected_read_is_refused)
+{
+	const uint8_t content[] = {0x04, 0x6b, 0x17, 0xd1};
+	uint8_t read[sizeof(content)] = {0};
+
+	test_provision_unit(test_host_keys);
+	test_pair_device(test_host_keys, 0);
+	zassert_ok(stsafe_a120_emulator_write_zone(stsafe_a120_test_emulator,
+						   STSAFE_A120_EMULATOR_DATA_ZONE, 0, content,
+						   sizeof(content)));
+
+	stsafe_a120_emulator_corrupt_next_response_mac(stsafe_a120_test_emulator);
+	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE,
+					    0, read, sizeof(read), STSAFE_A120_PROTECTION_HOST_MAC),
+		      -EBADMSG);
+
+	zassert_ok(stsafe_a120_read_zone(stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE, 0,
+					 read, sizeof(read), STSAFE_A120_PROTECTION_HOST_MAC));
+	zassert_mem_equal(read, content, sizeof(content));
+}
+
+/**
  * @brief Suite setup before each test: new device in the emulator, unit without provisioning
  * data, and a driver that has just booted.
  *

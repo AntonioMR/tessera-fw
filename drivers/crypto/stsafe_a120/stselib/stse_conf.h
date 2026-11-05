@@ -8,8 +8,9 @@
  *
  * STSAFE-A services on I2C only, with the host session: the commands that the access conditions of
  * the device protect carry a MAC (C-MAC, R-MAC) and, when the device asks for it, encrypted data,
- * computed with the host keys. No curve or hash: the services that need more host-side
- * cryptography are enabled together with their platform functions.
+ * computed with the host keys. Key pairs and ECDSA signatures of the private key slots on NIST
+ * P-256, P-384 and P-521, which the device computes. No hash: the services that need more
+ * host-side cryptography are enabled together with their platform functions.
  *
  * Responses are polled. The device does not acknowledge a read while it processes a command:
  * STSELib waits STSE_FIRST_POLLING_INTERVAL after the request, then reads again every
@@ -24,6 +25,10 @@
 
 #define STSE_CONF_STSAFE_A_SUPPORT
 #define STSE_CONF_USE_HOST_SESSION
+
+#define STSE_CONF_ECC_NIST_P_256
+#define STSE_CONF_ECC_NIST_P_384
+#define STSE_CONF_ECC_NIST_P_521
 
 #define STSE_USE_RSP_POLLING
 #define STSE_FIRST_POLLING_INTERVAL CONFIG_TESSERA_STSAFE_A120_FIRST_POLL_DELAY_MS

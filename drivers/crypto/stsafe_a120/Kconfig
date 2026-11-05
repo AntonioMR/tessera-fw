@@ -98,13 +98,22 @@ config TESSERA_STSAFE_A120_EMULATOR
 	depends on EMUL
 	depends on I2C_EMUL
 	depends on GPIO_EMUL
+	select PSA_WANT_ALG_ECDSA
+	select PSA_WANT_ECC_SECP_R1_256
+	select PSA_WANT_ECC_SECP_R1_384
+	select PSA_WANT_ECC_SECP_R1_521
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_EXPORT
+	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
 	help
 	  Emulator of the STSAFE-A120 on the I2C emulation controller, for the
 	  native_sim tests. It replaces the device of each "st,stsafe-a120"
 	  devicetree node, checks the power sequence on the supply switch and
 	  RESET lines of the GPIO emulator, and answers the frames and
-	  commands of STSELib that the driver uses, with the host key slot and
-	  the host session (C-MAC, R-MAC, encrypted data).
+	  commands of STSELib that the driver uses: the data partition of the
+	  SPL05 profile, the host key slot and the host session (C-MAC, R-MAC,
+	  encrypted data), and the private key slots, whose NIST P-256, P-384
+	  and P-521 key pairs and ECDSA signatures are computed with PSA.
 
 module = TESSERA_STSAFE_A120
 module-str = STSAFE-A120

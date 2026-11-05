@@ -170,7 +170,7 @@ ZTEST(stsafe_a120_driver, test_read_zone_returns_its_content)
 						   STSAFE_A120_EMULATOR_DATA_ZONE_SIZE));
 
 	zassert_ok(stsafe_a120_read_zone(stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE,
-					 100, read, sizeof(read)));
+					 100, read, sizeof(read), STSAFE_A120_PROTECTION_NONE));
 
 	zassert_mem_equal(read, &test_zone[100], sizeof(read));
 }
@@ -190,10 +190,10 @@ ZTEST(stsafe_a120_driver, test_long_read_is_split_into_several_commands)
 
 	zassert_ok(stsafe_a120_read_zone(stsafe_a120_test_device,
 					 STSAFE_A120_EMULATOR_CERTIFICATE_ZONE, 0, read,
-					 sizeof(read)));
+					 sizeof(read), STSAFE_A120_PROTECTION_NONE));
 
 	zassert_mem_equal(read, test_zone, sizeof(read));
-	/* 751 bytes, then 273. */
+	/* 751 bytes, then 249. */
 	zassert_equal(test_commands(), 2);
 }
 
@@ -202,20 +202,73 @@ ZTEST(stsafe_a120_driver, test_read_zone_errors)
 	uint8_t read[2];
 
 	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device,
-					    STSAFE_A120_EMULATOR_ZONE_COUNT, 0, read, 1),
+					    STSAFE_A120_EMULATOR_ZONE_COUNT, 0, read, 1,
+					    STSAFE_A120_PROTECTION_NONE),
 		      -ENOENT);
-	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device,
-					    STSAFE_A120_EMULATOR_PROTECTED_ZONE, 0, read, 1),
-		      -EACCES);
 	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE,
 					    STSAFE_A120_EMULATOR_DATA_ZONE_SIZE - 1U, read,
-					    sizeof(read)),
+					    sizeof(read), STSAFE_A120_PROTECTION_NONE),
 		      -EINVAL);
 	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE,
-					    0, read, 0),
+					    0, read, 0, STSAFE_A120_PROTECTION_NONE),
 		      -EINVAL);
 	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE,
-					    UINT16_MAX, read, sizeof(read)),
+					    UINT16_MAX, read, sizeof(read),
+					    STSAFE_A120_PROTECTION_NONE),
+		      -EINVAL);
+
+	/* A zone protected by the host session, read without it. */
+	zassert_ok(stsafe_a120_emulator_set_zone_access(
+		stsafe_a120_test_emulator, STSAFE_A120_EMULATOR_DATA_ZONE,
+		STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST, STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST));
+	zassert_equal(stsafe_a120_read_zone(stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE,
+					    0, read, 1, STSAFE_A120_PROTECTION_NONE),
+		      -EACCES);
+}
+
+/** @verifies SW-09 */
+ZTEST(stsafe_a120_driver, test_long_write_is_split_into_several_commands)
+{
+	static uint8_t written[STSAFE_A120_EMULATOR_DATA_ZONE_SIZE];
+
+	for (size_t index = 0; index < sizeof(test_zone); index++) {
+		test_zone[index] = (uint8_t)(0x5a ^ index);
+	}
+	test_identify();
+	stsafe_a120_emulator_reset(stsafe_a120_test_emulator);
+
+	zassert_ok(stsafe_a120_update_zone(stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE,
+					   0, test_zone, sizeof(written),
+					   STSAFE_A120_PROTECTION_NONE));
+
+	zassert_ok(stsafe_a120_emulator_read_zone(stsafe_a120_test_emulator,
+						  STSAFE_A120_EMULATOR_DATA_ZONE, 0, written,
+						  sizeof(written)));
+	zassert_mem_equal(written, test_zone, sizeof(written));
+	/* 747 bytes, then 253: each command one frame. */
+	zassert_equal(test_commands(), 2);
+}
+
+ZTEST(stsafe_a120_driver, test_update_zone_errors)
+{
+	const uint8_t content[2] = {0x01, 0x02};
+
+	zassert_equal(stsafe_a120_update_zone(stsafe_a120_test_device,
+					      STSAFE_A120_EMULATOR_CERTIFICATE_ZONE, 0, content,
+					      sizeof(content), STSAFE_A120_PROTECTION_NONE),
+		      -EACCES);
+	zassert_equal(stsafe_a120_update_zone(stsafe_a120_test_device,
+					      STSAFE_A120_EMULATOR_COUNTER_ZONE, 0, content,
+					      sizeof(content), STSAFE_A120_PROTECTION_NONE),
+		      -EINVAL);
+	zassert_equal(stsafe_a120_update_zone(stsafe_a120_test_device,
+					      STSAFE_A120_EMULATOR_ZONE_COUNT, 0, content,
+					      sizeof(content), STSAFE_A120_PROTECTION_NONE),
+		      -ENOENT);
+	zassert_equal(stsafe_a120_update_zone(stsafe_a120_test_device,
+					      STSAFE_A120_EMULATOR_DATA_ZONE,
+					      STSAFE_A120_EMULATOR_DATA_ZONE_SIZE - 1U, content,
+					      sizeof(content), STSAFE_A120_PROTECTION_NONE),
 		      -EINVAL);
 }
 
@@ -365,7 +418,7 @@ static void test_reader_thread(void *unused0, void *unused1, void *unused2)
 		memset(read, 0, sizeof(read));
 		if ((stsafe_a120_read_zone(stsafe_a120_test_device,
 					   STSAFE_A120_EMULATOR_CERTIFICATE_ZONE, 0, read,
-					   sizeof(read)) != 0) ||
+					   sizeof(read), STSAFE_A120_PROTECTION_NONE) != 0) ||
 		    (memcmp(read, test_zone, sizeof(read)) != 0)) {
 			test_thread_failures[0]++;
 		}

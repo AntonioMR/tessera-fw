@@ -37,8 +37,15 @@ enum stsafe_a120_emulator_command {
 	STSAFE_A120_EMULATOR_COMMAND_READ = 0x05,
 	/** Update a data zone: option, zone, offset (2 bytes) and data. */
 	STSAFE_A120_EMULATOR_COMMAND_UPDATE = 0x06,
+	/**
+	 * Generate a key pair in a private key slot: subject tag 0x13, slot, usage limit (2 bytes),
+	 * filler (2 bytes), curve identifier (length on 2 bytes, then the OID).
+	 */
+	STSAFE_A120_EMULATOR_COMMAND_GENERATE_KEY = 0x11,
 	/** Query: subject tag. */
 	STSAFE_A120_EMULATOR_COMMAND_QUERY = 0x14,
+	/** Generate a signature with a private key slot: slot, length (2 bytes) and digest. */
+	STSAFE_A120_EMULATOR_COMMAND_GENERATE_SIGNATURE = 0x16,
 	/** Prefix of an extended command: the second byte of the frame is its code. */
 	STSAFE_A120_EMULATOR_COMMAND_EXTENDED = 0x1f,
 };
@@ -69,6 +76,11 @@ enum stsafe_a120_emulator_query_tag {
 	STSAFE_A120_EMULATOR_QUERY_PRODUCT_DATA = 0x11,
 	/** Data partition: number of zones, then one record per zone. */
 	STSAFE_A120_EMULATOR_QUERY_DATA_PARTITION = 0x12,
+	/**
+	 * Private key table: number of slots, filler, global usage limit (2 bytes), then one record
+	 * per slot.
+	 */
+	STSAFE_A120_EMULATOR_QUERY_PRIVATE_KEY_TABLE = 0x14,
 	/** Command authorization: change rights, number of records, then one record per command. */
 	STSAFE_A120_EMULATOR_QUERY_COMMAND_AUTHORIZATION = 0x24,
 	/** Host key slot V2: presence flag, key type, MAC sequence counter (4 bytes). */
@@ -121,47 +133,99 @@ enum stsafe_a120_emulator_status {
 	STSAFE_A120_EMULATOR_STATUS_UNEXPECTED_ERROR = 0x05,
 	/** The response would not fit in a frame. */
 	STSAFE_A120_EMULATOR_STATUS_BUFFER_LENGTH_EXCEEDED = 0x06,
-	/** No such data zone. */
+	/** No such data zone or private key slot. */
 	STSAFE_A120_EMULATOR_STATUS_ENTRY_NOT_FOUND = 0x10,
 	/** The MAC sequence counter has reached its maximum. */
 	STSAFE_A120_EMULATOR_STATUS_MAC_COUNTER_MAXIMUM_REACHED = 0x09,
-	/** The host key slot is empty: no C-MAC can be checked. */
+	/** The host key slot is empty (C-MAC), or the private key slot holds no key (signature). */
 	STSAFE_A120_EMULATOR_STATUS_KEY_NOT_FOUND = 0x0a,
 	/** The host MAC key is blocked after too many wrong C-MACs. */
 	STSAFE_A120_EMULATOR_STATUS_KEY_BLOCKED = 0x0b,
 	/**
-	 * The access condition of the zone or of the command is not satisfied, or the host key slot
-	 * cannot be written: provisioning method forbidden, or slot already provisioned.
+	 * The access condition of the zone or of the command is not satisfied, the host key slot
+	 * cannot be written (provisioning method forbidden, or slot already provisioned), or the
+	 * private key slot forbids key generation.
 	 */
 	STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED = 0x11,
+	/** Update of a counter zone: its data change with Decrement only. */
+	STSAFE_A120_EMULATOR_STATUS_WRONG_ZONE_TYPE = 0x12,
 	/** The access goes beyond the end of the zone. */
 	STSAFE_A120_EMULATOR_STATUS_BOUNDARY_EXCEEDED = 0x14,
 	/** The C-MAC of the command is wrong. */
 	STSAFE_A120_EMULATOR_STATUS_INVALID_C_MAC = 0x16,
 	/** The encrypted command data is not made of whole blocks, or its padding is wrong. */
 	STSAFE_A120_EMULATOR_STATUS_COMMAND_DECRYPTION_ERROR = 0x18,
+	/** The private key slot forbids signature generation. */
+	STSAFE_A120_EMULATOR_STATUS_WRONG_KEY_USAGE = 0x1b,
 };
+
+/** Access condition of a data zone, for Read and for Update. */
+enum stsafe_a120_emulator_zone_access {
+	/** Always granted. */
+	STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS = 0,
+	/** Granted to a command with a valid C-MAC (host session). */
+	STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST = 1,
+	/** Never granted. */
+	STSAFE_A120_EMULATOR_ZONE_ACCESS_NEVER = 7,
+};
+
+/**
+ * Data partition of the SPL05 profile (AN6053 table 4): zone 0 holds the device certificate
+ * (update never granted); zones 1 to 4, of 1000 bytes, are meant for the certificates of the
+ * private key slots 1 to 4; zones 5 to 8, of 64 bytes, are counter zones; zones 9, 10 and 11
+ * hold 5120, 3072 and 2944 bytes. Every other access condition is always granted on a new device.
+ */
+#define STSAFE_A120_EMULATOR_ZONE_COUNT 12U
 
 /** Zone 0: device certificate, read always granted, update never granted. */
 #define STSAFE_A120_EMULATOR_CERTIFICATE_ZONE 0U
 
 /** Size of the certificate zone. */
-#define STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE 1024U
+#define STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE 1000U
 
-/** Zone 1: data, read and update always granted. */
+/** Zone 1: data or the certificate of private key slot 1, read and update always granted. */
 #define STSAFE_A120_EMULATOR_DATA_ZONE 1U
 
-/** Size of the data zone. */
-#define STSAFE_A120_EMULATOR_DATA_ZONE_SIZE 512U
+/** Size of zones 1 to 4. */
+#define STSAFE_A120_EMULATOR_DATA_ZONE_SIZE 1000U
 
-/** Zone 2: data protected by the host session: read and update need a valid C-MAC. */
-#define STSAFE_A120_EMULATOR_PROTECTED_ZONE 2U
+/** First counter zone. */
+#define STSAFE_A120_EMULATOR_COUNTER_ZONE 5U
 
-/** Size of the protected zone. */
-#define STSAFE_A120_EMULATOR_PROTECTED_ZONE_SIZE 64U
+/** Size of the counter zones. */
+#define STSAFE_A120_EMULATOR_COUNTER_ZONE_SIZE 64U
 
-/** Number of data zones. */
-#define STSAFE_A120_EMULATOR_ZONE_COUNT 3U
+/** Private key slot of the device key, P-256, generated by the emulator: no key generation. */
+#define STSAFE_A120_EMULATOR_DEVICE_KEY_SLOT 0U
+
+/** Ephemeral private key slot: key generation allowed, signature forbidden. */
+#define STSAFE_A120_EMULATOR_EPHEMERAL_KEY_SLOT 0xffU
+
+/** Number of private key slots: 0 to 4, and the ephemeral slot. */
+#define STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT 6U
+
+/** Largest public key: an uncompressed P-521 point, 0x04 then X and Y of 66 bytes. */
+#define STSAFE_A120_EMULATOR_PUBLIC_KEY_SIZE_MAX 133U
+
+/** Curves of the key pairs that the emulator generates. */
+enum stsafe_a120_emulator_curve {
+	/** NIST P-256. */
+	STSAFE_A120_EMULATOR_CURVE_NIST_P256,
+	/** NIST P-384. */
+	STSAFE_A120_EMULATOR_CURVE_NIST_P384,
+	/** NIST P-521. */
+	STSAFE_A120_EMULATOR_CURVE_NIST_P521,
+};
+
+/** Content of a private key slot. */
+struct stsafe_a120_emulator_private_key_slot {
+	/** The slot holds a key pair. */
+	bool present;
+	/** Curve of the key pair. */
+	enum stsafe_a120_emulator_curve curve;
+	/** Usage limit given when the key pair was generated. Not enforced. */
+	uint16_t usage_limit;
+};
 
 /** Counters since the last reset: power-ups, I2C traffic, commands, power sequence violations. */
 struct stsafe_a120_emulator_statistics {
@@ -277,6 +341,58 @@ int stsafe_a120_emulator_read_zone(const struct emul *target, uint8_t zone, size
  */
 int stsafe_a120_emulator_write_zone(const struct emul *target, uint8_t zone, size_t offset,
 				    const uint8_t *content, size_t length);
+
+/**
+ * @brief Change the access conditions of a data zone, as a change of access condition would (to a
+ * stricter one on the real device).
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param zone Zone index.
+ * @param read_access Access condition of Read.
+ * @param update_access Access condition of Update.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such zone.
+ */
+int stsafe_a120_emulator_set_zone_access(const struct emul *target, uint8_t zone,
+					 enum stsafe_a120_emulator_zone_access read_access,
+					 enum stsafe_a120_emulator_zone_access update_access);
+
+/**
+ * @brief Get the content of a private key slot.
+ *
+ * The device key of slot 0 is generated by the first command or call that needs it.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param slot Slot number: 0 to 4, or STSAFE_A120_EMULATOR_EPHEMERAL_KEY_SLOT.
+ * @param[out] content Content of the slot.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such slot.
+ * @retval -EIO    The device key could not be generated.
+ */
+int stsafe_a120_emulator_get_private_key_slot(
+	const struct emul *target, uint8_t slot,
+	struct stsafe_a120_emulator_private_key_slot *content);
+
+/**
+ * @brief Get the public key of the key pair of a private key slot, for the tests that check a
+ * signature.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param slot Slot number.
+ * @param[out] public_key Uncompressed point: 0x04, X, then Y.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the public key.
+ *
+ * @retval 0        Success.
+ * @retval -EINVAL  No such slot.
+ * @retval -ENOENT  The slot holds no key pair.
+ * @retval -ENOBUFS The buffer is too small.
+ * @retval -EIO     The device key could not be generated, or PSA failed.
+ */
+int stsafe_a120_emulator_get_public_key(const struct emul *target, uint8_t slot,
+					uint8_t *public_key, size_t size, size_t *length);
 
 /**
  * @brief Enable or disable the standby mode, as the LOW POWER MODE attribute would.

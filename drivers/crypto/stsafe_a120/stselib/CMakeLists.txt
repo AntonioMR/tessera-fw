@@ -43,10 +43,13 @@ zephyr_library_named(stselib)
 zephyr_library_sources(
   ${STSELIB_DIR}/core/stse_device.c
   ${STSELIB_DIR}/core/stse_frame.c
+  ${STSELIB_DIR}/core/stse_generic_typedef.c
   ${STSELIB_DIR}/api/stse_device_management.c
   ${STSELIB_DIR}/api/stse_data_storage.c
+  ${STSELIB_DIR}/services/stsafea/stsafea_asymmetric_key_slots.c
   ${STSELIB_DIR}/services/stsafea/stsafea_commands.c
   ${STSELIB_DIR}/services/stsafea/stsafea_data_partition.c
+  ${STSELIB_DIR}/services/stsafea/stsafea_ecc.c
   ${STSELIB_DIR}/services/stsafea/stsafea_echo.c
   ${STSELIB_DIR}/services/stsafea/stsafea_frame_transfer.c
   ${STSELIB_DIR}/services/stsafea/stsafea_host_key_slot.c

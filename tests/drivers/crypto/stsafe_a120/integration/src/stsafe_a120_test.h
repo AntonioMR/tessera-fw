@@ -68,8 +68,11 @@ static const struct i2c_dt_spec stsafe_a120_test_bus = I2C_DT_SPEC_GET(STSAFE_A1
 /** Largest response data: the longest frame without its status. */
 #define STSAFE_A120_TEST_RESPONSE_DATA_SIZE_MAX (STSAFE_A120_TEST_FRAME_SIZE_MAX - 1U)
 
-/** Longest processing time of the emulator: Read. */
-#define STSAFE_A120_TEST_PROCESSING_TIME_MAX_MS 23
+/** Longest processing time of the emulator: Generate Signature. */
+#define STSAFE_A120_TEST_PROCESSING_TIME_MAX_MS 37
+
+/** Data zone that the tests protect with the host session (access conditions host). */
+#define STSAFE_A120_TEST_PROTECTED_ZONE 2U
 
 /** Response of the emulator, read by stsafe_a120_test_read_response(). */
 struct stsafe_a120_test_response {

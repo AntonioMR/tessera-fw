@@ -321,8 +321,11 @@ Emulators:
 - ST25DV (`drivers/nfc/st25dv/emulator/`, suites `tests/drivers/nfc/st25dv/integration/` and
   `tests/lib/services/nfc/integration/`).
 - STSAFE-A120 (`drivers/crypto/stsafe_a120/emulator/`, suite
-  `tests/drivers/crypto/stsafe_a120/integration/`): the power sequence on the supply switch and
-  RESET lines, and the frames and commands of STSELib that the driver sends. A suite that uses it
+  `tests/drivers/crypto/stsafe_a120/integration/` and `tests/lib/services/crypto/integration/`):
+  the power sequence on the supply switch and RESET lines, and the frames and commands of STSELib
+  that the driver sends, with the data partition and the private key slots of the SPL05 profile.
+  Its key pairs and signatures are computed with PSA, which checks the signatures in the tests
+  too. A suite that uses it
   has the power domain of the node in its devicetree (`power-domain-gpio`, as in
   `app/boards/native_sim.overlay`). What it models and infers is in its fidelity sheet,
   `drivers/crypto/stsafe_a120/emulator/README.md`.
@@ -404,7 +407,12 @@ Suites:
 - STSAFE-A120 (`tests/drivers/crypto/stsafe_a120/hardware/`): echo, with the time of a call that
   powers the device; serial number; the serial number is the INTEGER of 11 bytes at offset 15 of
   the device certificate, where STSELib reads it; pairing with the development host keys, an Echo
-  with a C-MAC and an R-MAC, skipped on a unit that is not paired yet.
+  with a C-MAC and an R-MAC, skipped on a unit that is not paired yet; private key table, with the
+  P-256 device key in slot 0; a key pair generated in slot 4, with the times of Generate Key and
+  Generate Signature, whose signature the unit verifies with PSA; a second key pair in the same
+  slot, which must replace the first; a challenge signed by the device key, printed for a check
+  against the device certificate on the host. The key tests replace the key pair of slot 4 at
+  each run: run them on a development unit.
 
 The provisioning data have no backend in the UICR yet: until they have one, the STSAFE-A120 suite
 and the pairing tool hold the development host keys in the emulated provisioning data, in RAM.
