@@ -16,6 +16,7 @@ target_include_directories(app PRIVATE
 )
 target_sources(app PRIVATE
   src/crypto_test.c
+  src/test_keys.c
   src/test_pairing.c
   src/test_power.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c

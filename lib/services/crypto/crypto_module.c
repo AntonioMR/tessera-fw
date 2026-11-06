@@ -3,24 +3,35 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Crypto service: module, requests, power and state. See <tessera/crypto.h> and
- * <tessera/crypto_interface.h>.
+ * Crypto service: module, requests, power, state, and the operations of the secure element. See
+ * <tessera/crypto.h>, <tessera/crypto_interface.h> and crypto_module.h.
  *
  * The service owns the STSAFE-A120: its operations run on the module queue, one at a time, as
  * requests of the module runtime. The service holds a power reference on the device from the
  * start of an operation, and releases it after CONFIG_TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS without
  * an operation, so that close operations share one power-up. In the Error state and in the
  * transient application states it switches the device off and refuses new operations.
+ *
+ * Keys of the private key slots. The record in the zone of a slot (crypto_key_record.h) makes its
+ * key exist: generation writes it after the key pair, destruction erases its version byte. The
+ * zones are read and written with the C-MAC and R-MAC of the host session. The service keeps what
+ * it has learnt of each slot (a key or none, and its curve) until it stops, so that a signature
+ * costs one command; the device key of slot 0, which has no record, is found in the private key
+ * table of the device.
  */
 
 #include <errno.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/zbus/zbus.h>
 
@@ -32,6 +43,8 @@
 #include <tessera/drivers/stsafe_a120.h>
 #include <tessera/module_runtime.h>
 
+#include "crypto_key_record.h"
+#include "crypto_module.h"
 #include "crypto_status.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
@@ -46,18 +59,73 @@ LOG_MODULE_REGISTER(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 /** Longest wait to publish or read a zbus message. */
 #define CRYPTO_MODULE_CHANNEL_TIMEOUT K_MSEC(100)
 
+/** Number of private key slots that the service knows: 0 to TESSERA_CRYPTO_PRIVATE_SLOT_LAST. */
+#define CRYPTO_MODULE_KEY_COUNT (TESSERA_CRYPTO_PRIVATE_SLOT_LAST + 1U)
+
+/** Largest digest: SHA-512. */
+#define CRYPTO_MODULE_DIGEST_SIZE_MAX 64U
+
+/** Start of the device certificate: a DER SEQUENCE with a length on two bytes. */
+#define CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE 4U
+
 /** Operation of a request. */
 enum crypto_module_operation {
 	CRYPTO_MODULE_OPERATION_PAIR,
 	CRYPTO_MODULE_OPERATION_CHECK_PAIRING,
+	CRYPTO_MODULE_OPERATION_GENERATE_KEY,
+	CRYPTO_MODULE_OPERATION_GET_KEY,
+	CRYPTO_MODULE_OPERATION_EXPORT_PUBLIC_KEY,
+	CRYPTO_MODULE_OPERATION_SIGN_DIGEST,
+	CRYPTO_MODULE_OPERATION_DESTROY_KEY,
+	CRYPTO_MODULE_OPERATION_READ_CERTIFICATE,
 };
 
 /** The request slot and the data of its request. */
 struct crypto_module_request {
-	/** Request slot of the module runtime. */
+	/** Request slot of the module runtime: its result is a PSA status. */
 	struct module_runtime_request request;
 	/** Operation. */
 	enum crypto_module_operation operation;
+	/** Private key slot. */
+	uint8_t slot;
+	/** Size of the key pair in bits: to generate, or found. */
+	size_t bits;
+	/** Input: digest. Output: public key, signature or certificate. */
+	uint8_t data[TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX];
+	/** Length of the data. */
+	size_t length;
+	/** Size of the buffer of the caller for the output. */
+	size_t size;
+};
+
+/** What the service knows of a private key slot. */
+enum crypto_module_key_state {
+	/** Not learnt yet. */
+	CRYPTO_MODULE_KEY_UNKNOWN,
+	/** No key. */
+	CRYPTO_MODULE_KEY_ABSENT,
+	/** A key, of known curve. */
+	CRYPTO_MODULE_KEY_PRESENT,
+	/** A record that is not consistent. */
+	CRYPTO_MODULE_KEY_CORRUPT,
+};
+
+/** A private key slot, as the service knows it. */
+struct crypto_module_key {
+	/** What the service knows. */
+	enum crypto_module_key_state state;
+	/** Curve of the key, when present. */
+	enum stsafe_a120_curve curve;
+};
+
+/** Effect of an operation on the health of the service. */
+enum crypto_module_health {
+	/** No call of the driver succeeded or failed: the health stays as it is. */
+	CRYPTO_MODULE_HEALTH_UNCHANGED,
+	/** The secure element answered a call. */
+	CRYPTO_MODULE_HEALTH_ANSWERED,
+	/** A call of the driver failed with a fault. */
+	CRYPTO_MODULE_HEALTH_FAULT,
 };
 
 static int crypto_module_init(void);
@@ -80,6 +148,16 @@ static bool crypto_module_powered;
  * only.
  */
 static bool crypto_module_stopped;
+
+/* Private key slots 0 to 4, as the service knows them. Module queue only. */
+static struct crypto_module_key crypto_module_keys[CRYPTO_MODULE_KEY_COUNT];
+
+/* Effect of the operation in progress on the health. Module queue only. */
+static enum crypto_module_health crypto_module_operation_health;
+
+/* Key record of the operation in progress, and its encoded form. Module queue only. */
+static struct crypto_key_record crypto_module_record;
+static uint8_t crypto_module_record_buffer[CRYPTO_KEY_RECORD_SIZE_MAX];
 
 /* State published on crypto_state_channel. Changed on the module queue only. */
 static struct crypto_state_message crypto_module_state = {
@@ -113,14 +191,14 @@ static void crypto_module_set_state(const struct crypto_state_message *state)
 }
 
 /**
- * @brief Tell whether the result of an operation shows a fault of the secure element.
+ * @brief Tell whether the result of a call of the driver shows a fault of the secure element.
  *
- * @param result Result of the operation.
+ * @param result Result of the call.
  *
  * @retval true  No answer, not an STSAFE-A120, or a power or bus error.
- * @retval false Success, or an answer of the secure element: a refusal, a missing key, an
- *               invalid argument, a corrupted response (the next one may be right), or an
- *               operation refused because the service is stopped.
+ * @retval false Success, or an answer of the secure element: a refusal, a missing key or slot,
+ *               an invalid argument, a buffer too small, or a corrupted response (the next one
+ *               may be right).
  */
 static bool crypto_module_is_fault(int result)
 {
@@ -132,8 +210,8 @@ static bool crypto_module_is_fault(int result)
 	case -EALREADY:
 	case -EINVAL:
 	case -ENOTSUP:
+	case -ENOBUFS:
 	case -EBADMSG:
-	case -ESHUTDOWN:
 		return false;
 	default:
 		return true;
@@ -141,26 +219,408 @@ static bool crypto_module_is_fault(int result)
 }
 
 /**
- * @brief Health after an operation.
+ * @brief Note the result of a call of the driver for the health of the service, and pass it on.
  *
- * A success clears a fault, and a fault sets it. Other results leave the health unchanged.
+ * A fault in any call of an operation makes the service unhealthy; otherwise a success makes it
+ * healthy again.
  *
- * @param result Result of the operation.
+ * @param result Result of the call.
  *
- * @return New health.
+ * @return The result.
  */
-static bool crypto_module_health_after(int result)
+static int crypto_module_device_result(int result)
 {
-	if (result == 0) {
-		return true;
-	}
-
 	if (crypto_module_is_fault(result)) {
 		LOG_ERR("Secure element fault (%d)", result);
-		return false;
+		crypto_module_operation_health = CRYPTO_MODULE_HEALTH_FAULT;
+	} else if ((result == 0) &&
+		   (crypto_module_operation_health == CRYPTO_MODULE_HEALTH_UNCHANGED)) {
+		crypto_module_operation_health = CRYPTO_MODULE_HEALTH_ANSWERED;
+	} else {
+		/* An answer of the secure element that is not a success: no change. */
 	}
 
-	return crypto_module_state.healthy;
+	return result;
+}
+
+/**
+ * @brief Curve of a NIST key pair.
+ *
+ * @param bits Size of the key pair in bits.
+ *
+ * @return Curve, STSAFE_A120_CURVE_OTHER for a size other than 256, 384 or 521 bits.
+ */
+static enum stsafe_a120_curve crypto_module_curve(size_t bits)
+{
+	switch (bits) {
+	case 256U:
+		return STSAFE_A120_CURVE_NIST_P256;
+	case 384U:
+		return STSAFE_A120_CURVE_NIST_P384;
+	case 521U:
+		return STSAFE_A120_CURVE_NIST_P521;
+	default:
+		return STSAFE_A120_CURVE_OTHER;
+	}
+}
+
+/**
+ * @brief Size of a NIST key pair of a curve.
+ *
+ * @param curve Curve.
+ *
+ * @return Size in bits, 0 for another curve.
+ */
+static size_t crypto_module_bits(enum stsafe_a120_curve curve)
+{
+	switch (curve) {
+	case STSAFE_A120_CURVE_NIST_P256:
+		return 256U;
+	case STSAFE_A120_CURVE_NIST_P384:
+		return 384U;
+	case STSAFE_A120_CURVE_NIST_P521:
+		return 521U;
+	default:
+		return 0;
+	}
+}
+
+/**
+ * @brief Read the record of a slot from its zone, and learn the slot from it.
+ *
+ * @param slot Slot number, 1 to TESSERA_CRYPTO_PRIVATE_SLOT_LAST.
+ *
+ * @retval PSA_SUCCESS              A consistent record, in crypto_module_record.
+ * @retval PSA_ERROR_INVALID_HANDLE No record: the slot holds no key.
+ * @retval PSA_ERROR_DATA_CORRUPT   A record that is not consistent.
+ * @return Otherwise the status of the read.
+ */
+static psa_status_t crypto_module_read_record(uint8_t slot)
+{
+	struct crypto_module_key *key = &crypto_module_keys[slot];
+	int result;
+
+	result = crypto_module_device_result(stsafe_a120_read_zone(
+		crypto_module_device, slot, 0, crypto_module_record_buffer,
+		sizeof(crypto_module_record_buffer), STSAFE_A120_PROTECTION_HOST_MAC));
+	if (result < 0) {
+		return crypto_status_from_error(result);
+	}
+
+	switch (crypto_key_record_parse(crypto_module_record_buffer,
+					sizeof(crypto_module_record_buffer), slot,
+					&crypto_module_record)) {
+	case 0:
+		key->state = CRYPTO_MODULE_KEY_PRESENT;
+		key->curve = crypto_module_curve(crypto_module_record.bits);
+		return PSA_SUCCESS;
+	case -ENOENT:
+		key->state = CRYPTO_MODULE_KEY_ABSENT;
+		return PSA_ERROR_INVALID_HANDLE;
+	default:
+		LOG_ERR("Record of private key slot %u not consistent", slot);
+		key->state = CRYPTO_MODULE_KEY_CORRUPT;
+		return PSA_ERROR_DATA_CORRUPT;
+	}
+}
+
+/**
+ * @brief Learn the device key of slot 0 from the private key table of the device.
+ *
+ * @return PSA_SUCCESS, or the status of the read of the table.
+ */
+static psa_status_t crypto_module_read_device_key(void)
+{
+	struct stsafe_a120_private_key_slot slots[STSAFE_A120_PRIVATE_KEY_SLOT_COUNT];
+	struct crypto_module_key *key = &crypto_module_keys[STSAFE_A120_DEVICE_KEY_SLOT];
+	size_t count = 0;
+	int result;
+
+	result = crypto_module_device_result(stsafe_a120_read_private_key_table(
+		crypto_module_device, slots, ARRAY_SIZE(slots), &count));
+	if (result < 0) {
+		return crypto_status_from_error(result);
+	}
+
+	key->state = CRYPTO_MODULE_KEY_ABSENT;
+	for (size_t index = 0; index < count; index++) {
+		if ((slots[index].slot == STSAFE_A120_DEVICE_KEY_SLOT) && slots[index].present &&
+		    (slots[index].curve != STSAFE_A120_CURVE_OTHER)) {
+			key->state = CRYPTO_MODULE_KEY_PRESENT;
+			key->curve = slots[index].curve;
+		}
+	}
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Find the key of a slot: from what the service knows, else from the device.
+ *
+ * @param slot Slot number, 0 to TESSERA_CRYPTO_PRIVATE_SLOT_LAST.
+ *
+ * @retval PSA_SUCCESS              The slot holds a key: its curve is in crypto_module_keys.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval PSA_ERROR_DATA_CORRUPT   The record of the slot is not consistent.
+ * @return Otherwise the status of the reading.
+ */
+static psa_status_t crypto_module_find_key(uint8_t slot)
+{
+	const struct crypto_module_key *key = &crypto_module_keys[slot];
+	psa_status_t status;
+
+	if (key->state == CRYPTO_MODULE_KEY_UNKNOWN) {
+		status = (slot == STSAFE_A120_DEVICE_KEY_SLOT) ? crypto_module_read_device_key()
+							       : crypto_module_read_record(slot);
+		if ((status != PSA_SUCCESS) && (key->state == CRYPTO_MODULE_KEY_UNKNOWN)) {
+			return status;
+		}
+	}
+
+	switch (key->state) {
+	case CRYPTO_MODULE_KEY_PRESENT:
+		return PSA_SUCCESS;
+	case CRYPTO_MODULE_KEY_CORRUPT:
+		return PSA_ERROR_DATA_CORRUPT;
+	default:
+		return PSA_ERROR_INVALID_HANDLE;
+	}
+}
+
+/**
+ * @brief Generate a key pair in a free slot, then write its record.
+ *
+ * @param request Request: slot and size of the key pair.
+ *
+ * @return Status, see crypto_module_generate_key().
+ */
+static psa_status_t crypto_module_run_generate_key(struct crypto_module_request *request)
+{
+	struct crypto_module_key *key = &crypto_module_keys[request->slot];
+	struct crypto_key_record *record = &crypto_module_record;
+	const enum stsafe_a120_curve curve = crypto_module_curve(request->bits);
+	size_t record_length;
+	psa_status_t status;
+	int result;
+
+	status = crypto_module_find_key(request->slot);
+	if ((status == PSA_SUCCESS) || (status == PSA_ERROR_DATA_CORRUPT)) {
+		return PSA_ERROR_ALREADY_EXISTS;
+	}
+	if (status != PSA_ERROR_INVALID_HANDLE) {
+		return status;
+	}
+
+	record->slot = request->slot;
+	record->type = PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1);
+	record->bits = request->bits;
+	result = crypto_module_device_result(stsafe_a120_generate_key_pair(
+		crypto_module_device, request->slot, curve, record->public_key,
+		sizeof(record->public_key), &record->public_key_length));
+	if (result < 0) {
+		return crypto_status_from_error(result);
+	}
+
+	record_length = crypto_key_record_encode(record, crypto_module_record_buffer);
+	result = crypto_module_device_result(stsafe_a120_update_zone(
+		crypto_module_device, request->slot, 0, crypto_module_record_buffer, record_length,
+		STSAFE_A120_PROTECTION_HOST_MAC));
+	if (result < 0) {
+		/* The response may be lost after the write: read the record again next time. */
+		LOG_WRN("Key of private key slot %u not recorded (%d)", request->slot, result);
+		key->state = CRYPTO_MODULE_KEY_UNKNOWN;
+		return crypto_status_from_error(result);
+	}
+
+	key->state = CRYPTO_MODULE_KEY_PRESENT;
+	key->curve = curve;
+	LOG_INF("Key pair of %zu bits generated in private key slot %u", request->bits,
+		request->slot);
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Read the public key of a slot from its record, into the data of the request.
+ *
+ * @param request Request: slot. Output: public key and its length.
+ *
+ * @return Status, see crypto_module_export_public_key().
+ */
+static psa_status_t crypto_module_run_export_public_key(struct crypto_module_request *request)
+{
+	psa_status_t status;
+
+	status = crypto_module_read_record(request->slot);
+	if (status == PSA_SUCCESS) {
+		memcpy(request->data, crypto_module_record.public_key,
+		       crypto_module_record.public_key_length);
+		request->length = crypto_module_record.public_key_length;
+	}
+
+	return status;
+}
+
+/**
+ * @brief Sign the digest of the request with the key of a slot.
+ *
+ * @param request Request: slot, digest, size of the buffer of the caller. Output: signature and
+ *                its length.
+ *
+ * @return Status, see crypto_module_sign_digest().
+ */
+static psa_status_t crypto_module_run_sign_digest(struct crypto_module_request *request)
+{
+	struct crypto_module_key *key = &crypto_module_keys[request->slot];
+	uint8_t signature[STSAFE_A120_SIGNATURE_SIZE_MAX];
+	size_t signature_length = 0;
+	psa_status_t status;
+	int result;
+
+	status = crypto_module_find_key(request->slot);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+	if (request->size < (2U * PSA_BITS_TO_BYTES(crypto_module_bits(key->curve)))) {
+		return PSA_ERROR_BUFFER_TOO_SMALL;
+	}
+
+	/* Separate buffers: the R-MAC of a protected command covers the digest after the
+	 * response.
+	 */
+	result = crypto_module_device_result(stsafe_a120_sign_digest(
+		crypto_module_device, request->slot, key->curve, request->data, request->length,
+		signature, sizeof(signature), &signature_length));
+	if (result == -ENOENT) {
+		LOG_ERR("Private key slot %u has a record but no key pair", request->slot);
+		key->state = CRYPTO_MODULE_KEY_UNKNOWN;
+		return PSA_ERROR_DATA_CORRUPT;
+	}
+	if (result < 0) {
+		return crypto_status_from_error(result);
+	}
+
+	memcpy(request->data, signature, signature_length);
+	request->length = signature_length;
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Erase the record of a slot.
+ *
+ * @param request Request: slot.
+ *
+ * @return Status, see crypto_module_destroy_key().
+ */
+static psa_status_t crypto_module_run_destroy_key(struct crypto_module_request *request)
+{
+	struct crypto_module_key *key = &crypto_module_keys[request->slot];
+	const uint8_t no_record = 0x00;
+	psa_status_t status;
+	int result;
+
+	status = crypto_module_find_key(request->slot);
+	if ((status != PSA_SUCCESS) && (status != PSA_ERROR_DATA_CORRUPT)) {
+		return status;
+	}
+
+	result = crypto_module_device_result(
+		stsafe_a120_update_zone(crypto_module_device, request->slot, 0, &no_record,
+					sizeof(no_record), STSAFE_A120_PROTECTION_HOST_MAC));
+	if (result < 0) {
+		key->state = CRYPTO_MODULE_KEY_UNKNOWN;
+		return crypto_status_from_error(result);
+	}
+
+	key->state = CRYPTO_MODULE_KEY_ABSENT;
+	LOG_INF("Key of private key slot %u destroyed", request->slot);
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Read the device certificate into the data of the request: its DER header gives its
+ * length.
+ *
+ * @param request Output: certificate and its length.
+ *
+ * @return Status, see tessera_crypto_read_device_certificate().
+ */
+static psa_status_t crypto_module_run_read_certificate(struct crypto_module_request *request)
+{
+	size_t length;
+	int result;
+
+	result = crypto_module_device_result(stsafe_a120_read_zone(
+		crypto_module_device, STSAFE_A120_CERTIFICATE_ZONE, 0, request->data,
+		CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE, STSAFE_A120_PROTECTION_NONE));
+	if (result < 0) {
+		return crypto_status_from_error(result);
+	}
+
+	length = CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE + sys_get_be16(&request->data[2]);
+	if ((request->data[0] != 0x30U) || (request->data[1] != 0x82U) ||
+	    (length > sizeof(request->data))) {
+		LOG_ERR("No certificate in the certificate zone");
+		return PSA_ERROR_DATA_CORRUPT;
+	}
+
+	result = crypto_module_device_result(stsafe_a120_read_zone(
+		crypto_module_device, STSAFE_A120_CERTIFICATE_ZONE,
+		CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE,
+		&request->data[CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE],
+		length - CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE, STSAFE_A120_PROTECTION_NONE));
+	if (result < 0) {
+		return crypto_status_from_error(result);
+	}
+
+	request->length = length;
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Execute the operation of a request, the secure element powered.
+ *
+ * @param request Request.
+ *
+ * @return Status of the operation.
+ */
+static psa_status_t crypto_module_execute(struct crypto_module_request *request)
+{
+	psa_status_t status;
+	int result;
+
+	switch (request->operation) {
+	case CRYPTO_MODULE_OPERATION_PAIR:
+		result = crypto_module_device_result(stsafe_a120_pair(crypto_module_device));
+		if (result == 0) {
+			LOG_INF("Secure element paired");
+		}
+		return crypto_status_from_error(result);
+	case CRYPTO_MODULE_OPERATION_CHECK_PAIRING:
+		return crypto_status_from_error(crypto_module_device_result(
+			stsafe_a120_check_pairing(crypto_module_device)));
+	case CRYPTO_MODULE_OPERATION_GENERATE_KEY:
+		return crypto_module_run_generate_key(request);
+	case CRYPTO_MODULE_OPERATION_GET_KEY:
+		status = crypto_module_find_key(request->slot);
+		if (status == PSA_SUCCESS) {
+			request->bits = crypto_module_bits(crypto_module_keys[request->slot].curve);
+		}
+		return status;
+	case CRYPTO_MODULE_OPERATION_EXPORT_PUBLIC_KEY:
+		return crypto_module_run_export_public_key(request);
+	case CRYPTO_MODULE_OPERATION_SIGN_DIGEST:
+		return crypto_module_run_sign_digest(request);
+	case CRYPTO_MODULE_OPERATION_DESTROY_KEY:
+		return crypto_module_run_destroy_key(request);
+	case CRYPTO_MODULE_OPERATION_READ_CERTIFICATE:
+		return crypto_module_run_read_certificate(request);
+	default:
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
 }
 
 /**
@@ -236,52 +696,49 @@ static void crypto_module_switch_off(struct module_runtime_delayable_work *work)
 /**
  * @brief Run an operation of the secure element, which stays powered until the idle time after it.
  *
- * Publishes the service as busy for the time of the operation.
+ * Publishes the service as busy for the time of the operation, then its health.
  *
- * @param operation Operation.
+ * @param request Request.
  *
- * @retval -ESHUTDOWN The application is in the Error state or a transient state.
- * @return Otherwise the result of the operation, or the error of the power-up.
+ * @retval PSA_ERROR_BAD_STATE The application is in the Error state or a transient state.
+ * @return Otherwise the status of the operation, or of the power-up.
  */
-static int crypto_module_run_operation(enum crypto_module_operation operation)
+static psa_status_t crypto_module_run_operation(struct crypto_module_request *request)
 {
 	struct crypto_state_message state = crypto_module_state;
+	psa_status_t status;
 	int result;
 
 	if (crypto_module_stopped) {
-		return -ESHUTDOWN;
+		return PSA_ERROR_BAD_STATE;
 	}
 
 	state.activity = CRYPTO_ACTIVITY_BUSY;
 	crypto_module_set_state(&state);
+	crypto_module_operation_health = CRYPTO_MODULE_HEALTH_UNCHANGED;
 
 	result = crypto_module_power_on();
 	if (result == 0) {
-		switch (operation) {
-		case CRYPTO_MODULE_OPERATION_PAIR:
-			result = stsafe_a120_pair(crypto_module_device);
-			if (result == 0) {
-				LOG_INF("Secure element paired");
-			}
-			break;
-		case CRYPTO_MODULE_OPERATION_CHECK_PAIRING:
-			result = stsafe_a120_check_pairing(crypto_module_device);
-			break;
-		default:
-			result = -EINVAL;
-			break;
-		}
-
+		status = crypto_module_execute(request);
 		(void)module_runtime_delayable_work_reschedule(
 			&crypto_module_power_off_work,
 			K_MSEC(CONFIG_TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS));
+	} else {
+		/* A power-up that fails is a fault; one that succeeds proves nothing. */
+		status = crypto_status_from_error(crypto_module_device_result(result));
 	}
 
 	state.activity = CRYPTO_ACTIVITY_IDLE;
-	state.healthy = crypto_module_health_after(result);
+	if (crypto_module_operation_health == CRYPTO_MODULE_HEALTH_FAULT) {
+		state.healthy = false;
+	} else if (crypto_module_operation_health == CRYPTO_MODULE_HEALTH_ANSWERED) {
+		state.healthy = true;
+	} else {
+		/* No call of the driver: the health stays as it is. */
+	}
 	crypto_module_set_state(&state);
 
-	return result;
+	return status;
 }
 
 /**
@@ -289,49 +746,318 @@ static int crypto_module_run_operation(enum crypto_module_operation operation)
  *
  * @param request Request slot.
  *
- * @return Result of the operation.
+ * @return PSA status of the operation.
  */
 static int crypto_module_handle_request(struct module_runtime_request *request)
 {
-	const struct crypto_module_request *crypto_request =
+	struct crypto_module_request *crypto_request =
 		CONTAINER_OF(request, struct crypto_module_request, request);
 
-	return crypto_module_run_operation(crypto_request->operation);
+	return crypto_module_run_operation(crypto_request);
 }
 
 /**
- * @brief Run an operation as a request on the module queue and wait for its end.
+ * @brief Take the request slot, within the request timeout.
  *
- * @param operation Operation.
+ * @param end End of the time the caller waits.
  *
- * @retval PSA_ERROR_BAD_STATE The module is not initialised.
- * @return Otherwise the status of the operation.
+ * @retval PSA_SUCCESS                     The caller holds the slot.
+ * @retval PSA_ERROR_BAD_STATE             The module is not initialised.
+ * @retval PSA_ERROR_COMMUNICATION_FAILURE The slot did not become free in time.
  */
-static psa_status_t crypto_module_call(enum crypto_module_operation operation)
+static psa_status_t crypto_module_take(k_timepoint_t end)
 {
-	const k_timepoint_t end =
-		sys_timepoint_calc(K_MSEC(CONFIG_TESSERA_CRYPTO_REQUEST_TIMEOUT_MS));
-	int result;
-
-	result = module_runtime_request_take(&crypto_module_request.request, end);
-	if (result == -ENODEV) {
+	switch (module_runtime_request_take(&crypto_module_request.request, end)) {
+	case 0:
+		return PSA_SUCCESS;
+	case -ENODEV:
 		return PSA_ERROR_BAD_STATE;
+	default:
+		return PSA_ERROR_COMMUNICATION_FAILURE;
 	}
-	if (result != 0) {
-		return crypto_status_from_error(result);
-	}
+}
 
+/**
+ * @brief Run the request of the held slot and wait for its end.
+ *
+ * @param operation Operation, its data filled in.
+ * @param end End of the time the caller waits.
+ *
+ * @retval PSA_SUCCESS                     The request ended: its status is in
+ *                                         crypto_module_request.request.result, and the caller
+ *                                         reads its outputs and releases the slot.
+ * @retval PSA_ERROR_COMMUNICATION_FAILURE The caller gave up: the request runs later and
+ *                                         releases the slot.
+ */
+static psa_status_t crypto_module_run(enum crypto_module_operation operation, k_timepoint_t end)
+{
 	crypto_module_request.operation = operation;
 
-	result = module_runtime_request_run(&crypto_module_request.request, end);
-	if (result != 0) {
-		return crypto_status_from_error(result);
+	return (module_runtime_request_run(&crypto_module_request.request, end) == 0)
+		       ? PSA_SUCCESS
+		       : PSA_ERROR_COMMUNICATION_FAILURE;
+}
+
+/**
+ * @brief End of the time a caller waits for an operation, from now.
+ *
+ * @return Time point.
+ */
+static k_timepoint_t crypto_module_deadline(void)
+{
+	return sys_timepoint_calc(K_MSEC(CONFIG_TESSERA_CRYPTO_REQUEST_TIMEOUT_MS));
+}
+
+/**
+ * @brief Run an operation without data on a slot as a request, and wait for its end.
+ *
+ * @param operation Operation.
+ * @param slot Private key slot, or 0.
+ *
+ * @return Status of the operation, or of the request.
+ */
+static psa_status_t crypto_module_call(enum crypto_module_operation operation, uint8_t slot)
+{
+	const k_timepoint_t end = crypto_module_deadline();
+	psa_status_t status;
+
+	status = crypto_module_take(end);
+	if (status != PSA_SUCCESS) {
+		return status;
 	}
 
-	result = crypto_module_request.request.result;
+	crypto_module_request.slot = slot;
+	status = crypto_module_run(operation, end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	status = (psa_status_t)crypto_module_request.request.result;
 	module_runtime_request_release(&crypto_module_request.request);
 
-	return crypto_status_from_error(result);
+	return status;
+}
+
+/**
+ * @brief Run an operation with output data as a request, wait for its end and copy its output.
+ *
+ * @param operation Operation, whose inputs the caller has filled after taking the slot.
+ * @param end End of the time the caller waits.
+ * @param[out] output Buffer of the caller.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the output.
+ *
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL The output does not fit in the buffer.
+ * @return Otherwise the status of the operation, or of the request.
+ */
+static psa_status_t crypto_module_call_with_output(enum crypto_module_operation operation,
+						   k_timepoint_t end, uint8_t *output, size_t size,
+						   size_t *length)
+{
+	psa_status_t status;
+
+	status = crypto_module_run(operation, end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	status = (psa_status_t)crypto_module_request.request.result;
+	if (status == PSA_SUCCESS) {
+		if (crypto_module_request.length > size) {
+			status = PSA_ERROR_BUFFER_TOO_SMALL;
+		} else {
+			memcpy(output, crypto_module_request.data, crypto_module_request.length);
+			*length = crypto_module_request.length;
+		}
+	}
+	module_runtime_request_release(&crypto_module_request.request);
+
+	return status;
+}
+
+/**
+ * @brief Generate a key pair in a private key slot, as a request on the module queue.
+ *
+ * @param slot Slot number.
+ * @param bits Size of the key pair in bits.
+ *
+ * @return Status, see crypto_module.h.
+ */
+psa_status_t crypto_module_generate_key(uint8_t slot, size_t bits)
+{
+	const k_timepoint_t end = crypto_module_deadline();
+	psa_status_t status;
+
+	if ((slot == STSAFE_A120_DEVICE_KEY_SLOT) || (slot >= CRYPTO_MODULE_KEY_COUNT) ||
+	    (crypto_module_curve(bits) == STSAFE_A120_CURVE_OTHER)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_module_take(end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	crypto_module_request.slot = slot;
+	crypto_module_request.bits = bits;
+	status = crypto_module_run(CRYPTO_MODULE_OPERATION_GENERATE_KEY, end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	status = (psa_status_t)crypto_module_request.request.result;
+	module_runtime_request_release(&crypto_module_request.request);
+
+	return status;
+}
+
+/**
+ * @brief Find the key of a private key slot, as a request on the module queue.
+ *
+ * @param slot Slot number.
+ * @param[out] bits Size of the key pair in bits.
+ *
+ * @return Status, see crypto_module.h.
+ */
+psa_status_t crypto_module_get_key(uint8_t slot, size_t *bits)
+{
+	const k_timepoint_t end = crypto_module_deadline();
+	psa_status_t status;
+
+	if (slot >= CRYPTO_MODULE_KEY_COUNT) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_module_take(end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	crypto_module_request.slot = slot;
+	status = crypto_module_run(CRYPTO_MODULE_OPERATION_GET_KEY, end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	status = (psa_status_t)crypto_module_request.request.result;
+	if (status == PSA_SUCCESS) {
+		*bits = crypto_module_request.bits;
+	}
+	module_runtime_request_release(&crypto_module_request.request);
+
+	return status;
+}
+
+/**
+ * @brief Read the public key of a private key slot, as a request on the module queue.
+ *
+ * @param slot Slot number.
+ * @param[out] public_key Public key.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the public key.
+ *
+ * @return Status, see crypto_module.h.
+ */
+psa_status_t crypto_module_export_public_key(uint8_t slot, uint8_t *public_key, size_t size,
+					     size_t *length)
+{
+	const k_timepoint_t end = crypto_module_deadline();
+	psa_status_t status;
+
+	if ((slot == STSAFE_A120_DEVICE_KEY_SLOT) || (slot >= CRYPTO_MODULE_KEY_COUNT)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_module_take(end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	crypto_module_request.slot = slot;
+
+	return crypto_module_call_with_output(CRYPTO_MODULE_OPERATION_EXPORT_PUBLIC_KEY, end,
+					      public_key, size, length);
+}
+
+/**
+ * @brief Sign a digest with the key of a private key slot, as a request on the module queue.
+ *
+ * @param slot Slot number.
+ * @param digest Digest.
+ * @param digest_length Length of the digest.
+ * @param[out] signature Signature.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the signature.
+ *
+ * @return Status, see crypto_module.h.
+ */
+psa_status_t crypto_module_sign_digest(uint8_t slot, const uint8_t *digest, size_t digest_length,
+				       uint8_t *signature, size_t size, size_t *length)
+{
+	const k_timepoint_t end = crypto_module_deadline();
+	psa_status_t status;
+
+	if ((slot >= CRYPTO_MODULE_KEY_COUNT) || (digest_length == 0U) ||
+	    (digest_length > CRYPTO_MODULE_DIGEST_SIZE_MAX)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_module_take(end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	crypto_module_request.slot = slot;
+	memcpy(crypto_module_request.data, digest, digest_length);
+	crypto_module_request.length = digest_length;
+	crypto_module_request.size = size;
+
+	return crypto_module_call_with_output(CRYPTO_MODULE_OPERATION_SIGN_DIGEST, end, signature,
+					      size, length);
+}
+
+/**
+ * @brief Destroy the key of a private key slot, as a request on the module queue.
+ *
+ * @param slot Slot number.
+ *
+ * @return Status, see crypto_module.h.
+ */
+psa_status_t crypto_module_destroy_key(uint8_t slot)
+{
+	if ((slot == STSAFE_A120_DEVICE_KEY_SLOT) || (slot >= CRYPTO_MODULE_KEY_COUNT)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	return crypto_module_call(CRYPTO_MODULE_OPERATION_DESTROY_KEY, slot);
+}
+
+/**
+ * @brief Read the device certificate, as a request on the module queue.
+ *
+ * @param[out] certificate Certificate.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the certificate.
+ *
+ * @return Status, see <tessera/crypto_interface.h>.
+ */
+psa_status_t tessera_crypto_read_device_certificate(uint8_t *certificate, size_t size,
+						    size_t *length)
+{
+	const k_timepoint_t end = crypto_module_deadline();
+	psa_status_t status;
+
+	if ((certificate == NULL) || (length == NULL)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_module_take(end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	return crypto_module_call_with_output(CRYPTO_MODULE_OPERATION_READ_CERTIFICATE, end,
+					      certificate, size, length);
 }
 
 /**
@@ -341,7 +1067,7 @@ static psa_status_t crypto_module_call(enum crypto_module_operation operation)
  */
 psa_status_t tessera_crypto_pair_secure_element(void)
 {
-	return crypto_module_call(CRYPTO_MODULE_OPERATION_PAIR);
+	return crypto_module_call(CRYPTO_MODULE_OPERATION_PAIR, 0);
 }
 
 /**
@@ -351,7 +1077,7 @@ psa_status_t tessera_crypto_pair_secure_element(void)
  */
 psa_status_t tessera_crypto_check_secure_element_pairing(void)
 {
-	return crypto_module_call(CRYPTO_MODULE_OPERATION_CHECK_PAIRING);
+	return crypto_module_call(CRYPTO_MODULE_OPERATION_CHECK_PAIRING, 0);
 }
 
 /**
@@ -359,7 +1085,8 @@ psa_status_t tessera_crypto_check_secure_element_pairing(void)
  * states.
  *
  * The operation in progress has ended: the reaction runs on the module queue after it. The
- * service is quiesced once the secure element is switched off.
+ * service is quiesced once the secure element is switched off. A stopped service forgets what it
+ * knows of the private key slots: the secure element may change before it starts again.
  *
  * @param message Application state.
  */
@@ -374,6 +1101,7 @@ static void crypto_module_on_application_state(const struct application_state_me
 	case APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER:
 	case APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF:
 		crypto_module_stopped = true;
+		memset(crypto_module_keys, 0, sizeof(crypto_module_keys));
 		if (crypto_module_power_off() < 0) {
 			state.healthy = false;
 		}

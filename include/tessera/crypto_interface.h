@@ -21,6 +21,17 @@
  * - No private or secret key is exported, of the secure element or local: the interface exports
  *   public keys only.
  *
+ * Private key slots of the secure element:
+ * - Slot 0 holds the device key (TESSERA_CRYPTO_KEY_ID_DEVICE), a NIST P-256 key pair written by
+ *   STMicroelectronics, whose public key is in the device certificate: it signs, it is never
+ *   generated, exported or destroyed.
+ * - Slots 1 to 4 hold the NIST P-256, P-384 or P-521 key pairs that the interface generates. The
+ *   secure element gives their public key once: the service keeps it in the data zone of the
+ *   slot, read and written with the host session, so a unit must be paired to generate, export
+ *   or destroy them.
+ * - The keys sign hashes with ECDSA (PSA_ALG_ECDSA(hash) or PSA_ALG_ECDSA_ANY), in the secure
+ *   element. To verify a signature, import the public key as a local key.
+ *
  * Operations on local keys, random numbers and hashes run in the context of the caller, on the PSA
  * engine, initialised by tessera_crypto_init(). The engine is thread-safe on the badge (Oberon);
  * on native_sim, the PSA engine of Mbed TLS is not.
@@ -102,6 +113,9 @@ extern "C" {
  */
 #define TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(slot) ((psa_key_id_t)(0x00000300U + (slot)))
 
+/** Largest device certificate: the size of the data zone that holds it. */
+#define TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX 1000U
+
 /**
  * @brief Initialise the PSA engine of the local keys. As psa_crypto_init().
  *
@@ -115,14 +129,23 @@ psa_status_t tessera_crypto_init(void);
 /**
  * @brief Generate a key. As psa_generate_key().
  *
+ * A key of the secure element: lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120, identifier
+ * TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(1 to 4), type
+ * PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1) of 256, 384 or 521 bits, usage
+ * PSA_KEY_USAGE_SIGN_HASH (verification accepted), algorithm none or randomized ECDSA.
+ *
  * @param attributes Attributes of the key: a volatile local key, or a key of the secure element.
  * @param[out] key Identifier of the key.
  *
- * @retval PSA_SUCCESS             Generated.
- * @retval PSA_ERROR_NOT_SUPPORTED A persistent local key, a key of another location, or a key of
- *                                 the secure element that it cannot generate.
- * @retval other                   As psa_generate_key(), or common to the operations of the secure
- *                                 element (see the top of this file).
+ * @retval PSA_SUCCESS                Generated.
+ * @retval PSA_ERROR_ALREADY_EXISTS   The slot holds a key: destroy it first.
+ * @retval PSA_ERROR_NOT_PERMITTED    The device key, or a unit that is not paired.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A key of the secure element without the identifier of a
+ *                                    slot.
+ * @retval PSA_ERROR_NOT_SUPPORTED    A persistent local key, a key of another location, or a key
+ *                                    of the secure element of other attributes.
+ * @retval other                      As psa_generate_key(), or common to the operations of the
+ *                                    secure element (see the top of this file).
  */
 psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes, psa_key_id_t *key);
 
@@ -161,14 +184,18 @@ psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t d
 /**
  * @brief Export the public key of a key pair, or a public key. As psa_export_public_key().
  *
+ * The public key of a key of the secure element comes from the data zone of its slot.
+ *
  * @param key Identifier of the key.
  * @param[out] data Public key, in the format of psa_export_public_key().
  * @param data_size Size of the buffer.
  * @param[out] data_length Length of the public key.
  *
- * @retval PSA_SUCCESS Exported.
- * @retval other       As psa_export_public_key(), or common to the operations of the secure
- *                     element (see the top of this file).
+ * @retval PSA_SUCCESS             Exported.
+ * @retval PSA_ERROR_NOT_SUPPORTED The device key: read its certificate.
+ * @retval PSA_ERROR_DATA_CORRUPT  The record of the key in its zone is not consistent.
+ * @retval other                   As psa_export_public_key(), or common to the operations of the
+ *                                 secure element (see the top of this file).
  */
 psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, size_t data_size,
 					      size_t *data_length);
@@ -176,10 +203,14 @@ psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, s
 /**
  * @brief Destroy a key. As psa_destroy_key().
  *
+ * A key of a private key slot is destroyed for the service: its record is erased, and its key
+ * pair stays in the secure element, unused, until the next generation in the slot.
+ *
  * @param key Identifier of the key.
  *
  * @retval PSA_SUCCESS             Destroyed.
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element that it cannot erase.
+ * @retval PSA_ERROR_NOT_PERMITTED The device key.
+ * @retval PSA_ERROR_NOT_SUPPORTED A key of another slot of the secure element.
  * @retval other                   As psa_destroy_key(), or common to the operations of the secure
  *                                 element (see the top of this file).
  */
@@ -187,6 +218,10 @@ psa_status_t tessera_crypto_destroy_key(psa_key_id_t key);
 
 /**
  * @brief Read the attributes of a key. As psa_get_key_attributes().
+ *
+ * A key of a private key slot: its identifier, lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120,
+ * a NIST key pair of its size, usage PSA_KEY_USAGE_SIGN_HASH, algorithm
+ * PSA_ALG_ECDSA(PSA_ALG_ANY_HASH).
  *
  * @param key Identifier of the key.
  * @param[out] attributes Attributes of the key. Free them with psa_reset_key_attributes().
@@ -199,6 +234,9 @@ psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attribu
 
 /**
  * @brief Sign a hash. As psa_sign_hash().
+ *
+ * A key of the secure element signs with randomized ECDSA: PSA_ALG_ECDSA(hash) with a hash of the
+ * length of that algorithm, or PSA_ALG_ECDSA_ANY with a hash of 1 to 64 bytes.
  *
  * @param key Identifier of the key.
  * @param alg Signature algorithm.
@@ -393,6 +431,25 @@ psa_status_t tessera_crypto_generate_random(uint8_t *output, size_t output_size)
 psa_status_t tessera_crypto_hash_compute(psa_algorithm_t alg, const uint8_t *input,
 					 size_t input_length, uint8_t *hash, size_t hash_size,
 					 size_t *hash_length);
+
+/**
+ * @brief Read the device certificate: the X.509 certificate of the device key, in DER, written by
+ * STMicroelectronics in data zone 0. The host checks it against the certificate authority of
+ * STMicroelectronics, then a challenge signed by the device key (tessera_crypto_sign_hash() with
+ * TESSERA_CRYPTO_KEY_ID_DEVICE): the badge holds a genuine STSAFE-A120.
+ *
+ * @param[out] certificate Certificate.
+ * @param size Size of the buffer, TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX at most needed.
+ * @param[out] length Length of the certificate.
+ *
+ * @retval PSA_SUCCESS                Read.
+ * @retval PSA_ERROR_INVALID_ARGUMENT No buffer or no length.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL The buffer is too small.
+ * @retval PSA_ERROR_DATA_CORRUPT     Zone 0 does not start with a DER certificate.
+ * @retval other                      Status common to every operation (see the top of this file).
+ */
+psa_status_t tessera_crypto_read_device_certificate(uint8_t *certificate, size_t size,
+						    size_t *length);
 
 /**
  * @brief Pair the secure element with the unit: write the host keys of the provisioning data in

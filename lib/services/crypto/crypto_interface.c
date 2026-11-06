@@ -9,6 +9,10 @@
  * attributes or by its identifier, to the secure element; a volatile local key to the matching
  * psa_ function, in the context of the caller. Persistent local keys and other locations are
  * refused, and no private or secret key is exported.
+ *
+ * The keys of the private key slots go to the module of the service (crypto_module.h), which runs
+ * their operations on its queue; the interface checks their attributes and algorithms against
+ * what the secure element does.
  */
 
 #include <stdbool.h>
@@ -18,6 +22,20 @@
 #include <psa/crypto.h>
 
 #include <tessera/crypto_interface.h>
+
+#include "crypto_key_record.h"
+#include "crypto_module.h"
+
+/**
+ * Usages accepted for a key of a private key slot: signature, and verification in its attributes.
+ * PSA extends the usage of a hash to the matching usage of a message.
+ */
+#define CRYPTO_INTERFACE_PRIVATE_KEY_USAGE                                                         \
+	(PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_VERIFY_HASH | PSA_KEY_USAGE_SIGN_MESSAGE |        \
+	 PSA_KEY_USAGE_VERIFY_MESSAGE)
+
+/** Largest hash that the secure element signs: SHA-512. */
+#define CRYPTO_INTERFACE_HASH_SIZE_MAX 64U
 
 /** Kind of the slot of the secure element that a key identifier names. */
 enum crypto_interface_slot {
@@ -82,6 +100,18 @@ static bool crypto_interface_is_secure_element_key(psa_key_id_t key)
 }
 
 /**
+ * @brief Slot number of a key of a private key slot.
+ *
+ * @param key Identifier of a key of a private key slot.
+ *
+ * @return Slot number.
+ */
+static uint8_t crypto_interface_private_slot(psa_key_id_t key)
+{
+	return (uint8_t)(key - TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(0U));
+}
+
+/**
  * @brief Find where a new key goes, by the lifetime of its attributes.
  *
  * @param attributes Attributes of the new key.
@@ -105,6 +135,58 @@ crypto_interface_destination_of(const psa_key_attributes_t *attributes)
 	}
 
 	return CRYPTO_INTERFACE_DESTINATION_REFUSED;
+}
+
+/**
+ * @brief Generate a key pair in a private key slot of the secure element.
+ *
+ * @param attributes Attributes of the key, of the location of the secure element.
+ * @param[out] key Identifier of the key.
+ *
+ * @retval PSA_ERROR_INVALID_ARGUMENT A volatile key, or an identifier of no slot.
+ * @retval PSA_ERROR_NOT_PERMITTED    The device key.
+ * @retval PSA_ERROR_NOT_SUPPORTED    Another slot of the secure element, or attributes that the
+ *                                    secure element does not support.
+ * @return Otherwise the status of crypto_module_generate_key().
+ */
+static psa_status_t crypto_interface_generate_private_key(const psa_key_attributes_t *attributes,
+							  psa_key_id_t *key)
+{
+	const psa_key_id_t identifier = psa_get_key_id(attributes);
+	const size_t bits = psa_get_key_bits(attributes);
+	const psa_algorithm_t alg = psa_get_key_algorithm(attributes);
+	psa_status_t status;
+
+	switch (crypto_interface_slot_of(identifier)) {
+	case CRYPTO_INTERFACE_SLOT_PRIVATE:
+		break;
+	case CRYPTO_INTERFACE_SLOT_SYMMETRIC:
+	case CRYPTO_INTERFACE_SLOT_PUBLIC:
+		return PSA_ERROR_NOT_SUPPORTED;
+	case CRYPTO_INTERFACE_SLOT_NONE:
+	default:
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	if (PSA_KEY_LIFETIME_IS_VOLATILE(psa_get_key_lifetime(attributes))) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	if (identifier == TESSERA_CRYPTO_KEY_ID_DEVICE) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+	if ((psa_get_key_type(attributes) != PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)) ||
+	    (crypto_key_record_public_key_length(bits) == 0U) ||
+	    ((psa_get_key_usage_flags(attributes) & ~CRYPTO_INTERFACE_PRIVATE_KEY_USAGE) != 0U) ||
+	    ((alg != PSA_ALG_NONE) && !PSA_ALG_IS_RANDOMIZED_ECDSA(alg))) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+
+	status = crypto_module_generate_key(crypto_interface_private_slot(identifier), bits);
+	if (status == PSA_SUCCESS) {
+		*key = identifier;
+	}
+
+	return status;
 }
 
 /**
@@ -137,6 +219,7 @@ psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes,
 	case CRYPTO_INTERFACE_DESTINATION_LOCAL:
 		return psa_generate_key(attributes, key);
 	case CRYPTO_INTERFACE_DESTINATION_SECURE_ELEMENT:
+		return crypto_interface_generate_private_key(attributes, key);
 	case CRYPTO_INTERFACE_DESTINATION_REFUSED:
 	default:
 		return PSA_ERROR_NOT_SUPPORTED;
@@ -219,63 +302,106 @@ psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t d
 }
 
 /**
- * @brief Export the public key of a local key.
+ * @brief Export the public key of a key: a local key, or a key of private key slots 1 to 4.
  *
  * @param key Identifier of the key.
  * @param[out] data Public key.
  * @param data_size Size of the buffer.
  * @param[out] data_length Length of the public key.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_export_public_key().
+ * @retval PSA_ERROR_NOT_SUPPORTED The device key, or a key of another slot of the secure element.
+ * @return Otherwise the status of psa_export_public_key() or of
+ *         crypto_module_export_public_key().
  */
 psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, size_t data_size,
 					      size_t *data_length)
 {
-	if (crypto_interface_is_secure_element_key(key)) {
+	switch (crypto_interface_slot_of(key)) {
+	case CRYPTO_INTERFACE_SLOT_NONE:
+		return psa_export_public_key(key, data, data_size, data_length);
+	case CRYPTO_INTERFACE_SLOT_PRIVATE:
+		if (key == TESSERA_CRYPTO_KEY_ID_DEVICE) {
+			/* Its public key is in the device certificate. */
+			return PSA_ERROR_NOT_SUPPORTED;
+		}
+		return crypto_module_export_public_key(crypto_interface_private_slot(key), data,
+						       data_size, data_length);
+	default:
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
-
-	return psa_export_public_key(key, data, data_size, data_length);
 }
 
 /**
- * @brief Destroy a local key.
+ * @brief Destroy a key: a local key, or a key of private key slots 1 to 4.
  *
  * @param key Identifier of the key.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_destroy_key().
+ * @retval PSA_ERROR_NOT_PERMITTED The device key.
+ * @retval PSA_ERROR_NOT_SUPPORTED A key of another slot of the secure element.
+ * @return Otherwise the status of psa_destroy_key() or of crypto_module_destroy_key().
  */
 psa_status_t tessera_crypto_destroy_key(psa_key_id_t key)
 {
-	if (crypto_interface_is_secure_element_key(key)) {
+	switch (crypto_interface_slot_of(key)) {
+	case CRYPTO_INTERFACE_SLOT_NONE:
+		return psa_destroy_key(key);
+	case CRYPTO_INTERFACE_SLOT_PRIVATE:
+		if (key == TESSERA_CRYPTO_KEY_ID_DEVICE) {
+			return PSA_ERROR_NOT_PERMITTED;
+		}
+		return crypto_module_destroy_key(crypto_interface_private_slot(key));
+	default:
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
-
-	return psa_destroy_key(key);
 }
 
 /**
- * @brief Read the attributes of a local key.
+ * @brief Read the attributes of a key: a local key, or a key of a private key slot.
  *
  * @param key Identifier of the key.
  * @param[out] attributes Attributes of the key.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_get_key_attributes().
+ * @retval PSA_ERROR_INVALID_ARGUMENT No attributes.
+ * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
+ * @return Otherwise the status of psa_get_key_attributes() or of crypto_module_get_key().
  */
 psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attributes_t *attributes)
 {
-	if (crypto_interface_is_secure_element_key(key)) {
+	size_t bits = 0;
+	psa_status_t status;
+
+	if (attributes == NULL) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	switch (crypto_interface_slot_of(key)) {
+	case CRYPTO_INTERFACE_SLOT_NONE:
+		return psa_get_key_attributes(key, attributes);
+	case CRYPTO_INTERFACE_SLOT_PRIVATE:
+		break;
+	default:
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
 
-	return psa_get_key_attributes(key, attributes);
+	status = crypto_module_get_key(crypto_interface_private_slot(key), &bits);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	*attributes = psa_key_attributes_init();
+	psa_set_key_id(attributes, key);
+	psa_set_key_lifetime(attributes, TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120);
+	psa_set_key_type(attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+	psa_set_key_bits(attributes, bits);
+	psa_set_key_usage_flags(attributes, PSA_KEY_USAGE_SIGN_HASH);
+	psa_set_key_algorithm(attributes, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+
+	return PSA_SUCCESS;
 }
 
 /**
- * @brief Sign a hash with a local key.
+ * @brief Sign a hash: with a local key, or in the secure element with a key of a private key
+ * slot.
  *
  * @param key Identifier of the key.
  * @param alg Signature algorithm.
@@ -285,19 +411,43 @@ psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attribu
  * @param signature_size Size of the buffer.
  * @param[out] signature_length Length of the signature.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_sign_hash().
+ * @retval PSA_ERROR_NOT_PERMITTED    A key of the secure element and an algorithm other than
+ *                                    randomized ECDSA.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A key of the secure element and a hash of the wrong length,
+ *                                    or a wildcard algorithm.
+ * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
+ * @return Otherwise the status of psa_sign_hash() or of crypto_module_sign_digest().
  */
 psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *hash,
 				      size_t hash_length, uint8_t *signature, size_t signature_size,
 				      size_t *signature_length)
 {
-	if (crypto_interface_is_secure_element_key(key)) {
+	psa_algorithm_t hash_alg;
+
+	switch (crypto_interface_slot_of(key)) {
+	case CRYPTO_INTERFACE_SLOT_NONE:
+		return psa_sign_hash(key, alg, hash, hash_length, signature, signature_size,
+				     signature_length);
+	case CRYPTO_INTERFACE_SLOT_PRIVATE:
+		break;
+	default:
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
 
-	return psa_sign_hash(key, alg, hash, hash_length, signature, signature_size,
-			     signature_length);
+	/* The policy of the keys of the secure element: randomized ECDSA. */
+	if (!PSA_ALG_IS_RANDOMIZED_ECDSA(alg)) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+
+	hash_alg = PSA_ALG_SIGN_GET_HASH(alg);
+	if ((hash_alg == PSA_ALG_ANY_HASH) || (hash == NULL) || (hash_length == 0U) ||
+	    (hash_length > CRYPTO_INTERFACE_HASH_SIZE_MAX) ||
+	    ((hash_alg != PSA_ALG_NONE) && (hash_length != PSA_HASH_LENGTH(hash_alg)))) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	return crypto_module_sign_digest(crypto_interface_private_slot(key), hash, hash_length,
+					 signature, signature_size, signature_length);
 }
 
 /**
