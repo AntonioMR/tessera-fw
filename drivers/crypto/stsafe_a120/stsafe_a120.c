@@ -69,12 +69,15 @@
 #include "core/stse_generic_typedef.h"
 #include "services/stsafea/stsafea_asymmetric_key_slots.h"
 #include "services/stsafea/stsafea_commands.h"
+#include "services/stsafea/stsafea_data_partition.h"
 #include "services/stsafea/stsafea_ecc.h"
 #include "services/stsafea/stsafea_host_key_slot.h"
 #include "services/stsafea/stsafea_sessions.h"
 #include "services/stsafea/stsafea_timings.h"
 
 #include "stsafe_a120_bus.h"
+#include "stsafe_a120_device.h"
+#include "stsafe_a120_symmetric.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(stsafe_a120, CONFIG_TESSERA_STSAFE_A120_LOG_LEVEL);
@@ -111,6 +114,15 @@ LOG_MODULE_REGISTER(stsafe_a120, CONFIG_TESSERA_STSAFE_A120_LOG_LEVEL);
 /* Longest digest of Generate Signature: SHA-512. */
 #define STSAFE_A120_DIGEST_SIZE_MAX 64U
 
+/* Most data zones that the driver reads from the data partition: 12 in the SPL05 profile. */
+#define STSAFE_A120_ZONE_COUNT_MAX 16U
+
+/*
+ * Longest record of the data partition: index, type, access conditions, size (2 bytes) and, for a
+ * counter zone, the counter (4 bytes).
+ */
+#define STSAFE_A120_PARTITION_RECORD_SIZE_MAX 9U
+
 /*
  * Usage limit of a generated key pair: the largest value. The documentation does not say whether
  * the device counts the uses of a key, nor what the value means.
@@ -140,50 +152,6 @@ LOG_MODULE_REGISTER(stsafe_a120, CONFIG_TESSERA_STSAFE_A120_LOG_LEVEL);
 		    ((DT_FOREACH_CHILD_SEP(DT_PINCTRL_BY_IDX(bus, state_index, 0),                 \
 					   STSAFE_A120_GROUP_HAS_PULL_UP, (||)))),                 \
 		    (0))
-
-/** Constant configuration of one device, from the devicetree. */
-struct stsafe_a120_configuration {
-	/** I2C bus and device address. */
-	struct i2c_dt_spec i2c;
-	/** Active-low RESET line. */
-	struct gpio_dt_spec reset;
-	/** Bus speed in kilohertz, for STSELib: the platform layer ignores it. */
-	uint16_t bus_speed_khz;
-};
-
-/** State of the host session with the device. */
-enum stsafe_a120_session_state {
-	/** The MAC sequence counter must be read from the device: after boot or a failed call. */
-	STSAFE_A120_SESSION_UNKNOWN,
-	/** Open: the counter of the device is known. */
-	STSAFE_A120_SESSION_OPEN,
-	/** The device holds no host keys. */
-	STSAFE_A120_SESSION_NOT_PAIRED,
-	/** Stopped until the next boot: C-MACs refused in a row, or host keys not AES-128. */
-	STSAFE_A120_SESSION_STOPPED,
-};
-
-/** Run-time state of one device. */
-struct stsafe_a120_data {
-	/** Serialises the calls: STSELib and its platform layer have a single user. */
-	struct k_mutex lock;
-	/** STSELib handler of the device. */
-	stse_Handler_t handler;
-	/** STSELib is initialised: device identified and access conditions read. */
-	bool identified;
-	/** Host session of STSELib: MAC sequence counter, and pointers to host_keys. */
-	stse_session_t session;
-	/** State of the host session. */
-	enum stsafe_a120_session_state session_state;
-	/** Counter of the open session at the start of the call. */
-	uint32_t counter_at_start;
-	/** C-MACs refused in a row by the device. */
-	unsigned int consecutive_c_mac_refusals;
-	/** Host keys from the provisioning data, loaded for a call and erased at its end. */
-	uint8_t host_keys[PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE];
-	/** The host keys are loaded for the current call. */
-	bool host_keys_loaded;
-};
 
 /* Provisioning data of the unit, or NULL. */
 static const struct device *const stsafe_a120_provisioning_data =
@@ -421,7 +389,8 @@ static void stsafe_a120_open_session(struct stsafe_a120_data *data)
 }
 
 /**
- * @brief Complete a call: follow the host session, then convert the status of STSELib.
+ * @brief Complete a command of a call: follow the host session, then convert the status of
+ * STSELib.
  *
  * A failed call leaves the counter of the device unknown: the device may have counted a command
  * whose response was lost, so the next call reads the counter again. A valid C-MAC (the counter
@@ -434,8 +403,8 @@ static void stsafe_a120_open_session(struct stsafe_a120_data *data)
  *
  * @return Result of stsafe_a120_result().
  */
-static int stsafe_a120_complete(struct stsafe_a120_data *data, stse_ReturnCode_t status,
-				const char *operation)
+int stsafe_a120_complete(struct stsafe_a120_data *data, stse_ReturnCode_t status,
+			 const char *operation)
 {
 	if (data->session_state == STSAFE_A120_SESSION_OPEN) {
 		if (status == STSE_OK) {
@@ -473,7 +442,7 @@ static int stsafe_a120_complete(struct stsafe_a120_data *data, stse_ReturnCode_t
  * @retval <0 Error from power management or from the initialisation of STSELib. The device is
  *            released.
  */
-static int stsafe_a120_acquire(const struct device *dev)
+int stsafe_a120_acquire(const struct device *dev)
 {
 	struct stsafe_a120_data *data = dev->data;
 	int result;
@@ -509,7 +478,7 @@ static int stsafe_a120_acquire(const struct device *dev)
  *
  * @param dev STSAFE-A120 device.
  */
-static void stsafe_a120_release(const struct device *dev)
+void stsafe_a120_release(const struct device *dev)
 {
 	struct stsafe_a120_data *data = dev->data;
 	int result;
@@ -700,6 +669,168 @@ static int stsafe_a120_api_update_zone(const struct device *dev, uint8_t zone, u
 			"Update");
 		next += chunk_size;
 		remaining -= chunk_size;
+	}
+
+	stsafe_a120_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Protection by the host session that an access condition requires.
+ *
+ * @param access Access condition of a data zone.
+ *
+ * @return STSAFE_A120_PROTECTION_HOST_MAC for the access conditions with the host session,
+ *         STSAFE_A120_PROTECTION_NONE otherwise.
+ */
+static enum stsafe_a120_protection
+stsafe_a120_protection_for(enum stsafe_a120_access_condition access)
+{
+	return ((access == STSAFE_A120_ACCESS_HOST) ||
+		(access == STSAFE_A120_ACCESS_AUTHENTICATION_AND_HOST))
+		       ? STSAFE_A120_PROTECTION_HOST_MAC
+		       : STSAFE_A120_PROTECTION_NONE;
+}
+
+/**
+ * @brief Read the access conditions of a data zone, the device taken: the number of zones, then
+ * the data partition (two Query commands).
+ *
+ * @param data Device data.
+ * @param zone Zone index.
+ * @param[out] access Access conditions and change rights.
+ *
+ * @retval 0       Success.
+ * @retval -ENOENT No such zone.
+ * @retval -EIO    The device has more zones than the driver reads.
+ * @retval <0      Other error of stsafe_a120_complete().
+ */
+static int stsafe_a120_read_zone_access_taken(struct stsafe_a120_data *data, uint8_t zone,
+					      struct stsafe_a120_zone_access *access)
+{
+	stsafea_data_partition_record_t records[STSAFE_A120_ZONE_COUNT_MAX];
+	uint8_t zone_count = 0;
+	int result;
+
+	result = stsafe_a120_complete(
+		data, stsafea_get_total_partition_count(&data->handler, &zone_count),
+		"Data partition count");
+	if ((result == 0) && (zone_count > ARRAY_SIZE(records))) {
+		LOG_ERR("%u data zones: more than expected", zone_count);
+		result = -EIO;
+	}
+	if (result == 0) {
+		result = stsafe_a120_complete(
+			data,
+			stsafea_get_data_partitions_configuration(
+				&data->handler, zone_count, records,
+				(uint16_t)(1U +
+					   (zone_count * STSAFE_A120_PARTITION_RECORD_SIZE_MAX))),
+			"Data partition");
+	}
+	if (result < 0) {
+		return result;
+	}
+
+	for (size_t index = 0; index < zone_count; index++) {
+		if (records[index].index == zone) {
+			access->read = (enum stsafe_a120_access_condition)records[index].read_ac;
+			access->read_change_right = (records[index].read_ac_cr == STSE_ACCR_ENABLE);
+			access->update =
+				(enum stsafe_a120_access_condition)records[index].update_ac;
+			access->update_change_right =
+				(records[index].update_ac_cr == STSE_ACCR_ENABLE);
+			return 0;
+		}
+	}
+
+	return -ENOENT;
+}
+
+/**
+ * @brief Driver API: read the access conditions of a data zone.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param zone Zone index.
+ * @param[out] access Access conditions and change rights.
+ *
+ * @return See stsafe_a120_read_zone_access().
+ */
+static int stsafe_a120_api_read_zone_access(const struct device *dev, uint8_t zone,
+					    struct stsafe_a120_zone_access *access)
+{
+	struct stsafe_a120_data *data = dev->data;
+	int result;
+
+	result = stsafe_a120_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result = stsafe_a120_read_zone_access_taken(data, zone, access);
+
+	stsafe_a120_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: change the access condition of Update of a data zone to a stricter one, and
+ * give up its change right.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param zone Zone index.
+ * @param access New access condition of Update.
+ *
+ * @return See stsafe_a120_restrict_zone_update().
+ */
+static int stsafe_a120_api_restrict_zone_update(const struct device *dev, uint8_t zone,
+						enum stsafe_a120_access_condition access)
+{
+	struct stsafe_a120_data *data = dev->data;
+	struct stsafe_a120_zone_access current = {0};
+	uint8_t first_byte = 0;
+	int result;
+
+	if ((access != STSAFE_A120_ACCESS_ALWAYS) && (access != STSAFE_A120_ACCESS_HOST) &&
+	    (access != STSAFE_A120_ACCESS_AUTHENTICATION_AND_HOST) &&
+	    (access != STSAFE_A120_ACCESS_NEVER)) {
+		return -EINVAL;
+	}
+
+	result = stsafe_a120_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result = stsafe_a120_read_zone_access_taken(data, zone, &current);
+	if ((result == 0) && (access < current.update)) {
+		/* The codes of the access conditions grow with their strictness. */
+		result = -EINVAL;
+	} else if ((result == 0) && (access == current.update) && !current.update_change_right) {
+		/* Already done: nothing to write. */
+	} else if ((result == 0) && !current.update_change_right) {
+		result = -EACCES;
+	} else if (result == 0) {
+		/* The change rides on an Update, which writes the first byte back. */
+		result = stsafe_a120_read_zone_taken(data, zone, 0, &first_byte, sizeof(first_byte),
+						     stsafe_a120_protection_for(current.read));
+		if (result == 0) {
+			result = stsafe_a120_complete(
+				data,
+				stse_data_storage_change_update_access_condition(
+					&data->handler, zone, (stse_zone_ac_t)access,
+					STSE_ACCR_DISABLED, 0, &first_byte, sizeof(first_byte),
+					STSE_ATOMIC_ACCESS,
+					(stsafe_a120_protection_for(current.update) ==
+					 STSAFE_A120_PROTECTION_HOST_MAC)
+						? STSE_HOST_C_MAC_R_MAC
+						: STSE_NO_PROT),
+				"Update access change");
+		}
+	} else {
+		/* The error of the read of the access conditions. */
 	}
 
 	stsafe_a120_release(dev);
@@ -1232,6 +1363,19 @@ static DEVICE_API(stsafe_a120, stsafe_a120_api) = {
 	.read_private_key_table = stsafe_a120_api_read_private_key_table,
 	.generate_key_pair = stsafe_a120_api_generate_key_pair,
 	.sign_digest = stsafe_a120_api_sign_digest,
+	.read_zone_access = stsafe_a120_api_read_zone_access,
+	.restrict_zone_update = stsafe_a120_api_restrict_zone_update,
+	.read_symmetric_key_provisioning = stsafe_a120_api_read_symmetric_key_provisioning,
+	.allow_symmetric_key_plaintext = stsafe_a120_api_allow_symmetric_key_plaintext,
+	.read_symmetric_key_table = stsafe_a120_api_read_symmetric_key_table,
+	.write_symmetric_key = stsafe_a120_api_write_symmetric_key,
+	.erase_symmetric_key = stsafe_a120_api_erase_symmetric_key,
+	.ecb = stsafe_a120_api_ecb,
+	.encrypt_aead = stsafe_a120_api_encrypt_aead,
+	.decrypt_aead = stsafe_a120_api_decrypt_aead,
+	.compute_mac = stsafe_a120_api_compute_mac,
+	.verify_mac = stsafe_a120_api_verify_mac,
+	.derive_key = stsafe_a120_api_derive_key,
 };
 
 #define STSAFE_A120_DEFINE(inst)                                                                   \

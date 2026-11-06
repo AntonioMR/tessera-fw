@@ -323,9 +323,10 @@ Emulators:
 - STSAFE-A120 (`drivers/crypto/stsafe_a120/emulator/`, suite
   `tests/drivers/crypto/stsafe_a120/integration/` and `tests/lib/services/crypto/integration/`):
   the power sequence on the supply switch and RESET lines, and the frames and commands of STSELib
-  that the driver sends, with the data partition and the private key slots of the SPL05 profile.
-  Its key pairs and signatures are computed with PSA, which checks the signatures in the tests
-  too. A suite that uses it
+  that the driver sends, with the data partition and the change of its access conditions, the
+  private key slots and the symmetric key slots of the SPL05 profile. Its key pairs, signatures,
+  AES, MAC and HKDF results are computed with PSA, which checks them in the tests too, with
+  published test vectors where they exist (NIST SP 800-38A keys, RFC 5869). A suite that uses it
   has the power domain of the node in its devicetree (`power-domain-gpio`, as in
   `app/boards/native_sim.overlay`). What it models and infers is in its fidelity sheet,
   `drivers/crypto/stsafe_a120/emulator/README.md`.
@@ -411,8 +412,12 @@ Suites:
   P-256 device key in slot 0; a key pair generated in slot 4, with the times of Generate Key and
   Generate Signature, whose signature the unit verifies with PSA; a second key pair in the same
   slot, which must replace the first; a challenge signed by the device key, printed for a check
-  against the device certificate on the host. The key tests replace the key pair of slot 4 at
-  each run: run them on a development unit.
+  against the device certificate on the host; the symmetric key table, the provisioning control
+  fields of every slot and the access conditions of every zone, printed; in symmetric key slot
+  15, opened to the plaintext method for good, a key of each mode (AES-ECB, AES-CCM, AES-GCM,
+  HMAC, HKDF) written, checked in the table, compared with PSA on the unit, timed and erased; and
+  whether an unlocked key is written over, printed. The key tests replace the key pair of slot 4
+  and use symmetric key slot 15 at each run: run them on a development unit.
 
 The provisioning data have no backend in the UICR yet: until they have one, the STSAFE-A120 suite
 and the pairing tool hold the development host keys in the emulated provisioning data, in RAM.

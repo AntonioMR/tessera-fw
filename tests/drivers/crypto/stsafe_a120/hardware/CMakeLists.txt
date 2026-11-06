@@ -9,4 +9,7 @@ project(tessera_test_stsafe_a120_hardware)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../common/development_host_keys.cmake)
 
-target_sources(app PRIVATE src/test_prototype.c)
+target_sources(app PRIVATE
+  src/test_prototype.c
+  src/test_prototype_symmetric.c
+)

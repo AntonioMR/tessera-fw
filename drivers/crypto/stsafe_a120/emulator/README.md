@@ -13,9 +13,9 @@ real device.
 The datasheet describes the supply, RESET, tI2C_READY, the standby mode and the principles of the
 host session (section 3: host keys, 32-bit MAC sequence counter, host MAC key blocked after 50 wrong
 C-MACs), but not the command set. Application note AN6053 describes the SPL05 personalization of
-the part of the badge (STSAFA120DFSPL05): data partition, private key slots, host key slot empty,
-plaintext provisioning allowed, reprovisioning forbidden, every command free and without
-encryption. The frames, the commands and the computation of the host session follow their encoding
+the part of the badge (STSAFA120DFSPL05): data partition, private key slots, symmetric key slots,
+host key slot empty, plaintext provisioning allowed, reprovisioning forbidden, every command free
+and without encryption. The frames, the commands and the computation of the host session follow their encoding
 in STSELib v1.1.11, the middleware of
 STMicroelectronics that the driver uses. The emulator does not include STSELib: its constants and
 its session computation are written again from the encoding, in
@@ -55,12 +55,20 @@ real device can reveal it (see [Validation](#validation-against-the-real-device)
 | 0x00 | Echo | Answers the data of the command |
 | 0x01 | Reset | No data. Nothing to end: the host session keeps no volatile state in the device |
 | 0x02 | Generate Random | Subject 0x00 and a number of bytes (1 to 255). Answers bytes of a fixed pseudo-random sequence, restarted by the reset of the emulator |
-| 0x05 | Read | Option, zone, offset and length (offsets and lengths most significant byte first). Answers the bytes of the zone |
-| 0x06 | Update | Option, zone, offset and the bytes to write. Writes the zone, always atomically. Refused on a counter zone |
+| 0x05 | Read | Option, zone, offset and length (offsets and lengths most significant byte first). Answers the bytes of the zone. The option may change the access condition of Read (see [Data partition](#data-partition)) |
+| 0x06 | Update | Option, zone, offset and the bytes to write. Writes the zone, always atomically. Refused on a counter zone. The option may change the access condition of Update |
+| 0x09 | Generate MAC | Sub-command 0x03, symmetric key slot, length of the MAC and the message. Answers the MAC: CMAC of 2, 4, 8 or 16 bytes, or HMAC-SHA-256 of 16 to 32 bytes, the start of the full MAC |
+| 0x0A | Verify MAC | Sub-command 0x02, slot, length of the MAC, the MAC and the message. Answers the verification result: 1 for a right MAC, 0 otherwise. A MAC shorter than the shortest MAC of the key is refused |
+| 0x10 | Put attribute | Subject 0x4B (provisioning control fields of a symmetric key slot), the slot and the three bytes of the control fields. Allowed once per slot, while its change right is held: the change right is then given up, whatever the new fields say |
 | 0x11 | Generate Key | Subject 0x13 (private key slot), slot, usage limit, filler (2 bytes), curve identifier (length and OID). Generates a key pair in the slot, in place of its previous one, and answers the public key: 0x04, then X and Y, each after its length |
-| 0x14 | Query | One subject tag: product data (0x11), data partition (0x12), private key table (0x14), command authorization (0x24), host key slot V2 (0x47) or host key provisioning control fields (0x4A) |
+| 0x14 | Query | One subject tag: product data (0x11), data partition (0x12), private key table (0x14), symmetric key table (0x23), command authorization (0x24), host key slot V2 (0x47) or host key provisioning control fields (0x4A); or the tag of the provisioning control fields of a symmetric key slot (0x4B) and the slot |
 | 0x16 | Generate Signature | Slot, length of the digest and digest. Answers the ECDSA signature of the digest: R, then S, each after its length |
+| 0x1B | Encrypt | Sub-command 0x02, symmetric key slot, then the data of the mode of its key. ECB: whole blocks; answers the encrypted blocks. CCM: nonce (13 bytes), additional data and plaintext, each after its length (2 bytes); answers the ciphertext, the tag and a counter presence byte (0). GCM: initial value, additional data and plaintext, each after its length; answers the ciphertext and the tag |
+| 0x1C | Decrypt | As Encrypt, the ciphertext in place of the plaintext, followed for CCM and GCM by the tag. The length before the ciphertext of CCM counts the tag too, that of GCM does not. ECB answers the decrypted blocks; CCM and GCM answer the verification result (1 for a right tag), then the plaintext, zeros for a wrong tag |
 | 0x1F 0x07 | Write host key V2 in plaintext | Three bytes of padding, the key type (0: AES-128, 1: AES-256), then the host MAC key and the host cipher key (32 or 64 bytes). Written when the control fields allow plaintext provisioning, and the slot is empty or reprovisioning is allowed. The MAC sequence counter starts at 0 |
+| 0x1F 0x10 | Derive keys | HKDF-SHA-256: input key source 2 (a symmetric key slot) and the slot, HKDF flags 3 (extract and expand), the hash algorithm identifier of SHA-256 (length 9, then the OID), salt source 0 (the command), the salt and the information after their lengths, then one output description: its length (3), destination 1 (the response) and the length of the key. Answers the derived key |
+| 0x1F 0x17 | Write symmetric key plaintext | Lock indicator, slot, type, mode, usage (2 bytes, the first one 0), the parameters of the mode, then the key (see [Symmetric key slots](#symmetric-key-slots)). Written when the control fields of the slot allow the plaintext method and the slot is empty |
+| 0x1F 0x19 | Erase symmetric key slot | Slot. Erases its key unless the key is locked; an empty slot stays empty |
 
 The five low bits of the first byte are the command code; 0x1F announces an extended command, whose
 code is the second byte. Any other command, any other Query tag and a change of access condition in
@@ -94,9 +102,15 @@ The partition of the SPL05 profile (AN6053 table 4):
 | 10 | Data | 3072 bytes | Always | Always | Yes |
 | 11 | Data | 2944 bytes | Always | Always | Yes |
 
-`stsafe_a120_emulator_set_zone_access()` changes the access conditions of a zone, as the change of
-access condition of the device would: production gives the zones of the keys the host access
-condition, granted to a command with a valid C-MAC only. Zone 0 holds the start of an X.509
+Change of access condition: bit 4 of the option of Read or Update asks for it, bits 2 to 0 give the
+new access condition of the operation, and bit 3 its new change right. The zone must hold the
+change right, and the new access condition must be as strict as the current one or stricter, in
+the order of their codes: always (0), host (1), authentication and host (6), never (7). The
+command is served under the current access condition; the new one applies after it, and the change
+right is kept only if it was held and asked for. Production gives the zones of the keys the host
+access condition, granted to a command with a valid C-MAC only, and gives up the change right.
+`stsafe_a120_emulator_set_zone_access()` changes the access conditions of a zone directly, keeping
+its change rights; `stsafe_a120_emulator_get_zone_access()` reads them. Zone 0 holds the start of an X.509
 certificate up to its serial number, the 11 bytes at offset 15 that STSELib reads as the device
 identifier; the rest of the zone is 0. The data of a counter zone change with Decrement only, which
 is not modelled: Update is refused there. Zones keep their content across power cycles. Tests read
@@ -121,6 +135,19 @@ The private key table of the SPL05 profile (AN6053 section 2):
 | Usage limit | Kept, given by `stsafe_a120_emulator_get_private_key_slot()`, not enforced |
 | Other curves | Brainpool, Edwards25519 and Curve25519 are refused with status 0x04: the PSA engine of `native_sim` has no EdDSA |
 
+### Symmetric key slots
+
+Sixteen slots, empty on a new device, as the SPL05 profile delivers them (AN6053 section 4): every
+provisioning method is forbidden, and the provisioning control fields of each slot change once.
+
+| Feature | Behaviour |
+|---------|-----------|
+| Provisioning control fields | Three bytes per slot: flags in the bit order that STSELib declares (bit 0 ECDHE anonymous, bit 1 wrapped anonymous, bit 2 put key, bit 3 change right, bit 4 plaintext, bit 5 derived), then two authentication key bytes, kept as written (0 on a new device). Only the plaintext method is modelled. Tests set the flags with `stsafe_a120_emulator_set_symmetric_key_provisioning()` |
+| Key description | Lock indicator (0 unlocked, 1 locked, 2 erasable), slot, type (0 AES-128, 1 AES-256, 2 generic secret), mode (0 CCM, 1 CMAC, 2 ECB, 3 GCM, 4 HKDF, 5 HMAC), usage (second byte: bit 0 MAC verification, bit 1 MAC generation, bit 2 decryption, bit 3 encryption, bit 6 derivation), then the parameters of the mode: CCM tag length (4 to 16, even) and counter flags (0: no counter); GCM tag length (4, 8, 12 to 16); CMAC shortest MAC (1 to 16); HMAC shortest MAC (1 to 32) and key length; HKDF flags (bit 0: derived keys returned to the host) and key length |
+| Keys | AES keys for CCM, CMAC, ECB and GCM; generic secrets of 16 to 32 bytes for HKDF and HMAC. Each key serves its mode and its usages only. Tests read a slot, its key included, with `stsafe_a120_emulator_get_symmetric_key_slot()` |
+| Cryptography | PSA, with the key imported as a volatile key for each command: AES-ECB, AES-CCM and AES-GCM with the tag length of the key, AES-CMAC, HMAC-SHA-256, HKDF-SHA-256 |
+| Lock indicator | A locked key is never erased; any other key is erased by Erase symmetric key slot. No key is written over a key |
+
 ### Query answers
 
 | Tag | Answer |
@@ -131,26 +158,28 @@ The private key table of the SPL05 profile (AN6053 section 2):
 | Command authorization | No change right, number of records, then per command: its code, the extended code for an extended command, its access condition (1 free, 3 host, 0 never) and its host encryption flags (bit 1 command data, bit 0 response data) |
 | Host key slot V2 | Presence flag, key type, then the MAC sequence counter, most significant byte first (6 bytes). All zero for an empty slot |
 | Host key provisioning control fields | Flags in the bit order that STSELib declares (bit 0 wrapped or derived anonymous, bit 1 plaintext, bit 2 reprovision, bit 3 change right), then the authentication key slot (0) |
+| Symmetric key table | Number of slots (16), then per slot a flags byte (bit 0 presence, bits 2 and 1 the lock indicator) and, for a present key, its description without lock indicator and slot: type, mode, usage (2 bytes) and the parameters of its mode |
+| Symmetric key provisioning control fields | The three bytes of the slot |
 
 ### Errors
 
 | Status | Case |
 |--------|------|
 | 0x01 Communication error | Invalid frame |
-| 0x02 Inconsistent command data | Data of the wrong length; Read of 0 bytes; Update without bytes; Generate Random of 0 bytes; protected command shorter than a C-MAC; extended command prefix without code; host keys of the wrong length or type; a length of the OID or of the digest that does not match the data |
-| 0x04 Command code not supported | Not modelled, including partial protection bits, Generate Key of another subject than a private key slot, and the curves other than NIST P-256, P-384 and P-521 |
+| 0x02 Inconsistent command data | Data of the wrong length; Read of 0 bytes; Update without bytes; Generate Random of 0 bytes; protected command shorter than a C-MAC; extended command prefix without code; host keys of the wrong length or type; a length of the OID or of the digest that does not match the data; change of access condition to an unknown or less strict one; inconsistent key description; symmetric key of another mode than the command; ECB data that is not whole blocks; MAC of a length of another mode, or shorter than the shortest MAC of the key; derived key of 0 bytes |
+| 0x04 Command code not supported | Not modelled, including partial protection bits, Generate Key of another subject than a private key slot, the curves other than NIST P-256, P-384 and P-521, Put attribute of another subject, a sub-command of Encrypt, Decrypt or the MAC commands other than theirs, and Derive keys with an input key in the command, a salt in a slot, a single step, another hash, an output to a slot or several outputs |
 | 0x05 Unexpected error | PSA failed in the emulator |
-| 0x06 Buffer length exceeded | Read of more bytes than a response holds (751); protected response that does not fit with its padding and R-MAC |
+| 0x06 Buffer length exceeded | Read of more bytes than a response holds (751); protected response that does not fit with its padding and R-MAC; Encrypt, Decrypt or Derive keys whose response does not fit |
 | 0x09 C-MAC counter maximum reached | C-MAC with the counter at 2^32 - 1 |
-| 0x0A Key not found | C-MAC with an empty host key slot; Generate Signature with an empty private key slot |
+| 0x0A Key not found | C-MAC with an empty host key slot; Generate Signature with an empty private key slot; a command on an empty symmetric key slot |
 | 0x0B Key blocked | C-MAC after the host MAC key was blocked |
-| 0x10 Entry not found | No such zone or private key slot |
-| 0x11 Access condition not satisfied | Read or Update not granted by the zone; command with access condition host without a valid C-MAC, or never; encrypted command or response without a C-MAC; Write host key in plaintext forbidden, or over provisioned keys without reprovisioning; Generate Key in the device key slot |
+| 0x10 Entry not found | No such zone, private key slot or symmetric key slot |
+| 0x11 Access condition not satisfied | Read or Update not granted by the zone; change of access condition without the change right; command with access condition host without a valid C-MAC, or never; encrypted command or response without a C-MAC; Write host key in plaintext forbidden, or over provisioned keys without reprovisioning; Generate Key in the device key slot; Put attribute without the change right; Write symmetric key plaintext forbidden by the slot, or into a slot that holds a key; erase of a locked key; Derive keys from a secret whose derived keys stay in the device |
 | 0x12 Wrong zone type | Update of a counter zone |
 | 0x14 Boundary exceeded | Read or Update beyond the end of the zone |
 | 0x16 Invalid C-MAC | Wrong C-MAC |
 | 0x18 Command decryption error | Encrypted command data that is not whole blocks, or without valid padding |
-| 0x1B Wrong key usage | Generate Signature with the ephemeral slot |
+| 0x1B Wrong key usage | Generate Signature with the ephemeral slot; a symmetric key without the usage of the command |
 
 An error response has no data.
 
@@ -172,12 +201,15 @@ transfer during the wake-up time, tWAKE-STDBY (60 us typical).
 
 ## Not modelled
 
-- The cryptographic commands other than Generate Key and Generate Signature on NIST curves:
-  Verify Signature, Establish Key, encryption, MAC, hash, the symmetric key slots, the generic
-  public key slots and the local envelope keys; the extended commands other than Write host key
-  in plaintext; Decrement; password, life cycle and attributes (PUT_ATTRIBUTE): the control
-  fields, the command authorization, the access conditions of the zones and the authorization
-  flags of the private key slots change only through the backend API, or not at all.
+- The cryptographic commands other than Generate Key and Generate Signature on NIST curves and
+  those of the symmetric key slots listed above: Verify Signature, Establish Key, hash, GMAC, the
+  generic public key slots and the local envelope keys; the encryption in chunks (Start, Process
+  and Finish encrypt or decrypt); the other ways to write a symmetric key (wrapped, ECDHE,
+  derived), the CCM counter and the keys derived into a slot; the other extended commands;
+  Decrement; password, life cycle, and the attributes other than the provisioning control fields
+  of the symmetric key slots: the control fields of the host key slot, the command authorization
+  and the authorization flags of the private key slots change only through the backend API, or
+  not at all.
 - The usage limit of a key pair, and the signature sessions over commands and responses.
 - Host key provisioning wrapped with a key encryption key, or derived by ECDH (Establish host key);
   sessions with a remote host or with an admin key.
@@ -198,7 +230,7 @@ expects, or are conventions of the emulator.
 | Read with no response not acknowledged | Convention |
 | Bytes beyond the response are 0x00 | Convention |
 | Status of each error case | The names of the STSELib status codes. The datasheet does not give the status of each case: refused Write host key (0x11), C-MAC without host keys (0x0A), blocked key (0x0B) are guesses |
-| Processing times | The execution times that STSELib waits for on the STSAFE-A120 when it does not poll: Echo and Reset 2 ms, Generate Random 4 ms, Query 5 ms, Update 22 ms, Read 23 ms, Generate Key 32 ms, Generate Signature 37 ms, whatever the curve; 2 ms for an invalid frame or a command not modelled. STSELib gives none for Write host key: 22 ms, like Update |
+| Processing times | The execution times that STSELib waits for on the STSAFE-A120 when it does not poll: Echo and Reset 2 ms, Generate Random 4 ms, Query 5 ms, Update 22 ms, Read 23 ms, Generate MAC and Verify MAC 23 ms, Generate Key 32 ms, Generate Signature 37 ms, whatever the curve; 2 ms for an invalid frame or a command not modelled. STSELib gives none for Write host key: 22 ms, like Update |
 | Product data after the mask identification | Unknown: one arbitrary entry |
 | Data partition records | The format that STSELib parses; the change rights of AN6053 in the bits that STSELib reads |
 | Update of a counter zone refused (0x12) | STSELib describes the data of a counter zone as written by Decrement |
@@ -213,6 +245,14 @@ expects, or are conventions of the emulator.
 | No R-MAC on an error response | STSELib checks the R-MAC of successful responses only |
 | Encryption flag without a C-MAC refused | STSELib only encrypts within the host session |
 | Bit order of the provisioning control fields | The bit fields of the STSELib structure, first field in bit 0 |
+| Change of access condition | The bit fields of the STSELib option structures; the order of strictness of the codes and the status of each refusal are guesses. The datasheet only says that the change goes to a stricter value |
+| Symmetric key table records | The format that STSELib parses for CCM, CMAC and GCM. STSELib gives no parameters for HMAC and HKDF in the table: the emulator answers those of the key description (two bytes) |
+| No key written over a key | Not documented: whether an unlocked key may be written over. The crypto service never writes an occupied slot |
+| Erase of an empty slot, erase of an unlocked key | Not documented: both succeed |
+| Hash of HMAC | Not documented: SHA-256, whose MAC length matches the 16 to 32 bytes of STSELib |
+| Length before the ciphertext of CCM Decrypt counts the tag | The encoding of STSELib; that of GCM does not |
+| Processing times of the symmetric key slots | STSELib gives 23 ms for the MAC commands; Encrypt, Decrypt and Derive keys take 23 ms too, Put attribute, Write symmetric key plaintext and Erase 22 ms, like Update |
+| Status of the symmetric key errors | The names of the STSELib status codes; which one the device gives in each case is a guess |
 
 ## Timing
 
@@ -241,10 +281,10 @@ sleep lasts at least one tick (30.5 us) longer than asked.
 | `reset_released_without_supply` | RESET was driven high while the supply was off |
 
 `stsafe_a120_emulator_violations()` returns the sum of the four violation counters.
-`stsafe_a120_emulator_reset()` clears the statistics and restores a new device: zone content and
-access conditions, empty host key slot, provisioning control fields and command authorization of
-the SPL05 profile, empty private key slots and a new device key, standby disabled, no response, no
-injected fault.
+`stsafe_a120_emulator_reset()` clears the statistics and restores a new device: zone content,
+access conditions and change rights, empty host key slot, provisioning control fields and command
+authorization of the SPL05 profile, empty private key slots and a new device key, empty symmetric
+key slots with their control fields, standby disabled, no response, no injected fault.
 
 ## Deviations from the real device
 
@@ -282,4 +322,8 @@ Not validated yet: the emulator was written before the first prototype. On the b
   of Generate Key and Generate Signature on each curve, the effect of the usage limit, and whether
   Edwards25519 key pairs sign with the authorization flags of SPL05;
 - a Read and an Update with a C-MAC on a zone whose access conditions are always granted, and the
-  change of the access conditions of a zone to host.
+  change of the access conditions of a zone to host;
+- the symmetric key table and the provisioning control fields of the part; in one slot, the
+  plaintext method allowed, a key of each mode written, its table record (the parameters of HMAC
+  and HKDF), its results against PSA (the hash of HMAC), the processing times, and whether an
+  unlocked key is written over or erased (the hardware suite prints them).

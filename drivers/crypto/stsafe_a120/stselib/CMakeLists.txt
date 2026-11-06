@@ -46,18 +46,22 @@ zephyr_library_sources(
   ${STSELIB_DIR}/core/stse_generic_typedef.c
   ${STSELIB_DIR}/api/stse_device_management.c
   ${STSELIB_DIR}/api/stse_data_storage.c
+  ${STSELIB_DIR}/services/stsafea/stsafea_aes.c
   ${STSELIB_DIR}/services/stsafea/stsafea_asymmetric_key_slots.c
   ${STSELIB_DIR}/services/stsafea/stsafea_commands.c
   ${STSELIB_DIR}/services/stsafea/stsafea_data_partition.c
+  ${STSELIB_DIR}/services/stsafea/stsafea_derive_keys.c
   ${STSELIB_DIR}/services/stsafea/stsafea_ecc.c
   ${STSELIB_DIR}/services/stsafea/stsafea_echo.c
   ${STSELIB_DIR}/services/stsafea/stsafea_frame_transfer.c
   ${STSELIB_DIR}/services/stsafea/stsafea_host_key_slot.c
   ${STSELIB_DIR}/services/stsafea/stsafea_low_power.c
+  ${STSELIB_DIR}/services/stsafea/stsafea_mac.c
   ${STSELIB_DIR}/services/stsafea/stsafea_password.c
   ${STSELIB_DIR}/services/stsafea/stsafea_put_query.c
   ${STSELIB_DIR}/services/stsafea/stsafea_reset.c
   ${STSELIB_DIR}/services/stsafea/stsafea_sessions.c
+  ${STSELIB_DIR}/services/stsafea/stsafea_symmetric_key_slots.c
   ${STSELIB_DIR}/services/stsafea/stsafea_timings.c
 )
 target_include_directories(stselib PUBLIC

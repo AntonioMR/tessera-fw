@@ -15,9 +15,11 @@ target_sources(app PRIVATE
   src/test_driver.c
   src/test_driver_keys.c
   src/test_driver_session.c
+  src/test_driver_symmetric.c
   src/test_emulator.c
   src/test_emulator_commands.c
   src/test_emulator_keys.c
   src/test_emulator_session.c
+  src/test_emulator_symmetric.c
   src/test_power_sequence.c
 )

@@ -537,6 +537,145 @@ ZTEST(stsafe_a120_driver_session, test_forged_response_of_a_protected_read_is_re
 }
 
 /**
+ * @brief Check the access conditions of a zone in the emulator.
+ *
+ * @param zone Zone index.
+ * @param read Expected access condition of Read.
+ * @param read_change_right Expected change right of Read.
+ * @param update Expected access condition of Update.
+ * @param update_change_right Expected change right of Update.
+ */
+static void test_assert_zone_access(uint8_t zone, enum stsafe_a120_emulator_zone_access read,
+				    bool read_change_right,
+				    enum stsafe_a120_emulator_zone_access update,
+				    bool update_change_right)
+{
+	struct stsafe_a120_emulator_zone_access_rights rights;
+
+	zassert_ok(stsafe_a120_emulator_get_zone_access(stsafe_a120_test_emulator, zone, &rights));
+	zassert_equal(rights.read, read, "zone %u: read access %d", zone, rights.read);
+	zassert_equal(rights.read_change_right, read_change_right, "zone %u", zone);
+	zassert_equal(rights.update, update, "zone %u: update access %d", zone, rights.update);
+	zassert_equal(rights.update_change_right, update_change_right, "zone %u", zone);
+}
+
+/** @verifies SW-09 */
+ZTEST(stsafe_a120_driver_session, test_zone_access_conditions_are_read_from_the_partition)
+{
+	struct stsafe_a120_zone_access access;
+
+	zassert_ok(stsafe_a120_read_zone_access(stsafe_a120_test_device,
+						STSAFE_A120_EMULATOR_DATA_ZONE, &access));
+	zassert_equal(access.read, STSAFE_A120_ACCESS_ALWAYS);
+	zassert_true(access.read_change_right);
+	zassert_equal(access.update, STSAFE_A120_ACCESS_ALWAYS);
+	zassert_true(access.update_change_right);
+
+	/* The certificate zone: never updated, no change right. */
+	zassert_ok(stsafe_a120_read_zone_access(stsafe_a120_test_device,
+						STSAFE_A120_EMULATOR_CERTIFICATE_ZONE, &access));
+	zassert_equal(access.update, STSAFE_A120_ACCESS_NEVER);
+	zassert_false(access.update_change_right);
+
+	zassert_equal(stsafe_a120_read_zone_access(stsafe_a120_test_device,
+						   STSAFE_A120_EMULATOR_ZONE_COUNT, &access),
+		      -ENOENT);
+}
+
+/** @verifies SW-09 */
+ZTEST(stsafe_a120_driver_session, test_zone_update_is_restricted_to_the_host_session_for_good)
+{
+	const uint8_t first_byte = 0x42;
+	struct stsafe_a120_emulator_statistics statistics;
+	unsigned int commands;
+	uint8_t byte = 0;
+
+	test_provision_unit(test_host_keys);
+	test_pair_device(test_host_keys, 0);
+	zassert_ok(stsafe_a120_emulator_write_zone(
+		stsafe_a120_test_emulator, STSAFE_A120_EMULATOR_DATA_ZONE, 0, &first_byte, 1));
+
+	/* The change rides on an Update of the first byte, written back with its value. */
+	zassert_ok(stsafe_a120_restrict_zone_update(
+		stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE, STSAFE_A120_ACCESS_HOST));
+	test_assert_zone_access(STSAFE_A120_EMULATOR_DATA_ZONE,
+				STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, true,
+				STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST, false);
+	zassert_ok(stsafe_a120_emulator_read_zone(stsafe_a120_test_emulator,
+						  STSAFE_A120_EMULATOR_DATA_ZONE, 0, &byte, 1));
+	zassert_equal(byte, first_byte);
+
+	/* Updates now need the host session. */
+	zassert_equal(stsafe_a120_update_zone(stsafe_a120_test_device,
+					      STSAFE_A120_EMULATOR_DATA_ZONE, 1, &byte, 1,
+					      STSAFE_A120_PROTECTION_NONE),
+		      -EACCES);
+	zassert_ok(stsafe_a120_update_zone(stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE,
+					   1, &byte, 1, STSAFE_A120_PROTECTION_HOST_MAC));
+
+	/* Done once: a second call reads the partition and writes nothing. */
+	test_get_statistics(&statistics);
+	commands = statistics.commands;
+	zassert_ok(stsafe_a120_restrict_zone_update(
+		stsafe_a120_test_device, STSAFE_A120_EMULATOR_DATA_ZONE, STSAFE_A120_ACCESS_HOST));
+	test_get_statistics(&statistics);
+	zassert_equal(statistics.commands - commands, 2, "%u commands",
+		      statistics.commands - commands);
+
+	/* No way back, and no further change without the change right. */
+	zassert_equal(stsafe_a120_restrict_zone_update(stsafe_a120_test_device,
+						       STSAFE_A120_EMULATOR_DATA_ZONE,
+						       STSAFE_A120_ACCESS_ALWAYS),
+		      -EINVAL);
+	zassert_equal(stsafe_a120_restrict_zone_update(stsafe_a120_test_device,
+						       STSAFE_A120_EMULATOR_DATA_ZONE,
+						       STSAFE_A120_ACCESS_NEVER),
+		      -EACCES);
+}
+
+/** @verifies SW-09 */
+ZTEST(stsafe_a120_driver_session, test_zone_restriction_follows_the_current_access_conditions)
+{
+	struct stsafe_a120_emulator_statistics statistics;
+
+	test_provision_unit(test_host_keys);
+	test_pair_device(test_host_keys, 0);
+
+	/* A zone already protected, change right held: read and Update through the session. */
+	test_protect_zone(STSAFE_A120_TEST_PROTECTED_ZONE);
+	zassert_ok(stsafe_a120_restrict_zone_update(
+		stsafe_a120_test_device, STSAFE_A120_TEST_PROTECTED_ZONE, STSAFE_A120_ACCESS_HOST));
+	test_assert_zone_access(STSAFE_A120_TEST_PROTECTED_ZONE,
+				STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST, true,
+				STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST, false);
+	test_get_statistics(&statistics);
+	zassert_equal(statistics.valid_c_macs, 2);
+
+	/* The certificate zone is already never updated; a counter zone takes no Update. */
+	zassert_ok(stsafe_a120_restrict_zone_update(stsafe_a120_test_device,
+						    STSAFE_A120_EMULATOR_CERTIFICATE_ZONE,
+						    STSAFE_A120_ACCESS_NEVER));
+	zassert_equal(stsafe_a120_restrict_zone_update(stsafe_a120_test_device,
+						       STSAFE_A120_EMULATOR_CERTIFICATE_ZONE,
+						       STSAFE_A120_ACCESS_HOST),
+		      -EINVAL);
+	zassert_equal(stsafe_a120_restrict_zone_update(stsafe_a120_test_device,
+						       STSAFE_A120_EMULATOR_COUNTER_ZONE,
+						       STSAFE_A120_ACCESS_HOST),
+		      -EINVAL);
+
+	/* No such zone, no such access condition. */
+	zassert_equal(stsafe_a120_restrict_zone_update(stsafe_a120_test_device,
+						       STSAFE_A120_EMULATOR_ZONE_COUNT,
+						       STSAFE_A120_ACCESS_HOST),
+		      -ENOENT);
+	zassert_equal(stsafe_a120_restrict_zone_update(stsafe_a120_test_device,
+						       STSAFE_A120_EMULATOR_DATA_ZONE,
+						       (enum stsafe_a120_access_condition)2),
+		      -EINVAL);
+}
+
+/**
  * @brief Suite setup before each test: new device in the emulator, unit without provisioning
  * data, and a driver that has just booted.
  *

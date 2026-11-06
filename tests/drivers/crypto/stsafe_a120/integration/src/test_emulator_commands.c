@@ -262,11 +262,21 @@ ZTEST(stsafe_a120_emulator_commands, test_command_authorization_grants_every_mod
 		{STSAFE_A120_EMULATOR_COMMAND_GENERATE_RANDOM, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_READ, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_UPDATE, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_GENERATE_MAC, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_VERIFY_MAC, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_PUT_ATTRIBUTE, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_GENERATE_KEY, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_QUERY, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_GENERATE_SIGNATURE, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_ENCRYPT, 0},
+		{STSAFE_A120_EMULATOR_COMMAND_DECRYPT, 0},
 		{STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
 		 STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT},
+		{STSAFE_A120_EMULATOR_COMMAND_EXTENDED, STSAFE_A120_EMULATOR_EXTENDED_DERIVE_KEYS},
+		{STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
+		 STSAFE_A120_EMULATOR_EXTENDED_WRITE_SYMMETRIC_KEY_PLAINTEXT},
+		{STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
+		 STSAFE_A120_EMULATOR_EXTENDED_ERASE_SYMMETRIC_KEY},
 	};
 	size_t offset = 2;
 
@@ -350,7 +360,22 @@ ZTEST(stsafe_a120_emulator_commands, test_certificate_zone_holds_a_serial_number
 ZTEST(stsafe_a120_emulator_commands, test_read_errors)
 {
 	const uint8_t short_data[] = {TEST_OPTION, STSAFE_A120_EMULATOR_DATA_ZONE, 0x00, 0x00};
-	const uint8_t change_access[] = {0x10, STSAFE_A120_EMULATOR_DATA_ZONE, 0, 0, 0, 1};
+	/* Changes of access condition: to an unknown one, and in the certificate zone, which has
+	 * no change right.
+	 */
+	const uint8_t unknown_access[] = {STSAFE_A120_EMULATOR_OPTION_CHANGE | 0x02U,
+					  STSAFE_A120_EMULATOR_DATA_ZONE,
+					  0,
+					  0,
+					  0,
+					  1};
+	const uint8_t no_change_right[] = {STSAFE_A120_EMULATOR_OPTION_CHANGE |
+						   STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST,
+					   STSAFE_A120_EMULATOR_CERTIFICATE_ZONE,
+					   0,
+					   0,
+					   0,
+					   1};
 
 	zassert_ok(test_read_zone(STSAFE_A120_EMULATOR_ZONE_COUNT, 0, 1));
 	test_assert_status(STSAFE_A120_EMULATOR_STATUS_ENTRY_NOT_FOUND);
@@ -376,9 +401,13 @@ ZTEST(stsafe_a120_emulator_commands, test_read_errors)
 					    sizeof(short_data), &test_response));
 	test_assert_status(STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA);
 
-	zassert_ok(stsafe_a120_test_command(STSAFE_A120_EMULATOR_COMMAND_READ, change_access,
-					    sizeof(change_access), &test_response));
-	test_assert_status(STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED);
+	zassert_ok(stsafe_a120_test_command(STSAFE_A120_EMULATOR_COMMAND_READ, unknown_access,
+					    sizeof(unknown_access), &test_response));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA);
+
+	zassert_ok(stsafe_a120_test_command(STSAFE_A120_EMULATOR_COMMAND_READ, no_change_right,
+					    sizeof(no_change_right), &test_response));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED);
 }
 
 ZTEST(stsafe_a120_emulator_commands, test_update_writes_the_zone)
@@ -399,7 +428,10 @@ ZTEST(stsafe_a120_emulator_commands, test_update_writes_the_zone)
 ZTEST(stsafe_a120_emulator_commands, test_update_errors)
 {
 	const uint8_t content[] = {0x01, 0x02};
-	const uint8_t change_access[] = {0x10, STSAFE_A120_EMULATOR_DATA_ZONE, 0, 0, 0x01};
+	/* Change of the access condition of Update to a less strict one. */
+	const uint8_t less_strict[] = {STSAFE_A120_EMULATOR_OPTION_CHANGE |
+					       STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS,
+				       STSAFE_A120_EMULATOR_DATA_ZONE, 0, 0, 0x01};
 
 	zassert_ok(test_update_zone(STSAFE_A120_EMULATOR_CERTIFICATE_ZONE, 0, content,
 				    sizeof(content)));
@@ -428,10 +460,81 @@ ZTEST(stsafe_a120_emulator_commands, test_update_errors)
 	zassert_ok(test_update_zone(STSAFE_A120_EMULATOR_DATA_ZONE, 0, content, 0));
 	test_assert_status(STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA);
 
-	/* Change of access condition, not modelled. */
-	zassert_ok(stsafe_a120_test_command(STSAFE_A120_EMULATOR_COMMAND_UPDATE, change_access,
-					    sizeof(change_access), &test_response));
-	test_assert_status(STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED);
+	/* A zone whose access condition of Update is the host session goes back to always. */
+	zassert_ok(stsafe_a120_emulator_set_zone_access(
+		stsafe_a120_test_emulator, STSAFE_A120_EMULATOR_DATA_ZONE,
+		STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS, STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST));
+	zassert_ok(stsafe_a120_test_command(STSAFE_A120_EMULATOR_COMMAND_UPDATE, less_strict,
+					    sizeof(less_strict), &test_response));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA);
+}
+
+ZTEST(stsafe_a120_emulator_commands, test_access_condition_changes_to_a_stricter_one)
+{
+	const uint8_t to_host[] = {STSAFE_A120_EMULATOR_OPTION_CHANGE |
+					   STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST,
+				   STSAFE_A120_EMULATOR_DATA_ZONE, 0, 0, 0xa5};
+	const uint8_t to_never_keeping_the_right[] = {
+		STSAFE_A120_EMULATOR_OPTION_CHANGE | STSAFE_A120_EMULATOR_OPTION_CHANGE_RIGHT |
+			STSAFE_A120_EMULATOR_ZONE_ACCESS_NEVER,
+		STSAFE_A120_EMULATOR_DATA_ZONE,
+		0,
+		0,
+		0,
+		1};
+	struct stsafe_a120_emulator_zone_access_rights rights;
+	uint8_t written = 0;
+
+	/* The Update writes its byte, then its access condition becomes the host session and its
+	 * change right is given up.
+	 */
+	zassert_ok(stsafe_a120_test_command(STSAFE_A120_EMULATOR_COMMAND_UPDATE, to_host,
+					    sizeof(to_host), &test_response));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_OK);
+	zassert_ok(stsafe_a120_emulator_read_zone(stsafe_a120_test_emulator,
+						  STSAFE_A120_EMULATOR_DATA_ZONE, 0, &written, 1));
+	zassert_equal(written, 0xa5);
+	zassert_ok(stsafe_a120_emulator_get_zone_access(stsafe_a120_test_emulator,
+							STSAFE_A120_EMULATOR_DATA_ZONE, &rights));
+	zassert_equal(rights.update, STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST);
+	zassert_false(rights.update_change_right);
+	zassert_equal(rights.read, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS);
+	zassert_true(rights.read_change_right);
+
+	/* Without the host session the zone is no longer written, and the change is final. */
+	zassert_ok(test_update_zone(STSAFE_A120_EMULATOR_DATA_ZONE, 0, &written, 1));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED);
+	zassert_ok(stsafe_a120_test_command(STSAFE_A120_EMULATOR_COMMAND_UPDATE, to_host,
+					    sizeof(to_host), &test_response));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED);
+
+	/* The Read is served under the old access condition; the new one keeps the change right
+	 * when asked.
+	 */
+	zassert_ok(stsafe_a120_test_command(STSAFE_A120_EMULATOR_COMMAND_READ,
+					    to_never_keeping_the_right,
+					    sizeof(to_never_keeping_the_right), &test_response));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_OK);
+	zassert_equal(test_response.length, 1);
+	zassert_ok(stsafe_a120_emulator_get_zone_access(stsafe_a120_test_emulator,
+							STSAFE_A120_EMULATOR_DATA_ZONE, &rights));
+	zassert_equal(rights.read, STSAFE_A120_EMULATOR_ZONE_ACCESS_NEVER);
+	zassert_true(rights.read_change_right);
+	zassert_ok(test_read_zone(STSAFE_A120_EMULATOR_DATA_ZONE, 0, 1));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED);
+
+	/* The data partition reports them: read never with its change right, update host. */
+	zassert_ok(test_query(STSAFE_A120_EMULATOR_QUERY_DATA_PARTITION));
+	test_assert_status(STSAFE_A120_EMULATOR_STATUS_OK);
+	zassert_equal(test_response.data[1 + 5 + 2], 0xf1, "zone 1 access 0x%02x",
+		      test_response.data[1 + 5 + 2]);
+
+	/* A reset restores the new device. */
+	stsafe_a120_emulator_reset(stsafe_a120_test_emulator);
+	zassert_ok(stsafe_a120_emulator_get_zone_access(stsafe_a120_test_emulator,
+							STSAFE_A120_EMULATOR_DATA_ZONE, &rights));
+	zassert_equal(rights.update, STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS);
+	zassert_true(rights.update_change_right);
 }
 
 ZTEST(stsafe_a120_emulator_commands, test_query_takes_one_tag)

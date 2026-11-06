@@ -46,6 +46,7 @@
 #include <stdint.h>
 
 #include <zephyr/device.h>
+#include <zephyr/sys/util.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -109,6 +110,182 @@ enum stsafe_a120_protection {
 	STSAFE_A120_PROTECTION_HOST_MAC,
 };
 
+/** Access condition of a data zone, for Read or for Update. */
+enum stsafe_a120_access_condition {
+	/** Always granted. */
+	STSAFE_A120_ACCESS_ALWAYS = 0,
+	/** Granted to a command with a valid C-MAC: the host session. */
+	STSAFE_A120_ACCESS_HOST = 1,
+	/** Granted after an entity authentication and with a valid C-MAC. */
+	STSAFE_A120_ACCESS_AUTHENTICATION_AND_HOST = 6,
+	/** Never granted. */
+	STSAFE_A120_ACCESS_NEVER = 7,
+};
+
+/**
+ * Access conditions of a data zone. An access condition can only be changed to a stricter one,
+ * and only while its change right is held.
+ */
+struct stsafe_a120_zone_access {
+	/** Access condition of Read. */
+	enum stsafe_a120_access_condition read;
+	/** The access condition of Read may still be changed. */
+	bool read_change_right;
+	/** Access condition of Update. */
+	enum stsafe_a120_access_condition update;
+	/** The access condition of Update may still be changed. */
+	bool update_change_right;
+};
+
+/** Number of symmetric key slots of the device. */
+#define STSAFE_A120_SYMMETRIC_KEY_SLOT_COUNT 16U
+
+/** Largest key of a symmetric key slot: AES-256, or a generic secret of 32 bytes. */
+#define STSAFE_A120_SYMMETRIC_KEY_SIZE_MAX 32U
+
+/** Shortest generic secret (HMAC and HKDF keys). */
+#define STSAFE_A120_GENERIC_SECRET_SIZE_MIN 16U
+
+/** Longest data of stsafe_a120_encrypt_ecb() and stsafe_a120_decrypt_ecb(): 46 blocks. */
+#define STSAFE_A120_ECB_SIZE_MAX 736U
+
+/** Nonce of CCM: the device takes 13 bytes only. */
+#define STSAFE_A120_CCM_NONCE_SIZE 13U
+
+/** Longest nonce (initial value) of GCM that the driver sends. */
+#define STSAFE_A120_GCM_NONCE_SIZE_MAX 16U
+
+/** Largest authentication tag of CCM and GCM. */
+#define STSAFE_A120_TAG_SIZE_MAX 16U
+
+/**
+ * Most bytes of additional data and data together of one authenticated encryption or decryption:
+ * what fits in one frame with the longest nonce and tag.
+ */
+#define STSAFE_A120_AEAD_SIZE_MAX 700U
+
+/** Largest MAC: HMAC-SHA-256. */
+#define STSAFE_A120_MAC_SIZE_MAX 32U
+
+/** Longest message of stsafe_a120_compute_mac() and stsafe_a120_verify_mac(). */
+#define STSAFE_A120_MAC_MESSAGE_SIZE_MAX 255U
+
+/** Most bytes of salt and information together of stsafe_a120_derive_key(). */
+#define STSAFE_A120_DERIVATION_INPUT_SIZE_MAX 700U
+
+/** Longest derived key of stsafe_a120_derive_key(): the longest response. */
+#define STSAFE_A120_DERIVED_KEY_SIZE_MAX 751U
+
+/** Type of a symmetric key: the codes of the device. */
+enum stsafe_a120_symmetric_key_type {
+	/** AES-128. */
+	STSAFE_A120_SYMMETRIC_KEY_AES_128 = 0,
+	/** AES-256. */
+	STSAFE_A120_SYMMETRIC_KEY_AES_256 = 1,
+	/** Generic secret of 16 to 32 bytes: HMAC and HKDF keys. */
+	STSAFE_A120_SYMMETRIC_KEY_GENERIC_SECRET = 2,
+};
+
+/** Mode of operation of a symmetric key, the only one it can be used in: the codes of the device.
+ */
+enum stsafe_a120_symmetric_key_mode {
+	/** AES-CCM: authenticated encryption. */
+	STSAFE_A120_SYMMETRIC_KEY_MODE_CCM = 0,
+	/** AES-CMAC. */
+	STSAFE_A120_SYMMETRIC_KEY_MODE_CMAC = 1,
+	/** AES-ECB: block encryption. */
+	STSAFE_A120_SYMMETRIC_KEY_MODE_ECB = 2,
+	/** AES-GCM: authenticated encryption. */
+	STSAFE_A120_SYMMETRIC_KEY_MODE_GCM = 3,
+	/** HKDF with SHA-256: key derivation. */
+	STSAFE_A120_SYMMETRIC_KEY_MODE_HKDF = 4,
+	/** HMAC. */
+	STSAFE_A120_SYMMETRIC_KEY_MODE_HMAC = 5,
+};
+
+/**
+ * Lock indicator of a symmetric key: the codes of the device. Whether an unlocked key can be
+ * written over is not documented.
+ */
+enum stsafe_a120_symmetric_key_lock {
+	/** Unlocked. */
+	STSAFE_A120_SYMMETRIC_KEY_UNLOCKED = 0,
+	/** Locked: never erased. */
+	STSAFE_A120_SYMMETRIC_KEY_LOCKED = 1,
+	/** Erasable with stsafe_a120_erase_symmetric_key(). */
+	STSAFE_A120_SYMMETRIC_KEY_ERASABLE = 2,
+};
+
+/* Usages of a symmetric key: bits of struct stsafe_a120_symmetric_key, field usage. */
+
+/** Verification of a MAC (CMAC, HMAC). */
+#define STSAFE_A120_SYMMETRIC_KEY_USAGE_MAC_VERIFICATION BIT(0)
+/** Generation of a MAC (CMAC, HMAC). */
+#define STSAFE_A120_SYMMETRIC_KEY_USAGE_MAC_GENERATION   BIT(1)
+/** Decryption (CCM, ECB, GCM). */
+#define STSAFE_A120_SYMMETRIC_KEY_USAGE_DECRYPTION       BIT(2)
+/** Encryption (CCM, ECB, GCM). */
+#define STSAFE_A120_SYMMETRIC_KEY_USAGE_ENCRYPTION       BIT(3)
+/** Key derivation (HKDF). */
+#define STSAFE_A120_SYMMETRIC_KEY_USAGE_DERIVATION       BIT(6)
+
+/** A symmetric key slot and its key. */
+struct stsafe_a120_symmetric_key {
+	/** Slot number, 0 to STSAFE_A120_SYMMETRIC_KEY_SLOT_COUNT - 1. */
+	uint8_t slot;
+	/** The slot holds a key. Read from the symmetric key table; ignored when writing. */
+	bool present;
+	/** Lock indicator. */
+	enum stsafe_a120_symmetric_key_lock lock;
+	/** Type of the key. */
+	enum stsafe_a120_symmetric_key_type type;
+	/** Mode of operation. */
+	enum stsafe_a120_symmetric_key_mode mode;
+	/** Usages: STSAFE_A120_SYMMETRIC_KEY_USAGE_* bits. */
+	uint8_t usage;
+	/**
+	 * CCM and GCM: length of the authentication tag. CMAC and HMAC: shortest MAC that a
+	 * verification accepts. Unused in the other modes.
+	 */
+	uint8_t tag_length;
+	/** HKDF: the derived keys may be returned to the host. */
+	bool derived_key_to_host;
+	/** Length of the key in bytes: 16 or 32 for AES, 16 to 32 for a generic secret. */
+	uint8_t key_length;
+};
+
+/** Provisioning control fields of a symmetric key slot: how a key may be written in it. */
+struct stsafe_a120_symmetric_key_provisioning {
+	/** The control fields may still be changed, once. */
+	bool change_right;
+	/** Write symmetric key in plaintext is allowed. */
+	bool plaintext;
+	/** A key derived by the device (Derive Keys) may be stored in the slot. */
+	bool derived;
+	/** Write symmetric key wrapped, without host authentication, is allowed. */
+	bool wrapped;
+	/** Establish symmetric keys (ECDHE), without host authentication, is allowed. */
+	bool key_establishment;
+};
+
+/** Parameters of an authenticated encryption with a symmetric key slot (CCM or GCM). */
+struct stsafe_a120_aead {
+	/** Slot number. */
+	uint8_t slot;
+	/** Mode of the key of the slot: CCM or GCM. */
+	enum stsafe_a120_symmetric_key_mode mode;
+	/** Nonce: STSAFE_A120_CCM_NONCE_SIZE bytes for CCM, the initial value for GCM. */
+	const uint8_t *nonce;
+	/** Length of the nonce. */
+	size_t nonce_length;
+	/** Additional data, authenticated but not encrypted, or NULL. */
+	const uint8_t *additional_data;
+	/** Length of the additional data, 0 without. */
+	size_t additional_data_length;
+	/** Length of the authentication tag: the tag length of the key of the slot. */
+	size_t tag_length;
+};
+
 /**
  * @cond INTERNAL_HIDDEN
  *
@@ -136,6 +313,40 @@ typedef int (*stsafe_a120_sign_digest_t)(const struct device *dev, uint8_t slot,
 					 enum stsafe_a120_curve curve, const uint8_t *digest,
 					 size_t digest_length, uint8_t *signature, size_t size,
 					 size_t *length);
+typedef int (*stsafe_a120_read_zone_access_t)(const struct device *dev, uint8_t zone,
+					      struct stsafe_a120_zone_access *access);
+typedef int (*stsafe_a120_restrict_zone_update_t)(const struct device *dev, uint8_t zone,
+						  enum stsafe_a120_access_condition access);
+typedef int (*stsafe_a120_read_symmetric_key_provisioning_t)(
+	const struct device *dev, uint8_t slot,
+	struct stsafe_a120_symmetric_key_provisioning *provisioning);
+typedef int (*stsafe_a120_allow_symmetric_key_plaintext_t)(const struct device *dev, uint8_t slot);
+typedef int (*stsafe_a120_read_symmetric_key_table_t)(const struct device *dev,
+						      struct stsafe_a120_symmetric_key *keys,
+						      size_t size, size_t *count);
+typedef int (*stsafe_a120_write_symmetric_key_t)(const struct device *dev,
+						 const struct stsafe_a120_symmetric_key *key,
+						 const uint8_t *value);
+typedef int (*stsafe_a120_erase_symmetric_key_t)(const struct device *dev, uint8_t slot);
+typedef int (*stsafe_a120_ecb_t)(const struct device *dev, uint8_t slot, bool encrypt,
+				 const uint8_t *input, uint8_t *output, size_t length);
+typedef int (*stsafe_a120_encrypt_aead_t)(const struct device *dev,
+					  const struct stsafe_a120_aead *aead,
+					  const uint8_t *plaintext, size_t length,
+					  uint8_t *ciphertext, uint8_t *tag);
+typedef int (*stsafe_a120_decrypt_aead_t)(const struct device *dev,
+					  const struct stsafe_a120_aead *aead,
+					  const uint8_t *ciphertext, size_t length,
+					  const uint8_t *tag, uint8_t *plaintext, bool *authentic);
+typedef int (*stsafe_a120_compute_mac_t)(const struct device *dev, uint8_t slot,
+					 const uint8_t *message, size_t length, uint8_t *mac,
+					 size_t mac_length);
+typedef int (*stsafe_a120_verify_mac_t)(const struct device *dev, uint8_t slot,
+					const uint8_t *message, size_t length, const uint8_t *mac,
+					size_t mac_length, bool *authentic);
+typedef int (*stsafe_a120_derive_key_t)(const struct device *dev, uint8_t slot, const uint8_t *salt,
+					size_t salt_length, const uint8_t *info, size_t info_length,
+					uint8_t *output, size_t output_length);
 
 __subsystem struct stsafe_a120_driver_api {
 	stsafe_a120_echo_t echo;
@@ -147,6 +358,19 @@ __subsystem struct stsafe_a120_driver_api {
 	stsafe_a120_read_private_key_table_t read_private_key_table;
 	stsafe_a120_generate_key_pair_t generate_key_pair;
 	stsafe_a120_sign_digest_t sign_digest;
+	stsafe_a120_read_zone_access_t read_zone_access;
+	stsafe_a120_restrict_zone_update_t restrict_zone_update;
+	stsafe_a120_read_symmetric_key_provisioning_t read_symmetric_key_provisioning;
+	stsafe_a120_allow_symmetric_key_plaintext_t allow_symmetric_key_plaintext;
+	stsafe_a120_read_symmetric_key_table_t read_symmetric_key_table;
+	stsafe_a120_write_symmetric_key_t write_symmetric_key;
+	stsafe_a120_erase_symmetric_key_t erase_symmetric_key;
+	stsafe_a120_ecb_t ecb;
+	stsafe_a120_encrypt_aead_t encrypt_aead;
+	stsafe_a120_decrypt_aead_t decrypt_aead;
+	stsafe_a120_compute_mac_t compute_mac;
+	stsafe_a120_verify_mac_t verify_mac;
+	stsafe_a120_derive_key_t derive_key;
 };
 
 /** @endcond */
@@ -367,6 +591,322 @@ static inline int stsafe_a120_sign_digest(const struct device *dev, uint8_t slot
 {
 	return DEVICE_API_GET(stsafe_a120, dev)
 		->sign_digest(dev, slot, curve, digest, digest_length, signature, size, length);
+}
+
+/**
+ * @brief Read the access conditions of a data zone, from the data partition of the device.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param zone Zone index.
+ * @param[out] access Access conditions and change rights.
+ *
+ * @retval 0       Success.
+ * @retval -ENOENT No such zone.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_read_zone_access(const struct device *dev, uint8_t zone,
+					       struct stsafe_a120_zone_access *access)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->read_zone_access(dev, zone, access);
+}
+
+/**
+ * @brief Change the access condition of Update of a data zone to a stricter one, for good: the
+ * change right is given up.
+ *
+ * The change rides on an Update that writes the first byte of the zone back with its value: the
+ * byte is read first, then written under the current access conditions, with the host session
+ * when they require it. A zone that already has the access condition and no change right is left
+ * untouched. The change cannot be undone.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param zone Zone index.
+ * @param access New access condition of Update: as strict as the current one or stricter.
+ *
+ * @retval 0       The zone has the access condition and no change right.
+ * @retval -EINVAL The access condition is less strict than the current one, or the zone is a
+ *                 counter zone.
+ * @retval -EACCES The change right has been given up, the first byte cannot be read or written
+ *                 under the current access conditions, or the host session refuses.
+ * @retval -ENOENT No such zone.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_restrict_zone_update(const struct device *dev, uint8_t zone,
+						   enum stsafe_a120_access_condition access)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->restrict_zone_update(dev, zone, access);
+}
+
+/**
+ * @brief Read the provisioning control fields of a symmetric key slot.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number.
+ * @param[out] provisioning Control fields.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such slot.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_read_symmetric_key_provisioning(
+	const struct device *dev, uint8_t slot,
+	struct stsafe_a120_symmetric_key_provisioning *provisioning)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->read_symmetric_key_provisioning(dev, slot, provisioning);
+}
+
+/**
+ * @brief Allow Write symmetric key in plaintext in a symmetric key slot, for good.
+ *
+ * The control fields of a slot change once (PUT ATTRIBUTE): the call allows the plaintext method,
+ * keeps the other fields and gives up the change right. A slot that already allows it is left
+ * untouched. The change cannot be undone.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number.
+ *
+ * @retval 0       The slot allows the plaintext method.
+ * @retval -EACCES The slot forbids it and its change right has been given up.
+ * @retval -EINVAL No such slot.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_allow_symmetric_key_plaintext(const struct device *dev, uint8_t slot)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->allow_symmetric_key_plaintext(dev, slot);
+}
+
+/**
+ * @brief Read the symmetric key table: the slots, and the description of the key of each one.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param[out] keys Slots, in slot order.
+ * @param size Number of entries of the array, at least STSAFE_A120_SYMMETRIC_KEY_SLOT_COUNT.
+ * @param[out] count Number of slots of the device.
+ *
+ * @retval 0        Success.
+ * @retval -ENOBUFS The device has more slots than the array holds.
+ * @retval -EBADMSG The table cannot be decoded.
+ * @retval <0       Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_read_symmetric_key_table(const struct device *dev,
+						       struct stsafe_a120_symmetric_key *keys,
+						       size_t size, size_t *count)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->read_symmetric_key_table(dev, keys, size, count);
+}
+
+/**
+ * @brief Write a key in an empty symmetric key slot, in plaintext.
+ *
+ * The key crosses the I2C bus in plaintext: the device does not protect this command.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param key Slot, lock indicator and description of the key: an AES key for CCM, CMAC, ECB and
+ *            GCM, a generic secret for HKDF and HMAC.
+ * @param value Key, key->key_length bytes.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Inconsistent description, or refused by the device.
+ * @retval -EACCES The slot forbids the plaintext method, or holds a key.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_write_symmetric_key(const struct device *dev,
+						  const struct stsafe_a120_symmetric_key *key,
+						  const uint8_t *value)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->write_symmetric_key(dev, key, value);
+}
+
+/**
+ * @brief Erase the key of a symmetric key slot.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number.
+ *
+ * @retval 0       Success.
+ * @retval -EACCES The key is locked.
+ * @retval -EINVAL No such slot.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_erase_symmetric_key(const struct device *dev, uint8_t slot)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->erase_symmetric_key(dev, slot);
+}
+
+/**
+ * @brief Encrypt blocks with the AES key of a symmetric key slot, in ECB mode.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number: a key in ECB mode with the encryption usage.
+ * @param plaintext Blocks to encrypt.
+ * @param[out] ciphertext Encrypted blocks.
+ * @param length Length in bytes: whole blocks of 16 bytes, at most STSAFE_A120_ECB_SIZE_MAX.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Not whole blocks, too long, or the key of the slot is not in ECB mode.
+ * @retval -EACCES The key of the slot does not have the usage.
+ * @retval -ENOENT The slot holds no key.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_encrypt_ecb(const struct device *dev, uint8_t slot,
+					  const uint8_t *plaintext, uint8_t *ciphertext,
+					  size_t length)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->ecb(dev, slot, true, plaintext, ciphertext, length);
+}
+
+/**
+ * @brief Decrypt blocks with the AES key of a symmetric key slot, in ECB mode.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number: a key in ECB mode with the decryption usage.
+ * @param ciphertext Blocks to decrypt.
+ * @param[out] plaintext Decrypted blocks.
+ * @param length Length in bytes: whole blocks of 16 bytes, at most STSAFE_A120_ECB_SIZE_MAX.
+ *
+ * @return See stsafe_a120_encrypt_ecb().
+ */
+static inline int stsafe_a120_decrypt_ecb(const struct device *dev, uint8_t slot,
+					  const uint8_t *ciphertext, uint8_t *plaintext,
+					  size_t length)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->ecb(dev, slot, false, ciphertext, plaintext, length);
+}
+
+/**
+ * @brief Encrypt and authenticate with the AES key of a symmetric key slot, in CCM or GCM mode.
+ *
+ * The additional data and the plaintext travel in one frame: together at most
+ * STSAFE_A120_AEAD_SIZE_MAX bytes.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param aead Slot, mode, nonce, additional data and tag length.
+ * @param plaintext Data to encrypt, or NULL.
+ * @param length Length of the data, 0 without.
+ * @param[out] ciphertext Encrypted data, length bytes.
+ * @param[out] tag Authentication tag, aead->tag_length bytes.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Wrong nonce or tag length, nothing to authenticate (GCM), too long, or the key
+ *                 of the slot is not in this mode.
+ * @retval -EACCES The key of the slot does not have the encryption usage.
+ * @retval -ENOENT The slot holds no key.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_encrypt_aead(const struct device *dev,
+					   const struct stsafe_a120_aead *aead,
+					   const uint8_t *plaintext, size_t length,
+					   uint8_t *ciphertext, uint8_t *tag)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->encrypt_aead(dev, aead, plaintext, length, ciphertext, tag);
+}
+
+/**
+ * @brief Check and decrypt data with the AES key of a symmetric key slot, in CCM or GCM mode.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param aead Slot, mode, nonce, additional data and tag length.
+ * @param ciphertext Encrypted data, or NULL.
+ * @param length Length of the data, 0 without.
+ * @param tag Authentication tag, aead->tag_length bytes.
+ * @param[out] plaintext Decrypted data, length bytes: zeros when the tag is wrong.
+ * @param[out] authentic The tag is right.
+ *
+ * @retval 0  The device checked the tag: see authentic.
+ * @retval <0 Error of stsafe_a120_encrypt_aead(), with the decryption usage.
+ */
+static inline int stsafe_a120_decrypt_aead(const struct device *dev,
+					   const struct stsafe_a120_aead *aead,
+					   const uint8_t *ciphertext, size_t length,
+					   const uint8_t *tag, uint8_t *plaintext, bool *authentic)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->decrypt_aead(dev, aead, ciphertext, length, tag, plaintext, authentic);
+}
+
+/**
+ * @brief Compute the MAC of a message with the key of a symmetric key slot: CMAC or HMAC.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number: a key in CMAC or HMAC mode with the MAC generation usage.
+ * @param message Message.
+ * @param length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
+ * @param[out] mac MAC.
+ * @param mac_length Length of the MAC: 2, 4, 8 or 16 bytes for CMAC, 16 to 32 for HMAC.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Length out of range, or the key of the slot is not in a MAC mode.
+ * @retval -EACCES The key of the slot does not have the usage.
+ * @retval -ENOENT The slot holds no key.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_compute_mac(const struct device *dev, uint8_t slot,
+					  const uint8_t *message, size_t length, uint8_t *mac,
+					  size_t mac_length)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->compute_mac(dev, slot, message, length, mac, mac_length);
+}
+
+/**
+ * @brief Verify the MAC of a message with the key of a symmetric key slot: CMAC or HMAC.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number: a key in CMAC or HMAC mode with the MAC verification usage.
+ * @param message Message.
+ * @param length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
+ * @param mac MAC to verify.
+ * @param mac_length Length of the MAC: at least the shortest MAC of the key of the slot.
+ * @param[out] authentic The MAC is right.
+ *
+ * @retval 0  The device checked the MAC: see authentic.
+ * @retval <0 Error of stsafe_a120_compute_mac(), with the MAC verification usage.
+ */
+static inline int stsafe_a120_verify_mac(const struct device *dev, uint8_t slot,
+					 const uint8_t *message, size_t length, const uint8_t *mac,
+					 size_t mac_length, bool *authentic)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->verify_mac(dev, slot, message, length, mac, mac_length, authentic);
+}
+
+/**
+ * @brief Derive a key with HKDF-SHA-256 (RFC 5869) from the generic secret of a symmetric key
+ * slot, and return it.
+ *
+ * The secret stays in the device: the command runs the extraction with the salt, then the
+ * expansion with the information, and answers the derived key. The derived key crosses the I2C
+ * bus in plaintext: the device does not protect this command.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param slot Slot number: a generic secret in HKDF mode, with the derivation usage and the
+ *             derived keys returned to the host.
+ * @param salt Salt, or NULL: HKDF then uses zeros.
+ * @param salt_length Length of the salt, 0 without.
+ * @param info Information, or NULL.
+ * @param info_length Length of the information, 0 without. Salt and information together: at
+ *                    most STSAFE_A120_DERIVATION_INPUT_SIZE_MAX bytes.
+ * @param[out] output Derived key.
+ * @param output_length Length of the derived key, 1 to STSAFE_A120_DERIVED_KEY_SIZE_MAX bytes.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Length out of range, or refused by the device.
+ * @retval -EACCES The key of the slot does not allow the derivation to the host.
+ * @retval -ENOENT The slot holds no key.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_derive_key(const struct device *dev, uint8_t slot,
+					 const uint8_t *salt, size_t salt_length,
+					 const uint8_t *info, size_t info_length, uint8_t *output,
+					 size_t output_length)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)
+		->derive_key(dev, slot, salt, salt_length, info, info_length, output,
+			     output_length);
 }
 
 #ifdef __cplusplus

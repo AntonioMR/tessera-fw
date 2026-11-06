@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include <zephyr/drivers/emul.h>
+#include <zephyr/sys/util.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,10 +34,28 @@ enum stsafe_a120_emulator_command {
 	STSAFE_A120_EMULATOR_COMMAND_RESET = 0x01,
 	/** Generate random: subject 0x00, then the number of bytes. */
 	STSAFE_A120_EMULATOR_COMMAND_GENERATE_RANDOM = 0x02,
-	/** Read a data zone: option, zone, offset (2 bytes) and length (2 bytes). */
+	/**
+	 * Read a data zone: option, zone, offset (2 bytes) and length (2 bytes). The option may
+	 * change the access condition of Read (STSAFE_A120_EMULATOR_OPTION_*).
+	 */
 	STSAFE_A120_EMULATOR_COMMAND_READ = 0x05,
-	/** Update a data zone: option, zone, offset (2 bytes) and data. */
+	/**
+	 * Update a data zone: option, zone, offset (2 bytes) and data. The option may change the
+	 * access condition of Update.
+	 */
 	STSAFE_A120_EMULATOR_COMMAND_UPDATE = 0x06,
+	/**
+	 * Generate a MAC with a symmetric key slot: sub-command 0x03, slot, length of the MAC and
+	 * the message.
+	 */
+	STSAFE_A120_EMULATOR_COMMAND_GENERATE_MAC = 0x09,
+	/**
+	 * Verify a MAC with a symmetric key slot: sub-command 0x02, slot, length of the MAC, the
+	 * MAC and the message. The response is the verification result (1 for a right MAC).
+	 */
+	STSAFE_A120_EMULATOR_COMMAND_VERIFY_MAC = 0x0a,
+	/** Put attribute: subject tag, then the attribute (STSAFE_A120_EMULATOR_QUERY_*). */
+	STSAFE_A120_EMULATOR_COMMAND_PUT_ATTRIBUTE = 0x10,
 	/**
 	 * Generate a key pair in a private key slot: subject tag 0x13, slot, usage limit (2 bytes),
 	 * filler (2 bytes), curve identifier (length on 2 bytes, then the OID).
@@ -46,6 +65,21 @@ enum stsafe_a120_emulator_command {
 	STSAFE_A120_EMULATOR_COMMAND_QUERY = 0x14,
 	/** Generate a signature with a private key slot: slot, length (2 bytes) and digest. */
 	STSAFE_A120_EMULATOR_COMMAND_GENERATE_SIGNATURE = 0x16,
+	/**
+	 * Encrypt with a symmetric key slot: sub-command 0x02, slot, then the data of the mode of
+	 * its key. ECB: the blocks. CCM: nonce (13 bytes), additional data and plaintext, each
+	 * after its length (2 bytes). GCM: initial value, additional data and plaintext, each after
+	 * its length. The response is the ciphertext, then for CCM and GCM the tag, then for CCM a
+	 * counter presence byte (0).
+	 */
+	STSAFE_A120_EMULATOR_COMMAND_ENCRYPT = 0x1b,
+	/**
+	 * Decrypt with a symmetric key slot: as Encrypt, the ciphertext in place of the plaintext,
+	 * followed for CCM and GCM by the tag; the length before the ciphertext of CCM counts the
+	 * tag too. The response of CCM and GCM starts with the verification result (1 for a right
+	 * tag).
+	 */
+	STSAFE_A120_EMULATOR_COMMAND_DECRYPT = 0x1c,
 	/** Prefix of an extended command: the second byte of the frame is its code. */
 	STSAFE_A120_EMULATOR_COMMAND_EXTENDED = 0x1f,
 };
@@ -57,7 +91,31 @@ enum stsafe_a120_emulator_extended_command {
 	 * key and the host cipher key.
 	 */
 	STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT = 0x07,
+	/**
+	 * Derive keys with HKDF: input key source (2: symmetric key slot) and slot, HKDF flags (3:
+	 * extract and expand), hash algorithm identifier (SHA-256), salt source (0: command), salt
+	 * length (2 bytes) and salt, information length (2 bytes) and information, then one output
+	 * description: its length (2 bytes, 3), destination (1: response) and key length (2 bytes).
+	 * The response is the derived key.
+	 */
+	STSAFE_A120_EMULATOR_EXTENDED_DERIVE_KEYS = 0x10,
+	/**
+	 * Write a key in a symmetric key slot in plaintext: lock indicator, slot, type, mode, usage
+	 * (2 bytes), the parameters of the mode, then the key.
+	 */
+	STSAFE_A120_EMULATOR_EXTENDED_WRITE_SYMMETRIC_KEY_PLAINTEXT = 0x17,
+	/** Erase the key of a symmetric key slot: slot. */
+	STSAFE_A120_EMULATOR_EXTENDED_ERASE_SYMMETRIC_KEY = 0x19,
 };
+
+/* Bits of the option byte of Read and Update. */
+
+/** Mask of the new access condition. */
+#define STSAFE_A120_EMULATOR_OPTION_ACCESS_MASK  0x07U
+/** New change right of the access condition. */
+#define STSAFE_A120_EMULATOR_OPTION_CHANGE_RIGHT BIT(3)
+/** The command changes the access condition of its operation. */
+#define STSAFE_A120_EMULATOR_OPTION_CHANGE       BIT(4)
 
 /* Bits of the first byte of a command frame: protection by the host session. */
 
@@ -81,13 +139,39 @@ enum stsafe_a120_emulator_query_tag {
 	 * per slot.
 	 */
 	STSAFE_A120_EMULATOR_QUERY_PRIVATE_KEY_TABLE = 0x14,
+	/**
+	 * Symmetric key table: number of slots, then per slot a flags byte (bit 0 presence, bits 1
+	 * and 2 lock indicator) and for a present key its type, mode, usage (2 bytes) and the
+	 * parameters of its mode.
+	 */
+	STSAFE_A120_EMULATOR_QUERY_SYMMETRIC_KEY_TABLE = 0x23,
 	/** Command authorization: change rights, number of records, then one record per command. */
 	STSAFE_A120_EMULATOR_QUERY_COMMAND_AUTHORIZATION = 0x24,
 	/** Host key slot V2: presence flag, key type, MAC sequence counter (4 bytes). */
 	STSAFE_A120_EMULATOR_QUERY_HOST_KEY_SLOT = 0x47,
 	/** Provisioning control fields of the host key slot: flags, authentication key slot. */
 	STSAFE_A120_EMULATOR_QUERY_HOST_KEY_PROVISIONING = 0x4a,
+	/**
+	 * Provisioning control fields of a symmetric key slot, after the slot number in the
+	 * command: flags (bit 0 ECDHE, bit 1 wrapped, bit 2 put key, bit 3 change right, bit 4
+	 * plaintext, bit 5 derived), then two authentication key bytes. Also an attribute of Put
+	 * attribute: the slot, then the three bytes.
+	 */
+	STSAFE_A120_EMULATOR_QUERY_SYMMETRIC_KEY_PROVISIONING = 0x4b,
 };
+
+/* Flags of the provisioning control fields of a symmetric key slot. */
+
+/** Establish symmetric keys (ECDHE) without host authentication allowed. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_ECDHE        BIT(0)
+/** Write symmetric key wrapped without host authentication allowed. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_WRAPPED      BIT(1)
+/** The control fields may still be changed, once. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_CHANGE_RIGHT BIT(3)
+/** Write symmetric key plaintext allowed. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_PLAINTEXT    BIT(4)
+/** Derived keys may be stored in the slot. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_DERIVED      BIT(5)
 
 /** Access condition of a command in the command authorization records. */
 enum stsafe_a120_emulator_command_access {
@@ -159,14 +243,31 @@ enum stsafe_a120_emulator_status {
 	STSAFE_A120_EMULATOR_STATUS_WRONG_KEY_USAGE = 0x1b,
 };
 
-/** Access condition of a data zone, for Read and for Update. */
+/**
+ * Access condition of a data zone, for Read and for Update. The codes grow with the strictness:
+ * a change of access condition goes to a code at least as high.
+ */
 enum stsafe_a120_emulator_zone_access {
 	/** Always granted. */
 	STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS = 0,
 	/** Granted to a command with a valid C-MAC (host session). */
 	STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST = 1,
+	/** Granted after an entity authentication with a valid C-MAC: never, not modelled. */
+	STSAFE_A120_EMULATOR_ZONE_ACCESS_AUTHENTICATION_AND_HOST = 6,
 	/** Never granted. */
 	STSAFE_A120_EMULATOR_ZONE_ACCESS_NEVER = 7,
+};
+
+/** Access conditions of a data zone and their change rights. */
+struct stsafe_a120_emulator_zone_access_rights {
+	/** Access condition of Read. */
+	enum stsafe_a120_emulator_zone_access read;
+	/** The access condition of Read may still be changed. */
+	bool read_change_right;
+	/** Access condition of Update. */
+	enum stsafe_a120_emulator_zone_access update;
+	/** The access condition of Update may still be changed. */
+	bool update_change_right;
 };
 
 /**
@@ -217,6 +318,83 @@ enum stsafe_a120_emulator_curve {
 	STSAFE_A120_EMULATOR_CURVE_NIST_P521,
 };
 
+/** Number of symmetric key slots. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_KEY_SLOT_COUNT 16U
+
+/** Largest key of a symmetric key slot. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_KEY_SIZE_MAX 32U
+
+/** Type of a symmetric key: the codes of the device. */
+enum stsafe_a120_emulator_symmetric_key_type {
+	/** AES-128. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_AES_128 = 0,
+	/** AES-256. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_AES_256 = 1,
+	/** Generic secret of 16 to 32 bytes. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_GENERIC_SECRET = 2,
+};
+
+/** Mode of operation of a symmetric key: the codes of the device. */
+enum stsafe_a120_emulator_symmetric_key_mode {
+	/** AES-CCM. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_MODE_CCM = 0,
+	/** AES-CMAC. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_MODE_CMAC = 1,
+	/** AES-ECB. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_MODE_ECB = 2,
+	/** AES-GCM. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_MODE_GCM = 3,
+	/** HKDF with SHA-256. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_MODE_HKDF = 4,
+	/** HMAC with SHA-256. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_MODE_HMAC = 5,
+};
+
+/** Lock indicator of a symmetric key: the codes of the device. */
+enum stsafe_a120_emulator_symmetric_key_lock {
+	/** Unlocked: erasable, not written over. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_UNLOCKED = 0,
+	/** Locked: never erased. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_LOCKED = 1,
+	/** Erasable. */
+	STSAFE_A120_EMULATOR_SYMMETRIC_KEY_ERASABLE = 2,
+};
+
+/* Usages of a symmetric key: bits of the second usage byte. */
+
+/** MAC verification. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_KEY_USAGE_MAC_VERIFICATION BIT(0)
+/** MAC generation. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_KEY_USAGE_MAC_GENERATION   BIT(1)
+/** Decryption. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_KEY_USAGE_DECRYPTION       BIT(2)
+/** Encryption. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_KEY_USAGE_ENCRYPTION       BIT(3)
+/** Key derivation. */
+#define STSAFE_A120_EMULATOR_SYMMETRIC_KEY_USAGE_DERIVATION       BIT(6)
+
+/** Content of a symmetric key slot. */
+struct stsafe_a120_emulator_symmetric_key_slot {
+	/** The slot holds a key. */
+	bool present;
+	/** Lock indicator. */
+	enum stsafe_a120_emulator_symmetric_key_lock lock;
+	/** Type of the key. */
+	enum stsafe_a120_emulator_symmetric_key_type type;
+	/** Mode of operation. */
+	enum stsafe_a120_emulator_symmetric_key_mode mode;
+	/** Usages: STSAFE_A120_EMULATOR_SYMMETRIC_KEY_USAGE_* bits. */
+	uint8_t usage;
+	/** CCM and GCM: tag length. CMAC and HMAC: shortest MAC that a verification accepts. */
+	uint8_t tag_length;
+	/** HKDF: the derived keys may be returned to the host. */
+	bool derived_key_to_host;
+	/** Key. */
+	uint8_t key[STSAFE_A120_EMULATOR_SYMMETRIC_KEY_SIZE_MAX];
+	/** Length of the key in bytes. */
+	size_t key_length;
+};
+
 /** Content of a private key slot. */
 struct stsafe_a120_emulator_private_key_slot {
 	/** The slot holds a key pair. */
@@ -265,10 +443,11 @@ struct stsafe_a120_emulator_statistics {
 /**
  * @brief Reset the emulator to a new device.
  *
- * Restores the content of the data zones, empties the host key slot and restores its provisioning
- * control fields and the command authorization records, disables standby, drops the response in
- * progress, clears the injected conditions and the statistics. The power state follows the supply
- * switch and RESET lines.
+ * Restores the content of the data zones and their access conditions, empties the host key slot
+ * and restores its provisioning control fields, empties the private and symmetric key slots and
+ * restores the control fields of the symmetric ones, restores the command authorization records,
+ * disables standby, drops the response in progress, clears the injected conditions and the
+ * statistics. The power state follows the supply switch and RESET lines.
  *
  * @param target STSAFE-A120 emulator.
  */
@@ -357,6 +536,50 @@ int stsafe_a120_emulator_write_zone(const struct emul *target, uint8_t zone, siz
 int stsafe_a120_emulator_set_zone_access(const struct emul *target, uint8_t zone,
 					 enum stsafe_a120_emulator_zone_access read_access,
 					 enum stsafe_a120_emulator_zone_access update_access);
+
+/**
+ * @brief Get the access conditions of a data zone and their change rights.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param zone Zone index.
+ * @param[out] rights Access conditions and change rights.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such zone.
+ */
+int stsafe_a120_emulator_get_zone_access(const struct emul *target, uint8_t zone,
+					 struct stsafe_a120_emulator_zone_access_rights *rights);
+
+/**
+ * @brief Get the content of a symmetric key slot, its key included, for the tests.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param slot Slot number.
+ * @param[out] content Content of the slot.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such slot.
+ */
+int stsafe_a120_emulator_get_symmetric_key_slot(
+	const struct emul *target, uint8_t slot,
+	struct stsafe_a120_emulator_symmetric_key_slot *content);
+
+/**
+ * @brief Set the provisioning control fields of a symmetric key slot, as for a unit configured
+ * before the test.
+ *
+ * A new device forbids every provisioning method and holds the change right, like the SPL05
+ * profile.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param slot Slot number.
+ * @param flags Flags: STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_* bits.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such slot.
+ */
+int stsafe_a120_emulator_set_symmetric_key_provisioning(const struct emul *target, uint8_t slot,
+							uint8_t flags);
 
 /**
  * @brief Get the content of a private key slot.

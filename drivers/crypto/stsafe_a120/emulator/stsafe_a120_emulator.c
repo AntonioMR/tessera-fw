@@ -29,6 +29,13 @@
  * Private key slots, as the SPL05 profile configures them. Each key pair is a volatile PSA key
  * that lives as long as the slot holds it: NIST P-256, P-384 or P-521, ECDSA signatures over the
  * digest that the command gives.
+ *
+ * Symmetric key slots: stsafe_a120_emulator_symmetric.c.
+ *
+ * Change of access condition: the option byte of Read or Update may change the access condition of
+ * its operation, to one at least as strict, while the change right of the zone is held. The command
+ * must satisfy the current access condition; the new one, and the new change right (kept only if
+ * held and requested), apply after it.
  */
 
 #define DT_DRV_COMPAT st_stsafe_a120
@@ -53,6 +60,8 @@
 #include <psa/crypto.h>
 
 #include <tessera/drivers/stsafe_a120_emulator.h>
+
+#include "stsafe_a120_emulator_symmetric.h"
 
 /* Delay from the release of RESET to the first acknowledged transfer: tI2C_READY, maximum. */
 #define STSAFE_A120_EMULATOR_I2C_READY_TIME_MS 20U
@@ -120,9 +129,6 @@
 #define STSAFE_A120_EMULATOR_PROVISIONING_PLAINTEXT    BIT(1)
 #define STSAFE_A120_EMULATOR_PROVISIONING_REPROVISION  BIT(2)
 #define STSAFE_A120_EMULATOR_PROVISIONING_CHANGE_RIGHT BIT(3)
-
-/* Bit of the Read and Update options that requests a change of access condition. */
-#define STSAFE_A120_EMULATOR_OPTION_CHANGE_ACCESS BIT(4)
 
 /* Read command data: option, zone, offset and length. */
 #define STSAFE_A120_EMULATOR_READ_DATA_LENGTH 6U
@@ -332,14 +338,33 @@ static const struct stsafe_a120_emulator_authorization
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 		{.command = STSAFE_A120_EMULATOR_COMMAND_UPDATE,
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_GENERATE_MAC,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_VERIFY_MAC,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_PUT_ATTRIBUTE,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 		{.command = STSAFE_A120_EMULATOR_COMMAND_GENERATE_KEY,
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 		{.command = STSAFE_A120_EMULATOR_COMMAND_QUERY,
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 		{.command = STSAFE_A120_EMULATOR_COMMAND_GENERATE_SIGNATURE,
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_ENCRYPT,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_DECRYPT,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 		{.command = STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
 		 .extended_command = STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
+		 .extended_command = STSAFE_A120_EMULATOR_EXTENDED_DERIVE_KEYS,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
+		 .extended_command = STSAFE_A120_EMULATOR_EXTENDED_WRITE_SYMMETRIC_KEY_PLAINTEXT,
+		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
+		{.command = STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
+		 .extended_command = STSAFE_A120_EMULATOR_EXTENDED_ERASE_SYMMETRIC_KEY,
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 };
 
@@ -422,6 +447,12 @@ struct stsafe_a120_emulator_data {
 	uint8_t zone_read_access[STSAFE_A120_EMULATOR_ZONE_COUNT];
 	/** Access condition of Update of each zone. */
 	uint8_t zone_update_access[STSAFE_A120_EMULATOR_ZONE_COUNT];
+	/** The access condition of Read of each zone may still be changed. */
+	bool zone_read_change_right[STSAFE_A120_EMULATOR_ZONE_COUNT];
+	/** The access condition of Update of each zone may still be changed. */
+	bool zone_update_change_right[STSAFE_A120_EMULATOR_ZONE_COUNT];
+	/** Symmetric key slots. */
+	struct stsafe_a120_emulator_symmetric_key_table symmetric_keys;
 	/** Private key slots, in the order of stsafe_a120_emulator_private_key_policies. */
 	struct stsafe_a120_emulator_key_pair key_pairs[STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT];
 	/** Counters. */
@@ -599,8 +630,9 @@ static bool stsafe_a120_emulator_wakes_up(struct stsafe_a120_emulator_data *data
  * @brief Processing time of a command.
  *
  * The execution times that STSELib waits for on the STSAFE-A120 when it does not poll the
- * response. STSELib gives none for Write host key: the time of Update, which also writes the
- * non-volatile memory, is assumed.
+ * response. STSELib gives none for Write host key, Put attribute, Write symmetric key plaintext and
+ * Erase symmetric key slot: the time of Update, which also writes the non-volatile memory, is
+ * assumed. Nor for Encrypt, Decrypt and Derive keys: the time of Generate MAC is assumed.
  *
  * @param command Command code.
  * @param extended_command Code of the extended command, for the extended command prefix.
@@ -615,7 +647,13 @@ static uint32_t stsafe_a120_emulator_processing_time_ms(uint8_t command, uint8_t
 	case STSAFE_A120_EMULATOR_COMMAND_READ:
 		return 23U;
 	case STSAFE_A120_EMULATOR_COMMAND_UPDATE:
+	case STSAFE_A120_EMULATOR_COMMAND_PUT_ATTRIBUTE:
 		return 22U;
+	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_MAC:
+	case STSAFE_A120_EMULATOR_COMMAND_VERIFY_MAC:
+	case STSAFE_A120_EMULATOR_COMMAND_ENCRYPT:
+	case STSAFE_A120_EMULATOR_COMMAND_DECRYPT:
+		return 23U;
 	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_KEY:
 		return 32U;
 	case STSAFE_A120_EMULATOR_COMMAND_QUERY:
@@ -623,9 +661,16 @@ static uint32_t stsafe_a120_emulator_processing_time_ms(uint8_t command, uint8_t
 	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_SIGNATURE:
 		return 37U;
 	case STSAFE_A120_EMULATOR_COMMAND_EXTENDED:
-		return (extended_command == STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT)
-			       ? 22U
-			       : 2U;
+		switch (extended_command) {
+		case STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT:
+		case STSAFE_A120_EMULATOR_EXTENDED_WRITE_SYMMETRIC_KEY_PLAINTEXT:
+		case STSAFE_A120_EMULATOR_EXTENDED_ERASE_SYMMETRIC_KEY:
+			return 22U;
+		case STSAFE_A120_EMULATOR_EXTENDED_DERIVE_KEYS:
+			return 23U;
+		default:
+			return 2U;
+		}
 	default:
 		/* Echo, Reset, and the frames and commands that are refused. */
 		return 2U;
@@ -1016,8 +1061,60 @@ static uint8_t stsafe_a120_emulator_generate_random(struct stsafe_a120_emulator_
 }
 
 /**
+ * @brief Check the change of access condition that the option byte of Read or Update requests.
+ *
+ * @param option Option byte.
+ * @param access Current access condition of the operation.
+ * @param change_right The change right of the access condition is held.
+ *
+ * @return STSAFE_A120_EMULATOR_STATUS_OK when no change is requested or the change is allowed,
+ *         STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED without the change right,
+ *         STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA for an unknown or less strict
+ *         access condition.
+ */
+static uint8_t stsafe_a120_emulator_check_access_change(uint8_t option, uint8_t access,
+							bool change_right)
+{
+	const uint8_t new_access = option & STSAFE_A120_EMULATOR_OPTION_ACCESS_MASK;
+
+	if ((option & STSAFE_A120_EMULATOR_OPTION_CHANGE) == 0U) {
+		return STSAFE_A120_EMULATOR_STATUS_OK;
+	}
+	if (!change_right) {
+		return STSAFE_A120_EMULATOR_STATUS_ACCESS_CONDITION_NOT_SATISFIED;
+	}
+	if (((new_access != STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS) &&
+	     (new_access != STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST) &&
+	     (new_access != STSAFE_A120_EMULATOR_ZONE_ACCESS_AUTHENTICATION_AND_HOST) &&
+	     (new_access != STSAFE_A120_EMULATOR_ZONE_ACCESS_NEVER)) ||
+	    (new_access < access)) {
+		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
+	}
+
+	return STSAFE_A120_EMULATOR_STATUS_OK;
+}
+
+/**
+ * @brief Apply the change of access condition that the option byte of Read or Update requests,
+ * after the command: the new access condition, and the change right kept only if requested.
+ *
+ * @param option Option byte, its change checked.
+ * @param[in,out] access Access condition of the operation.
+ * @param[in,out] change_right Change right of the access condition.
+ */
+static void stsafe_a120_emulator_apply_access_change(uint8_t option, uint8_t *access,
+						     bool *change_right)
+{
+	if ((option & STSAFE_A120_EMULATOR_OPTION_CHANGE) != 0U) {
+		*access = option & STSAFE_A120_EMULATOR_OPTION_ACCESS_MASK;
+		*change_right = *change_right &&
+				((option & STSAFE_A120_EMULATOR_OPTION_CHANGE_RIGHT) != 0U);
+	}
+}
+
+/**
  * @brief Read command: option, zone, offset and length, offset and length most significant byte
- * first.
+ * first. The option may change the access condition of Read.
  *
  * @param data Emulator state.
  * @param authenticated The command carried a valid C-MAC.
@@ -1036,16 +1133,21 @@ static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
 	size_t offset;
 	size_t length;
 
+	uint8_t status;
+
 	if (command_length != STSAFE_A120_EMULATOR_READ_DATA_LENGTH) {
 		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
-	}
-	if ((command_data[0] & STSAFE_A120_EMULATOR_OPTION_CHANGE_ACCESS) != 0U) {
-		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
 	}
 
 	zone = stsafe_a120_emulator_find_zone(command_data[1]);
 	if (zone == NULL) {
 		return STSAFE_A120_EMULATOR_STATUS_ENTRY_NOT_FOUND;
+	}
+	status = stsafe_a120_emulator_check_access_change(
+		command_data[0], data->zone_read_access[command_data[1]],
+		data->zone_read_change_right[command_data[1]]);
+	if (status != STSAFE_A120_EMULATOR_STATUS_OK) {
+		return status;
 	}
 
 	offset = sys_get_be16(&command_data[2]);
@@ -1067,6 +1169,9 @@ static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
 	memcpy(response_data,
 	       &data->zones[stsafe_a120_emulator_zone_start(command_data[1]) + offset], length);
 	*response_length = length;
+	stsafe_a120_emulator_apply_access_change(command_data[0],
+						 &data->zone_read_access[command_data[1]],
+						 &data->zone_read_change_right[command_data[1]]);
 
 	return STSAFE_A120_EMULATOR_STATUS_OK;
 }
@@ -1074,7 +1179,7 @@ static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
 /**
  * @brief Update command: option, zone, offset most significant byte first, and the bytes to
  * write. The update is atomic whatever the option. The data of a counter zone are written by
- * Decrement only.
+ * Decrement only. The option may change the access condition of Update.
  *
  * @param data Emulator state.
  * @param authenticated The command carried a valid C-MAC.
@@ -1094,14 +1199,13 @@ static uint8_t stsafe_a120_emulator_update(struct stsafe_a120_emulator_data *dat
 	size_t offset;
 	size_t length;
 
+	uint8_t status;
+
 	ARG_UNUSED(response_data);
 	ARG_UNUSED(response_length);
 
 	if (command_length <= STSAFE_A120_EMULATOR_UPDATE_HEADER_LENGTH) {
 		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
-	}
-	if ((command_data[0] & STSAFE_A120_EMULATOR_OPTION_CHANGE_ACCESS) != 0U) {
-		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
 	}
 
 	zone = stsafe_a120_emulator_find_zone(command_data[1]);
@@ -1111,6 +1215,12 @@ static uint8_t stsafe_a120_emulator_update(struct stsafe_a120_emulator_data *dat
 
 	if (zone->counter) {
 		return STSAFE_A120_EMULATOR_STATUS_WRONG_ZONE_TYPE;
+	}
+	status = stsafe_a120_emulator_check_access_change(
+		command_data[0], data->zone_update_access[command_data[1]],
+		data->zone_update_change_right[command_data[1]]);
+	if (status != STSAFE_A120_EMULATOR_STATUS_OK) {
+		return status;
 	}
 
 	offset = sys_get_be16(&command_data[2]);
@@ -1125,6 +1235,9 @@ static uint8_t stsafe_a120_emulator_update(struct stsafe_a120_emulator_data *dat
 
 	memcpy(&data->zones[stsafe_a120_emulator_zone_start(command_data[1]) + offset],
 	       &command_data[STSAFE_A120_EMULATOR_UPDATE_HEADER_LENGTH], length);
+	stsafe_a120_emulator_apply_access_change(command_data[0],
+						 &data->zone_update_access[command_data[1]],
+						 &data->zone_update_change_right[command_data[1]]);
 
 	return STSAFE_A120_EMULATOR_STATUS_OK;
 }
@@ -1470,10 +1583,12 @@ static size_t stsafe_a120_emulator_data_partition(const struct stsafe_a120_emula
 	response_data[length++] = STSAFE_A120_EMULATOR_ZONE_COUNT;
 	for (uint8_t index = 0; index < STSAFE_A120_EMULATOR_ZONE_COUNT; index++) {
 		const struct stsafe_a120_emulator_zone *zone = &stsafe_a120_emulator_zones[index];
-		const uint8_t change_rights = zone->change_right
-						      ? (STSAFE_A120_EMULATOR_READ_CHANGE_RIGHT |
-							 STSAFE_A120_EMULATOR_UPDATE_CHANGE_RIGHT)
-						      : 0U;
+		const uint8_t change_rights = (data->zone_read_change_right[index]
+						       ? STSAFE_A120_EMULATOR_READ_CHANGE_RIGHT
+						       : 0U) |
+					      (data->zone_update_change_right[index]
+						       ? STSAFE_A120_EMULATOR_UPDATE_CHANGE_RIGHT
+						       : 0U);
 
 		response_data[length++] = index;
 		response_data[length++] = zone->counter ? 0x01U : 0x00U;
@@ -1548,7 +1663,8 @@ stsafe_a120_emulator_host_key_slot_record(const struct stsafe_a120_emulator_data
 }
 
 /**
- * @brief Query command: a subject tag.
+ * @brief Query command: a subject tag, followed by the slot number for the provisioning control
+ * fields of a symmetric key slot.
  *
  * @param data Emulator state.
  * @param command_data Data of the command.
@@ -1562,6 +1678,12 @@ static uint8_t stsafe_a120_emulator_query(struct stsafe_a120_emulator_data *data
 					  const uint8_t *command_data, size_t command_length,
 					  uint8_t *response_data, size_t *response_length)
 {
+	if ((command_length != 0U) &&
+	    (command_data[0] == STSAFE_A120_EMULATOR_QUERY_SYMMETRIC_KEY_PROVISIONING)) {
+		return stsafe_a120_emulator_symmetric_query_provisioning(
+			&data->symmetric_keys, &command_data[1], command_length - 1U, response_data,
+			response_length);
+	}
 	if (command_length != 1U) {
 		return STSAFE_A120_EMULATOR_STATUS_INCONSISTENT_COMMAND_DATA;
 	}
@@ -1579,6 +1701,9 @@ static uint8_t stsafe_a120_emulator_query(struct stsafe_a120_emulator_data *data
 		return STSAFE_A120_EMULATOR_STATUS_OK;
 	case STSAFE_A120_EMULATOR_QUERY_PRIVATE_KEY_TABLE:
 		return stsafe_a120_emulator_private_key_table(data, response_data, response_length);
+	case STSAFE_A120_EMULATOR_QUERY_SYMMETRIC_KEY_TABLE:
+		return stsafe_a120_emulator_symmetric_query_table(&data->symmetric_keys,
+								  response_data, response_length);
 	case STSAFE_A120_EMULATOR_QUERY_COMMAND_AUTHORIZATION:
 		*response_length = stsafe_a120_emulator_command_authorization(data, response_data);
 		return STSAFE_A120_EMULATOR_STATUS_OK;
@@ -1649,6 +1774,66 @@ static uint8_t stsafe_a120_emulator_write_host_key_plaintext(struct stsafe_a120_
 }
 
 /**
+ * @brief Put attribute command: a subject tag, then the attribute. Only the provisioning control
+ * fields of a symmetric key slot are modelled.
+ *
+ * @param data Emulator state.
+ * @param command_data Data of the command.
+ * @param command_length Length of the data of the command.
+ *
+ * @return Response status.
+ */
+static uint8_t stsafe_a120_emulator_put_attribute(struct stsafe_a120_emulator_data *data,
+						  const uint8_t *command_data,
+						  size_t command_length)
+{
+	if ((command_length == 0U) ||
+	    (command_data[0] != STSAFE_A120_EMULATOR_QUERY_SYMMETRIC_KEY_PROVISIONING)) {
+		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
+	}
+
+	return stsafe_a120_emulator_symmetric_put_provisioning(
+		&data->symmetric_keys, &command_data[1], command_length - 1U);
+}
+
+/**
+ * @brief Execute an extended command.
+ *
+ * @param data Emulator state.
+ * @param extended_command Code of the extended command.
+ * @param command_data Data of the command, in plaintext.
+ * @param command_length Length of the data of the command.
+ * @param[out] response_data Data of the response, in plaintext.
+ * @param[out] response_length Length of the data of the response.
+ *
+ * @return Response status.
+ */
+static uint8_t stsafe_a120_emulator_execute_extended(struct stsafe_a120_emulator_data *data,
+						     uint8_t extended_command,
+						     const uint8_t *command_data,
+						     size_t command_length, uint8_t *response_data,
+						     size_t *response_length)
+{
+	switch (extended_command) {
+	case STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT:
+		return stsafe_a120_emulator_write_host_key_plaintext(data, command_data,
+								     command_length);
+	case STSAFE_A120_EMULATOR_EXTENDED_DERIVE_KEYS:
+		return stsafe_a120_emulator_symmetric_derive(&data->symmetric_keys, command_data,
+							     command_length, response_data,
+							     response_length);
+	case STSAFE_A120_EMULATOR_EXTENDED_WRITE_SYMMETRIC_KEY_PLAINTEXT:
+		return stsafe_a120_emulator_symmetric_write(&data->symmetric_keys, command_data,
+							    command_length);
+	case STSAFE_A120_EMULATOR_EXTENDED_ERASE_SYMMETRIC_KEY:
+		return stsafe_a120_emulator_symmetric_erase(&data->symmetric_keys, command_data,
+							    command_length);
+	default:
+		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
+	}
+}
+
+/**
  * @brief Execute a command.
  *
  * @param data Emulator state.
@@ -1683,6 +1868,18 @@ static uint8_t stsafe_a120_emulator_execute(struct stsafe_a120_emulator_data *da
 	case STSAFE_A120_EMULATOR_COMMAND_UPDATE:
 		return stsafe_a120_emulator_update(data, authenticated, command_data,
 						   command_length, response_data, response_length);
+	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_MAC:
+	case STSAFE_A120_EMULATOR_COMMAND_VERIFY_MAC:
+		return stsafe_a120_emulator_symmetric_mac(
+			&data->symmetric_keys, command == STSAFE_A120_EMULATOR_COMMAND_GENERATE_MAC,
+			command_data, command_length, response_data, response_length);
+	case STSAFE_A120_EMULATOR_COMMAND_PUT_ATTRIBUTE:
+		return stsafe_a120_emulator_put_attribute(data, command_data, command_length);
+	case STSAFE_A120_EMULATOR_COMMAND_ENCRYPT:
+	case STSAFE_A120_EMULATOR_COMMAND_DECRYPT:
+		return stsafe_a120_emulator_symmetric_cipher(
+			&data->symmetric_keys, command == STSAFE_A120_EMULATOR_COMMAND_ENCRYPT,
+			command_data, command_length, response_data, response_length);
 	case STSAFE_A120_EMULATOR_COMMAND_GENERATE_KEY:
 		return stsafe_a120_emulator_generate_key(data, command_data, command_length,
 							 response_data, response_length);
@@ -1693,11 +1890,9 @@ static uint8_t stsafe_a120_emulator_execute(struct stsafe_a120_emulator_data *da
 		return stsafe_a120_emulator_generate_signature(data, command_data, command_length,
 							       response_data, response_length);
 	case STSAFE_A120_EMULATOR_COMMAND_EXTENDED:
-		if (extended_command == STSAFE_A120_EMULATOR_EXTENDED_WRITE_HOST_KEY_PLAINTEXT) {
-			return stsafe_a120_emulator_write_host_key_plaintext(data, command_data,
-									     command_length);
-		}
-		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
+		return stsafe_a120_emulator_execute_extended(data, extended_command, command_data,
+							     command_length, response_data,
+							     response_length);
 	default:
 		return STSAFE_A120_EMULATOR_STATUS_COMMAND_CODE_NOT_SUPPORTED;
 	}
@@ -2164,7 +2359,11 @@ void stsafe_a120_emulator_reset(const struct emul *target)
 	for (uint8_t zone = 0; zone < STSAFE_A120_EMULATOR_ZONE_COUNT; zone++) {
 		data->zone_read_access[zone] = stsafe_a120_emulator_zones[zone].read_access;
 		data->zone_update_access[zone] = stsafe_a120_emulator_zones[zone].update_access;
+		data->zone_read_change_right[zone] = stsafe_a120_emulator_zones[zone].change_right;
+		data->zone_update_change_right[zone] =
+			stsafe_a120_emulator_zones[zone].change_right;
 	}
+	stsafe_a120_emulator_symmetric_reset(&data->symmetric_keys);
 
 	/* The device key of a new device is generated when first needed. */
 	for (size_t index = 0; index < STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT; index++) {
@@ -2249,6 +2448,83 @@ int stsafe_a120_emulator_set_zone_access(const struct emul *target, uint8_t zone
 
 	data->zone_read_access[zone] = (uint8_t)read_access;
 	data->zone_update_access[zone] = (uint8_t)update_access;
+
+	return 0;
+}
+
+/**
+ * @brief Get the access conditions of a data zone and their change rights.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param zone Zone index.
+ * @param[out] rights Access conditions and change rights.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such zone.
+ */
+int stsafe_a120_emulator_get_zone_access(const struct emul *target, uint8_t zone,
+					 struct stsafe_a120_emulator_zone_access_rights *rights)
+{
+	const struct stsafe_a120_emulator_data *data = target->data;
+
+	if (stsafe_a120_emulator_find_zone(zone) == NULL) {
+		return -EINVAL;
+	}
+
+	rights->read = (enum stsafe_a120_emulator_zone_access)data->zone_read_access[zone];
+	rights->read_change_right = data->zone_read_change_right[zone];
+	rights->update = (enum stsafe_a120_emulator_zone_access)data->zone_update_access[zone];
+	rights->update_change_right = data->zone_update_change_right[zone];
+
+	return 0;
+}
+
+/**
+ * @brief Get the content of a symmetric key slot, its key included.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param slot Slot number.
+ * @param[out] content Content of the slot.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such slot.
+ */
+int stsafe_a120_emulator_get_symmetric_key_slot(
+	const struct emul *target, uint8_t slot,
+	struct stsafe_a120_emulator_symmetric_key_slot *content)
+{
+	const struct stsafe_a120_emulator_data *data = target->data;
+
+	if (slot >= STSAFE_A120_EMULATOR_SYMMETRIC_KEY_SLOT_COUNT) {
+		return -EINVAL;
+	}
+
+	*content = data->symmetric_keys.slots[slot];
+
+	return 0;
+}
+
+/**
+ * @brief Set the provisioning control fields of a symmetric key slot: the flags, the
+ * authentication key bytes unchanged.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param slot Slot number.
+ * @param flags Flags.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such slot.
+ */
+int stsafe_a120_emulator_set_symmetric_key_provisioning(const struct emul *target, uint8_t slot,
+							uint8_t flags)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+
+	if (slot >= STSAFE_A120_EMULATOR_SYMMETRIC_KEY_SLOT_COUNT) {
+		return -EINVAL;
+	}
+
+	data->symmetric_keys.provisioning[slot][0] = flags;
 
 	return 0;
 }
