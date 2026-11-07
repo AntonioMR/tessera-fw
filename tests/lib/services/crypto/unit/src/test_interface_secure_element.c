@@ -292,13 +292,13 @@ ZTEST(crypto_interface_secure_element, test_operations_the_keys_of_the_secure_el
 						 signature, sizeof(signature)),
 		      PSA_ERROR_NOT_SUPPORTED);
 
-	/* The symmetric and generic public key slots. */
+	/* The generic public key slots. */
 	zassert_equal(tessera_crypto_export_public_key(TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(1U),
 						       public_key, sizeof(public_key), &length),
 		      PSA_ERROR_NOT_SUPPORTED);
-	zassert_equal(tessera_crypto_destroy_key(TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0U)),
+	zassert_equal(tessera_crypto_destroy_key(TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(2U)),
 		      PSA_ERROR_NOT_SUPPORTED);
-	zassert_equal(tessera_crypto_get_key_attributes(TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0U),
+	zassert_equal(tessera_crypto_get_key_attributes(TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(3U),
 							&attributes),
 		      PSA_ERROR_NOT_SUPPORTED);
 	zassert_equal(tessera_crypto_sign_hash(TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(1U),

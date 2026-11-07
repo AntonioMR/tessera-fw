@@ -426,8 +426,10 @@ This is the one emulated backend that a hardware suite uses.
 ### Pairing a development unit
 
 `tests/drivers/crypto/stsafe_a120/pairing/` is a tool, not a test: it writes the development host
-keys (`keys/dev/stsafe_a120_host_keys.txt`) in the STSAFE-A120, then checks them. The host key
-slot of the device is written once, for good: run it on development units only. Its scenario is
+keys (`keys/dev/stsafe_a120_host_keys.txt`) in the STSAFE-A120, then checks them, then configures
+the device as the crypto service does: every symmetric key slot takes keys in plaintext, and the
+update of zones 1 to 4 and 9 to 11 needs the host session. The host key slot, the slots and the
+zones change once, for good: run it on development units only. Its scenario is
 `build_only`, so Twister never runs it, even with `--device-testing`. Build it with the boot chain
 of the badge, flash the merged image and read the console:
 
@@ -438,8 +440,10 @@ west build -b tessera/nrf52840 -d build/stsafe-a120-pairing tests/drivers/crypto
 west flash -d build/stsafe-a120-pairing
 ```
 
-The console ends with `PAIRING OK`, or `PAIRING FAILED` and the reason. A unit that already
-holds host keys is only checked: running the tool again does no harm on a development unit. A
+The console shows `PAIRING OK`, or `PAIRING FAILED` and the reason, then `CONFIGURATION OK`, or
+`CONFIGURATION FAILED` and the slot or zone. A unit that already holds host keys is only checked,
+and the steps of the configuration already done are left alone: running the tool again does no
+harm on a development unit. A
 full erase of the nRF52840 (`west flash --erase` or `--recover`) does not touch the STSAFE-A120:
 the unit stays paired with the development host keys.
 

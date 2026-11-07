@@ -10,18 +10,33 @@
  * psa_ function, in the context of the caller. Persistent local keys and other locations are
  * refused, and no private or secret key is exported.
  *
- * The keys of the private key slots go to the module of the service (crypto_module.h), which runs
- * their operations on its queue; the interface checks their attributes and algorithms against
- * what the secure element does.
+ * The keys of the private and symmetric key slots go to the module of the service
+ * (crypto_module.h), which runs their operations on its queue; the interface checks their
+ * attributes and algorithms against what the secure element does, and the module checks the key
+ * of the slot against the operation.
+ *
+ * Keys of the symmetric key slots, in PSA terms (attributes and algorithm of an operation):
+ *
+ * | PSA key type and algorithm                  | Mode of the slot | Usages                  |
+ * |---------------------------------------------|------------------|-------------------------|
+ * | AES-128 or AES-256, PSA_ALG_ECB_NO_PADDING  | ECB              | ENCRYPT, DECRYPT        |
+ * | AES-128 or AES-256, PSA_ALG_CCM             | CCM, tag 16      | ENCRYPT, DECRYPT        |
+ * | AES-128 or AES-256, PSA_ALG_GCM             | GCM, tag 16      | ENCRYPT, DECRYPT        |
+ * | AES-128 or AES-256, PSA_ALG_CMAC            | CMAC, MAC 16     | SIGN_, VERIFY_MESSAGE   |
+ * | HMAC of 16 to 32 bytes, HMAC(SHA-256)       | HMAC, MAC 32     | SIGN_, VERIFY_MESSAGE   |
+ * | DERIVE of 16 to 32 bytes, HKDF(SHA-256)     | HKDF, to host    | DERIVE                  |
  */
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zephyr/toolchain.h>
+
 #include <psa/crypto.h>
 
 #include <tessera/crypto_interface.h>
+#include <tessera/drivers/stsafe_a120.h>
 
 #include "crypto_key_record.h"
 #include "crypto_module.h"
@@ -36,6 +51,30 @@
 
 /** Largest hash that the secure element signs: SHA-512. */
 #define CRYPTO_INTERFACE_HASH_SIZE_MAX 64U
+
+/** Tag of CCM and GCM, and MAC of CMAC, with a key of a symmetric key slot. */
+#define CRYPTO_INTERFACE_TAG_SIZE 16U
+
+/** MAC of HMAC-SHA-256 with a key of a symmetric key slot. */
+#define CRYPTO_INTERFACE_HMAC_SIZE 32U
+
+/** Nonce of GCM with a key of a symmetric key slot. */
+#define CRYPTO_INTERFACE_GCM_NONCE_SIZE 12U
+
+/** Shortest and longest HMAC and HKDF key of a symmetric key slot, in bits. */
+#define CRYPTO_INTERFACE_GENERIC_SECRET_BITS_MIN 128U
+#define CRYPTO_INTERFACE_GENERIC_SECRET_BITS_MAX 256U
+
+/** Usages of the keys of the cipher modes (ECB, CCM, GCM). */
+#define CRYPTO_INTERFACE_CIPHER_USAGE (PSA_KEY_USAGE_ENCRYPT | PSA_KEY_USAGE_DECRYPT)
+
+/** Usages of the keys of the MAC modes (CMAC, HMAC). */
+#define CRYPTO_INTERFACE_MAC_USAGE (PSA_KEY_USAGE_SIGN_MESSAGE | PSA_KEY_USAGE_VERIFY_MESSAGE)
+
+BUILD_ASSERT((TESSERA_CRYPTO_CIPHER_SIZE_MAX == STSAFE_A120_ECB_SIZE_MAX) &&
+		     (TESSERA_CRYPTO_AEAD_SIZE_MAX == STSAFE_A120_AEAD_SIZE_MAX) &&
+		     (TESSERA_CRYPTO_MAC_MESSAGE_SIZE_MAX == STSAFE_A120_MAC_MESSAGE_SIZE_MAX),
+	     "the sizes of the interface are those of the driver");
 
 /** Kind of the slot of the secure element that a key identifier names. */
 enum crypto_interface_slot {
@@ -109,6 +148,18 @@ static bool crypto_interface_is_secure_element_key(psa_key_id_t key)
 static uint8_t crypto_interface_private_slot(psa_key_id_t key)
 {
 	return (uint8_t)(key - TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(0U));
+}
+
+/**
+ * @brief Slot number of a key of a symmetric key slot.
+ *
+ * @param key Identifier of a key of a symmetric key slot.
+ *
+ * @return Slot number.
+ */
+static uint8_t crypto_interface_symmetric_slot(psa_key_id_t key)
+{
+	return (uint8_t)(key - TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0U));
 }
 
 /**
@@ -190,6 +241,468 @@ static psa_status_t crypto_interface_generate_private_key(const psa_key_attribut
 }
 
 /**
+ * @brief Convert the PSA usages of a key of a symmetric key slot into those of the slot.
+ *
+ * @param usage PSA usages.
+ * @param mode Mode of the key.
+ * @param[out] device_usage Usages of the slot: STSAFE_A120_SYMMETRIC_KEY_USAGE_* bits.
+ *
+ * @retval true  Usages of the mode, at least one.
+ * @retval false No usage, or a usage that the mode does not have.
+ */
+static bool crypto_interface_symmetric_usage(psa_key_usage_t usage,
+					     enum stsafe_a120_symmetric_key_mode mode,
+					     uint8_t *device_usage)
+{
+	psa_key_usage_t allowed;
+
+	switch (mode) {
+	case STSAFE_A120_SYMMETRIC_KEY_MODE_CMAC:
+	case STSAFE_A120_SYMMETRIC_KEY_MODE_HMAC:
+		allowed = CRYPTO_INTERFACE_MAC_USAGE;
+		break;
+	case STSAFE_A120_SYMMETRIC_KEY_MODE_HKDF:
+		allowed = PSA_KEY_USAGE_DERIVE;
+		break;
+	default:
+		allowed = CRYPTO_INTERFACE_CIPHER_USAGE;
+		break;
+	}
+	if ((usage == 0U) || ((usage & ~allowed) != 0U)) {
+		return false;
+	}
+
+	*device_usage =
+		(((usage & PSA_KEY_USAGE_ENCRYPT) != 0U)
+			 ? STSAFE_A120_SYMMETRIC_KEY_USAGE_ENCRYPTION
+			 : 0U) |
+		(((usage & PSA_KEY_USAGE_DECRYPT) != 0U)
+			 ? STSAFE_A120_SYMMETRIC_KEY_USAGE_DECRYPTION
+			 : 0U) |
+		(((usage & PSA_KEY_USAGE_SIGN_MESSAGE) != 0U)
+			 ? STSAFE_A120_SYMMETRIC_KEY_USAGE_MAC_GENERATION
+			 : 0U) |
+		(((usage & PSA_KEY_USAGE_VERIFY_MESSAGE) != 0U)
+			 ? STSAFE_A120_SYMMETRIC_KEY_USAGE_MAC_VERIFICATION
+			 : 0U) |
+		(((usage & PSA_KEY_USAGE_DERIVE) != 0U) ? STSAFE_A120_SYMMETRIC_KEY_USAGE_DERIVATION
+							: 0U);
+
+	return true;
+}
+
+/**
+ * @brief Convert the usages of a symmetric key slot into PSA usages.
+ *
+ * @param device_usage Usages of the slot.
+ *
+ * @return PSA usages.
+ */
+static psa_key_usage_t crypto_interface_psa_usage(uint8_t device_usage)
+{
+	return (((device_usage & STSAFE_A120_SYMMETRIC_KEY_USAGE_ENCRYPTION) != 0U)
+			? PSA_KEY_USAGE_ENCRYPT
+			: 0U) |
+	       (((device_usage & STSAFE_A120_SYMMETRIC_KEY_USAGE_DECRYPTION) != 0U)
+			? PSA_KEY_USAGE_DECRYPT
+			: 0U) |
+	       (((device_usage & STSAFE_A120_SYMMETRIC_KEY_USAGE_MAC_GENERATION) != 0U)
+			? PSA_KEY_USAGE_SIGN_MESSAGE
+			: 0U) |
+	       (((device_usage & STSAFE_A120_SYMMETRIC_KEY_USAGE_MAC_VERIFICATION) != 0U)
+			? PSA_KEY_USAGE_VERIFY_MESSAGE
+			: 0U) |
+	       (((device_usage & STSAFE_A120_SYMMETRIC_KEY_USAGE_DERIVATION) != 0U)
+			? PSA_KEY_USAGE_DERIVE
+			: 0U);
+}
+
+/**
+ * @brief Describe the key of a symmetric key slot from its PSA attributes: type, mode and its
+ * parameters, usages, length. The key is erasable, so that it can be destroyed.
+ *
+ * @param attributes Attributes of the key.
+ * @param data_length Length of the key material.
+ * @param[out] key Description of the key, slot included.
+ *
+ * @retval PSA_SUCCESS                Described.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A size in the attributes that is not that of the key material.
+ * @retval PSA_ERROR_NOT_SUPPORTED    A type, size, algorithm or usage that no slot takes.
+ */
+static psa_status_t crypto_interface_describe_symmetric_key(const psa_key_attributes_t *attributes,
+							    size_t data_length,
+							    struct stsafe_a120_symmetric_key *key)
+{
+	const psa_key_type_t type = psa_get_key_type(attributes);
+	const psa_algorithm_t alg = psa_get_key_algorithm(attributes);
+	size_t bits = psa_get_key_bits(attributes);
+
+	if (bits == 0U) {
+		bits = PSA_BYTES_TO_BITS(data_length);
+	}
+	if (bits != PSA_BYTES_TO_BITS(data_length)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	*key = (struct stsafe_a120_symmetric_key){
+		.slot = crypto_interface_symmetric_slot(psa_get_key_id(attributes)),
+		.lock = STSAFE_A120_SYMMETRIC_KEY_ERASABLE,
+		.key_length = (uint8_t)data_length,
+	};
+
+	if (type == PSA_KEY_TYPE_AES) {
+		if ((bits != 128U) && (bits != 256U)) {
+			return PSA_ERROR_NOT_SUPPORTED;
+		}
+		key->type = (bits == 128U) ? STSAFE_A120_SYMMETRIC_KEY_AES_128
+					   : STSAFE_A120_SYMMETRIC_KEY_AES_256;
+		key->tag_length = CRYPTO_INTERFACE_TAG_SIZE;
+		if (alg == PSA_ALG_ECB_NO_PADDING) {
+			key->mode = STSAFE_A120_SYMMETRIC_KEY_MODE_ECB;
+			key->tag_length = 0U;
+		} else if (alg == PSA_ALG_CCM) {
+			key->mode = STSAFE_A120_SYMMETRIC_KEY_MODE_CCM;
+		} else if (alg == PSA_ALG_GCM) {
+			key->mode = STSAFE_A120_SYMMETRIC_KEY_MODE_GCM;
+		} else if (alg == PSA_ALG_CMAC) {
+			key->mode = STSAFE_A120_SYMMETRIC_KEY_MODE_CMAC;
+		} else {
+			return PSA_ERROR_NOT_SUPPORTED;
+		}
+	} else if ((type == PSA_KEY_TYPE_HMAC) || (type == PSA_KEY_TYPE_DERIVE)) {
+		if ((bits < CRYPTO_INTERFACE_GENERIC_SECRET_BITS_MIN) ||
+		    (bits > CRYPTO_INTERFACE_GENERIC_SECRET_BITS_MAX)) {
+			return PSA_ERROR_NOT_SUPPORTED;
+		}
+		key->type = STSAFE_A120_SYMMETRIC_KEY_GENERIC_SECRET;
+		if ((type == PSA_KEY_TYPE_HMAC) && (alg == PSA_ALG_HMAC(PSA_ALG_SHA_256))) {
+			key->mode = STSAFE_A120_SYMMETRIC_KEY_MODE_HMAC;
+			key->tag_length = CRYPTO_INTERFACE_HMAC_SIZE;
+		} else if ((type == PSA_KEY_TYPE_DERIVE) &&
+			   (alg == PSA_ALG_HKDF(PSA_ALG_SHA_256))) {
+			/* The derived keys go to the local keys. */
+			key->mode = STSAFE_A120_SYMMETRIC_KEY_MODE_HKDF;
+			key->derived_key_to_host = true;
+		} else {
+			return PSA_ERROR_NOT_SUPPORTED;
+		}
+	} else {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+
+	if (!crypto_interface_symmetric_usage(psa_get_key_usage_flags(attributes), key->mode,
+					      &key->usage)) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Algorithm of the key of a symmetric key slot.
+ *
+ * @param key Description of the key.
+ * @param[out] type PSA key type.
+ * @param[out] alg PSA algorithm.
+ *
+ * @retval PSA_SUCCESS             Found.
+ * @retval PSA_ERROR_NOT_SUPPORTED A key that the interface does not describe: a CCM tag of 0 bytes
+ *                                 (no authentication), a type that does not suit its mode.
+ */
+static psa_status_t
+crypto_interface_symmetric_algorithm(const struct stsafe_a120_symmetric_key *key,
+				     psa_key_type_t *type, psa_algorithm_t *alg)
+{
+	const bool aes = (key->type == STSAFE_A120_SYMMETRIC_KEY_AES_128) ||
+			 (key->type == STSAFE_A120_SYMMETRIC_KEY_AES_256);
+
+	*type = aes ? PSA_KEY_TYPE_AES : PSA_KEY_TYPE_NONE;
+	switch (key->mode) {
+	case STSAFE_A120_SYMMETRIC_KEY_MODE_ECB:
+		*alg = PSA_ALG_ECB_NO_PADDING;
+		break;
+	case STSAFE_A120_SYMMETRIC_KEY_MODE_CCM:
+	case STSAFE_A120_SYMMETRIC_KEY_MODE_GCM:
+		if (key->tag_length < 4U) {
+			return PSA_ERROR_NOT_SUPPORTED;
+		}
+		*alg = (key->mode == STSAFE_A120_SYMMETRIC_KEY_MODE_CCM) ? PSA_ALG_CCM
+									 : PSA_ALG_GCM;
+		if (key->tag_length != CRYPTO_INTERFACE_TAG_SIZE) {
+			*alg = PSA_ALG_AEAD_WITH_SHORTENED_TAG(*alg, key->tag_length);
+		}
+		break;
+	case STSAFE_A120_SYMMETRIC_KEY_MODE_CMAC:
+		*alg = (key->tag_length == CRYPTO_INTERFACE_TAG_SIZE)
+			       ? PSA_ALG_CMAC
+			       : PSA_ALG_AT_LEAST_THIS_LENGTH_MAC(PSA_ALG_CMAC, key->tag_length);
+		break;
+	case STSAFE_A120_SYMMETRIC_KEY_MODE_HMAC:
+		*type = aes ? PSA_KEY_TYPE_NONE : PSA_KEY_TYPE_HMAC;
+		*alg = (key->tag_length == CRYPTO_INTERFACE_HMAC_SIZE)
+			       ? PSA_ALG_HMAC(PSA_ALG_SHA_256)
+			       : PSA_ALG_AT_LEAST_THIS_LENGTH_MAC(PSA_ALG_HMAC(PSA_ALG_SHA_256),
+								  key->tag_length);
+		break;
+	case STSAFE_A120_SYMMETRIC_KEY_MODE_HKDF:
+		*type = aes ? PSA_KEY_TYPE_NONE : PSA_KEY_TYPE_DERIVE;
+		*alg = PSA_ALG_HKDF(PSA_ALG_SHA_256);
+		break;
+	default:
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+
+	return (*type == PSA_KEY_TYPE_NONE) ? PSA_ERROR_NOT_SUPPORTED : PSA_SUCCESS;
+}
+
+/**
+ * @brief Import a key of a symmetric key slot: describe it, then write it in the slot.
+ *
+ * @param attributes Attributes of the key, of the location of the secure element.
+ * @param data Key material.
+ * @param data_length Length of the key material.
+ * @param[out] key Identifier of the key.
+ *
+ * @return Status of the description or of crypto_module_import_symmetric_key().
+ */
+static psa_status_t crypto_interface_import_symmetric_key(const psa_key_attributes_t *attributes,
+							  const uint8_t *data, size_t data_length,
+							  psa_key_id_t *key)
+{
+	struct stsafe_a120_symmetric_key description;
+	psa_status_t status;
+
+	if ((data == NULL) || (data_length == 0U)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_interface_describe_symmetric_key(attributes, data_length, &description);
+	if (status == PSA_SUCCESS) {
+		status = crypto_module_import_symmetric_key(&description, data);
+	}
+	if (status == PSA_SUCCESS) {
+		*key = psa_get_key_id(attributes);
+	}
+
+	return status;
+}
+
+/**
+ * @brief Import a key of the secure element: only in a symmetric key slot.
+ *
+ * @param attributes Attributes of the key, of the location of the secure element.
+ * @param data Key material.
+ * @param data_length Length of the key material.
+ * @param[out] key Identifier of the key.
+ *
+ * @retval PSA_ERROR_INVALID_ARGUMENT A volatile key, or an identifier of no slot.
+ * @retval PSA_ERROR_NOT_SUPPORTED    A private key slot: its key pairs are generated in the
+ *                                    secure element; or a generic public key slot.
+ * @return Otherwise the status of crypto_interface_import_symmetric_key().
+ */
+static psa_status_t
+crypto_interface_import_secure_element_key(const psa_key_attributes_t *attributes,
+					   const uint8_t *data, size_t data_length,
+					   psa_key_id_t *key)
+{
+	if (PSA_KEY_LIFETIME_IS_VOLATILE(psa_get_key_lifetime(attributes))) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	switch (crypto_interface_slot_of(psa_get_key_id(attributes))) {
+	case CRYPTO_INTERFACE_SLOT_SYMMETRIC:
+		return crypto_interface_import_symmetric_key(attributes, data, data_length, key);
+	case CRYPTO_INTERFACE_SLOT_PRIVATE:
+	case CRYPTO_INTERFACE_SLOT_PUBLIC:
+		return PSA_ERROR_NOT_SUPPORTED;
+	case CRYPTO_INTERFACE_SLOT_NONE:
+	default:
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+}
+
+/**
+ * @brief Read the attributes of a key of a symmetric key slot.
+ *
+ * @param key Identifier of the key.
+ * @param[out] attributes Attributes of the key.
+ *
+ * @return Status of crypto_module_get_symmetric_key() or of
+ *         crypto_interface_symmetric_algorithm().
+ */
+static psa_status_t crypto_interface_symmetric_attributes(psa_key_id_t key,
+							  psa_key_attributes_t *attributes)
+{
+	struct stsafe_a120_symmetric_key description;
+	psa_key_type_t type = PSA_KEY_TYPE_NONE;
+	psa_algorithm_t alg = PSA_ALG_NONE;
+	psa_status_t status;
+
+	status =
+		crypto_module_get_symmetric_key(crypto_interface_symmetric_slot(key), &description);
+	if (status == PSA_SUCCESS) {
+		status = crypto_interface_symmetric_algorithm(&description, &type, &alg);
+	}
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	*attributes = psa_key_attributes_init();
+	psa_set_key_id(attributes, key);
+	psa_set_key_lifetime(attributes, TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120);
+	psa_set_key_type(attributes, type);
+	psa_set_key_bits(attributes, PSA_BYTES_TO_BITS(description.key_length));
+	psa_set_key_usage_flags(attributes, crypto_interface_psa_usage(description.usage));
+	psa_set_key_algorithm(attributes, alg);
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Encrypt or decrypt with a key of a symmetric key slot: ECB, whole blocks of one frame.
+ *
+ * @param key Identifier of the key.
+ * @param alg Cipher algorithm.
+ * @param encrypt True to encrypt.
+ * @param input Blocks.
+ * @param input_length Length of the input.
+ * @param[out] output Encrypted or decrypted blocks.
+ * @param output_size Size of the buffer.
+ * @param[out] output_length Length of the output.
+ *
+ * @retval PSA_ERROR_NOT_PERMITTED    Another cipher algorithm.
+ * @retval PSA_ERROR_INVALID_ARGUMENT Not a cipher algorithm, no data, or not whole blocks.
+ * @retval PSA_ERROR_NOT_SUPPORTED    No data, or more than one frame.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL The output does not fit.
+ * @return Otherwise the status of crypto_module_cipher().
+ */
+static psa_status_t crypto_interface_symmetric_cipher(psa_key_id_t key, psa_algorithm_t alg,
+						      bool encrypt, const uint8_t *input,
+						      size_t input_length, uint8_t *output,
+						      size_t output_size, size_t *output_length)
+{
+	psa_status_t status;
+
+	if (alg != PSA_ALG_ECB_NO_PADDING) {
+		return PSA_ALG_IS_CIPHER(alg) ? PSA_ERROR_NOT_PERMITTED
+					      : PSA_ERROR_INVALID_ARGUMENT;
+	}
+	if ((input == NULL) || (output == NULL) || (output_length == NULL) ||
+	    ((input_length % PSA_BLOCK_CIPHER_BLOCK_LENGTH(PSA_KEY_TYPE_AES)) != 0U)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	if ((input_length == 0U) || (input_length > TESSERA_CRYPTO_CIPHER_SIZE_MAX)) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+	if (output_size < input_length) {
+		return PSA_ERROR_BUFFER_TOO_SMALL;
+	}
+
+	status = crypto_module_cipher(crypto_interface_symmetric_slot(key), encrypt, input, output,
+				      input_length);
+	if (status == PSA_SUCCESS) {
+		*output_length = input_length;
+	}
+
+	return status;
+}
+
+/**
+ * @brief Parameters of an authenticated encryption with a key of a symmetric key slot.
+ *
+ * @param key Identifier of the key.
+ * @param alg AEAD algorithm: CCM or GCM, with a tag of 16 bytes.
+ * @param nonce Nonce: 13 bytes for CCM, 12 for GCM.
+ * @param nonce_length Length of the nonce.
+ * @param additional_data Additional data.
+ * @param additional_data_length Length of the additional data.
+ * @param text_length Length of the plaintext or of the ciphertext without its tag.
+ * @param[out] aead Parameters for the module.
+ *
+ * @retval PSA_SUCCESS                Valid.
+ * @retval PSA_ERROR_INVALID_ARGUMENT Not an AEAD algorithm, or a missing buffer.
+ * @retval PSA_ERROR_NOT_SUPPORTED    Another AEAD algorithm or tag, another nonce length, or more
+ *                                    data than one frame holds.
+ */
+static psa_status_t crypto_interface_symmetric_aead(psa_key_id_t key, psa_algorithm_t alg,
+						    const uint8_t *nonce, size_t nonce_length,
+						    const uint8_t *additional_data,
+						    size_t additional_data_length,
+						    size_t text_length,
+						    struct crypto_module_aead *aead)
+{
+	if (alg == PSA_ALG_CCM) {
+		aead->mode = STSAFE_A120_SYMMETRIC_KEY_MODE_CCM;
+		if (nonce_length != STSAFE_A120_CCM_NONCE_SIZE) {
+			return PSA_ERROR_NOT_SUPPORTED;
+		}
+	} else if (alg == PSA_ALG_GCM) {
+		aead->mode = STSAFE_A120_SYMMETRIC_KEY_MODE_GCM;
+		if (nonce_length != CRYPTO_INTERFACE_GCM_NONCE_SIZE) {
+			return PSA_ERROR_NOT_SUPPORTED;
+		}
+	} else {
+		return PSA_ALG_IS_AEAD(alg) ? PSA_ERROR_NOT_SUPPORTED : PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	if ((nonce == NULL) || ((additional_data == NULL) && (additional_data_length != 0U))) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	if ((additional_data_length > TESSERA_CRYPTO_AEAD_SIZE_MAX) ||
+	    (text_length > (TESSERA_CRYPTO_AEAD_SIZE_MAX - additional_data_length))) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+
+	aead->slot = crypto_interface_symmetric_slot(key);
+	aead->nonce = nonce;
+	aead->nonce_length = nonce_length;
+	aead->additional_data = additional_data;
+	aead->additional_data_length = additional_data_length;
+	aead->tag_length = CRYPTO_INTERFACE_TAG_SIZE;
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Mode and MAC length of a MAC algorithm with a key of a symmetric key slot.
+ *
+ * @param alg MAC algorithm: CMAC or HMAC-SHA-256, full length.
+ * @param input Message.
+ * @param input_length Length of the message.
+ * @param[out] mode Mode of the key.
+ * @param[out] mac_length Length of the MAC.
+ *
+ * @retval PSA_SUCCESS                Valid.
+ * @retval PSA_ERROR_INVALID_ARGUMENT Not a MAC algorithm, or no message buffer.
+ * @retval PSA_ERROR_NOT_SUPPORTED    Another MAC algorithm or length, or a message of 0 bytes or
+ *                                    longer than TESSERA_CRYPTO_MAC_MESSAGE_SIZE_MAX.
+ */
+static psa_status_t crypto_interface_symmetric_mac(psa_algorithm_t alg, const uint8_t *input,
+						   size_t input_length,
+						   enum stsafe_a120_symmetric_key_mode *mode,
+						   size_t *mac_length)
+{
+	if (alg == PSA_ALG_CMAC) {
+		*mode = STSAFE_A120_SYMMETRIC_KEY_MODE_CMAC;
+		*mac_length = CRYPTO_INTERFACE_TAG_SIZE;
+	} else if (alg == PSA_ALG_HMAC(PSA_ALG_SHA_256)) {
+		*mode = STSAFE_A120_SYMMETRIC_KEY_MODE_HMAC;
+		*mac_length = CRYPTO_INTERFACE_HMAC_SIZE;
+	} else {
+		return PSA_ALG_IS_MAC(alg) ? PSA_ERROR_NOT_SUPPORTED : PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	if (input == NULL) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	if ((input_length == 0U) || (input_length > TESSERA_CRYPTO_MAC_MESSAGE_SIZE_MAX)) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+
+	return PSA_SUCCESS;
+}
+
+/**
  * @brief Initialise the PSA engine of the local keys.
  *
  * @return Status of psa_crypto_init().
@@ -227,7 +740,7 @@ psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes,
 }
 
 /**
- * @brief Import a key: a volatile local key in the PSA engine.
+ * @brief Import a key: a volatile local key in the PSA engine, or a key of a symmetric key slot.
  *
  * @param attributes Attributes of the key.
  * @param data Key material.
@@ -235,8 +748,9 @@ psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes,
  * @param[out] key Identifier of the key.
  *
  * @retval PSA_ERROR_INVALID_ARGUMENT No attributes or no identifier.
- * @retval PSA_ERROR_NOT_SUPPORTED    Not a volatile local key.
- * @return Otherwise the status of psa_import_key().
+ * @retval PSA_ERROR_NOT_SUPPORTED    A persistent local key, or a key of another location.
+ * @return Otherwise the status of psa_import_key() or of
+ *         crypto_interface_import_secure_element_key().
  */
 psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, const uint8_t *data,
 				       size_t data_length, psa_key_id_t *key)
@@ -249,6 +763,8 @@ psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, c
 	case CRYPTO_INTERFACE_DESTINATION_LOCAL:
 		return psa_import_key(attributes, data, data_length, key);
 	case CRYPTO_INTERFACE_DESTINATION_SECURE_ELEMENT:
+		return crypto_interface_import_secure_element_key(attributes, data, data_length,
+								  key);
 	case CRYPTO_INTERFACE_DESTINATION_REFUSED:
 	default:
 		return PSA_ERROR_NOT_SUPPORTED;
@@ -332,13 +848,15 @@ psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, s
 }
 
 /**
- * @brief Destroy a key: a local key, or a key of private key slots 1 to 4.
+ * @brief Destroy a key: a local key, a key of private key slots 1 to 4, or a key of a symmetric
+ * key slot.
  *
  * @param key Identifier of the key.
  *
  * @retval PSA_ERROR_NOT_PERMITTED The device key.
- * @retval PSA_ERROR_NOT_SUPPORTED A key of another slot of the secure element.
- * @return Otherwise the status of psa_destroy_key() or of crypto_module_destroy_key().
+ * @retval PSA_ERROR_NOT_SUPPORTED A key of a generic public key slot.
+ * @return Otherwise the status of psa_destroy_key(), crypto_module_destroy_key() or
+ *         crypto_module_destroy_symmetric_key().
  */
 psa_status_t tessera_crypto_destroy_key(psa_key_id_t key)
 {
@@ -350,20 +868,23 @@ psa_status_t tessera_crypto_destroy_key(psa_key_id_t key)
 			return PSA_ERROR_NOT_PERMITTED;
 		}
 		return crypto_module_destroy_key(crypto_interface_private_slot(key));
+	case CRYPTO_INTERFACE_SLOT_SYMMETRIC:
+		return crypto_module_destroy_symmetric_key(crypto_interface_symmetric_slot(key));
 	default:
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
 }
 
 /**
- * @brief Read the attributes of a key: a local key, or a key of a private key slot.
+ * @brief Read the attributes of a key: a local key, or a key of a private or symmetric key slot.
  *
  * @param key Identifier of the key.
  * @param[out] attributes Attributes of the key.
  *
  * @retval PSA_ERROR_INVALID_ARGUMENT No attributes.
- * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
- * @return Otherwise the status of psa_get_key_attributes() or of crypto_module_get_key().
+ * @retval PSA_ERROR_NOT_SUPPORTED    A key of a generic public key slot.
+ * @return Otherwise the status of psa_get_key_attributes(), crypto_module_get_key() or
+ *         crypto_interface_symmetric_attributes().
  */
 psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attributes_t *attributes)
 {
@@ -379,6 +900,8 @@ psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attribu
 		return psa_get_key_attributes(key, attributes);
 	case CRYPTO_INTERFACE_SLOT_PRIVATE:
 		break;
+	case CRYPTO_INTERFACE_SLOT_SYMMETRIC:
+		return crypto_interface_symmetric_attributes(key, attributes);
 	default:
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
@@ -475,7 +998,7 @@ psa_status_t tessera_crypto_verify_hash(psa_key_id_t key, psa_algorithm_t alg, c
 }
 
 /**
- * @brief Encrypt with a cipher and a local key.
+ * @brief Encrypt with a cipher: a local key, or a key of a symmetric key slot.
  *
  * @param key Identifier of the key.
  * @param alg Cipher algorithm.
@@ -485,14 +1008,19 @@ psa_status_t tessera_crypto_verify_hash(psa_key_id_t key, psa_algorithm_t alg, c
  * @param output_size Size of the buffer.
  * @param[out] output_length Length of the output.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_cipher_encrypt().
+ * @retval PSA_ERROR_NOT_SUPPORTED A key of another slot of the secure element.
+ * @return Otherwise the status of psa_cipher_encrypt() or of
+ *         crypto_interface_symmetric_cipher().
  */
 psa_status_t tessera_crypto_cipher_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 					   const uint8_t *input, size_t input_length,
 					   uint8_t *output, size_t output_size,
 					   size_t *output_length)
 {
+	if (crypto_interface_slot_of(key) == CRYPTO_INTERFACE_SLOT_SYMMETRIC) {
+		return crypto_interface_symmetric_cipher(key, alg, true, input, input_length,
+							 output, output_size, output_length);
+	}
 	if (crypto_interface_is_secure_element_key(key)) {
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
@@ -502,7 +1030,7 @@ psa_status_t tessera_crypto_cipher_encrypt(psa_key_id_t key, psa_algorithm_t alg
 }
 
 /**
- * @brief Decrypt with a cipher and a local key.
+ * @brief Decrypt with a cipher: a local key, or a key of a symmetric key slot.
  *
  * @param key Identifier of the key.
  * @param alg Cipher algorithm.
@@ -512,14 +1040,19 @@ psa_status_t tessera_crypto_cipher_encrypt(psa_key_id_t key, psa_algorithm_t alg
  * @param output_size Size of the buffer.
  * @param[out] output_length Length of the plaintext.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_cipher_decrypt().
+ * @retval PSA_ERROR_NOT_SUPPORTED A key of another slot of the secure element.
+ * @return Otherwise the status of psa_cipher_decrypt() or of
+ *         crypto_interface_symmetric_cipher().
  */
 psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 					   const uint8_t *input, size_t input_length,
 					   uint8_t *output, size_t output_size,
 					   size_t *output_length)
 {
+	if (crypto_interface_slot_of(key) == CRYPTO_INTERFACE_SLOT_SYMMETRIC) {
+		return crypto_interface_symmetric_cipher(key, alg, false, input, input_length,
+							 output, output_size, output_length);
+	}
 	if (crypto_interface_is_secure_element_key(key)) {
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
@@ -529,7 +1062,7 @@ psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg
 }
 
 /**
- * @brief Encrypt and authenticate with a local key.
+ * @brief Encrypt and authenticate: with a local key, or a key of a symmetric key slot.
  *
  * @param key Identifier of the key.
  * @param alg AEAD algorithm.
@@ -543,8 +1076,13 @@ psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg
  * @param ciphertext_size Size of the buffer.
  * @param[out] ciphertext_length Length of the ciphertext and the tag.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_aead_encrypt().
+ * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A key of a symmetric key slot without a ciphertext buffer, or
+ *                                    a plaintext length without a plaintext.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL A key of a symmetric key slot, and no room for the
+ *                                    ciphertext and its tag.
+ * @return Otherwise the status of psa_aead_encrypt(), crypto_interface_symmetric_aead() or
+ *         crypto_module_encrypt_aead().
  */
 psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 					 const uint8_t *nonce, size_t nonce_length,
@@ -553,6 +1091,30 @@ psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 					 size_t plaintext_length, uint8_t *ciphertext,
 					 size_t ciphertext_size, size_t *ciphertext_length)
 {
+	struct crypto_module_aead aead;
+	psa_status_t status;
+
+	if (crypto_interface_slot_of(key) == CRYPTO_INTERFACE_SLOT_SYMMETRIC) {
+		status = crypto_interface_symmetric_aead(key, alg, nonce, nonce_length,
+							 additional_data, additional_data_length,
+							 plaintext_length, &aead);
+		if (status != PSA_SUCCESS) {
+			return status;
+		}
+		if ((ciphertext == NULL) || (ciphertext_length == NULL) ||
+		    ((plaintext == NULL) && (plaintext_length != 0U))) {
+			return PSA_ERROR_INVALID_ARGUMENT;
+		}
+		if (ciphertext_size < (plaintext_length + aead.tag_length)) {
+			return PSA_ERROR_BUFFER_TOO_SMALL;
+		}
+		status = crypto_module_encrypt_aead(&aead, plaintext, plaintext_length, ciphertext,
+						    &ciphertext[plaintext_length]);
+		if (status == PSA_SUCCESS) {
+			*ciphertext_length = plaintext_length + aead.tag_length;
+		}
+		return status;
+	}
 	if (crypto_interface_is_secure_element_key(key)) {
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
@@ -563,7 +1125,7 @@ psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 }
 
 /**
- * @brief Check and decrypt with a local key.
+ * @brief Check and decrypt: with a local key, or a key of a symmetric key slot.
  *
  * @param key Identifier of the key.
  * @param alg AEAD algorithm.
@@ -577,8 +1139,12 @@ psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
  * @param plaintext_size Size of the buffer.
  * @param[out] plaintext_length Length of the plaintext.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_aead_decrypt().
+ * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A key of a symmetric key slot, and a ciphertext shorter than
+ *                                    its tag or a missing buffer.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL A key of a symmetric key slot, and no room for the plaintext.
+ * @return Otherwise the status of psa_aead_decrypt(), crypto_interface_symmetric_aead() or
+ *         crypto_module_decrypt_aead().
  */
 psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 					 const uint8_t *nonce, size_t nonce_length,
@@ -587,6 +1153,35 @@ psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 					 size_t ciphertext_length, uint8_t *plaintext,
 					 size_t plaintext_size, size_t *plaintext_length)
 {
+	struct crypto_module_aead aead;
+	size_t text_length;
+	psa_status_t status;
+
+	if (crypto_interface_slot_of(key) == CRYPTO_INTERFACE_SLOT_SYMMETRIC) {
+		if ((ciphertext == NULL) || (plaintext_length == NULL) ||
+		    (ciphertext_length < CRYPTO_INTERFACE_TAG_SIZE)) {
+			return PSA_ERROR_INVALID_ARGUMENT;
+		}
+		text_length = ciphertext_length - CRYPTO_INTERFACE_TAG_SIZE;
+		status = crypto_interface_symmetric_aead(key, alg, nonce, nonce_length,
+							 additional_data, additional_data_length,
+							 text_length, &aead);
+		if (status != PSA_SUCCESS) {
+			return status;
+		}
+		if ((plaintext == NULL) && (text_length != 0U)) {
+			return PSA_ERROR_INVALID_ARGUMENT;
+		}
+		if (plaintext_size < text_length) {
+			return PSA_ERROR_BUFFER_TOO_SMALL;
+		}
+		status = crypto_module_decrypt_aead(&aead, ciphertext, text_length,
+						    &ciphertext[text_length], plaintext);
+		if (status == PSA_SUCCESS) {
+			*plaintext_length = text_length;
+		}
+		return status;
+	}
 	if (crypto_interface_is_secure_element_key(key)) {
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
@@ -597,7 +1192,7 @@ psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 }
 
 /**
- * @brief Compute a MAC with a local key.
+ * @brief Compute a MAC: with a local key, or a key of a symmetric key slot.
  *
  * @param key Identifier of the key.
  * @param alg MAC algorithm.
@@ -607,13 +1202,38 @@ psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
  * @param mac_size Size of the buffer.
  * @param[out] mac_length Length of the MAC.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_mac_compute().
+ * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A key of a symmetric key slot without a MAC buffer.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL A key of a symmetric key slot, and no room for the MAC.
+ * @return Otherwise the status of psa_mac_compute(), crypto_interface_symmetric_mac() or
+ *         crypto_module_compute_mac().
  */
 psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *input,
 					size_t input_length, uint8_t *mac, size_t mac_size,
 					size_t *mac_length)
 {
+	enum stsafe_a120_symmetric_key_mode mode;
+	size_t length = 0;
+	psa_status_t status;
+
+	if (crypto_interface_slot_of(key) == CRYPTO_INTERFACE_SLOT_SYMMETRIC) {
+		status = crypto_interface_symmetric_mac(alg, input, input_length, &mode, &length);
+		if (status != PSA_SUCCESS) {
+			return status;
+		}
+		if ((mac == NULL) || (mac_length == NULL)) {
+			return PSA_ERROR_INVALID_ARGUMENT;
+		}
+		if (mac_size < length) {
+			return PSA_ERROR_BUFFER_TOO_SMALL;
+		}
+		status = crypto_module_compute_mac(crypto_interface_symmetric_slot(key), mode,
+						   input, input_length, mac, length);
+		if (status == PSA_SUCCESS) {
+			*mac_length = length;
+		}
+		return status;
+	}
 	if (crypto_interface_is_secure_element_key(key)) {
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
@@ -622,7 +1242,7 @@ psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, c
 }
 
 /**
- * @brief Verify a MAC with a local key.
+ * @brief Verify a MAC: with a local key, or a key of a symmetric key slot.
  *
  * @param key Identifier of the key.
  * @param alg MAC algorithm.
@@ -631,12 +1251,29 @@ psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, c
  * @param mac MAC.
  * @param mac_length Length of the MAC.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_mac_verify().
+ * @retval PSA_ERROR_NOT_SUPPORTED     A key of another slot of the secure element.
+ * @retval PSA_ERROR_INVALID_SIGNATURE A key of a symmetric key slot, and a MAC of another length.
+ * @return Otherwise the status of psa_mac_verify(), crypto_interface_symmetric_mac() or
+ *         crypto_module_verify_mac().
  */
 psa_status_t tessera_crypto_mac_verify(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *input,
 				       size_t input_length, const uint8_t *mac, size_t mac_length)
 {
+	enum stsafe_a120_symmetric_key_mode mode;
+	size_t length = 0;
+	psa_status_t status;
+
+	if (crypto_interface_slot_of(key) == CRYPTO_INTERFACE_SLOT_SYMMETRIC) {
+		status = crypto_interface_symmetric_mac(alg, input, input_length, &mode, &length);
+		if (status != PSA_SUCCESS) {
+			return status;
+		}
+		if ((mac == NULL) || (mac_length != length)) {
+			return PSA_ERROR_INVALID_SIGNATURE;
+		}
+		return crypto_module_verify_mac(crypto_interface_symmetric_slot(key), mode, input,
+						input_length, mac, mac_length);
+	}
 	if (crypto_interface_is_secure_element_key(key)) {
 		return PSA_ERROR_NOT_SUPPORTED;
 	}

@@ -32,6 +32,22 @@
  * - The keys sign hashes with ECDSA (PSA_ALG_ECDSA(hash) or PSA_ALG_ECDSA_ANY), in the secure
  *   element. To verify a signature, import the public key as a local key.
  *
+ * Symmetric key slots of the secure element (TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0 to 15)):
+ * - A key is imported once into an empty slot, and destroyed to free the slot. Its key material
+ *   crosses the I2C bus in plaintext: the secure element does not protect these commands. The
+ *   secure element must be configured first (tessera_crypto_configure_secure_element()).
+ * - Each key serves one algorithm and its usages: AES-128 or AES-256 with PSA_ALG_ECB_NO_PADDING,
+ *   PSA_ALG_CCM or PSA_ALG_GCM (usages ENCRYPT, DECRYPT) or PSA_ALG_CMAC (SIGN_MESSAGE,
+ *   VERIFY_MESSAGE); PSA_KEY_TYPE_HMAC of 128 to 256 bits with PSA_ALG_HMAC(PSA_ALG_SHA_256)
+ *   (SIGN_MESSAGE, VERIFY_MESSAGE); PSA_KEY_TYPE_DERIVE of 128 to 256 bits with
+ *   PSA_ALG_HKDF(PSA_ALG_SHA_256) (DERIVE).
+ * - Each operation is one command of one frame: ECB of 16 to TESSERA_CRYPTO_CIPHER_SIZE_MAX bytes
+ *   in whole blocks; CCM with a nonce of 13 bytes and GCM with a nonce of 12 bytes, a tag of 16
+ *   bytes, and at most TESSERA_CRYPTO_AEAD_SIZE_MAX bytes of additional data and data together;
+ *   MACs of messages of 1 to TESSERA_CRYPTO_MAC_MESSAGE_SIZE_MAX bytes, of full length. Larger
+ *   data, other nonces and shorter tags or MACs are refused with PSA_ERROR_NOT_SUPPORTED. The data
+ *   and the results cross the I2C bus in plaintext.
+ *
  * Operations on local keys, random numbers and hashes run in the context of the caller, on the PSA
  * engine, initialised by tessera_crypto_init(). The engine is thread-safe on the badge (Oberon);
  * on native_sim, the PSA engine of Mbed TLS is not.
@@ -116,6 +132,18 @@ extern "C" {
 /** Largest device certificate: the size of the data zone that holds it. */
 #define TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX 1000U
 
+/** Longest data of a cipher operation with a key of a symmetric key slot: 46 blocks. */
+#define TESSERA_CRYPTO_CIPHER_SIZE_MAX 736U
+
+/**
+ * Most bytes of additional data and data together of an AEAD operation with a key of a symmetric
+ * key slot.
+ */
+#define TESSERA_CRYPTO_AEAD_SIZE_MAX 700U
+
+/** Longest message of a MAC operation with a key of a symmetric key slot. */
+#define TESSERA_CRYPTO_MAC_MESSAGE_SIZE_MAX 255U
+
 /**
  * @brief Initialise the PSA engine of the local keys. As psa_crypto_init().
  *
@@ -152,16 +180,28 @@ psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes,
 /**
  * @brief Import a key. As psa_import_key().
  *
+ * A key of the secure element: lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120, identifier
+ * TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0 to 15), and one of the types, sizes, algorithms and
+ * usages of the symmetric key slots (see the top of this file). The bits may be 0: the length of
+ * the key material gives them.
+ *
  * @param attributes Attributes of the key: a volatile local key, or a key of the secure element.
  * @param data Key material, in the format of psa_import_key().
  * @param data_length Length of the key material.
  * @param[out] key Identifier of the key.
  *
- * @retval PSA_SUCCESS             Imported.
- * @retval PSA_ERROR_NOT_SUPPORTED A persistent local key, a key of another location, or a key of
- *                                 the secure element that it cannot import.
- * @retval other                   As psa_import_key(), or common to the operations of the secure
- *                                 element (see the top of this file).
+ * @retval PSA_SUCCESS                Imported.
+ * @retval PSA_ERROR_ALREADY_EXISTS   The slot holds a key: destroy it first.
+ * @retval PSA_ERROR_NOT_PERMITTED    The slot does not take keys in plaintext: the secure element
+ *                                    is not configured.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A key of the secure element without the identifier of a slot,
+ *                                    volatile, without key material, or whose bits are not those
+ *                                    of the key material.
+ * @retval PSA_ERROR_NOT_SUPPORTED    A persistent local key, a key of another location, a private
+ *                                    or generic public key slot, or attributes that no symmetric
+ *                                    key slot takes.
+ * @retval other                      As psa_import_key(), or common to the operations of the
+ *                                    secure element (see the top of this file).
  */
 psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, const uint8_t *data,
 				       size_t data_length, psa_key_id_t *key);
@@ -204,13 +244,15 @@ psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, s
  * @brief Destroy a key. As psa_destroy_key().
  *
  * A key of a private key slot is destroyed for the service: its record is erased, and its key
- * pair stays in the secure element, unused, until the next generation in the slot.
+ * pair stays in the secure element, unused, until the next generation in the slot. A key of a
+ * symmetric key slot is erased from the secure element.
  *
  * @param key Identifier of the key.
  *
- * @retval PSA_SUCCESS             Destroyed.
- * @retval PSA_ERROR_NOT_PERMITTED The device key.
- * @retval PSA_ERROR_NOT_SUPPORTED A key of another slot of the secure element.
+ * @retval PSA_SUCCESS              Destroyed.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval PSA_ERROR_NOT_PERMITTED  The device key, or a locked key of a symmetric key slot.
+ * @retval PSA_ERROR_NOT_SUPPORTED  A key of a generic public key slot.
  * @retval other                   As psa_destroy_key(), or common to the operations of the secure
  *                                 element (see the top of this file).
  */
@@ -221,7 +263,10 @@ psa_status_t tessera_crypto_destroy_key(psa_key_id_t key);
  *
  * A key of a private key slot: its identifier, lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120,
  * a NIST key pair of its size, usage PSA_KEY_USAGE_SIGN_HASH, algorithm
- * PSA_ALG_ECDSA(PSA_ALG_ANY_HASH).
+ * PSA_ALG_ECDSA(PSA_ALG_ANY_HASH). A key of a symmetric key slot: its identifier, the same
+ * lifetime, and the type, size, usages and algorithm of its slot; a key written by other means
+ * with a shorter tag or MAC has the shortened algorithm (PSA_ALG_AEAD_WITH_SHORTENED_TAG,
+ * PSA_ALG_AT_LEAST_THIS_LENGTH_MAC).
  *
  * @param key Identifier of the key.
  * @param[out] attributes Attributes of the key. Free them with psa_reset_key_attributes().
@@ -276,6 +321,9 @@ psa_status_t tessera_crypto_verify_hash(psa_key_id_t key, psa_algorithm_t alg, c
 /**
  * @brief Encrypt with a cipher. As psa_cipher_encrypt().
  *
+ * A key of a symmetric key slot: PSA_ALG_ECB_NO_PADDING only (another cipher algorithm:
+ * PSA_ERROR_NOT_PERMITTED), whole blocks of one frame.
+ *
  * @param key Identifier of the key.
  * @param alg Cipher algorithm.
  * @param input Plaintext.
@@ -296,6 +344,8 @@ psa_status_t tessera_crypto_cipher_encrypt(psa_key_id_t key, psa_algorithm_t alg
 /**
  * @brief Decrypt with a cipher. As psa_cipher_decrypt().
  *
+ * A key of a symmetric key slot: as tessera_crypto_cipher_encrypt().
+ *
  * @param key Identifier of the key.
  * @param alg Cipher algorithm.
  * @param input Initial value, if the algorithm has one, then the ciphertext.
@@ -315,6 +365,9 @@ psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg
 
 /**
  * @brief Encrypt and authenticate. As psa_aead_encrypt().
+ *
+ * A key of a symmetric key slot: PSA_ALG_CCM with a nonce of 13 bytes, or PSA_ALG_GCM with a
+ * nonce of 12 bytes; at most TESSERA_CRYPTO_AEAD_SIZE_MAX bytes of additional data and plaintext.
  *
  * @param key Identifier of the key.
  * @param alg AEAD algorithm.
@@ -341,6 +394,8 @@ psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 
 /**
  * @brief Check and decrypt. As psa_aead_decrypt().
+ *
+ * A key of a symmetric key slot: as tessera_crypto_aead_encrypt().
  *
  * @param key Identifier of the key.
  * @param alg AEAD algorithm.
@@ -369,6 +424,9 @@ psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 /**
  * @brief Compute a MAC. As psa_mac_compute().
  *
+ * A key of a symmetric key slot: PSA_ALG_CMAC or PSA_ALG_HMAC(PSA_ALG_SHA_256), over a message of
+ * 1 to TESSERA_CRYPTO_MAC_MESSAGE_SIZE_MAX bytes.
+ *
  * @param key Identifier of the key.
  * @param alg MAC algorithm.
  * @param input Message.
@@ -387,6 +445,8 @@ psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, c
 
 /**
  * @brief Verify a MAC. As psa_mac_verify().
+ *
+ * A key of a symmetric key slot: as tessera_crypto_mac_compute(), a MAC of full length.
  *
  * @param key Identifier of the key.
  * @param alg MAC algorithm.
@@ -483,6 +543,25 @@ psa_status_t tessera_crypto_pair_secure_element(void);
  * @retval other                    Status common to every operation (see the top of this file).
  */
 psa_status_t tessera_crypto_check_secure_element_pairing(void);
+
+/**
+ * @brief Configure the paired secure element for the service, for good: allow the import of keys
+ * in plaintext into every symmetric key slot, and restrict the update of the data zones that the
+ * service writes (zones 1 to 4 and 9 to 11) to the host session.
+ *
+ * For production, once per unit, after tessera_crypto_pair_secure_element(): neither change can be
+ * undone, and a zone restricted to the host session is updated only by a paired unit. A unit
+ * already configured, or configured in part, is configured again without harm. Waits up to 10 s.
+ *
+ * @retval PSA_SUCCESS              Configured.
+ * @retval PSA_ERROR_DOES_NOT_EXIST The unit is not paired: no host keys in the provisioning data,
+ *                                  or none in the secure element. Nothing is changed.
+ * @retval PSA_ERROR_NOT_PERMITTED  The secure element refuses the C-MAC of the pairing check, or
+ *                                  a slot or a zone can no longer take the configuration: changed
+ *                                  otherwise before.
+ * @retval other                    Status common to every operation (see the top of this file).
+ */
+psa_status_t tessera_crypto_configure_secure_element(void);
 
 #ifdef __cplusplus
 }

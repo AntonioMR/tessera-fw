@@ -1,0 +1,171 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Crypto service, internal to the module: the request of the module queue and the steps of an
+ * operation, shared by the sources of the module. crypto_module.c defines them;
+ * crypto_module_symmetric.c holds the operations of the symmetric key slots.
+ *
+ * An operation of the secure element runs in two halves. In the context of the caller, a function
+ * of crypto_module.h takes the request slot (crypto_module_take()), fills the request, runs it
+ * (crypto_module_run()) and reads its status and outputs before it releases the slot
+ * (crypto_module_finish()). On the module queue, the request runs with the secure element
+ * powered: crypto_module.c dispatches it by its operation.
+ */
+
+#ifndef TESSERA_CRYPTO_MODULE_INTERNAL_H_
+#define TESSERA_CRYPTO_MODULE_INTERNAL_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/device.h>
+#include <zephyr/kernel.h>
+
+#include <psa/crypto.h>
+
+#include <tessera/crypto_interface.h>
+#include <tessera/drivers/stsafe_a120.h>
+#include <tessera/module_runtime.h>
+
+/** Largest input of a request: a certificate, a data zone chunk, or the data of an operation. */
+#define CRYPTO_MODULE_DATA_SIZE_MAX TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX
+
+/** Largest output of an operation of a symmetric key slot: ECB data of one frame. */
+#define CRYPTO_MODULE_OUTPUT_SIZE_MAX STSAFE_A120_ECB_SIZE_MAX
+
+/** Operation of a request. */
+enum crypto_module_operation {
+	CRYPTO_MODULE_OPERATION_PAIR,
+	CRYPTO_MODULE_OPERATION_CHECK_PAIRING,
+	CRYPTO_MODULE_OPERATION_CONFIGURE,
+	CRYPTO_MODULE_OPERATION_GENERATE_KEY,
+	CRYPTO_MODULE_OPERATION_GET_KEY,
+	CRYPTO_MODULE_OPERATION_EXPORT_PUBLIC_KEY,
+	CRYPTO_MODULE_OPERATION_SIGN_DIGEST,
+	CRYPTO_MODULE_OPERATION_DESTROY_KEY,
+	CRYPTO_MODULE_OPERATION_READ_CERTIFICATE,
+	CRYPTO_MODULE_OPERATION_IMPORT_SYMMETRIC_KEY,
+	CRYPTO_MODULE_OPERATION_GET_SYMMETRIC_KEY,
+	CRYPTO_MODULE_OPERATION_DESTROY_SYMMETRIC_KEY,
+	CRYPTO_MODULE_OPERATION_CIPHER,
+	CRYPTO_MODULE_OPERATION_ENCRYPT_AEAD,
+	CRYPTO_MODULE_OPERATION_DECRYPT_AEAD,
+	CRYPTO_MODULE_OPERATION_COMPUTE_MAC,
+	CRYPTO_MODULE_OPERATION_VERIFY_MAC,
+};
+
+/** The request slot and the data of its request. */
+struct crypto_module_request {
+	/** Request slot of the module runtime: its result is a PSA status. */
+	struct module_runtime_request request;
+	/** Operation. */
+	enum crypto_module_operation operation;
+	/** Private or symmetric key slot. */
+	uint8_t slot;
+	/** Size of the key pair in bits: to generate, or found. */
+	size_t bits;
+	/**
+	 * Symmetric key slot: description of the key to import or found, and the mode and tag
+	 * length that an operation needs.
+	 */
+	struct stsafe_a120_symmetric_key key;
+	/** Cipher: encryption, else decryption. */
+	bool encrypt;
+	/** Authenticated encryption: nonce. */
+	uint8_t nonce[STSAFE_A120_GCM_NONCE_SIZE_MAX];
+	/** Length of the nonce. */
+	size_t nonce_length;
+	/** Authenticated encryption: length of the additional data at the start of the data. */
+	size_t additional_data_length;
+	/** MAC to verify. */
+	uint8_t mac[STSAFE_A120_MAC_SIZE_MAX];
+	/** Length of the MAC to compute or verify. */
+	size_t mac_length;
+	/** The tag or the MAC is right. */
+	bool authentic;
+	/** Input: digest, key, message or data. Output: public key, signature or certificate. */
+	uint8_t data[CRYPTO_MODULE_DATA_SIZE_MAX];
+	/** Length of the data. */
+	size_t length;
+	/** Size of the buffer of the caller for the output. */
+	size_t size;
+	/** Output of an operation of a symmetric key slot. */
+	uint8_t output[CRYPTO_MODULE_OUTPUT_SIZE_MAX];
+	/** Length of the output. */
+	size_t output_length;
+};
+
+/** The request of the module queue: one at a time. */
+extern struct crypto_module_request crypto_module_request;
+
+/** The secure element. */
+extern const struct device *const crypto_module_device;
+
+/**
+ * @brief Note the result of a call of the driver for the health of the service, and pass it on.
+ * Module queue only.
+ *
+ * @param result Result of the call.
+ *
+ * @return The result.
+ */
+int crypto_module_device_result(int result);
+
+/**
+ * @brief End of the time a caller waits for an operation, from now.
+ *
+ * @return Time point.
+ */
+k_timepoint_t crypto_module_deadline(void);
+
+/**
+ * @brief Take the request slot, within the time the caller waits.
+ *
+ * @param end End of the time the caller waits.
+ *
+ * @retval PSA_SUCCESS                     The caller holds the slot.
+ * @retval PSA_ERROR_BAD_STATE             The module is not initialised.
+ * @retval PSA_ERROR_COMMUNICATION_FAILURE The slot did not become free in time.
+ */
+psa_status_t crypto_module_take(k_timepoint_t end);
+
+/**
+ * @brief Run the request of the held slot and wait for its end.
+ *
+ * @param operation Operation, its data filled in.
+ * @param end End of the time the caller waits.
+ *
+ * @retval PSA_SUCCESS                     The request ended: the caller reads its status and
+ *                                         outputs, then calls crypto_module_finish().
+ * @retval PSA_ERROR_COMMUNICATION_FAILURE The caller gave up: the request runs later and
+ *                                         releases the slot.
+ */
+psa_status_t crypto_module_run(enum crypto_module_operation operation, k_timepoint_t end);
+
+/**
+ * @brief Read the status of the ended request, then release the slot.
+ *
+ * @return Status of the operation.
+ */
+psa_status_t crypto_module_finish(void);
+
+/**
+ * @brief Execute an operation of a symmetric key slot, the secure element powered. Module queue
+ * only.
+ *
+ * @param request Request.
+ *
+ * @return Status of the operation.
+ */
+psa_status_t crypto_module_execute_symmetric(struct crypto_module_request *request);
+
+/**
+ * @brief Forget what the service knows of the symmetric key slots: the secure element may change
+ * while the service is stopped. Module queue only.
+ */
+void crypto_module_forget_symmetric_keys(void);
+
+#endif /* TESSERA_CRYPTO_MODULE_INTERNAL_H_ */

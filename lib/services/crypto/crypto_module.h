@@ -3,9 +3,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Crypto service: operations on the keys of the private key slots of the secure element, run as
- * requests on the queue of the module. Internal to the service: the cryptographic interface
- * (crypto_interface.c) maps them to the functions of PSA form.
+ * Crypto service: operations on the keys of the private and symmetric key slots of the secure
+ * element, run as requests on the queue of the module. Internal to the service: the cryptographic
+ * interface (crypto_interface.c) maps them to the functions of PSA form.
  *
  * Slots 1 to 4 hold the key pairs that the service generates: a key exists when the zone of its
  * slot holds its record (crypto_key_record.h), read and written with the C-MAC and R-MAC of the
@@ -21,10 +21,13 @@
 #ifndef TESSERA_CRYPTO_MODULE_H_
 #define TESSERA_CRYPTO_MODULE_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include <psa/crypto.h>
+
+#include <tessera/drivers/stsafe_a120.h>
 
 /**
  * @brief Generate a key pair in a private key slot and record its public key.
@@ -100,5 +103,151 @@ psa_status_t crypto_module_sign_digest(uint8_t slot, const uint8_t *digest, size
  * @retval other                    Status common to every function.
  */
 psa_status_t crypto_module_destroy_key(uint8_t slot);
+
+/*
+ * Symmetric key slots. The service keeps the symmetric key table of the device until it stops,
+ * read at the first operation and updated by each import and destruction. An operation checks the
+ * key of its slot first: PSA_ERROR_INVALID_HANDLE for an empty slot, PSA_ERROR_NOT_PERMITTED for a
+ * key of another mode, without the usage, or of another tag length.
+ */
+
+/** Parameters of an authenticated encryption with the key of a symmetric key slot. */
+struct crypto_module_aead {
+	/** Slot number. */
+	uint8_t slot;
+	/** Mode of the key: CCM or GCM. */
+	enum stsafe_a120_symmetric_key_mode mode;
+	/** Nonce, at most STSAFE_A120_GCM_NONCE_SIZE_MAX bytes. */
+	const uint8_t *nonce;
+	/** Length of the nonce. */
+	size_t nonce_length;
+	/** Additional data, or NULL. */
+	const uint8_t *additional_data;
+	/** Length of the additional data. */
+	size_t additional_data_length;
+	/** Length of the tag: that of the key. */
+	size_t tag_length;
+};
+
+/**
+ * @brief Write a key in an empty symmetric key slot.
+ *
+ * @param key Slot and description of the key.
+ * @param value Key, key->key_length bytes.
+ *
+ * @retval PSA_SUCCESS              Written.
+ * @retval PSA_ERROR_ALREADY_EXISTS The slot holds a key.
+ * @retval PSA_ERROR_NOT_PERMITTED  The slot forbids the plaintext method: the secure element is
+ *                                  not configured.
+ * @retval other                    Status common to every function.
+ */
+psa_status_t crypto_module_import_symmetric_key(const struct stsafe_a120_symmetric_key *key,
+						const uint8_t *value);
+
+/**
+ * @brief Find the key of a symmetric key slot.
+ *
+ * @param slot Slot number.
+ * @param[out] key Description of the key.
+ *
+ * @retval PSA_SUCCESS              The slot holds a key.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval other                    Status common to every function.
+ */
+psa_status_t crypto_module_get_symmetric_key(uint8_t slot, struct stsafe_a120_symmetric_key *key);
+
+/**
+ * @brief Erase the key of a symmetric key slot.
+ *
+ * @param slot Slot number.
+ *
+ * @retval PSA_SUCCESS              Erased.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval PSA_ERROR_NOT_PERMITTED  The key is locked.
+ * @retval other                    Status common to every function.
+ */
+psa_status_t crypto_module_destroy_symmetric_key(uint8_t slot);
+
+/**
+ * @brief Encrypt or decrypt blocks with the key of a symmetric key slot, in ECB mode.
+ *
+ * @param slot Slot number.
+ * @param encrypt True to encrypt, false to decrypt.
+ * @param input Blocks.
+ * @param[out] output Encrypted or decrypted blocks.
+ * @param length Length: whole blocks, at most STSAFE_A120_ECB_SIZE_MAX bytes.
+ *
+ * @return PSA_SUCCESS, a status of the key check, or a status common to every function.
+ */
+psa_status_t crypto_module_cipher(uint8_t slot, bool encrypt, const uint8_t *input, uint8_t *output,
+				  size_t length);
+
+/**
+ * @brief Encrypt and authenticate with the key of a symmetric key slot.
+ *
+ * @param aead Slot, mode, nonce, additional data and tag length.
+ * @param plaintext Plaintext, or NULL.
+ * @param length Length of the plaintext: with the additional data, at most
+ *               STSAFE_A120_AEAD_SIZE_MAX bytes.
+ * @param[out] ciphertext Ciphertext, length bytes.
+ * @param[out] tag Tag.
+ *
+ * @return PSA_SUCCESS, a status of the key check, or a status common to every function.
+ */
+psa_status_t crypto_module_encrypt_aead(const struct crypto_module_aead *aead,
+					const uint8_t *plaintext, size_t length,
+					uint8_t *ciphertext, uint8_t *tag);
+
+/**
+ * @brief Check and decrypt with the key of a symmetric key slot.
+ *
+ * @param aead Slot, mode, nonce, additional data and tag length.
+ * @param ciphertext Ciphertext, or NULL.
+ * @param length Length of the ciphertext: with the additional data, at most
+ *               STSAFE_A120_AEAD_SIZE_MAX bytes.
+ * @param tag Tag.
+ * @param[out] plaintext Plaintext, length bytes: untouched when the tag is wrong.
+ *
+ * @retval PSA_SUCCESS                 Decrypted.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong tag.
+ * @return Otherwise a status of the key check, or a status common to every function.
+ */
+psa_status_t crypto_module_decrypt_aead(const struct crypto_module_aead *aead,
+					const uint8_t *ciphertext, size_t length,
+					const uint8_t *tag, uint8_t *plaintext);
+
+/**
+ * @brief Compute the MAC of a message with the key of a symmetric key slot.
+ *
+ * @param slot Slot number.
+ * @param mode Mode of the key: CMAC or HMAC.
+ * @param message Message.
+ * @param length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
+ * @param[out] mac MAC.
+ * @param mac_length Length of the MAC: the full MAC of the mode.
+ *
+ * @return PSA_SUCCESS, a status of the key check, or a status common to every function.
+ */
+psa_status_t crypto_module_compute_mac(uint8_t slot, enum stsafe_a120_symmetric_key_mode mode,
+				       const uint8_t *message, size_t length, uint8_t *mac,
+				       size_t mac_length);
+
+/**
+ * @brief Verify the MAC of a message with the key of a symmetric key slot.
+ *
+ * @param slot Slot number.
+ * @param mode Mode of the key: CMAC or HMAC.
+ * @param message Message.
+ * @param length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
+ * @param mac MAC.
+ * @param mac_length Length of the MAC: the full MAC of the mode.
+ *
+ * @retval PSA_SUCCESS                 Right MAC.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong MAC.
+ * @return Otherwise a status of the key check, or a status common to every function.
+ */
+psa_status_t crypto_module_verify_mac(uint8_t slot, enum stsafe_a120_symmetric_key_mode mode,
+				      const uint8_t *message, size_t length, const uint8_t *mac,
+				      size_t mac_length);
 
 #endif /* TESSERA_CRYPTO_MODULE_H_ */

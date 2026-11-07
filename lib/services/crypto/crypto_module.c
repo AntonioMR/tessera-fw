@@ -18,6 +18,13 @@
  * it has learnt of each slot (a key or none, and its curve) until it stops, so that a signature
  * costs one command; the device key of slot 0, which has no record, is found in the private key
  * table of the device.
+ *
+ * The operations of the symmetric key slots are in crypto_module_symmetric.c.
+ *
+ * Configuration of the secure element, once, after its pairing: the plaintext method allowed in
+ * every symmetric key slot, and the access condition of Update of the zones that the service writes
+ * (the zones of private key slots 1 to 4, and zones 9 to 11) restricted to the host session. Both
+ * changes are final.
  */
 
 #include <errno.h>
@@ -45,6 +52,7 @@
 
 #include "crypto_key_record.h"
 #include "crypto_module.h"
+#include "crypto_module_internal.h"
 #include "crypto_status.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
@@ -68,35 +76,16 @@ LOG_MODULE_REGISTER(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 /** Start of the device certificate: a DER SEQUENCE with a length on two bytes. */
 #define CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE 4U
 
-/** Operation of a request. */
-enum crypto_module_operation {
-	CRYPTO_MODULE_OPERATION_PAIR,
-	CRYPTO_MODULE_OPERATION_CHECK_PAIRING,
-	CRYPTO_MODULE_OPERATION_GENERATE_KEY,
-	CRYPTO_MODULE_OPERATION_GET_KEY,
-	CRYPTO_MODULE_OPERATION_EXPORT_PUBLIC_KEY,
-	CRYPTO_MODULE_OPERATION_SIGN_DIGEST,
-	CRYPTO_MODULE_OPERATION_DESTROY_KEY,
-	CRYPTO_MODULE_OPERATION_READ_CERTIFICATE,
-};
+/**
+ * Longest wait for the configuration of the secure element: a few commands for each of its 16
+ * symmetric key slots and 7 zones, longer than one operation.
+ */
+#define CRYPTO_MODULE_CONFIGURATION_TIMEOUT_MS 10000
 
-/** The request slot and the data of its request. */
-struct crypto_module_request {
-	/** Request slot of the module runtime: its result is a PSA status. */
-	struct module_runtime_request request;
-	/** Operation. */
-	enum crypto_module_operation operation;
-	/** Private key slot. */
-	uint8_t slot;
-	/** Size of the key pair in bits: to generate, or found. */
-	size_t bits;
-	/** Input: digest. Output: public key, signature or certificate. */
-	uint8_t data[TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX];
-	/** Length of the data. */
-	size_t length;
-	/** Size of the buffer of the caller for the output. */
-	size_t size;
-};
+/* Zones whose access condition of Update the configuration restricts to the host session: those
+ * of private key slots 1 to 4, and zones 9 to 11.
+ */
+static const uint8_t crypto_module_restricted_zones[] = {1U, 2U, 3U, 4U, 9U, 10U, 11U};
 
 /** What the service knows of a private key slot. */
 enum crypto_module_key_state {
@@ -133,10 +122,11 @@ static int crypto_module_init(void);
 MODULE_RUNTIME_DEFINE(crypto, CRYPTO_MODULE_ORDER, CONFIG_TESSERA_CRYPTO_QUEUE_PRIORITY,
 		      CONFIG_TESSERA_CRYPTO_QUEUE_STACK_SIZE, false, crypto_module_init);
 
-/** The secure element. */
-static const struct device *const crypto_module_device = DEVICE_DT_GET_ONE(st_stsafe_a120);
+/* The secure element. */
+const struct device *const crypto_module_device = DEVICE_DT_GET_ONE(st_stsafe_a120);
 
-static struct crypto_module_request crypto_module_request;
+/* The request of the module queue. */
+struct crypto_module_request crypto_module_request;
 
 /* Switches the secure element off after the idle time. */
 static struct module_runtime_delayable_work crypto_module_power_off_work;
@@ -228,7 +218,7 @@ static bool crypto_module_is_fault(int result)
  *
  * @return The result.
  */
-static int crypto_module_device_result(int result)
+int crypto_module_device_result(int result)
 {
 	if (crypto_module_is_fault(result)) {
 		LOG_ERR("Secure element fault (%d)", result);
@@ -581,6 +571,52 @@ static psa_status_t crypto_module_run_read_certificate(struct crypto_module_requ
 }
 
 /**
+ * @brief Configure the secure element, once paired: allow the plaintext method in every symmetric
+ * key slot, then restrict the access condition of Update of the zones that the service writes to
+ * the host session. Each step leaves alone what is already done.
+ *
+ * @retval PSA_SUCCESS             Configured.
+ * @retval PSA_ERROR_NOT_PERMITTED A slot or a zone that can no longer take the configuration.
+ * @return Otherwise the status of the check of the pairing, or of a step.
+ */
+static psa_status_t crypto_module_run_configure(void)
+{
+	int result;
+
+	result = crypto_module_device_result(stsafe_a120_check_pairing(crypto_module_device));
+	if (result < 0) {
+		LOG_ERR("Secure element not configured: not paired (%d)", result);
+		return crypto_status_from_error(result);
+	}
+
+	for (uint8_t slot = 0; slot < STSAFE_A120_SYMMETRIC_KEY_SLOT_COUNT; slot++) {
+		result = crypto_module_device_result(
+			stsafe_a120_allow_symmetric_key_plaintext(crypto_module_device, slot));
+		if (result < 0) {
+			LOG_ERR("Symmetric key slot %u not configured (%d)", slot, result);
+			return crypto_status_from_error(result);
+		}
+	}
+
+	for (size_t index = 0; index < ARRAY_SIZE(crypto_module_restricted_zones); index++) {
+		const uint8_t zone = crypto_module_restricted_zones[index];
+
+		result = crypto_module_device_result(stsafe_a120_restrict_zone_update(
+			crypto_module_device, zone, STSAFE_A120_ACCESS_HOST));
+		if (result < 0) {
+			LOG_ERR("Zone %u not configured (%d)", zone, result);
+			/* A zone already given a stricter access condition. */
+			return (result == -EINVAL) ? PSA_ERROR_NOT_PERMITTED
+						   : crypto_status_from_error(result);
+		}
+	}
+
+	LOG_INF("Secure element configured");
+
+	return PSA_SUCCESS;
+}
+
+/**
  * @brief Execute the operation of a request, the secure element powered.
  *
  * @param request Request.
@@ -602,6 +638,8 @@ static psa_status_t crypto_module_execute(struct crypto_module_request *request)
 	case CRYPTO_MODULE_OPERATION_CHECK_PAIRING:
 		return crypto_status_from_error(crypto_module_device_result(
 			stsafe_a120_check_pairing(crypto_module_device)));
+	case CRYPTO_MODULE_OPERATION_CONFIGURE:
+		return crypto_module_run_configure();
 	case CRYPTO_MODULE_OPERATION_GENERATE_KEY:
 		return crypto_module_run_generate_key(request);
 	case CRYPTO_MODULE_OPERATION_GET_KEY:
@@ -619,7 +657,7 @@ static psa_status_t crypto_module_execute(struct crypto_module_request *request)
 	case CRYPTO_MODULE_OPERATION_READ_CERTIFICATE:
 		return crypto_module_run_read_certificate(request);
 	default:
-		return PSA_ERROR_INVALID_ARGUMENT;
+		return crypto_module_execute_symmetric(request);
 	}
 }
 
@@ -757,7 +795,7 @@ static int crypto_module_handle_request(struct module_runtime_request *request)
 }
 
 /**
- * @brief Take the request slot, within the request timeout.
+ * @brief Take the request slot, within the time the caller waits.
  *
  * @param end End of the time the caller waits.
  *
@@ -765,7 +803,7 @@ static int crypto_module_handle_request(struct module_runtime_request *request)
  * @retval PSA_ERROR_BAD_STATE             The module is not initialised.
  * @retval PSA_ERROR_COMMUNICATION_FAILURE The slot did not become free in time.
  */
-static psa_status_t crypto_module_take(k_timepoint_t end)
+psa_status_t crypto_module_take(k_timepoint_t end)
 {
 	switch (module_runtime_request_take(&crypto_module_request.request, end)) {
 	case 0:
@@ -783,13 +821,12 @@ static psa_status_t crypto_module_take(k_timepoint_t end)
  * @param operation Operation, its data filled in.
  * @param end End of the time the caller waits.
  *
- * @retval PSA_SUCCESS                     The request ended: its status is in
- *                                         crypto_module_request.request.result, and the caller
- *                                         reads its outputs and releases the slot.
+ * @retval PSA_SUCCESS                     The request ended: the caller reads its status and
+ *                                         outputs, then calls crypto_module_finish().
  * @retval PSA_ERROR_COMMUNICATION_FAILURE The caller gave up: the request runs later and
  *                                         releases the slot.
  */
-static psa_status_t crypto_module_run(enum crypto_module_operation operation, k_timepoint_t end)
+psa_status_t crypto_module_run(enum crypto_module_operation operation, k_timepoint_t end)
 {
 	crypto_module_request.operation = operation;
 
@@ -799,11 +836,25 @@ static psa_status_t crypto_module_run(enum crypto_module_operation operation, k_
 }
 
 /**
+ * @brief Read the status of the ended request, then release the slot.
+ *
+ * @return Status of the operation.
+ */
+psa_status_t crypto_module_finish(void)
+{
+	const psa_status_t status = (psa_status_t)crypto_module_request.request.result;
+
+	module_runtime_request_release(&crypto_module_request.request);
+
+	return status;
+}
+
+/**
  * @brief End of the time a caller waits for an operation, from now.
  *
  * @return Time point.
  */
-static k_timepoint_t crypto_module_deadline(void)
+k_timepoint_t crypto_module_deadline(void)
 {
 	return sys_timepoint_calc(K_MSEC(CONFIG_TESSERA_CRYPTO_REQUEST_TIMEOUT_MS));
 }
@@ -813,12 +864,13 @@ static k_timepoint_t crypto_module_deadline(void)
  *
  * @param operation Operation.
  * @param slot Private key slot, or 0.
+ * @param end End of the time the caller waits.
  *
  * @return Status of the operation, or of the request.
  */
-static psa_status_t crypto_module_call(enum crypto_module_operation operation, uint8_t slot)
+static psa_status_t crypto_module_call(enum crypto_module_operation operation, uint8_t slot,
+				       k_timepoint_t end)
 {
-	const k_timepoint_t end = crypto_module_deadline();
 	psa_status_t status;
 
 	status = crypto_module_take(end);
@@ -832,10 +884,7 @@ static psa_status_t crypto_module_call(enum crypto_module_operation operation, u
 		return status;
 	}
 
-	status = (psa_status_t)crypto_module_request.request.result;
-	module_runtime_request_release(&crypto_module_request.request);
-
-	return status;
+	return crypto_module_finish();
 }
 
 /**
@@ -905,10 +954,7 @@ psa_status_t crypto_module_generate_key(uint8_t slot, size_t bits)
 		return status;
 	}
 
-	status = (psa_status_t)crypto_module_request.request.result;
-	module_runtime_request_release(&crypto_module_request.request);
-
-	return status;
+	return crypto_module_finish();
 }
 
 /**
@@ -1029,7 +1075,8 @@ psa_status_t crypto_module_destroy_key(uint8_t slot)
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
 
-	return crypto_module_call(CRYPTO_MODULE_OPERATION_DESTROY_KEY, slot);
+	return crypto_module_call(CRYPTO_MODULE_OPERATION_DESTROY_KEY, slot,
+				  crypto_module_deadline());
 }
 
 /**
@@ -1067,7 +1114,7 @@ psa_status_t tessera_crypto_read_device_certificate(uint8_t *certificate, size_t
  */
 psa_status_t tessera_crypto_pair_secure_element(void)
 {
-	return crypto_module_call(CRYPTO_MODULE_OPERATION_PAIR, 0);
+	return crypto_module_call(CRYPTO_MODULE_OPERATION_PAIR, 0, crypto_module_deadline());
 }
 
 /**
@@ -1077,7 +1124,21 @@ psa_status_t tessera_crypto_pair_secure_element(void)
  */
 psa_status_t tessera_crypto_check_secure_element_pairing(void)
 {
-	return crypto_module_call(CRYPTO_MODULE_OPERATION_CHECK_PAIRING, 0);
+	return crypto_module_call(CRYPTO_MODULE_OPERATION_CHECK_PAIRING, 0,
+				  crypto_module_deadline());
+}
+
+/**
+ * @brief Configure the secure element, as a request on the module queue, with the longer wait of
+ * the configuration.
+ *
+ * @return Status of the configuration, see <tessera/crypto_interface.h>.
+ */
+psa_status_t tessera_crypto_configure_secure_element(void)
+{
+	return crypto_module_call(
+		CRYPTO_MODULE_OPERATION_CONFIGURE, 0,
+		sys_timepoint_calc(K_MSEC(CRYPTO_MODULE_CONFIGURATION_TIMEOUT_MS)));
 }
 
 /**
@@ -1086,7 +1147,8 @@ psa_status_t tessera_crypto_check_secure_element_pairing(void)
  *
  * The operation in progress has ended: the reaction runs on the module queue after it. The
  * service is quiesced once the secure element is switched off. A stopped service forgets what it
- * knows of the private key slots: the secure element may change before it starts again.
+ * knows of the private and symmetric key slots: the secure element may change before it starts
+ * again.
  *
  * @param message Application state.
  */
@@ -1102,6 +1164,7 @@ static void crypto_module_on_application_state(const struct application_state_me
 	case APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF:
 		crypto_module_stopped = true;
 		memset(crypto_module_keys, 0, sizeof(crypto_module_keys));
+		crypto_module_forget_symmetric_keys();
 		if (crypto_module_power_off() < 0) {
 			state.healthy = false;
 		}
