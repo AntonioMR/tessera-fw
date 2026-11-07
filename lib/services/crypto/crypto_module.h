@@ -250,6 +250,31 @@ psa_status_t crypto_module_verify_mac(uint8_t slot, enum stsafe_a120_symmetric_k
 				      const uint8_t *message, size_t length, const uint8_t *mac,
 				      size_t mac_length);
 
+/**
+ * @brief Derive with HKDF-SHA-256 from the secret of a symmetric key slot, in the secure element,
+ * and return part of the output: the secure element derives offset + length bytes, of which the
+ * service returns the last length bytes.
+ *
+ * @param slot Slot number: a generic secret in HKDF mode, with the derivation usage and the
+ *             derived keys returned to the host.
+ * @param salt Salt, or NULL.
+ * @param salt_length Length of the salt.
+ * @param info Information, or NULL.
+ * @param info_length Length of the information. Salt and information: at most
+ *                    STSAFE_A120_DERIVATION_INPUT_SIZE_MAX bytes together.
+ * @param offset Bytes of the output to skip.
+ * @param[out] output Output.
+ * @param length Number of bytes of the output: offset + length at most
+ *               STSAFE_A120_DERIVED_KEY_SIZE_MAX.
+ *
+ * @retval PSA_SUCCESS             Derived.
+ * @retval PSA_ERROR_NOT_PERMITTED The key of the slot is not such a secret.
+ * @return Otherwise a status of the key check, or a status common to every function.
+ */
+psa_status_t crypto_module_derive_key(uint8_t slot, const uint8_t *salt, size_t salt_length,
+				      const uint8_t *info, size_t info_length, size_t offset,
+				      uint8_t *output, size_t length);
+
 /*
  * Trusted public keys: records in their entries of a zone of the secure element, read and written
  * with the host session.

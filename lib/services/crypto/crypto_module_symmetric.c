@@ -336,6 +336,45 @@ static psa_status_t crypto_module_run_mac(struct crypto_module_request *request,
 }
 
 /**
+ * @brief Derive from the secret of the slot of the request, and keep the requested part of the
+ * output at the start of the output of the request.
+ *
+ * @param request Request: slot, salt and information in the data, offset and length of the part.
+ *
+ * @return Status, see crypto_module_derive_key().
+ */
+static psa_status_t crypto_module_run_derive_key(struct crypto_module_request *request)
+{
+	const size_t salt_length = request->additional_data_length;
+	const struct stsafe_a120_symmetric_key *key = NULL;
+	psa_status_t status;
+
+	status = crypto_module_check_symmetric_key(request,
+						   STSAFE_A120_SYMMETRIC_KEY_USAGE_DERIVATION);
+	if (status == PSA_SUCCESS) {
+		status = crypto_module_find_symmetric_key(request->slot, &key);
+	}
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+	if (!key->derived_key_to_host) {
+		/* Its derived keys stay in the secure element. */
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+
+	status = crypto_module_symmetric_status(crypto_module_device_result(stsafe_a120_derive_key(
+		crypto_module_device, request->slot, (salt_length != 0U) ? request->data : NULL,
+		salt_length, (request->info_length != 0U) ? &request->data[salt_length] : NULL,
+		request->info_length, request->output, request->offset + request->length)));
+	if (status == PSA_SUCCESS) {
+		memmove(request->output, &request->output[request->offset], request->length);
+		request->output_length = request->length;
+	}
+
+	return status;
+}
+
+/**
  * @brief Execute an operation of a symmetric key slot, the secure element powered.
  *
  * @param request Request.
@@ -368,6 +407,8 @@ psa_status_t crypto_module_execute_symmetric(struct crypto_module_request *reque
 		return crypto_module_run_mac(request, true);
 	case CRYPTO_MODULE_OPERATION_VERIFY_MAC:
 		return crypto_module_run_mac(request, false);
+	case CRYPTO_MODULE_OPERATION_DERIVE_KEY:
+		return crypto_module_run_derive_key(request);
 	default:
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
@@ -746,4 +787,62 @@ psa_status_t crypto_module_verify_mac(uint8_t slot, enum stsafe_a120_symmetric_k
 	crypto_module_request.mac_length = mac_length;
 
 	return crypto_module_run_symmetric(CRYPTO_MODULE_OPERATION_VERIFY_MAC, end, NULL);
+}
+
+/**
+ * @brief Derive with HKDF-SHA-256 from the secret of a symmetric key slot and return part of the
+ * output, as a request on the module queue. The output of the request is erased once copied.
+ *
+ * @param slot Slot number.
+ * @param salt Salt, or NULL.
+ * @param salt_length Length of the salt.
+ * @param info Information, or NULL.
+ * @param info_length Length of the information.
+ * @param offset Bytes of the output to skip.
+ * @param[out] output Output.
+ * @param length Number of bytes of the output.
+ *
+ * @return Status, see crypto_module.h.
+ */
+psa_status_t crypto_module_derive_key(uint8_t slot, const uint8_t *salt, size_t salt_length,
+				      const uint8_t *info, size_t info_length, size_t offset,
+				      uint8_t *output, size_t length)
+{
+	const k_timepoint_t end = crypto_module_deadline();
+	psa_status_t status;
+
+	if ((salt_length > STSAFE_A120_DERIVATION_INPUT_SIZE_MAX) ||
+	    (info_length > (STSAFE_A120_DERIVATION_INPUT_SIZE_MAX - salt_length)) ||
+	    (length == 0U) || (offset > STSAFE_A120_DERIVED_KEY_SIZE_MAX) ||
+	    (length > (STSAFE_A120_DERIVED_KEY_SIZE_MAX - offset))) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_module_take_symmetric(end, slot, STSAFE_A120_SYMMETRIC_KEY_MODE_HKDF, 0U);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	if (salt_length != 0U) {
+		memcpy(crypto_module_request.data, salt, salt_length);
+	}
+	if (info_length != 0U) {
+		memcpy(&crypto_module_request.data[salt_length], info, info_length);
+	}
+	crypto_module_request.additional_data_length = salt_length;
+	crypto_module_request.info_length = info_length;
+	crypto_module_request.offset = offset;
+	crypto_module_request.length = length;
+	status = crypto_module_run(CRYPTO_MODULE_OPERATION_DERIVE_KEY, end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	if ((psa_status_t)crypto_module_request.request.result == PSA_SUCCESS) {
+		memcpy(output, crypto_module_request.output, length);
+	}
+	/* No derived key stays in the request. */
+	memset(crypto_module_request.output, 0, sizeof(crypto_module_request.output));
+
+	return crypto_module_finish();
 }

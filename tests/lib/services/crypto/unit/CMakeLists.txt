@@ -18,6 +18,7 @@ zephyr_ld_options(-Wl,--wrap=psa_generate_key -Wl,--wrap=psa_import_key)
 
 target_sources(app PRIVATE
   src/test_interface.c
+  src/test_interface_derivation.c
   src/test_interface_multipart.c
   src/test_interface_secure_element.c
   src/test_interface_symmetric.c
@@ -25,6 +26,7 @@ target_sources(app PRIVATE
   src/test_key_record.c
   src/test_status.c
   ${CRYPTO_SOURCE_DIRECTORY}/crypto_interface.c
+  ${CRYPTO_SOURCE_DIRECTORY}/crypto_interface_derivation.c
   ${CRYPTO_SOURCE_DIRECTORY}/crypto_interface_multipart.c
   ${CRYPTO_SOURCE_DIRECTORY}/crypto_key_record.c
   ${CRYPTO_SOURCE_DIRECTORY}/crypto_status.c

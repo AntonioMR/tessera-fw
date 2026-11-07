@@ -24,6 +24,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/util.h>
 
 #include <psa/crypto.h>
 
@@ -34,8 +35,12 @@
 /** Largest input of a request: a certificate, a data zone chunk, or the data of an operation. */
 #define CRYPTO_MODULE_DATA_SIZE_MAX TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX
 
-/** Largest output of an operation of a symmetric key slot: ECB data of one frame. */
-#define CRYPTO_MODULE_OUTPUT_SIZE_MAX STSAFE_A120_ECB_SIZE_MAX
+/**
+ * Largest output of an operation of a symmetric key slot: ECB data of one frame, or the longest
+ * derived key.
+ */
+#define CRYPTO_MODULE_OUTPUT_SIZE_MAX                                                              \
+	MAX(STSAFE_A120_ECB_SIZE_MAX, STSAFE_A120_DERIVED_KEY_SIZE_MAX)
 
 /** Operation of a request. */
 enum crypto_module_operation {
@@ -57,6 +62,7 @@ enum crypto_module_operation {
 	CRYPTO_MODULE_OPERATION_DECRYPT_AEAD,
 	CRYPTO_MODULE_OPERATION_COMPUTE_MAC,
 	CRYPTO_MODULE_OPERATION_VERIFY_MAC,
+	CRYPTO_MODULE_OPERATION_DERIVE_KEY,
 	CRYPTO_MODULE_OPERATION_IMPORT_TRUSTED_KEY,
 	CRYPTO_MODULE_OPERATION_GET_TRUSTED_KEY,
 	CRYPTO_MODULE_OPERATION_DESTROY_TRUSTED_KEY,
@@ -72,7 +78,7 @@ struct crypto_module_request {
 	enum crypto_module_operation operation;
 	/** Private or symmetric key slot, trusted key entry, or data zone of the interface. */
 	uint8_t slot;
-	/** Data zone: offset of the first byte. */
+	/** Data zone: offset of the first byte. Derivation: first byte of the output to return. */
 	size_t offset;
 	/** Size of the key pair in bits: to generate, or found. */
 	size_t bits;
@@ -87,8 +93,13 @@ struct crypto_module_request {
 	uint8_t nonce[STSAFE_A120_GCM_NONCE_SIZE_MAX];
 	/** Length of the nonce. */
 	size_t nonce_length;
-	/** Authenticated encryption: length of the additional data at the start of the data. */
+	/**
+	 * Authenticated encryption: length of the additional data at the start of the data.
+	 * Derivation: length of the salt at the start of the data, the information after it.
+	 */
 	size_t additional_data_length;
+	/** Derivation: length of the information after the salt in the data. */
+	size_t info_length;
 	/** MAC to verify. */
 	uint8_t mac[STSAFE_A120_MAC_SIZE_MAX];
 	/** Length of the MAC to compute or verify. */

@@ -173,6 +173,25 @@ static uint8_t crypto_interface_symmetric_slot(psa_key_id_t key)
 }
 
 /**
+ * @brief Find the symmetric key slot that a key identifier names.
+ *
+ * @param key Identifier of the key.
+ * @param[out] slot Slot number.
+ *
+ * @retval true  A key of a symmetric key slot.
+ * @retval false Another key.
+ */
+bool crypto_interface_find_symmetric_slot(psa_key_id_t key, uint8_t *slot)
+{
+	if (crypto_interface_slot_of(key) != CRYPTO_INTERFACE_SLOT_SYMMETRIC) {
+		return false;
+	}
+	*slot = crypto_interface_symmetric_slot(key);
+
+	return true;
+}
+
+/**
  * @brief Find where a new key goes, by the lifetime of its attributes.
  *
  * @param attributes Attributes of the new key.
@@ -196,6 +215,19 @@ crypto_interface_destination_of(const psa_key_attributes_t *attributes)
 	}
 
 	return CRYPTO_INTERFACE_DESTINATION_REFUSED;
+}
+
+/**
+ * @brief Tell whether the attributes of a new key are those of a volatile local key.
+ *
+ * @param attributes Attributes of the new key.
+ *
+ * @retval true  A volatile local key, in the PSA engine.
+ * @retval false A persistent local key, or a key of another location.
+ */
+bool crypto_interface_is_volatile_local_key(const psa_key_attributes_t *attributes)
+{
+	return crypto_interface_destination_of(attributes) == CRYPTO_INTERFACE_DESTINATION_LOCAL;
 }
 
 /**
