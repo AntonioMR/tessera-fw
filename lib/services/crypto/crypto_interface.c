@@ -40,6 +40,7 @@
 #include <tessera/crypto_interface.h>
 #include <tessera/drivers/stsafe_a120.h>
 
+#include "crypto_interface_internal.h"
 #include "crypto_key_record.h"
 #include "crypto_module.h"
 
@@ -142,7 +143,7 @@ static enum crypto_interface_slot crypto_interface_slot_of(psa_key_id_t key)
  * @retval true  A key of the secure element.
  * @retval false A local key, or no key.
  */
-static bool crypto_interface_is_secure_element_key(psa_key_id_t key)
+bool crypto_interface_is_secure_element_key(psa_key_id_t key)
 {
 	return crypto_interface_slot_of(key) != CRYPTO_INTERFACE_SLOT_NONE;
 }
