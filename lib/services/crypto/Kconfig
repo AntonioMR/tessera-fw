@@ -20,11 +20,18 @@ config TESSERA_CRYPTO_MODULE
 	bool "Crypto module"
 	default y
 	depends on TESSERA_STSAFE_A120
+	select PSA_WANT_ALG_ECDSA
+	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+	select PSA_WANT_ECC_SECP_R1_256
+	select PSA_WANT_ECC_SECP_R1_384
+	select PSA_WANT_ECC_SECP_R1_521
 	help
 	  Work queue of the crypto service, which owns the STSAFE-A120: the
 	  operations of the secure element run on it, one at a time. Without
 	  the STSAFE-A120 driver only the zbus channels of the service are
-	  built.
+	  built. The local PSA engine verifies the ECDSA signatures of the
+	  trusted public keys of the secure element (NIST P-256, P-384 and
+	  P-521).
 
 if TESSERA_CRYPTO_MODULE
 

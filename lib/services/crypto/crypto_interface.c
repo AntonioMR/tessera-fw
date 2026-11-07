@@ -10,10 +10,12 @@
  * psa_ function, in the context of the caller. Persistent local keys and other locations are
  * refused, and no private or secret key is exported.
  *
- * The keys of the private and symmetric key slots go to the module of the service
- * (crypto_module.h), which runs their operations on its queue; the interface checks their
- * attributes and algorithms against what the secure element does, and the module checks the key
- * of the slot against the operation.
+ * The keys of the private and symmetric key slots, and the trusted public keys, go to the module of
+ * the service (crypto_module.h), which runs their operations on its queue; the interface checks
+ * their attributes and algorithms against what the secure element does, and the module checks the
+ * key of the slot against the operation. A trusted public key verifies on the local PSA engine: the
+ * interface reads it from the module, imports it as a volatile local key for the verification, and
+ * destroys it.
  *
  * Keys of the symmetric key slots, in PSA terms (attributes and algorithm of an operation):
  *
@@ -71,6 +73,13 @@
 /** Usages of the keys of the MAC modes (CMAC, HMAC). */
 #define CRYPTO_INTERFACE_MAC_USAGE (PSA_KEY_USAGE_SIGN_MESSAGE | PSA_KEY_USAGE_VERIFY_MESSAGE)
 
+/** Usages of a trusted public key: verification; a public key is always exported. */
+#define CRYPTO_INTERFACE_TRUSTED_KEY_USAGE                                                         \
+	(PSA_KEY_USAGE_VERIFY_HASH | PSA_KEY_USAGE_VERIFY_MESSAGE | PSA_KEY_USAGE_EXPORT)
+
+/** Key type of the trusted public keys. */
+#define CRYPTO_INTERFACE_TRUSTED_KEY_TYPE PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1)
+
 BUILD_ASSERT((TESSERA_CRYPTO_CIPHER_SIZE_MAX == STSAFE_A120_ECB_SIZE_MAX) &&
 		     (TESSERA_CRYPTO_AEAD_SIZE_MAX == STSAFE_A120_AEAD_SIZE_MAX) &&
 		     (TESSERA_CRYPTO_MAC_MESSAGE_SIZE_MAX == STSAFE_A120_MAC_MESSAGE_SIZE_MAX),
@@ -84,8 +93,8 @@ enum crypto_interface_slot {
 	CRYPTO_INTERFACE_SLOT_PRIVATE,
 	/** Symmetric key slot. */
 	CRYPTO_INTERFACE_SLOT_SYMMETRIC,
-	/** Generic public key slot. */
-	CRYPTO_INTERFACE_SLOT_PUBLIC,
+	/** Trusted public key. */
+	CRYPTO_INTERFACE_SLOT_TRUSTED,
 };
 
 /** Where a new key goes, by its attributes. */
@@ -117,9 +126,9 @@ static enum crypto_interface_slot crypto_interface_slot_of(psa_key_id_t key)
 		return CRYPTO_INTERFACE_SLOT_SYMMETRIC;
 	}
 
-	if ((key >= TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(TESSERA_CRYPTO_PUBLIC_SLOT_FIRST)) &&
-	    (key <= TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(TESSERA_CRYPTO_PUBLIC_SLOT_LAST))) {
-		return CRYPTO_INTERFACE_SLOT_PUBLIC;
+	if ((key >= TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(0U)) &&
+	    (key <= TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(TESSERA_CRYPTO_TRUSTED_KEY_LAST))) {
+		return CRYPTO_INTERFACE_SLOT_TRUSTED;
 	}
 
 	return CRYPTO_INTERFACE_SLOT_NONE;
@@ -212,7 +221,7 @@ static psa_status_t crypto_interface_generate_private_key(const psa_key_attribut
 	case CRYPTO_INTERFACE_SLOT_PRIVATE:
 		break;
 	case CRYPTO_INTERFACE_SLOT_SYMMETRIC:
-	case CRYPTO_INTERFACE_SLOT_PUBLIC:
+	case CRYPTO_INTERFACE_SLOT_TRUSTED:
 		return PSA_ERROR_NOT_SUPPORTED;
 	case CRYPTO_INTERFACE_SLOT_NONE:
 	default:
@@ -488,7 +497,213 @@ static psa_status_t crypto_interface_import_symmetric_key(const psa_key_attribut
 }
 
 /**
- * @brief Import a key of the secure element: only in a symmetric key slot.
+ * @brief Number of the entry of a trusted public key.
+ *
+ * @param key Identifier of a trusted public key.
+ *
+ * @return Number of the entry.
+ */
+static uint8_t crypto_interface_trusted_entry(psa_key_id_t key)
+{
+	return (uint8_t)(key - TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(0U));
+}
+
+/**
+ * @brief Import a public key as a volatile local key for a verification.
+ *
+ * @param bits Size of the key.
+ * @param public_key Uncompressed point.
+ * @param length Length of the public key.
+ * @param[out] key Identifier of the local key, to destroy after use.
+ *
+ * @return Status of psa_import_key(): PSA_ERROR_INVALID_ARGUMENT for a point that is not on the
+ *         curve.
+ */
+static psa_status_t crypto_interface_import_verification_key(size_t bits, const uint8_t *public_key,
+							     size_t length, psa_key_id_t *key)
+{
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	psa_status_t status;
+
+	psa_set_key_type(&attributes, CRYPTO_INTERFACE_TRUSTED_KEY_TYPE);
+	psa_set_key_bits(&attributes, bits);
+	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_VERIFY_HASH);
+	psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA_ANY);
+	status = psa_import_key(&attributes, public_key, length, key);
+	psa_reset_key_attributes(&attributes);
+
+	return status;
+}
+
+/**
+ * @brief Import a trusted public key: check its attributes and its point, then write it in its
+ * entry.
+ *
+ * @param attributes Attributes of the key, of the location of the secure element.
+ * @param data Uncompressed point.
+ * @param data_length Length of the point.
+ * @param[out] key Identifier of the key.
+ *
+ * @retval PSA_ERROR_NOT_SUPPORTED    Another type, size, usage or algorithm.
+ * @retval PSA_ERROR_INVALID_ARGUMENT No key material, a length that is not that of the size, or
+ *                                    not a point of the curve.
+ * @return Otherwise the status of crypto_module_import_trusted_key().
+ */
+static psa_status_t crypto_interface_import_trusted_key(const psa_key_attributes_t *attributes,
+							const uint8_t *data, size_t data_length,
+							psa_key_id_t *key)
+{
+	const psa_algorithm_t alg = psa_get_key_algorithm(attributes);
+	size_t bits = psa_get_key_bits(attributes);
+	psa_key_id_t local = PSA_KEY_ID_NULL;
+	psa_status_t status;
+
+	if ((psa_get_key_type(attributes) != CRYPTO_INTERFACE_TRUSTED_KEY_TYPE) ||
+	    ((bits != 0U) && (crypto_key_record_public_key_length(bits) == 0U)) ||
+	    ((psa_get_key_usage_flags(attributes) & ~CRYPTO_INTERFACE_TRUSTED_KEY_USAGE) != 0U) ||
+	    ((alg != PSA_ALG_NONE) && !PSA_ALG_IS_ECDSA(alg))) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+	if (data == NULL) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	if (bits == 0U) {
+		/* The size of the curve whose points have this length. */
+		bits = (data_length == crypto_key_record_public_key_length(256U))   ? 256U
+		       : (data_length == crypto_key_record_public_key_length(384U)) ? 384U
+										    : 521U;
+	}
+	if (crypto_key_record_public_key_length(bits) != data_length) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	/* The local engine checks that the point is on the curve. */
+	status = crypto_interface_import_verification_key(bits, data, data_length, &local);
+	(void)psa_destroy_key(local);
+	if (status == PSA_SUCCESS) {
+		status = crypto_module_import_trusted_key(
+			crypto_interface_trusted_entry(psa_get_key_id(attributes)), bits, data,
+			data_length);
+	}
+	if (status == PSA_SUCCESS) {
+		*key = psa_get_key_id(attributes);
+	}
+
+	return status;
+}
+
+/**
+ * @brief Verify the signature of a hash with a trusted public key, on the local PSA engine.
+ *
+ * The verification is that of ECDSA over the hash as given (PSA_ALG_ECDSA_ANY), once the hash has
+ * the length of the hash of the algorithm: the same for every ECDSA algorithm.
+ *
+ * @param key Identifier of the trusted public key.
+ * @param alg Signature algorithm.
+ * @param hash Signed hash.
+ * @param hash_length Length of the hash.
+ * @param signature Signature.
+ * @param signature_length Length of the signature.
+ *
+ * @retval PSA_ERROR_NOT_PERMITTED    Not an ECDSA algorithm.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A wildcard algorithm, no hash, or a hash of the wrong length.
+ * @return Otherwise the status of crypto_module_get_trusted_key() or of psa_verify_hash().
+ */
+static psa_status_t crypto_interface_verify_with_trusted_key(psa_key_id_t key, psa_algorithm_t alg,
+							     const uint8_t *hash,
+							     size_t hash_length,
+							     const uint8_t *signature,
+							     size_t signature_length)
+{
+	uint8_t public_key[CRYPTO_KEY_RECORD_PUBLIC_KEY_SIZE_MAX];
+	psa_key_id_t local = PSA_KEY_ID_NULL;
+	psa_algorithm_t hash_alg;
+	size_t length = 0;
+	size_t bits = 0;
+	psa_status_t status;
+
+	if (!PSA_ALG_IS_ECDSA(alg)) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+	hash_alg = PSA_ALG_SIGN_GET_HASH(alg);
+	if ((hash_alg == PSA_ALG_ANY_HASH) || (hash == NULL) || (hash_length == 0U) ||
+	    ((hash_alg != PSA_ALG_NONE) && (hash_length != PSA_HASH_LENGTH(hash_alg)))) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_module_get_trusted_key(crypto_interface_trusted_entry(key), &bits,
+					       public_key, sizeof(public_key), &length);
+	if (status == PSA_SUCCESS) {
+		status = crypto_interface_import_verification_key(bits, public_key, length, &local);
+	}
+	if (status == PSA_SUCCESS) {
+		status = psa_verify_hash(local, PSA_ALG_ECDSA_ANY, hash, hash_length, signature,
+					 signature_length);
+	}
+	(void)psa_destroy_key(local);
+
+	return status;
+}
+
+/**
+ * @brief Read the attributes of a trusted public key.
+ *
+ * @param key Identifier of the key.
+ * @param[out] attributes Attributes of the key.
+ *
+ * @return Status of crypto_module_get_trusted_key().
+ */
+static psa_status_t crypto_interface_trusted_attributes(psa_key_id_t key,
+							psa_key_attributes_t *attributes)
+{
+	uint8_t public_key[CRYPTO_KEY_RECORD_PUBLIC_KEY_SIZE_MAX];
+	size_t length = 0;
+	size_t bits = 0;
+	psa_status_t status;
+
+	status = crypto_module_get_trusted_key(crypto_interface_trusted_entry(key), &bits,
+					       public_key, sizeof(public_key), &length);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	*attributes = psa_key_attributes_init();
+	psa_set_key_id(attributes, key);
+	psa_set_key_lifetime(attributes, TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120);
+	psa_set_key_type(attributes, CRYPTO_INTERFACE_TRUSTED_KEY_TYPE);
+	psa_set_key_bits(attributes, bits);
+	psa_set_key_usage_flags(attributes,
+				PSA_KEY_USAGE_VERIFY_HASH | PSA_KEY_USAGE_VERIFY_MESSAGE);
+	psa_set_key_algorithm(attributes, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+
+	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Export a trusted public key.
+ *
+ * @param key Identifier of the key.
+ * @param[out] data Uncompressed point.
+ * @param data_size Size of the buffer.
+ * @param[out] data_length Length of the point.
+ *
+ * @return Status of crypto_module_get_trusted_key().
+ */
+static psa_status_t crypto_interface_export_trusted_key(psa_key_id_t key, uint8_t *data,
+							size_t data_size, size_t *data_length)
+{
+	size_t bits = 0;
+
+	if ((data == NULL) || (data_length == NULL)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	return crypto_module_get_trusted_key(crypto_interface_trusted_entry(key), &bits, data,
+					     data_size, data_length);
+}
+
+/**
+ * @brief Import a key of the secure element: in a symmetric key slot, or a trusted public key.
  *
  * @param attributes Attributes of the key, of the location of the secure element.
  * @param data Key material.
@@ -497,8 +712,9 @@ static psa_status_t crypto_interface_import_symmetric_key(const psa_key_attribut
  *
  * @retval PSA_ERROR_INVALID_ARGUMENT A volatile key, or an identifier of no slot.
  * @retval PSA_ERROR_NOT_SUPPORTED    A private key slot: its key pairs are generated in the
- *                                    secure element; or a generic public key slot.
- * @return Otherwise the status of crypto_interface_import_symmetric_key().
+ *                                    secure element.
+ * @return Otherwise the status of crypto_interface_import_symmetric_key() or of
+ *         crypto_interface_import_trusted_key().
  */
 static psa_status_t
 crypto_interface_import_secure_element_key(const psa_key_attributes_t *attributes,
@@ -512,8 +728,9 @@ crypto_interface_import_secure_element_key(const psa_key_attributes_t *attribute
 	switch (crypto_interface_slot_of(psa_get_key_id(attributes))) {
 	case CRYPTO_INTERFACE_SLOT_SYMMETRIC:
 		return crypto_interface_import_symmetric_key(attributes, data, data_length, key);
+	case CRYPTO_INTERFACE_SLOT_TRUSTED:
+		return crypto_interface_import_trusted_key(attributes, data, data_length, key);
 	case CRYPTO_INTERFACE_SLOT_PRIVATE:
-	case CRYPTO_INTERFACE_SLOT_PUBLIC:
 		return PSA_ERROR_NOT_SUPPORTED;
 	case CRYPTO_INTERFACE_SLOT_NONE:
 	default:
@@ -780,8 +997,8 @@ psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, c
  * @param[out] data_length Length of the key material.
  *
  * @retval PSA_ERROR_NOT_PERMITTED A private or secret key.
- * @retval PSA_ERROR_NOT_SUPPORTED A public key of the secure element.
- * @return Otherwise the status of psa_get_key_attributes() or psa_export_key().
+ * @return Otherwise the status of psa_get_key_attributes(), psa_export_key() or
+ *         crypto_interface_export_trusted_key().
  */
 psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t data_size,
 				       size_t *data_length)
@@ -795,8 +1012,8 @@ psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t d
 	case CRYPTO_INTERFACE_SLOT_SYMMETRIC:
 		/* The private and secret keys never leave the secure element. */
 		return PSA_ERROR_NOT_PERMITTED;
-	case CRYPTO_INTERFACE_SLOT_PUBLIC:
-		return PSA_ERROR_NOT_SUPPORTED;
+	case CRYPTO_INTERFACE_SLOT_TRUSTED:
+		return crypto_interface_export_trusted_key(key, data, data_size, data_length);
 	case CRYPTO_INTERFACE_SLOT_NONE:
 	default:
 		break;
@@ -818,16 +1035,17 @@ psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t d
 }
 
 /**
- * @brief Export the public key of a key: a local key, or a key of private key slots 1 to 4.
+ * @brief Export the public key of a key: a local key, a key of private key slots 1 to 4, or a
+ * trusted public key.
  *
  * @param key Identifier of the key.
  * @param[out] data Public key.
  * @param data_size Size of the buffer.
  * @param[out] data_length Length of the public key.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED The device key, or a key of another slot of the secure element.
- * @return Otherwise the status of psa_export_public_key() or of
- *         crypto_module_export_public_key().
+ * @retval PSA_ERROR_NOT_SUPPORTED The device key, or a key of a symmetric key slot.
+ * @return Otherwise the status of psa_export_public_key(), crypto_module_export_public_key() or
+ *         crypto_interface_export_trusted_key().
  */
 psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, size_t data_size,
 					      size_t *data_length)
@@ -842,21 +1060,22 @@ psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, s
 		}
 		return crypto_module_export_public_key(crypto_interface_private_slot(key), data,
 						       data_size, data_length);
+	case CRYPTO_INTERFACE_SLOT_TRUSTED:
+		return crypto_interface_export_trusted_key(key, data, data_size, data_length);
 	default:
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
 }
 
 /**
- * @brief Destroy a key: a local key, a key of private key slots 1 to 4, or a key of a symmetric
- * key slot.
+ * @brief Destroy a key: a local key, a key of private key slots 1 to 4 or of a symmetric key slot,
+ * or a trusted public key.
  *
  * @param key Identifier of the key.
  *
  * @retval PSA_ERROR_NOT_PERMITTED The device key.
- * @retval PSA_ERROR_NOT_SUPPORTED A key of a generic public key slot.
- * @return Otherwise the status of psa_destroy_key(), crypto_module_destroy_key() or
- *         crypto_module_destroy_symmetric_key().
+ * @return Otherwise the status of psa_destroy_key(), crypto_module_destroy_key(),
+ *         crypto_module_destroy_symmetric_key() or crypto_module_destroy_trusted_key().
  */
 psa_status_t tessera_crypto_destroy_key(psa_key_id_t key)
 {
@@ -870,21 +1089,23 @@ psa_status_t tessera_crypto_destroy_key(psa_key_id_t key)
 		return crypto_module_destroy_key(crypto_interface_private_slot(key));
 	case CRYPTO_INTERFACE_SLOT_SYMMETRIC:
 		return crypto_module_destroy_symmetric_key(crypto_interface_symmetric_slot(key));
+	case CRYPTO_INTERFACE_SLOT_TRUSTED:
+		return crypto_module_destroy_trusted_key(crypto_interface_trusted_entry(key));
 	default:
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
 }
 
 /**
- * @brief Read the attributes of a key: a local key, or a key of a private or symmetric key slot.
+ * @brief Read the attributes of a key: a local key, a key of a private or symmetric key slot, or
+ * a trusted public key.
  *
  * @param key Identifier of the key.
  * @param[out] attributes Attributes of the key.
  *
  * @retval PSA_ERROR_INVALID_ARGUMENT No attributes.
- * @retval PSA_ERROR_NOT_SUPPORTED    A key of a generic public key slot.
- * @return Otherwise the status of psa_get_key_attributes(), crypto_module_get_key() or
- *         crypto_interface_symmetric_attributes().
+ * @return Otherwise the status of psa_get_key_attributes(), crypto_module_get_key(),
+ *         crypto_interface_symmetric_attributes() or crypto_interface_trusted_attributes().
  */
 psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attributes_t *attributes)
 {
@@ -902,6 +1123,8 @@ psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attribu
 		break;
 	case CRYPTO_INTERFACE_SLOT_SYMMETRIC:
 		return crypto_interface_symmetric_attributes(key, attributes);
+	case CRYPTO_INTERFACE_SLOT_TRUSTED:
+		return crypto_interface_trusted_attributes(key, attributes);
 	default:
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
@@ -974,7 +1197,7 @@ psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, con
 }
 
 /**
- * @brief Verify the signature of a hash with a local key.
+ * @brief Verify the signature of a hash: with a local key, or a trusted public key.
  *
  * @param key Identifier of the key.
  * @param alg Signature algorithm.
@@ -983,13 +1206,18 @@ psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, con
  * @param signature Signature.
  * @param signature_length Length of the signature.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_verify_hash().
+ * @retval PSA_ERROR_NOT_SUPPORTED A key of a slot of the secure element.
+ * @return Otherwise the status of psa_verify_hash() or of
+ *         crypto_interface_verify_with_trusted_key().
  */
 psa_status_t tessera_crypto_verify_hash(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *hash,
 					size_t hash_length, const uint8_t *signature,
 					size_t signature_length)
 {
+	if (crypto_interface_slot_of(key) == CRYPTO_INTERFACE_SLOT_TRUSTED) {
+		return crypto_interface_verify_with_trusted_key(key, alg, hash, hash_length,
+								signature, signature_length);
+	}
 	if (crypto_interface_is_secure_element_key(key)) {
 		return PSA_ERROR_NOT_SUPPORTED;
 	}

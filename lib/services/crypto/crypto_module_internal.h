@@ -5,7 +5,8 @@
  *
  * Crypto service, internal to the module: the request of the module queue and the steps of an
  * operation, shared by the sources of the module. crypto_module.c defines them;
- * crypto_module_symmetric.c holds the operations of the symmetric key slots.
+ * crypto_module_symmetric.c holds the operations of the symmetric key slots,
+ * crypto_module_storage.c those of the trusted public keys and of the data zones.
  *
  * An operation of the secure element runs in two halves. In the context of the caller, a function
  * of crypto_module.h takes the request slot (crypto_module_take()), fills the request, runs it
@@ -47,6 +48,7 @@ enum crypto_module_operation {
 	CRYPTO_MODULE_OPERATION_SIGN_DIGEST,
 	CRYPTO_MODULE_OPERATION_DESTROY_KEY,
 	CRYPTO_MODULE_OPERATION_READ_CERTIFICATE,
+	CRYPTO_MODULE_OPERATION_IMPORT_CERTIFICATE,
 	CRYPTO_MODULE_OPERATION_IMPORT_SYMMETRIC_KEY,
 	CRYPTO_MODULE_OPERATION_GET_SYMMETRIC_KEY,
 	CRYPTO_MODULE_OPERATION_DESTROY_SYMMETRIC_KEY,
@@ -55,6 +57,11 @@ enum crypto_module_operation {
 	CRYPTO_MODULE_OPERATION_DECRYPT_AEAD,
 	CRYPTO_MODULE_OPERATION_COMPUTE_MAC,
 	CRYPTO_MODULE_OPERATION_VERIFY_MAC,
+	CRYPTO_MODULE_OPERATION_IMPORT_TRUSTED_KEY,
+	CRYPTO_MODULE_OPERATION_GET_TRUSTED_KEY,
+	CRYPTO_MODULE_OPERATION_DESTROY_TRUSTED_KEY,
+	CRYPTO_MODULE_OPERATION_READ_DATA_ZONE,
+	CRYPTO_MODULE_OPERATION_UPDATE_DATA_ZONE,
 };
 
 /** The request slot and the data of its request. */
@@ -63,8 +70,10 @@ struct crypto_module_request {
 	struct module_runtime_request request;
 	/** Operation. */
 	enum crypto_module_operation operation;
-	/** Private or symmetric key slot. */
+	/** Private or symmetric key slot, trusted key entry, or data zone of the interface. */
 	uint8_t slot;
+	/** Data zone: offset of the first byte. */
+	size_t offset;
 	/** Size of the key pair in bits: to generate, or found. */
 	size_t bits;
 	/**
@@ -167,5 +176,15 @@ psa_status_t crypto_module_execute_symmetric(struct crypto_module_request *reque
  * while the service is stopped. Module queue only.
  */
 void crypto_module_forget_symmetric_keys(void);
+
+/**
+ * @brief Execute an operation of the trusted public keys or of the data zones, the secure element
+ * powered. Module queue only.
+ *
+ * @param request Request.
+ *
+ * @return Status of the operation.
+ */
+psa_status_t crypto_module_execute_storage(struct crypto_module_request *request);
 
 #endif /* TESSERA_CRYPTO_MODULE_INTERNAL_H_ */

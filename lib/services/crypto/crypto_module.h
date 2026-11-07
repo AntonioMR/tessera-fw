@@ -250,4 +250,53 @@ psa_status_t crypto_module_verify_mac(uint8_t slot, enum stsafe_a120_symmetric_k
 				      const uint8_t *message, size_t length, const uint8_t *mac,
 				      size_t mac_length);
 
+/*
+ * Trusted public keys: records in their entries of a zone of the secure element, read and written
+ * with the host session.
+ */
+
+/**
+ * @brief Write a trusted public key in a free entry.
+ *
+ * @param entry Number of the entry, 0 to TESSERA_CRYPTO_TRUSTED_KEY_LAST.
+ * @param bits Size of the NIST key: 256, 384 or 521.
+ * @param public_key Uncompressed point.
+ * @param length Length of the public key: that of the size.
+ *
+ * @retval PSA_SUCCESS              Written.
+ * @retval PSA_ERROR_ALREADY_EXISTS The entry holds a key, consistent or not.
+ * @retval other                    Status common to every function.
+ */
+psa_status_t crypto_module_import_trusted_key(uint8_t entry, size_t bits, const uint8_t *public_key,
+					      size_t length);
+
+/**
+ * @brief Read a trusted public key.
+ *
+ * @param entry Number of the entry.
+ * @param[out] bits Size of the key.
+ * @param[out] public_key Uncompressed point.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the public key.
+ *
+ * @retval PSA_SUCCESS                Read.
+ * @retval PSA_ERROR_INVALID_HANDLE   The entry holds no key.
+ * @retval PSA_ERROR_DATA_CORRUPT     The record of the entry is not consistent.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL The buffer is too small.
+ * @retval other                      Status common to every function.
+ */
+psa_status_t crypto_module_get_trusted_key(uint8_t entry, size_t *bits, uint8_t *public_key,
+					   size_t size, size_t *length);
+
+/**
+ * @brief Erase a trusted public key.
+ *
+ * @param entry Number of the entry.
+ *
+ * @retval PSA_SUCCESS              Erased.
+ * @retval PSA_ERROR_INVALID_HANDLE The entry holds no key.
+ * @retval other                    Status common to every function.
+ */
+psa_status_t crypto_module_destroy_trusted_key(uint8_t entry);
+
 #endif /* TESSERA_CRYPTO_MODULE_H_ */

@@ -8,6 +8,7 @@ zephyr_library_sources_ifdef(CONFIG_TESSERA_CRYPTO_MODULE
   crypto_interface.c
   crypto_key_record.c
   crypto_module.c
+  crypto_module_storage.c
   crypto_module_symmetric.c
   crypto_status.c
 )

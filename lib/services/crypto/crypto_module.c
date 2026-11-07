@@ -17,9 +17,13 @@
  * zones are read and written with the C-MAC and R-MAC of the host session. The service keeps what
  * it has learnt of each slot (a key or none, and its curve) until it stops, so that a signature
  * costs one command; the device key of slot 0, which has no record, is found in the private key
- * table of the device.
+ * table of the device. The certificate of a key of slots 1 to 4, imported by the host, follows the
+ * record in the zone of the slot, at CRYPTO_KEY_RECORD_CERTIFICATE_OFFSET; that of the device key
+ * is the device certificate of zone 0. Destruction erases the first byte of the certificate, then
+ * the record.
  *
- * The operations of the symmetric key slots are in crypto_module_symmetric.c.
+ * The operations of the symmetric key slots are in crypto_module_symmetric.c, those of the trusted
+ * public keys and of the data zones in crypto_module_storage.c.
  *
  * Configuration of the secure element, once, after its pairing: the plaintext method allowed in
  * every symmetric key slot, and the access condition of Update of the zones that the service writes
@@ -73,8 +77,23 @@ LOG_MODULE_REGISTER(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 /** Largest digest: SHA-512. */
 #define CRYPTO_MODULE_DIGEST_SIZE_MAX 64U
 
-/** Start of the device certificate: a DER SEQUENCE with a length on two bytes. */
+/** Longest start of a DER certificate: the SEQUENCE tag, then its length on up to three bytes. */
 #define CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE 4U
+
+/** DER tag of a SEQUENCE: the first byte of a certificate. */
+#define CRYPTO_MODULE_DER_SEQUENCE 0x30U
+
+/** First byte of a DER length in long form; then its length on one or two bytes. */
+#define CRYPTO_MODULE_DER_LENGTH_LONG_FORM 0x80U
+#define CRYPTO_MODULE_DER_LENGTH_ONE_BYTE  0x81U
+#define CRYPTO_MODULE_DER_LENGTH_TWO_BYTES 0x82U
+
+/** Size of the data zones of private key slots 1 to 4 (SPL05 profile). */
+#define CRYPTO_MODULE_KEY_ZONE_SIZE 1000U
+
+BUILD_ASSERT(TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX ==
+		     (CRYPTO_MODULE_KEY_ZONE_SIZE - CRYPTO_KEY_RECORD_CERTIFICATE_OFFSET),
+	     "the certificate of a key fills its zone after the record");
 
 /**
  * Longest wait for the configuration of the secure element: a few commands for each of its 16
@@ -297,9 +316,9 @@ static psa_status_t crypto_module_read_record(uint8_t slot)
 		return crypto_status_from_error(result);
 	}
 
-	switch (crypto_key_record_parse(crypto_module_record_buffer,
-					sizeof(crypto_module_record_buffer), slot,
-					&crypto_module_record)) {
+	switch (crypto_key_record_parse(
+		crypto_module_record_buffer, sizeof(crypto_module_record_buffer), slot,
+		PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1), &crypto_module_record)) {
 	case 0:
 		key->state = CRYPTO_MODULE_KEY_PRESENT;
 		key->curve = crypto_module_curve(crypto_module_record.bits);
@@ -497,7 +516,10 @@ static psa_status_t crypto_module_run_sign_digest(struct crypto_module_request *
 }
 
 /**
- * @brief Erase the record of a slot.
+ * @brief Erase the certificate, then the record, of a slot.
+ *
+ * The certificate goes first: a certificate never outlives the record of its key, so it is never
+ * taken for that of the next key of the slot.
  *
  * @param request Request: slot.
  *
@@ -506,7 +528,7 @@ static psa_status_t crypto_module_run_sign_digest(struct crypto_module_request *
 static psa_status_t crypto_module_run_destroy_key(struct crypto_module_request *request)
 {
 	struct crypto_module_key *key = &crypto_module_keys[request->slot];
-	const uint8_t no_record = 0x00;
+	const uint8_t erased = 0x00;
 	psa_status_t status;
 	int result;
 
@@ -515,9 +537,14 @@ static psa_status_t crypto_module_run_destroy_key(struct crypto_module_request *
 		return status;
 	}
 
-	result = crypto_module_device_result(
-		stsafe_a120_update_zone(crypto_module_device, request->slot, 0, &no_record,
-					sizeof(no_record), STSAFE_A120_PROTECTION_HOST_MAC));
+	result = crypto_module_device_result(stsafe_a120_update_zone(
+		crypto_module_device, request->slot, CRYPTO_KEY_RECORD_CERTIFICATE_OFFSET, &erased,
+		sizeof(erased), STSAFE_A120_PROTECTION_HOST_MAC));
+	if (result == 0) {
+		result = crypto_module_device_result(
+			stsafe_a120_update_zone(crypto_module_device, request->slot, 0, &erased,
+						sizeof(erased), STSAFE_A120_PROTECTION_HOST_MAC));
+	}
 	if (result < 0) {
 		key->state = CRYPTO_MODULE_KEY_UNKNOWN;
 		return crypto_status_from_error(result);
@@ -530,37 +557,77 @@ static psa_status_t crypto_module_run_destroy_key(struct crypto_module_request *
 }
 
 /**
- * @brief Read the device certificate into the data of the request: its DER header gives its
- * length.
+ * @brief Length of a DER certificate, from its start: a SEQUENCE whose length takes one byte (up
+ * to 127), or follows on one or two bytes.
  *
- * @param request Output: certificate and its length.
+ * @param header First CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE bytes.
  *
- * @return Status, see tessera_crypto_read_device_certificate().
+ * @return Length of the certificate, header included, or 0 if the bytes do not start one.
+ */
+static size_t crypto_module_certificate_length(const uint8_t *header)
+{
+	if (header[0] != CRYPTO_MODULE_DER_SEQUENCE) {
+		return 0;
+	}
+
+	switch (header[1]) {
+	case CRYPTO_MODULE_DER_LENGTH_ONE_BYTE:
+		return 3U + header[2];
+	case CRYPTO_MODULE_DER_LENGTH_TWO_BYTES:
+		return 4U + sys_get_be16(&header[2]);
+	default:
+		return (header[1] < CRYPTO_MODULE_DER_LENGTH_LONG_FORM) ? (2U + header[1]) : 0U;
+	}
+}
+
+/**
+ * @brief Read the certificate of a key into the data of the request: its DER header gives its
+ * length. The device certificate is read from zone 0 without the host session; the certificate of
+ * a key of slots 1 to 4, after its record, with the host session.
+ *
+ * @param request Request: slot. Output: certificate and its length.
+ *
+ * @return Status, see tessera_crypto_read_certificate().
  */
 static psa_status_t crypto_module_run_read_certificate(struct crypto_module_request *request)
 {
+	const bool device = (request->slot == STSAFE_A120_DEVICE_KEY_SLOT);
+	const uint16_t offset = device ? 0U : CRYPTO_KEY_RECORD_CERTIFICATE_OFFSET;
+	const enum stsafe_a120_protection protection =
+		device ? STSAFE_A120_PROTECTION_NONE : STSAFE_A120_PROTECTION_HOST_MAC;
+	const size_t room = device ? TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX
+				   : TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX;
+	psa_status_t status;
 	size_t length;
 	int result;
 
-	result = crypto_module_device_result(stsafe_a120_read_zone(
-		crypto_module_device, STSAFE_A120_CERTIFICATE_ZONE, 0, request->data,
-		CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE, STSAFE_A120_PROTECTION_NONE));
+	if (!device) {
+		status = crypto_module_find_key(request->slot);
+		if (status != PSA_SUCCESS) {
+			return status;
+		}
+	}
+
+	result = crypto_module_device_result(
+		stsafe_a120_read_zone(crypto_module_device, request->slot, offset, request->data,
+				      CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE, protection));
 	if (result < 0) {
 		return crypto_status_from_error(result);
 	}
 
-	length = CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE + sys_get_be16(&request->data[2]);
-	if ((request->data[0] != 0x30U) || (request->data[1] != 0x82U) ||
-	    (length > sizeof(request->data))) {
-		LOG_ERR("No certificate in the certificate zone");
-		return PSA_ERROR_DATA_CORRUPT;
+	length = crypto_module_certificate_length(request->data);
+	if ((length <= CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE) || (length > room)) {
+		if (device) {
+			LOG_ERR("No certificate in the certificate zone");
+			return PSA_ERROR_DATA_CORRUPT;
+		}
+		return PSA_ERROR_DOES_NOT_EXIST;
 	}
 
 	result = crypto_module_device_result(stsafe_a120_read_zone(
-		crypto_module_device, STSAFE_A120_CERTIFICATE_ZONE,
-		CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE,
+		crypto_module_device, request->slot, offset + CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE,
 		&request->data[CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE],
-		length - CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE, STSAFE_A120_PROTECTION_NONE));
+		length - CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE, protection));
 	if (result < 0) {
 		return crypto_status_from_error(result);
 	}
@@ -568,6 +635,32 @@ static psa_status_t crypto_module_run_read_certificate(struct crypto_module_requ
 	request->length = length;
 
 	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Write the certificate of the request after the record of the key of its slot.
+ *
+ * @param request Request: slot, certificate and its length.
+ *
+ * @return Status, see tessera_crypto_import_certificate().
+ */
+static psa_status_t crypto_module_run_import_certificate(struct crypto_module_request *request)
+{
+	psa_status_t status;
+
+	status = crypto_module_find_key(request->slot);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	status = crypto_status_from_error(crypto_module_device_result(stsafe_a120_update_zone(
+		crypto_module_device, request->slot, CRYPTO_KEY_RECORD_CERTIFICATE_OFFSET,
+		request->data, request->length, STSAFE_A120_PROTECTION_HOST_MAC)));
+	if (status == PSA_SUCCESS) {
+		LOG_INF("Certificate of private key slot %u imported", request->slot);
+	}
+
+	return status;
 }
 
 /**
@@ -656,6 +749,14 @@ static psa_status_t crypto_module_execute(struct crypto_module_request *request)
 		return crypto_module_run_destroy_key(request);
 	case CRYPTO_MODULE_OPERATION_READ_CERTIFICATE:
 		return crypto_module_run_read_certificate(request);
+	case CRYPTO_MODULE_OPERATION_IMPORT_CERTIFICATE:
+		return crypto_module_run_import_certificate(request);
+	case CRYPTO_MODULE_OPERATION_IMPORT_TRUSTED_KEY:
+	case CRYPTO_MODULE_OPERATION_GET_TRUSTED_KEY:
+	case CRYPTO_MODULE_OPERATION_DESTROY_TRUSTED_KEY:
+	case CRYPTO_MODULE_OPERATION_READ_DATA_ZONE:
+	case CRYPTO_MODULE_OPERATION_UPDATE_DATA_ZONE:
+		return crypto_module_execute_storage(request);
 	default:
 		return crypto_module_execute_symmetric(request);
 	}
@@ -1080,20 +1181,45 @@ psa_status_t crypto_module_destroy_key(uint8_t slot)
 }
 
 /**
- * @brief Read the device certificate, as a request on the module queue.
+ * @brief Slot of a key of a private key slot.
  *
+ * @param key Identifier of the key.
+ * @param[out] slot Slot number.
+ *
+ * @retval true  A key of a private key slot.
+ * @retval false Another key.
+ */
+static bool crypto_module_private_slot_of(psa_key_id_t key, uint8_t *slot)
+{
+	if ((key < TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(0U)) ||
+	    (key > TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(TESSERA_CRYPTO_PRIVATE_SLOT_LAST))) {
+		return false;
+	}
+	*slot = (uint8_t)(key - TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(0U));
+
+	return true;
+}
+
+/**
+ * @brief Read the certificate of a key of a private key slot, as a request on the module queue.
+ *
+ * @param key Identifier of the key.
  * @param[out] certificate Certificate.
  * @param size Size of the buffer.
  * @param[out] length Length of the certificate.
  *
  * @return Status, see <tessera/crypto_interface.h>.
  */
-psa_status_t tessera_crypto_read_device_certificate(uint8_t *certificate, size_t size,
-						    size_t *length)
+psa_status_t tessera_crypto_read_certificate(psa_key_id_t key, uint8_t *certificate, size_t size,
+					     size_t *length)
 {
 	const k_timepoint_t end = crypto_module_deadline();
+	uint8_t slot = 0;
 	psa_status_t status;
 
+	if (!crypto_module_private_slot_of(key, &slot)) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
 	if ((certificate == NULL) || (length == NULL)) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
@@ -1103,8 +1229,56 @@ psa_status_t tessera_crypto_read_device_certificate(uint8_t *certificate, size_t
 		return status;
 	}
 
+	crypto_module_request.slot = slot;
+
 	return crypto_module_call_with_output(CRYPTO_MODULE_OPERATION_READ_CERTIFICATE, end,
 					      certificate, size, length);
+}
+
+/**
+ * @brief Import the certificate of a key of private key slots 1 to 4, as a request on the module
+ * queue.
+ *
+ * @param key Identifier of the key.
+ * @param certificate Certificate, in DER.
+ * @param length Length of the certificate.
+ *
+ * @return Status, see <tessera/crypto_interface.h>.
+ */
+psa_status_t tessera_crypto_import_certificate(psa_key_id_t key, const uint8_t *certificate,
+					       size_t length)
+{
+	const k_timepoint_t end = crypto_module_deadline();
+	uint8_t slot = 0;
+	psa_status_t status;
+
+	if (key == TESSERA_CRYPTO_KEY_ID_DEVICE) {
+		/* Its certificate is written by STMicroelectronics, for good. */
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+	if (!crypto_module_private_slot_of(key, &slot)) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+	if ((certificate == NULL) || (length <= CRYPTO_MODULE_CERTIFICATE_HEADER_SIZE) ||
+	    (length > TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX) ||
+	    (crypto_module_certificate_length(certificate) != length)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_module_take(end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	crypto_module_request.slot = slot;
+	memcpy(crypto_module_request.data, certificate, length);
+	crypto_module_request.length = length;
+	status = crypto_module_run(CRYPTO_MODULE_OPERATION_IMPORT_CERTIFICATE, end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	return crypto_module_finish();
 }
 
 /**

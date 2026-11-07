@@ -19,6 +19,7 @@ target_sources(app PRIVATE
   src/test_keys.c
   src/test_pairing.c
   src/test_power.c
+  src/test_storage.c
   src/test_symmetric.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )

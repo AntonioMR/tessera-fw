@@ -284,6 +284,7 @@ ZTEST(crypto_interface_secure_element, test_operations_the_keys_of_the_secure_el
 	const uint8_t signature[64] = {0x03};
 	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
 	uint8_t public_key[PSA_EXPORT_PUBLIC_KEY_MAX_SIZE];
+	psa_key_id_t key = PSA_KEY_ID_NULL;
 	size_t length;
 
 	/* Verification: with the public key, imported as a local key. */
@@ -292,18 +293,13 @@ ZTEST(crypto_interface_secure_element, test_operations_the_keys_of_the_secure_el
 						 signature, sizeof(signature)),
 		      PSA_ERROR_NOT_SUPPORTED);
 
-	/* The generic public key slots. */
-	zassert_equal(tessera_crypto_export_public_key(TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(1U),
-						       public_key, sizeof(public_key), &length),
-		      PSA_ERROR_NOT_SUPPORTED);
-	zassert_equal(tessera_crypto_destroy_key(TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(2U)),
-		      PSA_ERROR_NOT_SUPPORTED);
-	zassert_equal(tessera_crypto_get_key_attributes(TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(3U),
-							&attributes),
-		      PSA_ERROR_NOT_SUPPORTED);
-	zassert_equal(tessera_crypto_sign_hash(TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(1U),
+	/* A trusted public key signs nothing; a private key slot takes no imported key. */
+	zassert_equal(tessera_crypto_sign_hash(TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(1U),
 					       PSA_ALG_ECDSA_ANY, hash, sizeof(hash), public_key,
 					       sizeof(public_key), &length),
+		      PSA_ERROR_NOT_SUPPORTED);
+	attributes = test_private_key_attributes(TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(1U), 256U);
+	zassert_equal(tessera_crypto_import_key(&attributes, hash, sizeof(hash), &key),
 		      PSA_ERROR_NOT_SUPPORTED);
 
 	zassert_equal(test_module_calls(), 0);

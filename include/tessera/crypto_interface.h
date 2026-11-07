@@ -32,6 +32,20 @@
  * - The keys sign hashes with ECDSA (PSA_ALG_ECDSA(hash) or PSA_ALG_ECDSA_ANY), in the secure
  *   element. To verify a signature, import the public key as a local key.
  *
+ * Certificates of the keys of the private key slots: the device certificate of the device key,
+ * written by STMicroelectronics, and the certificate that the host imports for a key of slots 1 to
+ * 4 (tessera_crypto_import_certificate()), kept after its record in the data zone of the slot.
+ * Destroying the key erases its certificate.
+ *
+ * Trusted public keys (TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(0 to 15)): the NIST P-256, P-384 or P-521
+ * public keys of other devices, whose ECDSA signatures the unit verifies. They are kept in a data
+ * zone of the secure element that only the paired unit writes, read with the host session, and
+ * replaced by destroying them and importing another one. The verification runs on the local PSA
+ * engine, in the context of the caller.
+ *
+ * Data zones (tessera_crypto_read_data_zone(), tessera_crypto_update_data_zone()): two zones of the
+ * secure element for the data of the application, read and written with the host session.
+ *
  * Symmetric key slots of the secure element (TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0 to 15)):
  * - A key is imported once into an empty slot, and destroyed to free the slot. Its key material
  *   crosses the I2C bus in plaintext: the secure element does not protect these commands. The
@@ -96,11 +110,8 @@ extern "C" {
 /** Last symmetric key slot of the STSAFE-A120. The first one is 0. */
 #define TESSERA_CRYPTO_SYMMETRIC_SLOT_LAST 15U
 
-/** First generic public key slot of the STSAFE-A120. */
-#define TESSERA_CRYPTO_PUBLIC_SLOT_FIRST 1U
-
-/** Last generic public key slot of the STSAFE-A120. */
-#define TESSERA_CRYPTO_PUBLIC_SLOT_LAST 3U
+/** Last trusted public key. The first one is 0. */
+#define TESSERA_CRYPTO_TRUSTED_KEY_LAST 15U
 
 /**
  * @brief Identifier of the key of a private key slot of the STSAFE-A120.
@@ -123,14 +134,29 @@ extern "C" {
 #define TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(slot) ((psa_key_id_t)(0x00000200U + (slot)))
 
 /**
- * @brief Identifier of the key of a generic public key slot of the STSAFE-A120.
+ * @brief Identifier of a trusted public key.
  *
- * @param slot Slot, TESSERA_CRYPTO_PUBLIC_SLOT_FIRST to TESSERA_CRYPTO_PUBLIC_SLOT_LAST.
+ * @param entry Entry, 0 to TESSERA_CRYPTO_TRUSTED_KEY_LAST.
  */
-#define TESSERA_CRYPTO_KEY_ID_PUBLIC_SLOT(slot) ((psa_key_id_t)(0x00000300U + (slot)))
+#define TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(entry) ((psa_key_id_t)(0x00000300U + (entry)))
 
 /** Largest device certificate: the size of the data zone that holds it. */
 #define TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX 1000U
+
+/** Largest certificate of a key of private key slots 1 to 4: the zone of the slot after the key. */
+#define TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX 744U
+
+/** Number of data zones. */
+#define TESSERA_CRYPTO_DATA_ZONE_COUNT 2U
+
+/** Size of data zone 0, in bytes. */
+#define TESSERA_CRYPTO_DATA_ZONE_0_SIZE 5120U
+
+/** Size of data zone 1, in bytes. */
+#define TESSERA_CRYPTO_DATA_ZONE_1_SIZE 2944U
+
+/** Most bytes of one read or write of a data zone. */
+#define TESSERA_CRYPTO_DATA_ZONE_ACCESS_SIZE_MAX 1000U
 
 /** Longest data of a cipher operation with a key of a symmetric key slot: 46 blocks. */
 #define TESSERA_CRYPTO_CIPHER_SIZE_MAX 736U
@@ -180,10 +206,14 @@ psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes,
 /**
  * @brief Import a key. As psa_import_key().
  *
- * A key of the secure element: lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120, identifier
- * TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0 to 15), and one of the types, sizes, algorithms and
- * usages of the symmetric key slots (see the top of this file). The bits may be 0: the length of
- * the key material gives them.
+ * A key of the secure element: lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120, and either
+ * - identifier TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0 to 15), and one of the types, sizes,
+ *   algorithms and usages of the symmetric key slots (see the top of this file); or
+ * - identifier TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(0 to 15), type
+ *   PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1) of 256, 384 or 521 bits, an uncompressed
+ *   point as key material, usages among VERIFY_HASH, VERIFY_MESSAGE and EXPORT, algorithm none or
+ *   ECDSA. The point is checked on the local PSA engine before it is written.
+ * The bits may be 0: the length of the key material gives them.
  *
  * @param attributes Attributes of the key: a volatile local key, or a key of the secure element.
  * @param data Key material, in the format of psa_import_key().
@@ -191,15 +221,16 @@ psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes,
  * @param[out] key Identifier of the key.
  *
  * @retval PSA_SUCCESS                Imported.
- * @retval PSA_ERROR_ALREADY_EXISTS   The slot holds a key: destroy it first.
+ * @retval PSA_ERROR_ALREADY_EXISTS   The slot or entry holds a key: destroy it first.
  * @retval PSA_ERROR_NOT_PERMITTED    The slot does not take keys in plaintext: the secure element
- *                                    is not configured.
+ *                                    is not configured; or a trusted key and a unit that is not
+ *                                    paired.
  * @retval PSA_ERROR_INVALID_ARGUMENT A key of the secure element without the identifier of a slot,
- *                                    volatile, without key material, or whose bits are not those
- *                                    of the key material.
+ *                                    volatile, without key material, whose bits are not those of
+ *                                    the key material, or not a point of its curve.
  * @retval PSA_ERROR_NOT_SUPPORTED    A persistent local key, a key of another location, a private
- *                                    or generic public key slot, or attributes that no symmetric
- *                                    key slot takes.
+ *                                    key slot, or attributes that the slot or entry does not
+ *                                    take.
  * @retval other                      As psa_import_key(), or common to the operations of the
  *                                    secure element (see the top of this file).
  */
@@ -208,6 +239,8 @@ psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, c
 
 /**
  * @brief Export a public key. As psa_export_key(), restricted to public keys.
+ *
+ * A trusted public key comes from its entry in the secure element.
  *
  * @param key Identifier of a public key.
  * @param[out] data Key material, in the format of psa_export_key().
@@ -224,7 +257,8 @@ psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t d
 /**
  * @brief Export the public key of a key pair, or a public key. As psa_export_public_key().
  *
- * The public key of a key of the secure element comes from the data zone of its slot.
+ * The public key of a key of the secure element comes from the data zone of its slot, or from the
+ * entry of a trusted public key.
  *
  * @param key Identifier of the key.
  * @param[out] data Public key, in the format of psa_export_public_key().
@@ -250,9 +284,8 @@ psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, s
  * @param key Identifier of the key.
  *
  * @retval PSA_SUCCESS              Destroyed.
- * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot or entry holds no key.
  * @retval PSA_ERROR_NOT_PERMITTED  The device key, or a locked key of a symmetric key slot.
- * @retval PSA_ERROR_NOT_SUPPORTED  A key of a generic public key slot.
  * @retval other                   As psa_destroy_key(), or common to the operations of the secure
  *                                 element (see the top of this file).
  */
@@ -266,7 +299,9 @@ psa_status_t tessera_crypto_destroy_key(psa_key_id_t key);
  * PSA_ALG_ECDSA(PSA_ALG_ANY_HASH). A key of a symmetric key slot: its identifier, the same
  * lifetime, and the type, size, usages and algorithm of its slot; a key written by other means
  * with a shorter tag or MAC has the shortened algorithm (PSA_ALG_AEAD_WITH_SHORTENED_TAG,
- * PSA_ALG_AT_LEAST_THIS_LENGTH_MAC).
+ * PSA_ALG_AT_LEAST_THIS_LENGTH_MAC). A trusted public key: its identifier, the same lifetime, a
+ * NIST public key of its size, usages PSA_KEY_USAGE_VERIFY_HASH and PSA_KEY_USAGE_VERIFY_MESSAGE,
+ * algorithm PSA_ALG_ECDSA(PSA_ALG_ANY_HASH).
  *
  * @param key Identifier of the key.
  * @param[out] attributes Attributes of the key. Free them with psa_reset_key_attributes().
@@ -301,6 +336,10 @@ psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, con
 
 /**
  * @brief Verify the signature of a hash. As psa_verify_hash().
+ *
+ * A trusted public key verifies ECDSA signatures (PSA_ALG_ECDSA(hash), deterministic or not, or
+ * PSA_ALG_ECDSA_ANY) on the local PSA engine: its public key is read from the secure element
+ * first. A key of a private key slot does not verify: import its public key as a local key.
  *
  * @param key Identifier of the key.
  * @param alg Signature algorithm.
@@ -493,23 +532,89 @@ psa_status_t tessera_crypto_hash_compute(psa_algorithm_t alg, const uint8_t *inp
 					 size_t *hash_length);
 
 /**
- * @brief Read the device certificate: the X.509 certificate of the device key, in DER, written by
- * STMicroelectronics in data zone 0. The host checks it against the certificate authority of
- * STMicroelectronics, then a challenge signed by the device key (tessera_crypto_sign_hash() with
- * TESSERA_CRYPTO_KEY_ID_DEVICE): the badge holds a genuine STSAFE-A120.
+ * @brief Read the certificate of a key of a private key slot, in DER.
  *
+ * The device certificate (TESSERA_CRYPTO_KEY_ID_DEVICE): the X.509 certificate of the device key,
+ * written by STMicroelectronics in data zone 0. The host checks it against the certificate
+ * authority of STMicroelectronics, then a challenge signed by the device key
+ * (tessera_crypto_sign_hash() with TESSERA_CRYPTO_KEY_ID_DEVICE): the badge holds a genuine
+ * STSAFE-A120. A key of slots 1 to 4: the certificate imported for it, read with the host session.
+ *
+ * @param key Identifier of a key of a private key slot.
  * @param[out] certificate Certificate.
- * @param size Size of the buffer, TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX at most needed.
+ * @param size Size of the buffer: at most TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX, or
+ *             TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX for a key of slots 1 to 4, is needed.
  * @param[out] length Length of the certificate.
  *
  * @retval PSA_SUCCESS                Read.
+ * @retval PSA_ERROR_NOT_SUPPORTED    Not a key of a private key slot.
  * @retval PSA_ERROR_INVALID_ARGUMENT No buffer or no length.
+ * @retval PSA_ERROR_INVALID_HANDLE   The slot holds no key.
+ * @retval PSA_ERROR_DOES_NOT_EXIST   No certificate imported for the key.
  * @retval PSA_ERROR_BUFFER_TOO_SMALL The buffer is too small.
- * @retval PSA_ERROR_DATA_CORRUPT     Zone 0 does not start with a DER certificate.
+ * @retval PSA_ERROR_DATA_CORRUPT     Zone 0 does not start with a DER certificate, or the record of
+ *                                    the key is not consistent.
  * @retval other                      Status common to every operation (see the top of this file).
  */
-psa_status_t tessera_crypto_read_device_certificate(uint8_t *certificate, size_t size,
-						    size_t *length);
+psa_status_t tessera_crypto_read_certificate(psa_key_id_t key, uint8_t *certificate, size_t size,
+					     size_t *length);
+
+/**
+ * @brief Import the certificate of a key of private key slots 1 to 4: a DER certificate, written
+ * after the record of the key with the host session, in place of the previous one.
+ *
+ * The service does not parse the certificate: the host checks that it certifies the public key of
+ * the key (tessera_crypto_export_public_key()).
+ *
+ * @param key Identifier of a key of private key slots 1 to 4.
+ * @param certificate Certificate: a DER SEQUENCE of its whole length.
+ * @param length Length of the certificate, at most TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX.
+ *
+ * @retval PSA_SUCCESS                Imported.
+ * @retval PSA_ERROR_NOT_PERMITTED    The device key, whose certificate is written for good; or a
+ *                                    unit that is not paired.
+ * @retval PSA_ERROR_NOT_SUPPORTED    Not a key of a private key slot.
+ * @retval PSA_ERROR_INVALID_ARGUMENT No certificate, too long, or not a DER SEQUENCE of its length.
+ * @retval PSA_ERROR_INVALID_HANDLE   The slot holds no key.
+ * @retval PSA_ERROR_DATA_CORRUPT     The record of the key is not consistent.
+ * @retval other                      Status common to every operation (see the top of this file).
+ */
+psa_status_t tessera_crypto_import_certificate(psa_key_id_t key, const uint8_t *certificate,
+					       size_t length);
+
+/**
+ * @brief Read bytes of a data zone, with the host session.
+ *
+ * @param zone Data zone, 0 to TESSERA_CRYPTO_DATA_ZONE_COUNT - 1.
+ * @param offset Offset of the first byte in the zone.
+ * @param[out] buffer Bytes read.
+ * @param length Number of bytes, 1 to TESSERA_CRYPTO_DATA_ZONE_ACCESS_SIZE_MAX, inside the zone.
+ *
+ * @retval PSA_SUCCESS                Read.
+ * @retval PSA_ERROR_INVALID_ARGUMENT No such zone, no buffer, or a length out of range or beyond
+ *                                    the end of the zone.
+ * @retval other                      Status common to every operation (see the top of this file):
+ *                                    PSA_ERROR_NOT_PERMITTED for a unit that is not paired.
+ */
+psa_status_t tessera_crypto_read_data_zone(uint8_t zone, size_t offset, uint8_t *buffer,
+					   size_t length);
+
+/**
+ * @brief Write bytes of a data zone, with the host session.
+ *
+ * Up to one frame of the secure element (743 bytes) the write is atomic. A longer one takes two
+ * commands, each atomic: a failure may leave the first one written.
+ *
+ * @param zone Data zone, 0 to TESSERA_CRYPTO_DATA_ZONE_COUNT - 1.
+ * @param offset Offset of the first byte in the zone.
+ * @param data Bytes to write.
+ * @param length Number of bytes, 1 to TESSERA_CRYPTO_DATA_ZONE_ACCESS_SIZE_MAX, inside the zone.
+ *
+ * @retval PSA_SUCCESS Written.
+ * @retval other       As tessera_crypto_read_data_zone().
+ */
+psa_status_t tessera_crypto_update_data_zone(uint8_t zone, size_t offset, const uint8_t *data,
+					     size_t length);
 
 /**
  * @brief Pair the secure element with the unit: write the host keys of the provisioning data in

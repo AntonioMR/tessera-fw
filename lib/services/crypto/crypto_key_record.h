@@ -3,13 +3,14 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Crypto service: record of the key of a private key slot, kept at the start of the data zone of
- * the slot in the secure element. Internal to the service.
+ * Crypto service: record of a NIST key kept in a data zone of the secure element. Internal to the
+ * service.
  *
- * The secure element answers the public key of a key pair once, when it generates it: the service
- * keeps it in the zone of the slot, where it reads it to export it. The record is also what makes
- * the key exist for the service: a slot without a record has no key, whatever the secure element
- * holds.
+ * - Key of a private key slot, at the start of the data zone of the slot: the secure element
+ *   answers the public key of a key pair once, when it generates it, so the service keeps it in
+ *   the zone of the slot, where it reads it to export it. The record is also what makes the key
+ *   exist for the service: a slot without a record has no key, whatever the secure element holds.
+ * - Trusted public key, in its entry of the zone of the trusted keys: the key itself.
  *
  * Layout, values most significant byte first:
  *
@@ -17,7 +18,7 @@
  * |--------|------|----------------------------------------------------------|
  * | 0      | 1    | Format version, CRYPTO_KEY_RECORD_VERSION: anything else |
  * |        |      | is no record                                             |
- * | 1      | 1    | Slot number                                              |
+ * | 1      | 1    | Slot number, or number of the trusted key entry          |
  * | 2      | 2    | PSA key type                                             |
  * | 4      | 2    | Size of the key in bits                                  |
  * | 6      | 2    | Length of the public key                                 |
@@ -50,11 +51,11 @@
 /** Offset of the certificate of the key in the zone of the slot. */
 #define CRYPTO_KEY_RECORD_CERTIFICATE_OFFSET 256U
 
-/** Key of a private key slot, as its record holds it. */
+/** Key of a record. */
 struct crypto_key_record {
-	/** Slot number. */
+	/** Slot number, or number of the trusted key entry. */
 	uint8_t slot;
-	/** PSA key type: an ECC key pair. */
+	/** PSA key type: a NIST key pair, or a NIST public key. */
 	psa_key_type_t type;
 	/** Size of the key in bits. */
 	size_t bits;
@@ -84,19 +85,20 @@ size_t crypto_key_record_public_key_length(size_t bits);
 size_t crypto_key_record_encode(const struct crypto_key_record *record, uint8_t *buffer);
 
 /**
- * @brief Parse the record of a slot.
+ * @brief Parse a record.
  *
- * @param buffer Start of the zone of the slot.
+ * @param buffer Start of the record.
  * @param length Number of bytes of the buffer, at least CRYPTO_KEY_RECORD_HEADER_SIZE.
- * @param slot Slot of the zone.
+ * @param slot Slot or entry of the record.
+ * @param type PSA key type that the record must hold: a NIST key pair or public key.
  * @param[out] record Key of the record.
  *
- * @retval 0       A consistent record: NIST key pair of 256, 384 or 521 bits, uncompressed public
- *                 key of the matching length, for this slot.
+ * @retval 0       A consistent record: a key of this type, of 256, 384 or 521 bits, uncompressed
+ *                 public key of the matching length, for this slot or entry.
  * @retval -ENOENT No record: the version byte is not CRYPTO_KEY_RECORD_VERSION.
  * @retval -EILSEQ A record that is not consistent.
  */
-int crypto_key_record_parse(const uint8_t *buffer, size_t length, uint8_t slot,
+int crypto_key_record_parse(const uint8_t *buffer, size_t length, uint8_t slot, psa_key_type_t type,
 			    struct crypto_key_record *record);
 
 #endif /* TESSERA_CRYPTO_KEY_RECORD_H_ */

@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Crypto service: record of the key of a private key slot. See crypto_key_record.h.
+ * Crypto service: record of a NIST key in a data zone. See crypto_key_record.h.
  */
 
 #include <errno.h>
@@ -19,9 +19,6 @@
 
 /* First byte of an uncompressed point. */
 #define CRYPTO_KEY_RECORD_UNCOMPRESSED_POINT 0x04U
-
-/* Key type of every record: a NIST key pair. */
-#define CRYPTO_KEY_RECORD_TYPE PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)
 
 /**
  * @brief Length of the public key of a NIST key pair: an uncompressed point.
@@ -64,18 +61,19 @@ size_t crypto_key_record_encode(const struct crypto_key_record *record, uint8_t 
 }
 
 /**
- * @brief Parse the record of a slot.
+ * @brief Parse a record.
  *
- * @param buffer Start of the zone of the slot.
+ * @param buffer Start of the record.
  * @param length Number of bytes of the buffer.
- * @param slot Slot of the zone.
+ * @param slot Slot or entry of the record.
+ * @param type PSA key type that the record must hold.
  * @param[out] record Key of the record.
  *
  * @retval 0       A consistent record.
  * @retval -ENOENT No record.
  * @retval -EILSEQ A record that is not consistent.
  */
-int crypto_key_record_parse(const uint8_t *buffer, size_t length, uint8_t slot,
+int crypto_key_record_parse(const uint8_t *buffer, size_t length, uint8_t slot, psa_key_type_t type,
 			    struct crypto_key_record *record)
 {
 	size_t public_key_length;
@@ -90,8 +88,8 @@ int crypto_key_record_parse(const uint8_t *buffer, size_t length, uint8_t slot,
 	record->public_key_length = sys_get_be16(&buffer[6]);
 	public_key_length = crypto_key_record_public_key_length(record->bits);
 
-	if ((record->slot != slot) || (record->type != CRYPTO_KEY_RECORD_TYPE) ||
-	    (public_key_length == 0U) || (record->public_key_length != public_key_length) ||
+	if ((record->slot != slot) || (record->type != type) || (public_key_length == 0U) ||
+	    (record->public_key_length != public_key_length) ||
 	    (length < (CRYPTO_KEY_RECORD_HEADER_SIZE + public_key_length)) ||
 	    (buffer[CRYPTO_KEY_RECORD_HEADER_SIZE] != CRYPTO_KEY_RECORD_UNCOMPRESSED_POINT)) {
 		return -EILSEQ;

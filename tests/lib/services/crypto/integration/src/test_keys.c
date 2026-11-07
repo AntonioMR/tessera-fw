@@ -391,21 +391,23 @@ ZTEST(crypto_keys, test_device_certificate_is_read_whole)
 						  sizeof(zone)));
 	expected = 4U + sys_get_be16(&zone[2]);
 
-	zassert_equal(
-		tessera_crypto_read_device_certificate(certificate, sizeof(certificate), &length),
-		PSA_SUCCESS);
+	zassert_equal(tessera_crypto_read_certificate(TESSERA_CRYPTO_KEY_ID_DEVICE, certificate,
+						      sizeof(certificate), &length),
+		      PSA_SUCCESS);
 	zassert_equal(length, expected);
 	zassert_mem_equal(certificate, zone, length);
 
-	zassert_equal(tessera_crypto_read_device_certificate(certificate, expected - 1U, &length),
+	zassert_equal(tessera_crypto_read_certificate(TESSERA_CRYPTO_KEY_ID_DEVICE, certificate,
+						      expected - 1U, &length),
 		      PSA_ERROR_BUFFER_TOO_SMALL);
-	zassert_equal(tessera_crypto_read_device_certificate(NULL, sizeof(certificate), &length),
+	zassert_equal(tessera_crypto_read_certificate(TESSERA_CRYPTO_KEY_ID_DEVICE, NULL,
+						      sizeof(certificate), &length),
 		      PSA_ERROR_INVALID_ARGUMENT);
 
 	zassert_ok(stsafe_a120_emulator_write_zone(crypto_test_emulator,
 						   STSAFE_A120_EMULATOR_CERTIFICATE_ZONE, 0,
 						   &not_a_certificate, 1));
-	zassert_equal(
-		tessera_crypto_read_device_certificate(certificate, sizeof(certificate), &length),
-		PSA_ERROR_DATA_CORRUPT);
+	zassert_equal(tessera_crypto_read_certificate(TESSERA_CRYPTO_KEY_ID_DEVICE, certificate,
+						      sizeof(certificate), &length),
+		      PSA_ERROR_DATA_CORRUPT);
 }

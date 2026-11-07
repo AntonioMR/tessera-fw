@@ -20,6 +20,7 @@ target_sources(app PRIVATE
   src/test_interface.c
   src/test_interface_secure_element.c
   src/test_interface_symmetric.c
+  src/test_interface_trusted.c
   src/test_key_record.c
   src/test_status.c
   ${CRYPTO_SOURCE_DIRECTORY}/crypto_interface.c
