@@ -24,3 +24,5 @@ target_sources(app PRIVATE
   src/test_symmetric.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )
+# On the badge target (Renode), the tests end with the stack use of the Crypto queue.
+target_sources_ifdef(CONFIG_BOARD_TESSERA app PRIVATE src/crypto_stack_report.c)

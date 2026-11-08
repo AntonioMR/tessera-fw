@@ -9,8 +9,10 @@
 # Images, built for the selected suites only: the debug application without bootloaders
 # (build/renode) and, for the suites that run the signed boot chain, the debug and release
 # sysbuild builds (build/renode-boot-chain, build/renode-boot-chain-release) with the MCUboot
-# test images of scripts/make_boot_test_images.py. Builds are incremental: an unchanged image is
-# not rebuilt.
+# test images of scripts/make_boot_test_images.py, and for the suites that run a test image, the
+# integration tests of the crypto service built for the board (build/renode-crypto-stack).
+# Builds are incremental: an unchanged image is not rebuilt, and a failed build is repeated once
+# from scratch.
 #
 # Usage: scripts/run_renode_tests.sh [options] [suite ...]
 #
@@ -37,11 +39,14 @@ cd "${repository_root}"
 application_build=build/renode
 boot_chain_build=build/renode-boot-chain
 boot_chain_release_build=build/renode-boot-chain-release
+crypto_test_build=build/renode-crypto-stack
 results_directory=build/renode-tests
 application_elf="${application_build}/zephyr/zephyr.elf"
 merged_hex=merged_tessera_nrf52840.hex
 # A suite that sets up the badge with this keyword runs the signed boot chain.
 boot_chain_keyword="Prepare The Badge With The Boot Chain"
+# A suite that sets up the badge with this keyword runs a test image.
+test_image_keyword="Prepare The Badge With A Test Image"
 build=true
 jobs=1
 run_timeout=900
@@ -50,6 +55,16 @@ test_timeout=120
 # The help is the comment that follows the license header.
 usage() {
 	sed -n '6,/^$/{s/^# \{0,1\}//p}' "${script_path}"
+}
+
+# Builds an image with west, from scratch if the incremental build fails: after a change of
+# Kconfig, the nRF Connect SDK cannot reconfigure a build without sysbuild (malformed
+# MBEDTLS_CONFIG_FILE in extra_kconfig_options.conf).
+west_build() {
+	if ! west build "$@"; then
+		echo "=== the incremental build failed: building again from scratch"
+		west build --pristine always "$@"
+	fi
 }
 
 suites=()
@@ -93,9 +108,12 @@ fi
 
 needs_application=false
 needs_boot_chain=false
+needs_test_image=false
 for suite in "${suites[@]}"; do
 	if grep -q "${boot_chain_keyword}" "${suite}"; then
 		needs_boot_chain=true
+	elif grep -q "${test_image_keyword}" "${suite}"; then
+		needs_test_image=true
 	else
 		needs_application=true
 	fi
@@ -104,15 +122,20 @@ done
 if [[ "${build}" == true ]]; then
 	if [[ "${needs_application}" == true ]]; then
 		echo "=== build: debug image without bootloaders"
-		west build -b tessera/nrf52840 --no-sysbuild -d "${application_build}" app
+		west_build -b tessera/nrf52840 --no-sysbuild -d "${application_build}" app
 	fi
 	if [[ "${needs_boot_chain}" == true ]]; then
 		echo "=== build: signed boot chain, debug and release"
-		west build -b tessera/nrf52840 -d "${boot_chain_build}" app
-		west build -b tessera/nrf52840 -d "${boot_chain_release_build}" app \
+		west_build -b tessera/nrf52840 -d "${boot_chain_build}" app
+		west_build -b tessera/nrf52840 -d "${boot_chain_release_build}" app \
 			-- -DFILE_SUFFIX=release
 		echo "=== MCUboot test images"
 		python3 scripts/make_boot_test_images.py "${boot_chain_build}"
+	fi
+	if [[ "${needs_test_image}" == true ]]; then
+		echo "=== build: integration tests of the crypto service for the board"
+		west_build -b tessera/nrf52840 --no-sysbuild -d "${crypto_test_build}" \
+			tests/lib/services/crypto/integration
 	fi
 fi
 
@@ -125,6 +148,9 @@ if [[ "${needs_boot_chain}" == true ]]; then
 	required_images+=("${boot_chain_build}/${merged_hex}"
 		"${boot_chain_release_build}/${merged_hex}"
 		"${boot_chain_build}/boot-test-images/s1_erased.hex")
+fi
+if [[ "${needs_test_image}" == true ]]; then
+	required_images+=("${crypto_test_build}/zephyr/zephyr.elf")
 fi
 for image in "${required_images[@]}"; do
 	if [[ ! -f "${image}" ]]; then

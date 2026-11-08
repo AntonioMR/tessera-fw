@@ -25,13 +25,19 @@ config TESSERA_CRYPTO_MODULE
 	select PSA_WANT_ECC_SECP_R1_256
 	select PSA_WANT_ECC_SECP_R1_384
 	select PSA_WANT_ECC_SECP_R1_521
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+	select PSA_WANT_GENERATE_RANDOM
 	help
 	  Work queue of the crypto service, which owns the STSAFE-A120: the
 	  operations of the secure element run on it, one at a time. Without
 	  the STSAFE-A120 driver only the zbus channels of the service are
 	  built. The local PSA engine verifies the ECDSA signatures of the
 	  trusted public keys of the secure element (NIST P-256, P-384 and
-	  P-521).
+	  P-521): the Oberon engine of the nRF Connect SDK imports an ECC
+	  public key only when it is built with the import of ECC key pairs.
+	  Its random generator, seeded by the entropy source of the system
+	  (CONFIG_ENTROPY_GENERATOR), serves the random numbers and the local
+	  keys of every module.
 
 if TESSERA_CRYPTO_MODULE
 
@@ -49,7 +55,10 @@ config TESSERA_CRYPTO_QUEUE_STACK_SIZE
 	help
 	  Stack size of the work queue of the crypto service, in bytes.
 	  STSELib keeps its command and response frames on the stack of the
-	  caller, with variable-length arrays.
+	  caller, with variable-length arrays. The integration tests on the
+	  badge target use at most 3100 bytes, the STSAFE-A120 emulator
+	  included (tests/system/crypto/), so the default keeps a margin of
+	  30 % over that upper bound.
 
 config TESSERA_CRYPTO_REQUEST_TIMEOUT_MS
 	int "Longest wait for an operation of the secure element"

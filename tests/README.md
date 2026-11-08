@@ -107,7 +107,11 @@ image of the debug and release sysbuild builds and the test images of
 `scripts/make_boot_test_images.py`: `system/boot/boot_chain.robot` (b0 and the MCUboot images:
 tampered, unsigned, signed with an unprovisioned or a reserve key) and `system/boot/mcuboot.robot`
 (MCUboot and the application images in the primary slot, application and MCUboot updates in the
-secondary slot). `scripts/run_renode_tests.sh` builds the images the
+secondary slot). `system/crypto/crypto_queue_stack.robot` runs a test image instead: the
+integration tests of the crypto service built for the board, with the STSAFE-A120 emulator on an
+emulated I2C bus (`lib/services/crypto/integration/boards/`), and checks that the peak stack use
+of the Crypto queue keeps a 30 % margin. The emulator runs on that stack too, so the figure is
+an upper bound. `scripts/run_renode_tests.sh` builds the images the
 selected suites need (incrementally), runs every suite except the `needs-hw` tests and writes
 the results to `build/renode-tests/`; CI runs the same script:
 

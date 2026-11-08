@@ -69,6 +69,16 @@ Prepare The Badge With The Boot Chain
     Execute Command    include @${RENODE_PLATFORM}/tessera_boot_chain.resc
     Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
 
+Prepare The Badge With A Test Image
+    [Documentation]    Creates the machine with a test image built for the board programmed
+    ...    instead of the application, and a private, erased flash state. The emulation is not
+    ...    started: the badge is powered off.
+    [Arguments]    ${image}
+    Create The Machine With An Erased Flash State
+    Execute Command    $bin=@${image}
+    Execute Command    include @${RENODE_PLATFORM}/tessera_application.resc
+    Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+
 Create The Machine With An Erased Flash State
     Reset Emulation
     # Monitor paths cannot hold spaces
@@ -107,6 +117,13 @@ Log Should Show
     [Documentation]    Waits for the next log line that contains the text, on the console UART.
     [Arguments]    ${text}
     Wait For Line On Uart    ${text}
+
+Log Line Values
+    [Documentation]    Waits for the next log line that matches the regular expression, within
+    ...    the time in virtual seconds, and returns the values of its groups.
+    [Arguments]    ${pattern}    ${seconds}=${LOG_TIMEOUT}
+    ${line}=    Wait For Line On Uart    ${pattern}    timeout=${seconds}    treatAsRegex=True
+    RETURN    ${line.Groups}
 
 Log Should Not Show
     [Documentation]    Fails if a log line that contains the text appears within the time.

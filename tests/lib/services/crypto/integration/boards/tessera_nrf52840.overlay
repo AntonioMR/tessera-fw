@@ -1,0 +1,62 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The integration tests on the badge target, run on Renode: the STSAFE-A120 emulator replaces the
+ * secure element of the board, on an I2C emulation controller, with its supply switch and RESET
+ * line on a GPIO emulator, at the pins and with the timing of the board. Emulated provisioning
+ * data hold the host keys that the tests write.
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/delete-node/ &stsafe;
+/delete-node/ &stsafe_power;
+
+/ {
+	chosen {
+		tessera,provisioning-data = &provisioning_data;
+	};
+
+	provisioning_data: provisioning-data {
+		compatible = "tessera,provisioning-data-emulated";
+	};
+
+	gpio_emulated: gpio-emulated {
+		compatible = "zephyr,gpio-emul";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <32>;
+		rising-edge;
+		falling-edge;
+		high-level;
+		low-level;
+	};
+
+	stsafe_power: stsafe-power {
+		compatible = "power-domain-gpio";
+		enable-gpios = <&gpio_emulated 17 GPIO_ACTIVE_LOW>;
+		startup-delay-us = <1000>;
+		off-on-delay-us = <50000>;
+		#power-domain-cells = <0>;
+		zephyr,pm-device-runtime-auto;
+	};
+
+	/* The address is a placeholder that the binding requires: no register is accessed. */
+	i2c_emulated: i2c-emulated@ffff0000 {
+		compatible = "zephyr,i2c-emul-controller";
+		reg = <0xffff0000 4>;
+		clock-frequency = <I2C_BITRATE_FAST>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		stsafe: stsafe-a120@20 {
+			compatible = "st,stsafe-a120";
+			reg = <0x20>;
+			reset-gpios = <&gpio_emulated 8 GPIO_ACTIVE_LOW>;
+			power-domains = <&stsafe_power>;
+			zephyr,pm-device-runtime-auto;
+		};
+	};
+};

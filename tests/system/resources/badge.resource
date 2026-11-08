@@ -15,12 +15,16 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 powered off in between. Prepare The Badge programs the application alone
 ...                 - Prepare The Badge With The Boot Chain: test setup that programs the merged
 ...                 image of the debug or release build instead: b0, MCUboot and the application
+...                 - Prepare The Badge With A Test Image: test setup that programs a test image
+...                 built for the board (Ztest suites) instead of the application
 ...                 - Program Boot Test Image: one of the images of make_boot_test_images.py over
 ...                 the flash, the badge powered off
 ...                 - Set Hardware Revision Straps: revision read by the firmware, set before
 ...                 power-up
 ...                 - Power Up The Badge, Power Down The Badge
 ...                 - Log Should Show: a line of the debug image log, in order
+...                 - Log Line Values: the values that a regular expression captures from the next
+...                 log line that it matches
 ...                 - Log Should Not Show: no such line within the given time
 ...                 - Console Should Stay Silent: nothing written on the console within the time
 ...                 - Application Should Be Running: the application runs, checked without the log
