@@ -98,7 +98,7 @@ config TESSERA_STSAFE_A120_EMULATOR
 	depends on EMUL
 	depends on I2C_EMUL
 	depends on GPIO_EMUL
-	select PSA_WANT_ALG_ECDSA
+	select PSA_WANT_ALG_DETERMINISTIC_ECDSA
 	select PSA_WANT_ECC_SECP_R1_256
 	select PSA_WANT_ECC_SECP_R1_384
 	select PSA_WANT_ECC_SECP_R1_521
@@ -110,6 +110,8 @@ config TESSERA_STSAFE_A120_EMULATOR
 	select PSA_WANT_ALG_HMAC
 	select PSA_WANT_ALG_HKDF
 	select PSA_WANT_ALG_SHA_256
+	select PSA_WANT_ALG_SHA_384
+	select PSA_WANT_ALG_SHA_512
 	select PSA_WANT_KEY_TYPE_HMAC
 	help
 	  Emulator of the STSAFE-A120 on the I2C emulation controller, for the
@@ -120,8 +122,9 @@ config TESSERA_STSAFE_A120_EMULATOR
 	  SPL05 profile and the change of its access conditions, the host key
 	  slot and the host session (C-MAC, R-MAC, encrypted data), the
 	  private key slots, whose NIST P-256, P-384 and P-521 key pairs and
-	  ECDSA signatures are computed with PSA, and the symmetric key slots
-	  (AES-ECB, AES-CCM, AES-GCM, CMAC, HMAC and HKDF with PSA).
+	  deterministic ECDSA signatures (RFC 6979) are computed with PSA, and
+	  the symmetric key slots (AES-ECB, AES-CCM, AES-GCM, CMAC, HMAC and
+	  HKDF with PSA).
 
 module = TESSERA_STSAFE_A120
 module-str = STSAFE-A120

@@ -240,16 +240,21 @@ struct stsafe_a120_emulator_curve_description {
 	size_t bits;
 	/** Size of one coordinate, and of R and S of a signature, in bytes. */
 	size_t coordinate_size;
+	/** Hash of the HMAC that derives the nonce of a deterministic signature (RFC 6979). */
+	psa_algorithm_t nonce_hash;
 };
 
 /* Curves, in the order of enum stsafe_a120_emulator_curve. */
 static const struct stsafe_a120_emulator_curve_description stsafe_a120_emulator_curves[] = {
 	[STSAFE_A120_EMULATOR_CURVE_NIST_P256] = {stsafe_a120_emulator_p256_oid,
-						  sizeof(stsafe_a120_emulator_p256_oid), 256U, 32U},
+						  sizeof(stsafe_a120_emulator_p256_oid), 256U, 32U,
+						  PSA_ALG_SHA_256},
 	[STSAFE_A120_EMULATOR_CURVE_NIST_P384] = {stsafe_a120_emulator_p384_oid,
-						  sizeof(stsafe_a120_emulator_p384_oid), 384U, 48U},
+						  sizeof(stsafe_a120_emulator_p384_oid), 384U, 48U,
+						  PSA_ALG_SHA_384},
 	[STSAFE_A120_EMULATOR_CURVE_NIST_P521] = {stsafe_a120_emulator_p521_oid,
-						  sizeof(stsafe_a120_emulator_p521_oid), 521U, 66U},
+						  sizeof(stsafe_a120_emulator_p521_oid), 521U, 66U,
+						  PSA_ALG_SHA_512},
 };
 
 /** Authorization flags of a private key slot of the SPL05 profile (AN6053 section 2). */
@@ -1296,7 +1301,7 @@ stsafe_a120_emulator_generate_key_pair(struct stsafe_a120_emulator_key_pair *pai
 	psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
 	psa_set_key_bits(&attributes, stsafe_a120_emulator_curves[curve].bits);
 	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH);
-	psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA_ANY);
+	psa_set_key_algorithm(&attributes, PSA_ALG_DETERMINISTIC_ECDSA(PSA_ALG_ANY_HASH));
 	status = psa_generate_key(&attributes, &pair->key);
 	psa_reset_key_attributes(&attributes);
 	if (status != PSA_SUCCESS) {
@@ -1437,6 +1442,10 @@ static uint8_t stsafe_a120_emulator_generate_key(struct stsafe_a120_emulator_dat
  * significant byte first) and digest. Answers the ECDSA signature: R, then S, each after its
  * length.
  *
+ * The signature is deterministic (RFC 6979), whatever the length of the digest: the randomized
+ * ECDSA of the Oberon PSA engine draws each P-521 nonce on 528 bits and retries until it is below
+ * the order of the curve, about 128 times, which takes many seconds on an emulated CPU.
+ *
  * @param data Emulator state.
  * @param command_data Data of the command.
  * @param command_length Length of the data of the command.
@@ -1480,7 +1489,9 @@ static uint8_t stsafe_a120_emulator_generate_signature(struct stsafe_a120_emulat
 		return STSAFE_A120_EMULATOR_STATUS_WRONG_KEY_USAGE;
 	}
 
-	status = psa_sign_hash(pair->key, PSA_ALG_ECDSA_ANY,
+	status = psa_sign_hash(pair->key,
+			       PSA_ALG_DETERMINISTIC_ECDSA(
+				       stsafe_a120_emulator_curves[pair->content.curve].nonce_hash),
 			       &command_data[STSAFE_A120_EMULATOR_SIGNATURE_HEADER_LENGTH],
 			       command_length - STSAFE_A120_EMULATOR_SIGNATURE_HEADER_LENGTH,
 			       signature, sizeof(signature), &signature_length);
