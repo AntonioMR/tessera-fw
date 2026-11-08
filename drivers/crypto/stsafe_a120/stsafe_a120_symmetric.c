@@ -48,6 +48,7 @@
 #include "stsafe_a120_device.h"
 #include "stsafe_a120_symmetric.h"
 
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(stsafe_a120, CONFIG_TESSERA_STSAFE_A120_LOG_LEVEL);
 
 /* AES block size. */

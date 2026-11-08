@@ -222,14 +222,14 @@ psa_status_t crypto_module_decrypt_aead(const struct crypto_module_aead *aead,
  * @param slot Slot number.
  * @param mode Mode of the key: CMAC or HMAC.
  * @param message Message.
- * @param length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
+ * @param message_length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
  * @param[out] mac MAC.
  * @param mac_length Length of the MAC: the full MAC of the mode.
  *
  * @return PSA_SUCCESS, a status of the key check, or a status common to every function.
  */
 psa_status_t crypto_module_compute_mac(uint8_t slot, enum stsafe_a120_symmetric_key_mode mode,
-				       const uint8_t *message, size_t length, uint8_t *mac,
+				       const uint8_t *message, size_t message_length, uint8_t *mac,
 				       size_t mac_length);
 
 /**
@@ -238,7 +238,7 @@ psa_status_t crypto_module_compute_mac(uint8_t slot, enum stsafe_a120_symmetric_
  * @param slot Slot number.
  * @param mode Mode of the key: CMAC or HMAC.
  * @param message Message.
- * @param length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
+ * @param message_length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
  * @param mac MAC.
  * @param mac_length Length of the MAC: the full MAC of the mode.
  *
@@ -247,8 +247,8 @@ psa_status_t crypto_module_compute_mac(uint8_t slot, enum stsafe_a120_symmetric_
  * @return Otherwise a status of the key check, or a status common to every function.
  */
 psa_status_t crypto_module_verify_mac(uint8_t slot, enum stsafe_a120_symmetric_key_mode mode,
-				      const uint8_t *message, size_t length, const uint8_t *mac,
-				      size_t mac_length);
+				      const uint8_t *message, size_t message_length,
+				      const uint8_t *mac, size_t mac_length);
 
 /**
  * @brief Derive with HKDF-SHA-256 from the secret of a symmetric key slot, in the secure element,

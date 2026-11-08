@@ -729,7 +729,7 @@ static int stsafe_a120_read_zone_access_taken(struct stsafe_a120_data *data, uin
 					   (zone_count * STSAFE_A120_PARTITION_RECORD_SIZE_MAX))),
 			"Data partition");
 	}
-	if (result < 0) {
+	if (result != 0) {
 		return result;
 	}
 
@@ -1112,7 +1112,7 @@ static int stsafe_a120_api_read_private_key_table(const struct device *dev,
 
 	stsafe_a120_release(dev);
 
-	if (result < 0) {
+	if (result != 0) {
 		return result;
 	}
 

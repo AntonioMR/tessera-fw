@@ -38,6 +38,7 @@
 #include "crypto_module_internal.h"
 #include "crypto_status.h"
 
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 
 /** Zone of the trusted public keys, and the size of each entry in it. */

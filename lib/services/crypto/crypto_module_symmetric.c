@@ -34,6 +34,7 @@
 #include "crypto_module_internal.h"
 #include "crypto_status.h"
 
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 
 /* The symmetric key table, as the service knows it. Module queue only. */
@@ -57,14 +58,13 @@ void crypto_module_forget_symmetric_keys(void)
  * device if needed.
  *
  * @param slot Slot number.
- * @param[out] key Description of the key.
+ * @param[out] status PSA_SUCCESS if the slot holds a key, PSA_ERROR_INVALID_HANDLE if it holds
+ *                    none, otherwise the status of the read of the table.
  *
- * @retval PSA_SUCCESS              The slot holds a key.
- * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
- * @return Otherwise the status of the read of the table.
+ * @return Description of the key, NULL if the slot holds no key or the table cannot be read.
  */
-static psa_status_t crypto_module_find_symmetric_key(uint8_t slot,
-						     const struct stsafe_a120_symmetric_key **key)
+static const struct stsafe_a120_symmetric_key *
+crypto_module_find_symmetric_key(uint8_t slot, psa_status_t *status)
 {
 	size_t count = 0;
 	int result;
@@ -75,18 +75,20 @@ static psa_status_t crypto_module_find_symmetric_key(uint8_t slot,
 			crypto_module_device, crypto_module_symmetric_keys,
 			ARRAY_SIZE(crypto_module_symmetric_keys), &count));
 		if (result < 0) {
-			return crypto_status_from_error(result);
+			*status = crypto_status_from_error(result);
+			return NULL;
 		}
 		crypto_module_symmetric_keys_known = true;
 	}
 
 	if ((slot >= ARRAY_SIZE(crypto_module_symmetric_keys)) ||
 	    !crypto_module_symmetric_keys[slot].present) {
-		return PSA_ERROR_INVALID_HANDLE;
+		*status = PSA_ERROR_INVALID_HANDLE;
+		return NULL;
 	}
-	*key = &crypto_module_symmetric_keys[slot];
 
-	return PSA_SUCCESS;
+	*status = PSA_SUCCESS;
+	return &crypto_module_symmetric_keys[slot];
 }
 
 /**
@@ -105,11 +107,11 @@ static psa_status_t crypto_module_find_symmetric_key(uint8_t slot,
 static psa_status_t crypto_module_check_symmetric_key(const struct crypto_module_request *request,
 						      uint8_t usage)
 {
-	const struct stsafe_a120_symmetric_key *key = NULL;
+	const struct stsafe_a120_symmetric_key *key;
 	psa_status_t status;
 
-	status = crypto_module_find_symmetric_key(request->slot, &key);
-	if (status != PSA_SUCCESS) {
+	key = crypto_module_find_symmetric_key(request->slot, &status);
+	if (key == NULL) {
 		return status;
 	}
 
@@ -151,12 +153,10 @@ static psa_status_t crypto_module_symmetric_status(int result)
  */
 static psa_status_t crypto_module_run_import_symmetric_key(struct crypto_module_request *request)
 {
-	const struct stsafe_a120_symmetric_key *key = NULL;
 	psa_status_t status;
 	int result;
 
-	status = crypto_module_find_symmetric_key(request->slot, &key);
-	if (status == PSA_SUCCESS) {
+	if (crypto_module_find_symmetric_key(request->slot, &status) != NULL) {
 		status = PSA_ERROR_ALREADY_EXISTS;
 	} else if (status == PSA_ERROR_INVALID_HANDLE) {
 		result = crypto_module_device_result(stsafe_a120_write_symmetric_key(
@@ -190,12 +190,10 @@ static psa_status_t crypto_module_run_import_symmetric_key(struct crypto_module_
  */
 static psa_status_t crypto_module_run_destroy_symmetric_key(struct crypto_module_request *request)
 {
-	const struct stsafe_a120_symmetric_key *key = NULL;
 	psa_status_t status;
 	int result;
 
-	status = crypto_module_find_symmetric_key(request->slot, &key);
-	if (status != PSA_SUCCESS) {
+	if (crypto_module_find_symmetric_key(request->slot, &status) == NULL) {
 		return status;
 	}
 
@@ -346,15 +344,16 @@ static psa_status_t crypto_module_run_mac(struct crypto_module_request *request,
 static psa_status_t crypto_module_run_derive_key(struct crypto_module_request *request)
 {
 	const size_t salt_length = request->additional_data_length;
-	const struct stsafe_a120_symmetric_key *key = NULL;
+	const struct stsafe_a120_symmetric_key *key;
 	psa_status_t status;
 
 	status = crypto_module_check_symmetric_key(request,
 						   STSAFE_A120_SYMMETRIC_KEY_USAGE_DERIVATION);
-	if (status == PSA_SUCCESS) {
-		status = crypto_module_find_symmetric_key(request->slot, &key);
-	}
 	if (status != PSA_SUCCESS) {
+		return status;
+	}
+	key = crypto_module_find_symmetric_key(request->slot, &status);
+	if (key == NULL) {
 		return status;
 	}
 	if (!key->derived_key_to_host) {
@@ -383,15 +382,15 @@ static psa_status_t crypto_module_run_derive_key(struct crypto_module_request *r
  */
 psa_status_t crypto_module_execute_symmetric(struct crypto_module_request *request)
 {
-	const struct stsafe_a120_symmetric_key *key = NULL;
+	const struct stsafe_a120_symmetric_key *key;
 	psa_status_t status;
 
 	switch (request->operation) {
 	case CRYPTO_MODULE_OPERATION_IMPORT_SYMMETRIC_KEY:
 		return crypto_module_run_import_symmetric_key(request);
 	case CRYPTO_MODULE_OPERATION_GET_SYMMETRIC_KEY:
-		status = crypto_module_find_symmetric_key(request->slot, &key);
-		if (status == PSA_SUCCESS) {
+		key = crypto_module_find_symmetric_key(request->slot, &status);
+		if (key != NULL) {
 			request->key = *key;
 		}
 		return status;
@@ -722,20 +721,20 @@ psa_status_t crypto_module_decrypt_aead(const struct crypto_module_aead *aead,
  * @param slot Slot number.
  * @param mode CMAC or HMAC.
  * @param message Message.
- * @param length Length of the message.
+ * @param message_length Length of the message.
  * @param[out] mac MAC.
  * @param mac_length Length of the MAC.
  *
  * @return Status, see crypto_module.h.
  */
 psa_status_t crypto_module_compute_mac(uint8_t slot, enum stsafe_a120_symmetric_key_mode mode,
-				       const uint8_t *message, size_t length, uint8_t *mac,
+				       const uint8_t *message, size_t message_length, uint8_t *mac,
 				       size_t mac_length)
 {
 	const k_timepoint_t end = crypto_module_deadline();
 	psa_status_t status;
 
-	if ((length > STSAFE_A120_MAC_MESSAGE_SIZE_MAX) ||
+	if ((message_length > STSAFE_A120_MAC_MESSAGE_SIZE_MAX) ||
 	    (mac_length > STSAFE_A120_MAC_SIZE_MAX)) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
@@ -745,8 +744,8 @@ psa_status_t crypto_module_compute_mac(uint8_t slot, enum stsafe_a120_symmetric_
 		return status;
 	}
 
-	memcpy(crypto_module_request.data, message, length);
-	crypto_module_request.length = length;
+	memcpy(crypto_module_request.data, message, message_length);
+	crypto_module_request.length = message_length;
 	crypto_module_request.mac_length = mac_length;
 
 	return crypto_module_run_symmetric(CRYPTO_MODULE_OPERATION_COMPUTE_MAC, end, mac);
@@ -758,20 +757,20 @@ psa_status_t crypto_module_compute_mac(uint8_t slot, enum stsafe_a120_symmetric_
  * @param slot Slot number.
  * @param mode CMAC or HMAC.
  * @param message Message.
- * @param length Length of the message.
+ * @param message_length Length of the message.
  * @param mac MAC.
  * @param mac_length Length of the MAC.
  *
  * @return Status, see crypto_module.h.
  */
 psa_status_t crypto_module_verify_mac(uint8_t slot, enum stsafe_a120_symmetric_key_mode mode,
-				      const uint8_t *message, size_t length, const uint8_t *mac,
-				      size_t mac_length)
+				      const uint8_t *message, size_t message_length,
+				      const uint8_t *mac, size_t mac_length)
 {
 	const k_timepoint_t end = crypto_module_deadline();
 	psa_status_t status;
 
-	if ((length > STSAFE_A120_MAC_MESSAGE_SIZE_MAX) ||
+	if ((message_length > STSAFE_A120_MAC_MESSAGE_SIZE_MAX) ||
 	    (mac_length > STSAFE_A120_MAC_SIZE_MAX)) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
@@ -781,8 +780,8 @@ psa_status_t crypto_module_verify_mac(uint8_t slot, enum stsafe_a120_symmetric_k
 		return status;
 	}
 
-	memcpy(crypto_module_request.data, message, length);
-	crypto_module_request.length = length;
+	memcpy(crypto_module_request.data, message, message_length);
+	crypto_module_request.length = message_length;
 	memcpy(crypto_module_request.mac, mac, mac_length);
 	crypto_module_request.mac_length = mac_length;
 
