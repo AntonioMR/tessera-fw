@@ -11,14 +11,36 @@
  * - STSAFE-A120 secure element on the same controller (a dedicated bus on the badge), with its
  *   supply switch and RESET line, and the supply timing of the badge.
  * - Provisioning data, emulated and empty: a unit before production.
+ * - USB device controller: the virtual device controller of Zephyr, full speed, with endpoint 0
+ *   and 7 IN and 7 OUT endpoints as the nRF52840 USBD, on the virtual host controller that it
+ *   needs. Nothing runs the host side, so no host enumerates the device. It replaces the USB
+ *   controller of native_sim, which serves the previous USB device stack only.
+ * - Management interface: the CDC ACM class instance of the badge.
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/i2c/i2c.h>
 
+/delete-node/ &zephyr_udc0;
+
 / {
 	chosen {
 		tessera,provisioning-data = &provisioning_data;
+	};
+
+	zephyr_uhc0: uhc_vrt0 {
+		compatible = "zephyr,uhc-virtual";
+
+		zephyr_udc0: udc_vrt0 {
+			compatible = "zephyr,udc-virtual";
+			num-bidir-endpoints = <8>;
+			maximum-speed = "full-speed";
+
+			management_cdc_acm: management-cdc-acm {
+				compatible = "zephyr,cdc-acm-uart";
+				label = "Tessera Management";
+			};
+		};
 	};
 
 	zephyr,user {

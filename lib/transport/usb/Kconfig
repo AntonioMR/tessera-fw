@@ -11,5 +11,81 @@ config TESSERA_USB_TRANSPORT
 	select TESSERA_MODULE_RUNTIME
 	help
 	  USB device: token (CCID) and management interfaces. Defines
-	  the zbus channels of the module; it runs on the module
-	  runtime.
+	  the zbus channels of the module and, with the USB device
+	  stack, the module itself.
+
+if TESSERA_USB_TRANSPORT
+
+config TESSERA_USB_TRANSPORT_MODULE
+	bool "USB transport module"
+	default y
+	depends on USB_DEVICE_STACK_NEXT
+	select HWINFO
+	help
+	  Work queue of the USB transport, which owns the USB device:
+	  descriptors, enabling on USB power (VBUS) and device state.
+	  The serial number of a unit without a product serial number
+	  comes from the device ID (HWINFO). Without the USB device
+	  stack only the zbus channels of the transport are built.
+
+if TESSERA_USB_TRANSPORT_MODULE
+
+config TESSERA_USB_TRANSPORT_QUEUE_PRIORITY
+	int "Priority of the USB transport queue"
+	default 6
+	help
+	  Priority of the work queue of the USB transport.
+
+config TESSERA_USB_TRANSPORT_QUEUE_STACK_SIZE
+	int "Stack size of the USB transport queue"
+	default 2048
+	help
+	  Stack size of the work queue of the USB transport, in bytes.
+
+config TESSERA_USB_TRANSPORT_VENDOR_ID
+	hex "USB vendor ID"
+	default 0x1209
+	range 0x0000 0xffff
+	help
+	  idVendor of the device descriptor. Default: the pid.codes
+	  vendor ID, for open-source hardware.
+
+config TESSERA_USB_TRANSPORT_PRODUCT_ID
+	hex "USB product ID of the application"
+	default 0x0001
+	range 0x0000 0xffff
+	help
+	  idProduct of the device descriptor of the application. The
+	  bootloader has its own product ID. Default: the pid.codes test
+	  product ID 0x0001, shared with other projects: development
+	  only, until the product has its own product ID.
+
+config TESSERA_USB_TRANSPORT_DEVICE_RELEASE
+	hex "USB device release number"
+	default 0x0001
+	range 0x0000 0xffff
+	help
+	  bcdDevice of the device descriptor, in binary-coded decimal.
+	  A development value until it is derived from the firmware
+	  version.
+
+config TESSERA_USB_TRANSPORT_MANUFACTURER
+	string "USB manufacturer string"
+	default "Tessera"
+	help
+	  Manufacturer string descriptor. ASCII characters only.
+
+config TESSERA_USB_TRANSPORT_PRODUCT
+	string "USB product string"
+	default "Tessera Badge"
+	help
+	  Product string descriptor of the application. ASCII characters
+	  only.
+
+module = TESSERA_USB_TRANSPORT
+module-str = USB transport
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_USB_TRANSPORT_MODULE
+
+endif # TESSERA_USB_TRANSPORT

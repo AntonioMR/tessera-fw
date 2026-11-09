@@ -1,0 +1,320 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * USB transport: module, USB power and device state. See <tessera/usb_transport.h>.
+ *
+ * The USB device stack reports its events (VBUS ready or removed, bus reset, suspend, resume,
+ * configuration, errors) through a message callback on the system work queue. The callback only
+ * publishes the event on usb_transport_device_event_channel, a channel of this module alone: the
+ * module listener handles the event on the module queue, as the other modules handle their
+ * messages.
+ *
+ * - VBUS ready puts the device on the bus, and VBUS removed takes it off. A controller that does
+ *   not detect VBUS (the virtual controller of native_sim) has the device on the bus from the
+ *   start-up.
+ * - The state published on usb_transport_state_channel follows from three facts: the device is
+ *   on the bus, the host configured it, the host suspended the bus.
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/zbus/zbus.h>
+
+#include <tessera/module_runtime.h>
+#include <tessera/usb_transport.h>
+
+/* Also the API of the USB device stack, <zephyr/usb/usbd.h>. */
+#include "usb_transport_device.h"
+
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
+LOG_MODULE_REGISTER(usb_transport, CONFIG_TESSERA_USB_TRANSPORT_LOG_LEVEL);
+
+/** Start order of the USB transport module: a transport. */
+#define USB_TRANSPORT_MODULE_ORDER 300
+
+/** Notification priority of the module listener on each channel. */
+#define USB_TRANSPORT_MODULE_OBSERVER_PRIORITY 1
+
+/** Longest wait to publish a zbus message. */
+#define USB_TRANSPORT_MODULE_CHANNEL_TIMEOUT K_MSEC(100)
+
+/** Event of the USB device stack, copied from its message. Message of the device event channel. */
+struct usb_transport_device_event_message {
+	/** Type of the message. */
+	enum usbd_msg_type type;
+	/** Status or value of the message: the configuration value of USBD_MSG_CONFIGURATION. */
+	int status;
+};
+
+/** Facts about the device, from which the published state follows. */
+struct usb_transport_module_status {
+	/** The device is on the bus. */
+	bool enabled;
+	/** The host selected a configuration. */
+	bool configured;
+	/** The host suspended the bus. */
+	bool suspended;
+};
+
+static int usb_transport_module_init(void);
+
+MODULE_RUNTIME_DEFINE(usb_transport, USB_TRANSPORT_MODULE_ORDER,
+		      CONFIG_TESSERA_USB_TRANSPORT_QUEUE_PRIORITY,
+		      CONFIG_TESSERA_USB_TRANSPORT_QUEUE_STACK_SIZE, false,
+		      usb_transport_module_init);
+
+BUILD_ASSERT(sizeof(struct usb_transport_device_event_message) <=
+		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
+	     "usb_transport_device_event_message larger than a zbus message buffer");
+
+/*
+ * Events of the USB device stack: published by the message callback, observed by the module
+ * listener only, so not declared in a header. Nothing reads the initial value.
+ */
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
+ZBUS_CHAN_DEFINE(usb_transport_device_event_channel, struct usb_transport_device_event_message,
+		 NULL, NULL, ZBUS_OBSERVERS_EMPTY,
+		 ZBUS_MSG_INIT(.type = USBD_MSG_VBUS_REMOVED, .status = 0));
+
+/* Facts about the device. Changed on the module queue only. */
+static struct usb_transport_module_status usb_transport_module_status;
+
+/* State published on usb_transport_state_channel. Changed on the module queue only. */
+static struct usb_transport_state_message usb_transport_module_state = {
+	.state = USB_TRANSPORT_STATE_DETACHED,
+};
+
+/**
+ * @brief Publish the state if it changed.
+ *
+ * @param state New state.
+ */
+static void usb_transport_module_set_state(const struct usb_transport_state_message *state)
+{
+	int result;
+
+	if (state->state == usb_transport_module_state.state) {
+		return;
+	}
+
+	usb_transport_module_state = *state;
+
+	result = zbus_chan_pub(&usb_transport_state_channel, &usb_transport_module_state,
+			       USB_TRANSPORT_MODULE_CHANNEL_TIMEOUT);
+	if (result != 0) {
+		LOG_ERR("Cannot publish the state (%d)", result);
+	}
+}
+
+/** @brief Publish the state that follows from the facts about the device, if it changed. */
+static void usb_transport_module_update_state(void)
+{
+	struct usb_transport_state_message state = usb_transport_module_state;
+
+	if (!usb_transport_module_status.enabled) {
+		state.state = USB_TRANSPORT_STATE_DETACHED;
+	} else if (usb_transport_module_status.suspended) {
+		state.state = USB_TRANSPORT_STATE_SUSPENDED;
+	} else if (usb_transport_module_status.configured) {
+		state.state = USB_TRANSPORT_STATE_CONFIGURED;
+	} else {
+		state.state = USB_TRANSPORT_STATE_ATTACHED;
+	}
+
+	usb_transport_module_set_state(&state);
+}
+
+/** @brief Put the device on the bus, unless it is already there. */
+static void usb_transport_module_enable(void)
+{
+	int result;
+
+	if (usb_transport_module_status.enabled) {
+		return;
+	}
+
+	result = usb_transport_device_enable();
+	if ((result == 0) || (result == -EALREADY)) {
+		usb_transport_module_status.enabled = true;
+		LOG_INF("USB device on the bus");
+	} else {
+		LOG_ERR("Cannot enable the USB device (%d)", result);
+	}
+}
+
+/**
+ * @brief Take the device off the bus.
+ *
+ * Without VBUS the device is off the bus whatever the result: the facts are cleared, and the
+ * next VBUS ready enables the device again.
+ */
+static void usb_transport_module_disable(void)
+{
+	int result;
+
+	result = usb_transport_device_disable();
+	if ((result != 0) && (result != -EALREADY)) {
+		LOG_ERR("Cannot disable the USB device (%d)", result);
+	}
+
+	usb_transport_module_status.enabled = false;
+	usb_transport_module_status.configured = false;
+	usb_transport_module_status.suspended = false;
+	LOG_INF("USB device off the bus");
+}
+
+/**
+ * @brief Update the facts about the device after an event of the USB device stack, then publish
+ * the state.
+ *
+ * @param event Event.
+ */
+static void
+usb_transport_module_on_device_event(const struct usb_transport_device_event_message *event)
+{
+	switch (event->type) {
+	case USBD_MSG_VBUS_READY:
+		usb_transport_module_enable();
+		break;
+	case USBD_MSG_VBUS_REMOVED:
+		usb_transport_module_disable();
+		break;
+	case USBD_MSG_RESET:
+		/* A bus reset returns the device to the default state, without configuration. */
+		usb_transport_module_status.configured = false;
+		usb_transport_module_status.suspended = false;
+		break;
+	case USBD_MSG_CONFIGURATION:
+		/* Configuration value 0 is the unconfigured state. */
+		usb_transport_module_status.configured = (event->status != 0);
+		break;
+	case USBD_MSG_SUSPEND:
+		usb_transport_module_status.suspended = true;
+		break;
+	case USBD_MSG_RESUME:
+		usb_transport_module_status.suspended = false;
+		break;
+	case USBD_MSG_UDC_ERROR:
+	case USBD_MSG_STACK_ERROR:
+		LOG_ERR("USB %s (%d)", usbd_msg_type_string(event->type), event->status);
+		break;
+	default:
+		/* Not an event of the device: the messages of the classes are not published. */
+		break;
+	}
+
+	usb_transport_module_update_state();
+}
+
+/**
+ * @brief Listener of the observed channels.
+ *
+ * @param channel Channel of the message.
+ * @param message Copy of the message.
+ */
+static void usb_transport_module_on_message(const struct zbus_channel *channel, const void *message)
+{
+	if (channel == &usb_transport_device_event_channel) {
+		usb_transport_module_on_device_event(message);
+	} else {
+		LOG_WRN("Message of an unexpected channel");
+	}
+}
+
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
+MODULE_RUNTIME_LISTENER_DEFINE(usb_transport, usb_transport_listener,
+			       usb_transport_module_on_message);
+
+ZBUS_CHAN_ADD_OBS(usb_transport_device_event_channel, usb_transport_listener,
+		  USB_TRANSPORT_MODULE_OBSERVER_PRIORITY);
+
+/**
+ * @brief Tell whether a message of the USB device stack is an event of the device.
+ *
+ * @param type Type of the message.
+ *
+ * @retval true  An event that the module handles.
+ * @retval false A message of a class, such as the line coding of CDC ACM.
+ */
+static bool usb_transport_module_is_device_event(enum usbd_msg_type type)
+{
+	switch (type) {
+	case USBD_MSG_VBUS_READY:
+	case USBD_MSG_VBUS_REMOVED:
+	case USBD_MSG_RESUME:
+	case USBD_MSG_SUSPEND:
+	case USBD_MSG_RESET:
+	case USBD_MSG_CONFIGURATION:
+	case USBD_MSG_UDC_ERROR:
+	case USBD_MSG_STACK_ERROR:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/**
+ * @brief Message callback of the USB device stack: publish the event for the module.
+ *
+ * Runs on the system work queue, so it does no more than copy the event and publish it. An event
+ * that finds no zbus message buffer within the channel timeout is lost, which is logged.
+ *
+ * @param context Device context. Unused: the module has one device.
+ * @param message Message of the USB device stack.
+ */
+static void usb_transport_module_on_device_message(struct usbd_context *const context,
+						   const struct usbd_msg *const message)
+{
+	struct usb_transport_device_event_message event;
+	int result;
+
+	ARG_UNUSED(context);
+
+	if (!usb_transport_module_is_device_event(message->type)) {
+		return;
+	}
+
+	event.type = message->type;
+	event.status = message->status;
+
+	result = zbus_chan_pub(&usb_transport_device_event_channel, &event,
+			       USB_TRANSPORT_MODULE_CHANNEL_TIMEOUT);
+	if (result != 0) {
+		LOG_ERR("USB event lost: %s (%d)", usbd_msg_type_string(message->type), result);
+	}
+}
+
+/**
+ * @brief Init of the USB transport module.
+ *
+ * Sets up the USB device and initialises its controller. With VBUS detection, the device goes on
+ * the bus on the first VBUS ready, which the controller reports at once if the cable is already
+ * plugged in: the event waits in the module queue behind this init. Without it, the device goes
+ * on the bus here.
+ *
+ * @retval 0  Success.
+ * @retval <0 Error from the USB device stack.
+ */
+static int usb_transport_module_init(void)
+{
+	int result;
+
+	result = usb_transport_device_init(usb_transport_module_on_device_message);
+	if (result != 0) {
+		LOG_ERR("USB device not initialised (%d)", result);
+		return result;
+	}
+
+	if (!usb_transport_device_can_detect_vbus()) {
+		usb_transport_module_enable();
+		usb_transport_module_update_state();
+	}
+
+	return 0;
+}

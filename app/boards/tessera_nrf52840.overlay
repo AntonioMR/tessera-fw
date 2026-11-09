@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * tessera/nrf52840: the functions of the USB device of the application.
+ *
+ * - Management interface: a CDC ACM class instance on the USB device controller. Its label is
+ *   the interface string that the host shows.
+ */
+
+&zephyr_udc0 {
+	management_cdc_acm: management-cdc-acm {
+		compatible = "zephyr,cdc-acm-uart";
+		label = "Tessera Management";
+	};
+};

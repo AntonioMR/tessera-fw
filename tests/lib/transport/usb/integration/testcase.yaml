@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Two units: one without a product serial number, whose USB serial number comes from the device
+# ID, and one with a product serial number written by production.
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - integration
+    - usb
+
+tests:
+  tessera.transport.usb.integration: {}
+  tessera.transport.usb.integration.product_serial_number:
+    extra_configs:
+      - CONFIG_USB_TRANSPORT_TEST_PRODUCT_SERIAL_NUMBER=1234567

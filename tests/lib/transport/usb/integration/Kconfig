@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Kconfig of the integration tests of the USB transport: the provisioning of the unit and Zephyr.
+
+config USB_TRANSPORT_TEST_PRODUCT_SERIAL_NUMBER
+	int "Product serial number written before the USB transport starts"
+	default 0
+	range 0 99999999
+	help
+	  Product serial number that the suite provisions before it
+	  starts the USB transport, or 0 for a unit without one, whose
+	  USB serial number comes from the device ID.
+
+source "Kconfig.zephyr"

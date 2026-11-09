@@ -5,6 +5,10 @@
  *
  * USB transport: USB device state, published on usb_transport_state_channel, and requests of the
  * management interface, published on management_request_channel.
+ *
+ * The USB transport owns the USB device of the badge: its descriptors, the USB power (VBUS)
+ * detection that puts the device on the bus and takes it off, and the state of the device as
+ * the host drives it.
  */
 
 #ifndef TESSERA_USB_TRANSPORT_H_
@@ -18,12 +22,25 @@ extern "C" {
 
 /** State of the USB device. */
 enum usb_transport_state {
-	/** Not enumerated by a host. */
-	USB_TRANSPORT_STATE_NOT_ENUMERATED,
-	/** Configured by the host, no token session open. */
+	/**
+	 * Off the bus: no USB power (VBUS), or the device could not be enabled. Also the initial
+	 * value.
+	 */
+	USB_TRANSPORT_STATE_DETACHED,
+	/**
+	 * On the bus, not configured: the host has not finished the enumeration, or the USB power
+	 * comes from a charger without a host.
+	 */
+	USB_TRANSPORT_STATE_ATTACHED,
+	/** Configured by the host: the interfaces can be used. No token session open. */
 	USB_TRANSPORT_STATE_CONFIGURED,
 	/** Token session open. Not left until in-flight crypto and settings writes complete. */
 	USB_TRANSPORT_STATE_SESSION_OPEN,
+	/**
+	 * The host suspended the bus: it sleeps, or it stopped all traffic. The device keeps its
+	 * configuration and returns to it when the host resumes the bus.
+	 */
+	USB_TRANSPORT_STATE_SUSPENDED,
 };
 
 /** Message of usb_transport_state_channel. */
