@@ -62,6 +62,9 @@ ZTEST(provisioning_data_emulated, test_item_sizes_are_known)
 	zassert_equal(provisioning_data_item_size(PROVISIONING_DATA_ITEM_STSAFE_A120_HOST_KEYS),
 		      PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE);
 	zassert_equal(PROVISIONING_DATA_STSAFE_A120_HOST_KEYS_SIZE, 32);
+	zassert_equal(provisioning_data_item_size(PROVISIONING_DATA_ITEM_PRODUCT_SERIAL_NUMBER),
+		      PROVISIONING_DATA_PRODUCT_SERIAL_NUMBER_SIZE);
+	zassert_equal(PROVISIONING_DATA_PRODUCT_SERIAL_NUMBER_SIZE, 4);
 	zassert_equal(provisioning_data_item_size(PROVISIONING_DATA_ITEM_COUNT), 0);
 }
 
