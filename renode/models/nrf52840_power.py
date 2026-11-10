@@ -11,14 +11,16 @@
 #
 # Modelled:
 # - USBREGSTATUS.VBUSDETECT/OUTPUTRDY and the USBDETECTED, USBREMOVED and USBPWRRDY events,
-#   driven from the monitor (see the control commands below).
+#   driven from the monitor (see the control commands below). As on the SoC, a reset with VBUS
+#   connected raises USBDETECTED and USBPWRRDY again: the firmware sees the cable that was
+#   already plugged in.
 # - The POWER_CLOCK interrupt for those events, pended on the NVIC when enabled in INTENSET.
 # - GPREGRET and GPREGRET2, retained across system resets as on the SoC.
 # - Every other POWER register is plain storage, so the firmware reads back what it wrote.
 #
 # Not modelled: brown-out (POFWARN), sleep events, RESETREAS (reads 0, power-on reset), System
-# OFF and RAM retention. USBPWRRDY and OUTPUTRDY follow VBUS immediately: there is no USBD model
-# to enable the USB regulator.
+# OFF and RAM retention. USBPWRRDY and OUTPUTRDY follow VBUS immediately: the USB regulator is
+# not modelled.
 #
 # Control commands (sysbus.power ControlWrite <command> <value>; ControlRead is not supported,
 # the state is visible in the registers):
@@ -133,6 +135,11 @@ if request.IsInit:
     nvic = machine["sysbus.nvic"]
     interrupt_enable = 0
     events = dict((offset, 0) for offset in EVENT_INTEN_BITS)
+    # The SoC raises USBDETECTED when the cable is already plugged in during a reset, then
+    # USBPWRRDY. Renode also resets the machine when the emulation starts.
+    if vbus_connected:
+        events[EVENT_USBDETECTED] = 1
+        events[EVENT_USBPWRRDY] = 1
     storage = retained
 elif request.IsUser:
     if request.Offset == CONTROL_VBUS:

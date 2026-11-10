@@ -21,6 +21,8 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 the flash, the badge powered off
 ...                 - Set Hardware Revision Straps: revision read by the firmware, set before
 ...                 power-up
+...                 - Connect USB Power, Disconnect USB Power: plug and unplug the USB cable,
+...                 before power-up or while the badge runs
 ...                 - Power Up The Badge, Power Down The Badge
 ...                 - Log Should Show: a line of the debug image log, in order
 ...                 - Log Line Values: the values that a regular expression captures from the next

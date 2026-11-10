@@ -41,6 +41,13 @@ uicr: Memory.MappedMemory @ sysbus 0x10001000
 // model, registered on the page, forwards the CLOCK registers to it.
 clock: @ sysbus 0x4F000000
 
+// USB device controller: Renode's NRF_USBD model, which its nRF52840 platform leaves out. When
+// VBUS arrives, the Zephyr driver writes READY to EVENTCAUSE, enables the USBD and waits for
+// READY with the interrupts locked: the model keeps the written value, so the wait ends. Without
+// the model it never does. No host is attached and nothing enumerates the device.
+usbd: USB.NRF_USBD @ sysbus 0x40027000
+    -> nvic@39
+
 // ── Board devices ─────────────────────────────────────────────────────────────────────────────
 
 // LED-2 System Status (P0.23) and LED-3 USB Session (P0.19), N-MOSFET drivers: active high

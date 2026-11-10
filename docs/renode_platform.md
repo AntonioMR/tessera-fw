@@ -19,7 +19,7 @@ does not model.
 
 | File | Contents |
 |------|----------|
-| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the flash split at the settings partition, the LEDs and the board inputs |
+| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the USBD model, the flash split at the settings partition, the LEDs and the board inputs |
 | `renode/tessera_boot_chain.repl` | `tessera.repl` with the flash also split at the b0 provision data page |
 | `renode/tessera_platform.resc` | Creates the machine, adds the Python peripheral models and the FICR values, loads the flash state and defines the board macros. Included by the image scripts |
 | `renode/tessera_application.resc` | Programs an application built without bootloaders (`--no-sysbuild`) |
@@ -160,8 +160,8 @@ badge does after its first programming. The boot banner therefore appears after 
 ## 5. Peripheral models
 
 Renode's nRF52840 platform models the CPU, RAM, flash, UARTE, TWIM, SPI, GPIO, GPIOTE, RTC, TIMER,
-WDT, RADIO, ECB, RNG, PPI, EGU, I2S and PDM. The Tessera platform adds the models below and
-some FICR values (§5.5).
+WDT, RADIO, ECB, RNG, PPI, EGU, I2S and PDM. The Tessera platform adds the models below, some
+FICR values (§5.5) and Renode's own USBD model, which its nRF52840 platform leaves out (§5.6).
 
 ### 5.1 UICR
 
@@ -178,7 +178,7 @@ other offset to the clock model.
 | Function | Behaviour |
 |----------|-----------|
 | `USBREGSTATUS` | `VBUSDETECT` and `OUTPUTRDY` follow the VBUS input |
-| `USBDETECTED`, `USBREMOVED`, `USBPWRRDY` events | Raised when VBUS changes. `USBPWRRDY` follows `USBDETECTED` immediately |
+| `USBDETECTED`, `USBREMOVED`, `USBPWRRDY` events | Raised when VBUS changes. `USBPWRRDY` follows `USBDETECTED` immediately. A reset with VBUS connected raises `USBDETECTED` and `USBPWRRDY` again, as on the SoC, so the firmware sees a cable that was plugged in before it started: Renode also resets the machine when the emulation starts |
 | `INTENSET`, `INTENCLR` | Shared with CLOCK: the POWER bits are kept here, the CLOCK bits are forwarded |
 | `POWER_CLOCK` interrupt | Pended on the NVIC when an event is raised and enabled |
 | `GPREGRET`, `GPREGRET2` | Kept across system resets, as on the SoC. The boot mode (`zephyr,boot-mode`) uses `GPREGRET`, devicetree node `gpregret1` |
@@ -244,6 +244,23 @@ of the nRF52840 QIAA:
 | `CODESIZE` | `0x100` | Flash size checks |
 | `INFO.PART`, `INFO.RAM`, `INFO.FLASH` | `0x52840`, `0x100`, `0x400` | Part information |
 
+### 5.6 USBD (Renode `NRF_USBD`)
+
+Renode 1.17 contains a `USB.NRF_USBD` model that its nRF52840 platform does not use.
+`tessera.repl` adds it at `0x40027000`, with the USBD interrupt (39). No host is attached, so
+nothing enumerates the device: the USB functions are tested on `native_sim` (§6).
+
+When VBUS arrives, the Zephyr driver (`udc_nrf`) writes `READY` to `EVENTCAUSE`, enables the
+USBD and then waits for `READY` with the interrupts locked. On the chip the USBD sets `READY`
+within microseconds. The model keeps `EVENTCAUSE` as written, so the wait ends at once. Without a
+model at `0x40027000` the register reads 0 and the whole firmware hangs as soon as VBUS is
+present.
+
+| Function | Behaviour |
+|----------|-----------|
+| `ENABLE`, `USBPULLUP`, `EVENTCAUSE` | Read back what was written: the driver can enable the USBD and connect its pull-up |
+| Bus events (reset, suspend, resume, setup packets) | Never raised: no host |
+
 ## 6. Gaps and workarounds
 
 | Feature | Renode 1.17 | Workaround | Effect on the tests |
@@ -258,7 +275,7 @@ of the nRF52840 QIAA:
 | `RESETREAS` | Reads 0 (power-on reset) after every reset | None | Reset-cause handling is tested on `native_sim` (`hwinfo`) and on hardware |
 | Brown-out, sleep events | Not raised | None | Not tested virtually |
 | CryptoCell CC310 | Not modelled (`0x5002A000` unmapped). An image that initialises it fails its start-up and resets in a loop | The application keeps the CryptoCell driver off (`CONFIG_HW_CC3XX=n` in `app/boards/tessera_nrf52840.conf`) and takes its system entropy from the RNG peripheral, which Renode models. b0 verifies MCUboot with the Oberon software backend (`boards/tessera/Kconfig.sysbuild`), so Renode runs the same b0 as the badge, and MCUboot verifies the application with the functions of b0. Build without CryptoCell acceleration for Renode if a test needs crypto (to be decided with the crypto service and the MCUboot image decryption) | Crypto latency measured on Renode, including the boot verification, is not representative of the hardware |
-| USBD | No nRF52840 USBD model. Renode 1.17 contains `NRF_USBD` and `NRF_USBREG` models for other nRF SoCs, not evaluated for the nRF52840 | USB is tested on `native_sim` over USB/IP | USB functions are not tested on Renode. To verify when the application enables USB: its initialisation must not block when VBUS is present and the USBD does not answer |
+| USBD | Not in the nRF52840 platform. Renode's `NRF_USBD` model has no host attached | `tessera.repl` adds `NRF_USBD` (§5.6). The USB functions are tested on `native_sim`, where the Zephyr USB host stack enumerates the device on the virtual host controller | On Renode the device goes on the bus when VBUS arrives and off when it goes (`tests/system/usb/usb_power.robot`), and is never enumerated. Enumeration by a real host is tested on hardware (`needs-hw`) |
 | I2C devices | `NRF52840_I2C` models the TWIM controller, without the ST25DV and STSAFE-A120. A transfer to an address without a device never ends, so the Zephyr driver gives up after its 500 ms timeout. A transfer without data (address only) ends without error, where the chip reports a NACK | None until the peripheral models are added | The NFC content service finds no tag: about 1 s after start-up it reports a tag fault, and the application runs degraded with error code 5. The ST25DV driver reports the missing device as a refused transfer (`-EIO`), not as a busy device (`-EBUSY`). The application does not use the STSAFE-A120 yet: its supply stays off and its driver does no transfer |
 | Hardware watchdog | Renode has a WDT model (`NRF52840_Watchdog`) | — | To be validated when the supervisor feeds the watchdog; until then watchdog expiry tests are `needs-hw` |
 | FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | Flash geometry and part information set (§5.5) | Code that reads other FICR values (device ID, variant) sees zeros |
@@ -281,5 +298,8 @@ update:
 2. Check that it still declares the flash as one memory named `flash` at `0x0`, which
    `tessera.repl` and `tessera_boot_chain.repl` resize (§5.4), and whether it sets more FICR
    values (§5.5).
-3. Run the platform self-test and the boot chain suite (§2).
-4. Review the gaps of §6.
+3. Check whether the nRF52840 platform now adds a USBD model at `0x40027000`, which would replace
+   the one of `tessera.repl` (§5.6). The platform self-test checks that `NRF_USBD` still ends the
+   enable wait of the Zephyr driver.
+4. Run the platform self-test, the boot chain suite and the USB power suite (§2).
+5. Review the gaps of §6.

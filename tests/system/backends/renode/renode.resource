@@ -104,6 +104,14 @@ Set Hardware Revision Straps
         Execute Command    board_input "hardware_version_${bit}" "${level}"
     END
 
+Connect USB Power
+    [Documentation]    Plugs the USB cable: VBUS, and the power-good output of the charger.
+    Execute Command    runMacro $usb_connect
+
+Disconnect USB Power
+    [Documentation]    Unplugs the USB cable.
+    Execute Command    runMacro $usb_disconnect
+
 Power Up The Badge
     Start Emulation
 

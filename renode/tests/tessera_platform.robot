@@ -39,12 +39,16 @@ ${GPIO0_IN}                 0x50000510
 ${GPIO0_DIR_SET}            0x50000518
 ${POWER_EVENTS_USBDETECTED}    0x4000011C
 ${POWER_EVENTS_USBREMOVED}     0x40000120
+${POWER_EVENTS_USBPWRRDY}      0x40000124
 ${POWER_INTENSET}           0x40000304
 ${POWER_USBREGSTATUS}       0x40000438
 ${POWER_GPREGRET}           0x4000051C
 ${NVMC_CONFIG}              0x4001E504
 ${NVMC_ERASEPAGE}           0x4001E508
 ${NVIC_ISPR0}               0xE000E200
+${USBD_EVENTCAUSE}          0x40027400
+${USBD_ENABLE}              0x40027500
+${USBD_EVENTCAUSE_READY}    0x800
 ${UICR_PSELRESET0}          0x10001200
 ${UICR_PSELRESET1}          0x10001204
 ${UICR_NFCPINS}             0x1000120C
@@ -131,6 +135,25 @@ USB Connection Raises The VBUS Events
     Register Should Be    ${POWER_USBREGSTATUS}    0
     Register Should Be    ${POWER_EVENTS_USBREMOVED}    1
     Input Pin Should Be After Run    ${CHARGER_POWER_GOOD_PIN}    1
+
+Reset With USB Connected Raises The VBUS Events
+    [Documentation]    As on the SoC, the firmware sees a cable that was plugged in before the
+    ...    reset.
+    Create Tessera Machine
+    Execute Command    runMacro $usb_connect
+    Execute Command    sysbus WriteDoubleWord ${POWER_EVENTS_USBDETECTED} 0
+    Execute Command    sysbus WriteDoubleWord ${POWER_EVENTS_USBPWRRDY} 0
+    Execute Command    machine Reset
+    Register Should Be    ${POWER_EVENTS_USBDETECTED}    1
+    Register Should Be    ${POWER_EVENTS_USBPWRRDY}    1
+
+USBD Ends The Enable Wait Of The Zephyr Driver
+    [Documentation]    The driver writes READY to EVENTCAUSE, enables the USBD, then waits for
+    ...    READY with the interrupts locked. Without READY the firmware hangs.
+    Create Tessera Machine
+    Execute Command    sysbus WriteDoubleWord ${USBD_EVENTCAUSE} ${USBD_EVENTCAUSE_READY}
+    Execute Command    sysbus WriteDoubleWord ${USBD_ENABLE} 1
+    Register Should Be    ${USBD_EVENTCAUSE}    ${USBD_EVENTCAUSE_READY}
 
 General Purpose Retention Register Survives A Reset
     Create Tessera Machine
