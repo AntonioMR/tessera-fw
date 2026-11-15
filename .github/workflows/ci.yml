@@ -12,7 +12,7 @@ name: CI
 # - static-analysis: CodeChecker on the product code
 # - builds: tessera/nrf52840 debug and release (sysbuild), native_sim, release build checks,
 #   footprint report; publishes the images, signed with the development keys
-# - twister: Ztest suites (L1, L2) on native_sim with coverage per layer
+# - twister: Ztest suites (L1, L2) and the USB/IP tests (L2) on native_sim with coverage per layer
 # - renode: Robot Framework suites on the Renode platform (L3)
 # - traceability: host script tests and the requirement -> test matrix
 # - coverage-gate (pull requests): coverage per layer against the latest green run on master
@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -102,7 +102,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -141,7 +141,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -217,8 +217,12 @@ jobs:
   twister:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # The USB/IP tests (tests/usbip/) attach the USB device of native_sim to the kernel of the
+    # runner: the container loads vhci-hcd from the modules of the runner, creates the TAP
+    # interface of the firmware network and sees the device nodes of the attached device.
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
+      options: --privileged --volume=/dev:/dev --volume=/lib/modules:/lib/modules:ro
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -249,6 +253,9 @@ jobs:
           path: ccache
           key: ccache-twister-${{ github.sha }}
           restore-keys: ccache-twister-
+
+      - name: Load the USB/IP virtual host controller
+        run: modprobe vhci-hcd
 
       - name: Run Twister
         run: |
@@ -283,6 +290,7 @@ jobs:
             twister-out/twister.json
             twister-out/twister.xml
             twister-out/twister.log
+            twister-out/**/report.xml
 
       # The coverage gate of the pull requests takes coverage_by_layer.json from the latest green
       # run on master as its baseline.
@@ -300,7 +308,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -362,7 +370,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -405,6 +413,10 @@ jobs:
           else
             echo "::warning::No Twister report: Ztest results are reported as not run"
           fi
+          # JUnit reports of the Twister scenarios with the pytest harness (tests/usbip/).
+          while IFS= read -r report; do
+            results+=(--junit "${report}")
+          done < <(find build/twister -name report.xml 2> /dev/null)
           if [[ -f build/renode/robot_output.xml ]]; then
             results+=(--robot-output renode=build/renode/robot_output.xml)
           else
@@ -438,7 +450,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}

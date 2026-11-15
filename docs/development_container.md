@@ -13,7 +13,7 @@ and the same commands.
 
 | Item | Value |
 |------|-------|
-| Image | `ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3` |
+| Image | `ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4` |
 | Tag scheme | `<NCS version>-<image revision>`, plus the short commit SHA |
 | Base image | Official NCS toolchain image `ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.1`, pinned by digest |
 | Definition | `.devcontainer/Dockerfile`, `.devcontainer/devcontainer.json` |
@@ -32,6 +32,7 @@ and the same commands.
 | SEGGER J-Link | from the base image | Flashing and debugging |
 | pcscd, libccid, pcsc-tools, pyscard | Ubuntu 24.04 / 2.3.1 | Host smart-card stack for the CCID tests over USB/IP |
 | usbip | user-space tool | Attaching the `native_sim` USB device |
+| iproute2, kmod | Ubuntu 24.04 | The TAP interface of the USB/IP tests; loading `vhci-hcd` in CI |
 | smpmgr | 0.19.1 | MCUmgr SMP client for the management interface |
 | pre-commit | 4.6.2 | Commit hooks of the coding standard |
 | CodeChecker | 6.29.1 | Static analysis driver (Zephyr SCA variant `codechecker`) |
@@ -75,7 +76,7 @@ personal access token:
 Then pull the image:
 
 ```bash
-docker pull ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+docker pull ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
 ```
 
 ### 3b. Build the image locally
@@ -90,7 +91,7 @@ The first build takes 10 – 30 minutes, most of it downloading the base image. 
 not identical to the published one: the Ubuntu packages may have changed in between.
 
 To use a local build in the dev container, either tag it with the version the configuration
-expects (`docker tag ghcr.io/antoniomr/tessera-fw-dev:local ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3`),
+expects (`docker tag ghcr.io/antoniomr/tessera-fw-dev:local ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4`),
 or switch `devcontainer.json` from `"image"` to the commented `"build"` entry.
 
 ---
@@ -128,7 +129,7 @@ From the workspace root:
 
 ```bash
 docker run --rm -it --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD":/workdir -w /workdir ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3
+    -v "$PWD":/workdir -w /workdir ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
 ```
 
 Inside the container, build and test with the commands of
@@ -171,14 +172,19 @@ The container has no access to USB devices by default. Uncomment `runArgs` in
 
 - **Flash with a J-Link probe.** The host also needs the SEGGER udev rules, or the probe is only
   accessible to root.
-- **Attach the `native_sim` USB device over USB/IP.** The host must load the virtual host
-  controller first: `sudo modprobe vhci-hcd`.
+- **Attach the `native_sim` USB device over USB/IP** (the tests of `tests/usbip/`,
+  [tests/README.md](../tests/README.md)). The host must load the virtual host controller first:
+  `sudo modprobe vhci-hcd`. The attached device belongs to the host kernel: the device nodes that
+  its drivers create (`/dev/ttyACM*` today, `hidraw` and `input` nodes later) appear after the
+  container has started, so only a mount of the whole host `/dev` shows them. The TAP interface
+  of the firmware network needs `--privileged` too.
 
 ```json
-"runArgs": ["--privileged", "--volume=/dev/bus/usb:/dev/bus/usb"]
+"runArgs": ["--privileged", "--volume=/dev:/dev"]
 ```
 
 `--privileged` gives the container full access to the host devices. Enable it only when needed.
+For the J-Link probe alone, `--volume=/dev/bus/usb:/dev/bus/usb` is enough.
 
 ---
 
@@ -222,3 +228,4 @@ To update the nRF Connect SDK: change the base image tag and digest, set `NCS_VE
 | Files in the workspace owned by root | The container ran as root. Use `--user "$(id -u):$(id -g)"` (§5.2) or the dev container. |
 | `west: unknown command "build"` | The workspace is not initialised, or the container was started outside the workspace root (§4). |
 | No USB device inside the container | `runArgs` not enabled (§7). |
+| USB/IP tests skipped: `vhci-hcd is not loaded` or `no TAP interface` | `vhci-hcd` not loaded on the host, or the container is not privileged (§7). |

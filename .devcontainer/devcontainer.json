@@ -9,7 +9,7 @@
   // Published image, the same one CI uses. To build it locally from the Dockerfile instead
   // (required when changing it), replace "image" with:
   //   "build": { "dockerfile": "Dockerfile", "context": ".." },
-  "image": "ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-3",
+  "image": "ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4",
 
   // The west workspace is the parent directory of this repository (firmware/, deps/, .west/).
   // Mount all of it so west finds the workspace and the SDK, and open this repository.
@@ -24,8 +24,9 @@
   },
 
   // Access to USB devices is off by default. Uncomment to flash with a J-Link probe or to attach
-  // the native_sim USB device over USB/IP (needs the vhci-hcd module loaded on the host).
-  // "runArgs": ["--privileged", "--volume=/dev/bus/usb:/dev/bus/usb"],
+  // the native_sim USB device over USB/IP (needs the vhci-hcd module loaded on the host). See
+  // docs/development_container.md section 7.
+  // "runArgs": ["--privileged", "--volume=/dev:/dev"],
 
   "customizations": {
     "vscode": {

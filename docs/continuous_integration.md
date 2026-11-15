@@ -35,7 +35,7 @@ The image of the development container is built by its own workflow, `container.
 | `commit-checks` | Every pre-commit hook on every file, checkpatch on the changes and gitlint on the commits of the pull request (or of the push) | `scripts/run_static_checks.sh pre-commit checkpatch gitlint` |
 | `static-analysis` | CodeChecker on the product code, zero findings ([coding_standard.md](coding_standard.md) §5) | `scripts/run_static_checks.sh static-analysis` |
 | `builds` | `tessera/nrf52840` debug and release (sysbuild), `native_sim`, warnings as errors; build checks of the release image; footprint report (§4) | `scripts/run_static_checks.sh builds` |
-| `twister` | L1 and L2 Ztest suites on `native_sim` with coverage, coverage per layer | see below |
+| `twister` | L1 and L2 Ztest suites and the USB/IP tests (L2) on `native_sim` with coverage, coverage per layer | see below |
 | `renode` | L3 Robot Framework suites on the Renode platform: debug application without bootloaders, and the signed boot chain (debug and release sysbuild builds, boot test images) | `scripts/run_renode_tests.sh` |
 | `traceability` | Host script tests, requirement tag validation, requirement → test matrix with the Twister, Renode and host test results | see below |
 | `coverage-gate` | Pull requests only: coverage per layer against `master` (§3) | see below |
@@ -44,6 +44,12 @@ The image of the development container is built by its own workflow, `container.
 `traceability` waits for `twister` and `renode`, and `coverage-gate` for `twister`. The other
 jobs run in parallel. `traceability` runs even when the tests fail: the matrix shows which
 requirements the failures affect.
+
+The USB/IP tests (`tests/usbip/`) attach the USB device of `native_sim` to the kernel of the
+runner, so the `twister` job runs its container privileged, with the host `/dev` and the kernel
+modules of the runner (read-only), and loads `vhci-hcd` before Twister. In CI these tests fail,
+instead of being skipped, when USB/IP is not available. If the hosted runners stop providing
+`vhci-hcd`, the job moves to a self-hosted runner.
 
 Twister, from the workspace root (details in [tests/README.md](../tests/README.md)):
 
@@ -62,8 +68,13 @@ python scripts/generate_traceability_matrix.py --check
 python scripts/generate_traceability_matrix.py \
   --twister-report ../twister-out/twister.json \
   --robot-output renode=build/renode-tests/robot_output.xml \
-  --junit build/traceability/host-junit.xml --output-dir build/traceability
+  --junit build/traceability/host-junit.xml \
+  --junit "$(find ../twister-out -path '*tessera.application.usbip/report.xml')" \
+  --output-dir build/traceability
 ```
+
+The second `--junit` is the report of the USB/IP tests, which Twister runs with its pytest
+harness.
 
 In the development container, the repository scripts run with `test-python` instead of `python`
 ([development_container.md](development_container.md) §6).
@@ -101,7 +112,7 @@ The absolute targets of each layer (`summarize --enforce-targets`) are not enfor
 | `firmware-images-development-keys` | `builds` | For the debug (`tessera/`) and release (`tessera-release/`) builds: the merged hex file of all images (`merged_tessera_nrf52840.hex`), the ELF files of every image, the signed application, MCUboot signed for b0 (`signed_by_*`), b0, the provisioning data and the DFU packages |
 | `footprint-report` | `builds` | `footprint.md` and `.json`, ROM and RAM reports of the application (`<build>-app-rom.json`, `-ram.json`, `-rom-ram.txt`) |
 | `static-analysis-results` | `static-analysis`, on failure | CodeChecker results |
-| `twister-report` | `twister` | `twister.json`, `twister.xml`, `twister.log` |
+| `twister-report` | `twister` | `twister.json`, `twister.xml`, `twister.log`, the JUnit `report.xml` of the pytest scenarios (USB/IP tests) |
 | `coverage-report` | `twister` | gcovr report, `coverage_summary.json`, coverage per layer |
 | `renode-report` | `renode` | `robot_output.xml`, `log.html`, `report.html`, Renode logs |
 | `traceability-matrix` | `traceability` | `traceability_matrix.md` and `.json` |
@@ -161,6 +172,8 @@ analysis build does not use a cache.
   `Prepare The Badge With The Boot Chain` also gets the sysbuild builds and the MCUboot test
   images.
 - **New Ztest suite:** picked up by Twister from `tests/` and `app/`.
+- **New USB/IP test:** a `test_*.py` file in `tests/usbip/` runs in the
+  `tessera.application.usbip` scenario without changes to the workflow.
 - **Check the workflow** before pushing, with actionlint (it also runs shellcheck on the steps):
 
   ```bash
