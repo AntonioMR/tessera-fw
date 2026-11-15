@@ -19,7 +19,7 @@
 FROM ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.1@sha256:45b97cad97a9967c52d77d1d1a0f7dd8fe027edd17c05c3eda2eeadc23729418
 
 ARG NCS_VERSION=v3.4.1
-ARG IMAGE_REVISION=3
+ARG IMAGE_REVISION=4
 ARG RENODE_VERSION=1.17.0
 ARG RENODE_SHA256=4ba7c68b59e2447f188ef4b4b112fcccd2802582c460beedceb63b84e5605a5f
 
@@ -38,6 +38,8 @@ SHELL ["/usr/bin/env", "-u", "BASH_ENV", "/bin/bash", "-c"]
 # - python3-venv, python3-dev: system Python for the test tools virtual environment
 # - swig, libpcsclite-dev: build dependencies of pyscard, which has no Linux wheel
 # - linux-tools-generic: usbip user-space tool
+# - iproute2: the TAP interface of the native_sim network for the USB/IP tests
+# - kmod: CI loads the vhci-hcd module of the runner kernel for the USB/IP tests
 # - sudo: the developer user starts pcscd and attaches USB/IP devices
 # - clang, clang-tidy, cppcheck: analyzers run by CodeChecker for the static analysis
 RUN apt-get update \
@@ -48,6 +50,8 @@ RUN apt-get update \
         python3-venv python3-dev \
         swig libpcsclite-dev \
         linux-tools-generic \
+        iproute2 \
+        kmod \
         sudo \
         clang clang-tidy cppcheck \
     && rm -rf /var/lib/apt/lists/*

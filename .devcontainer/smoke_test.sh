@@ -17,6 +17,8 @@ echo "=== Tools"
 west --version
 renode --version | head -n 1
 usbip version
+ip -V
+modprobe --version | head -n 1
 echo "smpmgr $(smpmgr --version)"
 test -x /usr/bin/JLinkExe && echo "J-Link installed"
 test-python -c "import robot, smartcard; print('Robot Framework', robot.__version__)"
