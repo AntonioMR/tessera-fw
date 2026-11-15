@@ -1,0 +1,165 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""End-to-end tests of the USB device over USB/IP (L2).
+
+The Twister scenario tessera.application.usbip (app/sample.yaml) builds the application for
+native_sim with app/usbip.conf, starts it (the dut fixture of the Twister pytest harness, one
+instance for the whole session) and runs these tests. The firmware exports its USB device over
+USB/IP, and scripts/usbip_device.sh attaches it to the Linux USB stack, which enumerates it and
+binds its own class drivers to it, as for a badge plugged into a USB port.
+
+The set-up of the host is in tests/README.md. Without it the tests are skipped, except in CI
+(environment variable CI), where they fail.
+"""
+
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+USBIP_DEVICE = REPOSITORY_ROOT / "scripts" / "usbip_device.sh"
+VHCI = Path("/sys/devices/platform/vhci_hcd.0")
+USB_DEVICES = Path("/sys/bus/usb/devices")
+CONFIG_LINE = re.compile(r"^(CONFIG_\w+)=(.*)$")
+# Logged by the USB transport once the device is on the bus of the virtual host controller.
+DEVICE_ON_THE_BUS = "USB device on the bus"
+START_TIMEOUT = 30.0  # seconds
+SCRIPT_TIMEOUT = 60.0
+DRIVER_TIMEOUT = 10.0
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "verifies(*identifiers): requirements verified by the test")
+
+
+def unavailable(reason: str) -> None:
+    """Fail in CI, where USB/IP must be available, and skip elsewhere."""
+    if os.environ.get("CI"):
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
+def run_usbip_device(*arguments: str) -> subprocess.CompletedProcess:
+    """Run scripts/usbip_device.sh as root: directly as root, through sudo otherwise."""
+    command = [str(USBIP_DEVICE), *arguments]
+    if os.geteuid() != 0:
+        command = ["sudo", "--non-interactive", *command]
+    return subprocess.run(
+        command, capture_output=True, text=True, timeout=SCRIPT_TIMEOUT, check=False
+    )
+
+
+def read_configuration(path: Path) -> dict[str, str]:
+    """Symbols of a Kconfig .config file: set symbols with their value, unset ones absent."""
+    configuration = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = CONFIG_LINE.match(line)
+        if match:
+            configuration[match.group(1)] = match.group(2)
+    return configuration
+
+
+class AttachedDevice:
+    """The USB device of the firmware, attached to Linux, as sysfs shows it."""
+
+    def __init__(self) -> None:
+        self.bus_id = ""
+        self.attach()
+
+    @property
+    def path(self) -> Path:
+        return USB_DEVICES / self.bus_id
+
+    def attach(self) -> None:
+        """Attach the device and wait until Linux has configured it."""
+        result = run_usbip_device("attach")
+        if result.returncode != 0:
+            pytest.fail(f"usbip_device.sh attach failed: {result.stderr.strip()}")
+        self.bus_id = result.stdout.strip()
+
+    def detach(self) -> None:
+        """Detach the device from Linux."""
+        result = run_usbip_device("detach")
+        if result.returncode != 0:
+            pytest.fail(f"usbip_device.sh detach failed: {result.stderr.strip()}")
+
+    def reattach(self) -> None:
+        """Detach the device, then attach it again: Linux enumerates it again."""
+        self.detach()
+        self.attach()
+
+    def attribute(self, name: str) -> str:
+        """An attribute of the device in sysfs, for example idVendor."""
+        return (self.path / name).read_text(encoding="utf-8").strip()
+
+    def interfaces(self) -> list[Path]:
+        """sysfs directories of the interfaces of the active configuration, in order."""
+        return sorted(self.path.glob(f"{self.bus_id}:*"))
+
+    def interface_class(self, interface: Path) -> str:
+        """Class, subclass and protocol of an interface, for example 02/02/00."""
+        return "/".join(
+            (interface / name).read_text(encoding="utf-8").strip()
+            for name in ("bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol")
+        )
+
+    def wait_for_drivers(self, timeout: float = DRIVER_TIMEOUT) -> dict[str, str | None]:
+        """Wait until Linux has bound a driver to every interface; return the driver of each.
+
+        Drivers are bound after the configuration, and a driver module may be loaded first.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            drivers = {
+                interface.name: (
+                    (interface / "driver").resolve().name
+                    if (interface / "driver").exists()
+                    else None
+                )
+                for interface in self.interfaces()
+            }
+            if (drivers and None not in drivers.values()) or time.monotonic() > deadline:
+                return drivers
+            time.sleep(0.1)
+
+    def tty_name(self, interface: Path) -> str:
+        """Name of the serial port that the CDC ACM driver created for an interface."""
+        names = [entry.name for entry in (interface / "tty").iterdir()]
+        assert len(names) == 1, f"{interface.name}: serial ports {names}"
+        return names[0]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def usbip_network() -> None:
+    """The TAP interface of the firmware, created before it starts.
+
+    Autouse fixtures of a scope run before the other fixtures of that scope, so this one runs
+    before the dut fixture starts the firmware, which opens the interface at start-up.
+    """
+    if not VHCI.is_dir():
+        unavailable("vhci-hcd is not loaded: run sudo modprobe vhci-hcd on the host")
+    result = run_usbip_device("network")
+    if result.returncode != 0:
+        unavailable(f"no TAP interface for the firmware: {result.stderr.strip()}")
+
+
+@pytest.fixture(scope="session")
+def application_configuration(dut) -> dict[str, str]:
+    """Final Kconfig configuration of the application under test."""
+    return read_configuration(dut.device_config.app_build_dir / "zephyr" / ".config")
+
+
+@pytest.fixture(scope="session")
+def usb_device(usbip_network, dut):
+    """The USB device of the firmware attached to Linux, detached at the end of the session."""
+    dut.readlines_until(regex=DEVICE_ON_THE_BUS, timeout=START_TIMEOUT)
+    try:
+        yield AttachedDevice()
+    finally:
+        run_usbip_device("detach")

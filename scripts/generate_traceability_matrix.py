@@ -10,7 +10,9 @@ test suites:
 
 - Ztest: a Doxygen comment `/** @verifies SW-10, FR-09 */` right before the ZTEST macro.
 - Robot Framework: one `verifies:<ID>` tag per requirement.
-- pytest: `@pytest.mark.verifies("SW-10", "FR-09")`.
+- pytest: `@pytest.mark.verifies("SW-10", "FR-09")`. The level follows the directory: Host for
+  tests/host/, Build for tests/build/, L2 elsewhere (the pytest harness of a Twister scenario on
+  native_sim, such as tests/usbip/).
 
 With --check it only validates the requirements list and the tags. Otherwise it also links the
 tags to the test results (Twister JSON, Robot Framework output.xml, pytest JUnit XML), all
@@ -490,7 +492,13 @@ def discover_pytest_file(path: Path, root: Path, errors: ValidationErrors) -> li
     tests = []
     tree_path = test_tree_path(path.as_posix()) or relative_location(path, root)
     dotted_module = tree_path.removesuffix(".py").replace("/", ".")
-    level = "Build" if tree_path.startswith("tests/build/") else "Host"
+    if tree_path.startswith("tests/build/"):
+        level = "Build"
+    elif tree_path.startswith("tests/host/"):
+        level = "Host"
+    else:
+        # The pytest harness of a Twister scenario on native_sim, such as tests/usbip/.
+        level = "L2"
 
     def add_test(function: ast.FunctionDef, class_name: str | None, inherited: list[str]) -> None:
         location = relative_location(path, root, function.lineno)

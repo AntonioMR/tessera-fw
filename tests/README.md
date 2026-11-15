@@ -7,7 +7,7 @@ suite follows.
 | Level | What it tests | Where | Tools |
 |-------|---------------|-------|-------|
 | L1 Unit | One module in isolation, with FFF fakes for everything below it | `tests/lib/…/unit/`, `tests/drivers/…/unit/` | Ztest, Twister, FFF |
-| L2 Integration | Several real modules together: drivers against their emulators, services on real drivers | `tests/lib/…/integration/`, `tests/drivers/…/integration/`, `tests/integration/` | Ztest, Twister, Zephyr emulators |
+| L2 Integration | Several real modules together: drivers against their emulators, services on real drivers; the USB device on the Linux USB stack | `tests/lib/…/integration/`, `tests/drivers/…/integration/`, `tests/integration/`, `tests/usbip/` | Ztest, Twister, Zephyr emulators; pytest and USB/IP |
 | L3 Virtual system | The complete image on an emulated nRF52840 | `tests/system/` | Robot Framework, Renode |
 | L4 Hardware-in-the-loop | The prototype on the bench | `tests/system/`, Ztest suites tagged `needs-hw` | Robot Framework, Twister |
 
@@ -32,6 +32,8 @@ tests/
 │   ├── integration/                L2, the driver against its emulator
 │   └── hardware/                   L4, the driver on the prototype (needs-hw)
 ├── integration/                    L2, scenarios spanning several modules
+├── usbip/                          L2, the USB device of the application on the Linux USB stack
+│                                   over USB/IP (pytest harness of tessera.application.usbip)
 ├── system/                         L3 and L4, Robot Framework suites and keywords
 ├── build/                          pytest checks on the release build output
 └── host/                           pytest suites of the host scripts and tools
@@ -79,6 +81,59 @@ python firmware/scripts/summarize_coverage.py summarize twister-out/coverage_sum
 python firmware/scripts/summarize_coverage.py compare \
   baseline/coverage_by_layer.json twister-out/coverage-by-layer/coverage_by_layer.json
 ```
+
+USB/IP tests (L2, `tests/usbip/`): the scenario `tessera.application.usbip` (`app/sample.yaml`)
+builds the debug application for `native_sim` with `app/usbip.conf` and runs the tests with the
+pytest harness of Twister. The firmware exports its USB device over USB/IP, and the tests attach
+it to the Linux USB stack, which enumerates it and binds its own class drivers to it, as for a
+badge plugged into a USB port. They need:
+
+- The virtual host controller in the host kernel: `sudo modprobe vhci-hcd`, on the host, again
+  after every reboot.
+- A privileged container with the host `/dev`
+  ([development_container.md](../docs/development_container.md) §7). The TAP interface of the
+  firmware network (`zeth`, 192.0.2.2; the firmware is 192.0.2.1) is created in the network
+  namespace of the container, and the device nodes of the attached device come from the host.
+- Root for `scripts/usbip_device.sh`, which the tests call through `sudo` (the `developer` user
+  of the container has it).
+
+Without them the tests are skipped, with the reason; in CI they fail. A full Twister run includes
+them, and `-e usbip` leaves them out.
+
+```bash
+west twister -T firmware/app -p native_sim -s tessera.application.usbip --outdir twister-out
+```
+
+A manual session, for example to try a host tool on the device:
+
+```bash
+west build -p --no-sysbuild -b native_sim -d build/usbip firmware/app -- \
+  -DEXTRA_CONF_FILE="debug.conf;usbip.conf"
+sudo firmware/scripts/usbip_device.sh network
+build/usbip/zephyr/zephyr.exe &
+sudo firmware/scripts/usbip_device.sh attach    # prints the bus ID, for example 3-1
+sudo firmware/scripts/usbip_device.sh detach
+kill %1
+```
+
+Limitations:
+
+- The attached device belongs to the host kernel, not to the container: the host binds its
+  drivers to it (`cdc_acm` creates `/dev/ttyACM*` on the host) and the desktop of the host sees
+  it. ModemManager, with the strict filter policy of current distributions, does not probe the
+  management port. With another policy, exclude the badge with a udev rule on the host, in
+  `/etc/udev/rules.d/99-tessera-modemmanager.rules` (then `sudo udevadm control --reload-rules`):
+
+  ```
+  SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001|0002", ENV{ID_MM_CANDIDATE}="0", ENV{ID_MM_DEVICE_IGNORE}="1"
+  ```
+
+- One firmware instance with `usbip.conf` per network namespace: it needs `zeth` and port 3240 of
+  192.0.2.1.
+- The USB host stack and the USB/IP server of Zephyr are experimental.
+- Native simulator offloaded sockets (NSOS) cannot carry USB/IP: a connection blocks the whole
+  simulation in a host `recv()`. `usbip.conf` uses the TAP interface instead.
+- A device left attached after a crash: `sudo firmware/scripts/usbip_device.sh detach`.
 
 Host script tests and the traceability matrix (Python dependencies in
 `scripts/requirements-traceability.txt` and `scripts/requirements-coverage.txt`):
@@ -225,6 +280,8 @@ ZTEST(version_hardware_revision, test_check_fails_on_mismatching_revision)
 - `scripts/generate_traceability_matrix.py` reads the annotation and links it to the Twister
   result. It fails on an unknown or withdrawn ID and on a malformed annotation.
 - A test without annotation is valid: many tests verify design details, not requirements.
+- A pytest test (`tests/usbip/`) carries a marker instead, `@pytest.mark.verifies("COM-04")`,
+  linked to its JUnit result.
 
 ### Unstable tests
 

@@ -324,6 +324,22 @@ def test_pytest_marker_errors(traceability, tmp_path, capsys, source, message):
 
 
 @pytest.mark.parametrize(
+    "path, level",
+    [
+        ("tests/host/example/test_example.py", "Host"),
+        ("tests/build/test_example.py", "Build"),
+        ("tests/usbip/test_example.py", "L2"),
+    ],
+)
+def test_pytest_level_follows_the_directory(traceability, tmp_path, path, level):
+    source = "import pytest\n@pytest.mark.verifies('FR-01')\ndef test_a(): pass\n"
+    root = write_tree(tmp_path, {path: source})
+    assert traceability.main(["--root", str(root), "--output-dir", str(tmp_path / "out")]) == 0
+    matrix = json.loads((tmp_path / "out" / "traceability_matrix.json").read_text())
+    assert matrix["tests"][0]["levels"] == [level]
+
+
+@pytest.mark.parametrize(
     "row, message",
     [
         ("| FR-01 | T | Duplicate. |", "duplicate requirement ID 'FR-01'"),

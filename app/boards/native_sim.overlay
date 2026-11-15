@@ -13,8 +13,10 @@
  * - Provisioning data, emulated and empty: a unit before production.
  * - USB device controller: the virtual device controller of Zephyr, full speed, with endpoint 0
  *   and 7 IN and 7 OUT endpoints as the nRF52840 USBD, on the virtual host controller that it
- *   needs. Nothing runs the host side, so no host enumerates the device. It replaces the USB
- *   controller of native_sim, which serves the previous USB device stack only.
+ *   needs. In the default build nothing runs the host side, so no host enumerates the device.
+ *   With usbip.conf, the Zephyr USB host stack enumerates it on that controller and exports it
+ *   over USB/IP to Linux. It replaces the USB controller of native_sim, which serves the previous
+ *   USB device stack only.
  * - Management interface: the CDC ACM class instance of the badge.
  */
 
