@@ -12,3 +12,52 @@ config TESSERA_INPUT_SERVICE
 	help
 	  Button debounce and gesture detection. Defines the zbus
 	  channels of the module; it runs on the module runtime.
+
+if TESSERA_INPUT_SERVICE
+
+config TESSERA_INPUT_SERVICE_LONG_PRESS_MS
+	int "Long press threshold (ms)"
+	default 1000
+	range 200 5000
+	help
+	  A press held at least this long is a long press. A shorter press
+	  is a short press.
+
+config TESSERA_INPUT_SERVICE_DISCARDED_PRESS_MS
+	int "Discarded press threshold (ms)"
+	default 3000
+	range 400 10000
+	help
+	  A press held at least this long, and released before the
+	  extra-long press threshold, discards its sequence: no gesture.
+	  Must be above the long press threshold.
+
+config TESSERA_INPUT_SERVICE_EXTRA_LONG_PRESS_MS
+	int "Extra-long press threshold (ms)"
+	default 5000
+	range 600 30000
+	help
+	  A press that reaches this time is an extra-long press, recognised
+	  at once when it is the first press of its sequence. Must be above
+	  the discarded press threshold.
+
+config TESSERA_INPUT_SERVICE_SEQUENCE_GAP_MS
+	int "Longest gap between the presses of a sequence (ms)"
+	default 400
+	range 100 2000
+	help
+	  A press that starts at most this long after the previous release
+	  continues the sequence. Otherwise the sequence has ended, and
+	  every gesture except the extra-long press is recognised then.
+
+config TESSERA_INPUT_SERVICE_PASSWORD_PAUSE_MS
+	int "Longest pause of the password gesture (ms)"
+	default 1500
+	range 200 5000
+	help
+	  After a double press, a press that starts more than the sequence
+	  gap and at most this long after the release is the third press of
+	  the password gesture. A double press is recognised this long
+	  after its release. Must be above the sequence gap.
+
+endif # TESSERA_INPUT_SERVICE

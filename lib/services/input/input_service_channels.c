@@ -21,4 +21,6 @@ BUILD_ASSERT(sizeof(struct input_service_event_message) <=
 ZBUS_CHAN_DEFINE(input_service_event_channel, struct input_service_event_message, NULL, NULL,
 		 ZBUS_OBSERVERS_EMPTY,
 		 ZBUS_MSG_INIT(.button = INPUT_SERVICE_BUTTON_BOOT,
+			       .type = INPUT_SERVICE_EVENT_TYPE_PRESS_PHASE,
+			       .phase = INPUT_SERVICE_PRESS_PHASE_RELEASED,
 			       .gesture = INPUT_SERVICE_GESTURE_SHORT_PRESS));

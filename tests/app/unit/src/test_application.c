@@ -238,7 +238,25 @@ static void test_publish_gesture(enum input_service_gesture gesture)
 {
 	const struct input_service_event_message message = {
 		.button = INPUT_SERVICE_BUTTON_BOOT,
+		.type = INPUT_SERVICE_EVENT_TYPE_GESTURE,
 		.gesture = gesture,
+	};
+
+	zassert_ok(zbus_chan_pub(&input_service_event_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish a phase of a BOOT press and wait until the application handled it.
+ *
+ * @param phase Press phase.
+ */
+static void test_publish_press_phase(enum input_service_press_phase phase)
+{
+	const struct input_service_event_message message = {
+		.button = INPUT_SERVICE_BUTTON_BOOT,
+		.type = INPUT_SERVICE_EVENT_TYPE_PRESS_PHASE,
+		.phase = phase,
 	};
 
 	zassert_ok(zbus_chan_pub(&input_service_event_channel, &message, TEST_PUBLISH_TIMEOUT));
@@ -589,6 +607,19 @@ ZTEST(application, test_other_gestures_do_not_change_the_state)
 	zassert_equal(recorded_state_count, 2);
 }
 
+ZTEST(application, test_press_phases_do_not_change_the_state)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_publish_press_phase(INPUT_SERVICE_PRESS_PHASE_PRESSED);
+	test_publish_press_phase(INPUT_SERVICE_PRESS_PHASE_EXTRA_LONG);
+	test_publish_press_phase(INPUT_SERVICE_PRESS_PHASE_RELEASED);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	zassert_equal(recorded_state_count, 2);
+}
+
 /** @verifies FW-09 */
 ZTEST(application, test_reboot_request_quiesces_then_reboots)
 {
@@ -672,6 +703,8 @@ ZTEST(application, test_activity_restarts_the_inactivity_timer)
 	test_restart(&startup);
 	test_sleep(TEST_BEFORE_INACTIVITY_TIMEOUT);
 	test_publish_nfc_event();
+	test_sleep(TEST_BEFORE_INACTIVITY_TIMEOUT);
+	test_publish_press_phase(INPUT_SERVICE_PRESS_PHASE_PRESSED);
 	test_sleep(TEST_BEFORE_INACTIVITY_TIMEOUT);
 	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
 	test_sleep(TEST_BEFORE_INACTIVITY_TIMEOUT);

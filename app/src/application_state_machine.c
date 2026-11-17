@@ -1017,16 +1017,17 @@ void application_state_machine_on_nfc_event(const struct nfc_event_message *mess
  * @brief Handle a message of input_service_event_channel.
  *
  * Provisional gesture map: an extra-long press requests the bootloader (USB power only), a
- * double press requests deep sleep (battery only). Every gesture is an activity.
+ * double press requests deep sleep (battery only). Every press phase and gesture is an activity.
  *
- * @param message Button gesture.
+ * @param message Press phase or gesture of a button.
  */
 void application_state_machine_on_input_service_event(
 	const struct input_service_event_message *message)
 {
 	application_state_machine_inactivity_update(true);
 
-	if (message->button != INPUT_SERVICE_BUTTON_BOOT) {
+	if ((message->type != INPUT_SERVICE_EVENT_TYPE_GESTURE) ||
+	    (message->button != INPUT_SERVICE_BUTTON_BOOT)) {
 		return;
 	}
 
