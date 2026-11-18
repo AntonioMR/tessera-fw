@@ -4,6 +4,7 @@
 
 zephyr_library_named(tessera_input_service)
 zephyr_library_sources(
+  input_service_buttons.c
   input_service_channels.c
   input_service_recogniser.c
 )

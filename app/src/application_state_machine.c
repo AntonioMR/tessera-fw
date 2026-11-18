@@ -33,6 +33,7 @@
 #include <tessera/application.h>
 #include <tessera/module_runtime.h>
 
+#include "application_gesture_map.h"
 #include "application_platform.h"
 #include "application_state_machine.h"
 
@@ -1014,35 +1015,128 @@ void application_state_machine_on_nfc_event(const struct nfc_event_message *mess
 }
 
 /**
+ * @brief Name of a gesture action, for the log.
+ *
+ * @param action Gesture action.
+ *
+ * @return Name.
+ */
+static const char *application_state_machine_action_name(enum application_gesture_action action)
+{
+	switch (action) {
+	case APPLICATION_GESTURE_ACTION_NONE:
+		return "none";
+	case APPLICATION_GESTURE_ACTION_CONFIRM:
+		return "confirm";
+	case APPLICATION_GESTURE_ACTION_REJECT:
+		return "reject";
+	case APPLICATION_GESTURE_ACTION_BLE_ADVERTISING_TOGGLE:
+		return "BLE advertising on or off";
+	case APPLICATION_GESTURE_ACTION_BLE_SCANNING_TOGGLE:
+		return "BLE scanning on or off";
+	case APPLICATION_GESTURE_ACTION_BOOTLOADER:
+		return "bootloader";
+	case APPLICATION_GESTURE_ACTION_DEEP_SLEEP:
+		return "deep sleep";
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1:
+		return "type password 1";
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_2:
+		return "type password 2";
+	default:
+		return "unknown";
+	}
+}
+
+/**
+ * @brief Publish the outcome of a gesture on application_event_channel.
+ *
+ * @param type Accepted or refused.
+ * @param action Action of the gesture.
+ */
+static void
+application_state_machine_publish_gesture_outcome(enum application_event_type type,
+						  enum application_gesture_action action)
+{
+	const struct application_event_message message = {
+		.type = type,
+		.action = action,
+	};
+	int result;
+
+	LOG_INF("Gesture %s: %s",
+		(type == APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED) ? "accepted" : "refused",
+		application_state_machine_action_name(action));
+
+	result = zbus_chan_pub(&application_event_channel, &message,
+			       APPLICATION_STATE_PUBLISH_TIMEOUT);
+	if (result < 0) {
+		LOG_ERR("Cannot publish the gesture outcome (%d)", result);
+	}
+}
+
+/**
+ * @brief Run the action of a gesture and publish its outcome.
+ *
+ * The outcome comes first, so that LED shows "gesture accepted" before the state that follows.
+ * The actions of the confirmations, the BLE switches and the password keyboard are not available
+ * yet: their gestures are refused.
+ *
+ * @param action Action of the gesture.
+ */
+static void application_state_machine_run_gesture_action(enum application_gesture_action action)
+{
+	switch (action) {
+	case APPLICATION_GESTURE_ACTION_NONE:
+		break;
+	case APPLICATION_GESTURE_ACTION_BOOTLOADER:
+		application_state_machine_publish_gesture_outcome(
+			APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED, action);
+		application_state_machine_run_event(
+			APPLICATION_STATE_MACHINE_EVENT_BOOTLOADER_REQUEST);
+		break;
+	case APPLICATION_GESTURE_ACTION_DEEP_SLEEP:
+		application_state_machine_publish_gesture_outcome(
+			APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED, action);
+		application_state_machine_run_event(
+			APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST);
+		break;
+	default:
+		application_state_machine_publish_gesture_outcome(
+			APPLICATION_EVENT_TYPE_GESTURE_REFUSED, action);
+		break;
+	}
+}
+
+/**
  * @brief Handle a message of input_service_event_channel.
  *
- * Provisional gesture map: an extra-long press requests the bootloader (USB power only), a
- * double press requests deep sleep (battery only). Every press phase and gesture is an activity.
+ * Every press phase and gesture is an activity. A gesture runs the action that the gesture map
+ * gives for the buttons of the board, the power source and the lifecycle state. No user mode is
+ * active yet: no confirmation is pending and no password is being typed.
  *
  * @param message Press phase or gesture of a button.
  */
 void application_state_machine_on_input_service_event(
 	const struct input_service_event_message *message)
 {
+	struct application_gesture_map_context gesture_context;
+
 	application_state_machine_inactivity_update(true);
 
-	if ((message->type != INPUT_SERVICE_EVENT_TYPE_GESTURE) ||
-	    (message->button != INPUT_SERVICE_BUTTON_BOOT)) {
+	if (message->type != INPUT_SERVICE_EVENT_TYPE_GESTURE) {
 		return;
 	}
 
-	switch (message->gesture) {
-	case INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS:
-		application_state_machine_run_event(
-			APPLICATION_STATE_MACHINE_EVENT_BOOTLOADER_REQUEST);
-		break;
-	case INPUT_SERVICE_GESTURE_DOUBLE_PRESS:
-		application_state_machine_run_event(
-			APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST);
-		break;
-	default:
-		break;
-	}
+	gesture_context = (struct application_gesture_map_context){
+		.button_count = input_service_button_count(),
+		.power_source = application_context.power_source,
+		.lifecycle_state = application_context.lifecycle_state,
+		.confirmation_pending = false,
+		.typing = false,
+	};
+
+	application_state_machine_run_gesture_action(
+		application_gesture_map(message->button, message->gesture, &gesture_context));
 }
 
 /**

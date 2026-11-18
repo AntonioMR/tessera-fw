@@ -30,6 +30,8 @@
 #ifndef TESSERA_INPUT_SERVICE_H_
 #define TESSERA_INPUT_SERVICE_H_
 
+#include <stddef.h>
+
 #include <zephyr/zbus/zbus.h>
 
 #ifdef __cplusplus
@@ -84,6 +86,8 @@ enum input_service_gesture {
 	INPUT_SERVICE_GESTURE_SHORT_THEN_LONG_PRESS,
 	/** Three or more short presses. */
 	INPUT_SERVICE_GESTURE_MULTIPLE_PRESS,
+	/** Number of gestures. Not a gesture. */
+	INPUT_SERVICE_GESTURE_COUNT,
 };
 
 /** Message of input_service_event_channel. */
@@ -100,6 +104,15 @@ struct input_service_event_message {
 
 /** Press phases and gestures of the buttons. Published by the input service only. */
 ZBUS_CHAN_DECLARE(input_service_event_channel);
+
+/**
+ * @brief Number of buttons of the board.
+ *
+ * A constant of the devicetree: BOOT, and USER when the board has a user_button node.
+ *
+ * @return 1 (BOOT) or 2 (BOOT and USER).
+ */
+size_t input_service_button_count(void);
 
 #ifdef __cplusplus
 }

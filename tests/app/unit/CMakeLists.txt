@@ -13,7 +13,9 @@ set(APPLICATION_SOURCE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../../app/src)
 target_include_directories(app PRIVATE ${APPLICATION_SOURCE_DIRECTORY})
 target_sources(app PRIVATE
   src/test_application.c
+  src/test_gesture_map.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
+  ${APPLICATION_SOURCE_DIRECTORY}/application_gesture_map.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_module.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_state_machine.c
 )

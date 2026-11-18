@@ -41,6 +41,7 @@
 #define TEST_SERVICE_QUEUE_STACK_SIZE 1024
 #define TEST_PUBLISH_TIMEOUT          K_MSEC(100)
 #define TEST_RECORDED_STATES_MAX      16
+#define TEST_RECORDED_EVENTS_MAX      8
 
 /* Past the quiesce timeout and the inactivity timeout of prj.conf. */
 #define TEST_AFTER_QUIESCE_TIMEOUT K_MSEC(CONFIG_TESSERA_APPLICATION_QUIESCE_TIMEOUT_MS + 100)
@@ -92,6 +93,28 @@ static void test_on_application_state(const struct zbus_channel *channel)
 
 ZBUS_LISTENER_DEFINE(test_application_state_listener, test_on_application_state);
 ZBUS_CHAN_ADD_OBS(application_state_channel, test_application_state_listener, 1);
+
+/** Application events published since the last reset of the recorder. */
+static struct application_event_message recorded_events[TEST_RECORDED_EVENTS_MAX];
+static size_t recorded_event_count;
+
+/**
+ * @brief Record each application event. Runs in the publisher context: the application queue.
+ *
+ * @param channel application_event_channel.
+ */
+static void test_on_application_event(const struct zbus_channel *channel)
+{
+	const struct application_event_message *message = zbus_chan_const_msg(channel);
+
+	if (recorded_event_count < ARRAY_SIZE(recorded_events)) {
+		recorded_events[recorded_event_count] = *message;
+	}
+	recorded_event_count++;
+}
+
+ZBUS_LISTENER_DEFINE(test_application_event_listener, test_on_application_event);
+ZBUS_CHAN_ADD_OBS(application_event_channel, test_application_event_listener, 1);
 
 /** Work item that runs a test function on the application queue. */
 struct test_application_call {
@@ -147,7 +170,24 @@ static void test_restart(const struct application_startup_result *startup_result
 {
 	test_application_drain();
 	recorded_state_count = 0;
+	recorded_event_count = 0;
 	test_application_call(startup_result);
+}
+
+/**
+ * @brief Check the only application event recorded since the last restart.
+ *
+ * @param type Expected type.
+ * @param action Expected gesture action.
+ */
+static void test_assert_single_event(enum application_event_type type,
+				     enum application_gesture_action action)
+{
+	zassert_equal(recorded_event_count, 1, "%zu application events", recorded_event_count);
+	zassert_equal(recorded_events[0].type, type, "event type %d, expected %d",
+		      recorded_events[0].type, type);
+	zassert_equal(recorded_events[0].action, action, "action %d, expected %d",
+		      recorded_events[0].action, action);
 }
 
 /**
@@ -578,6 +618,8 @@ ZTEST(application, test_extra_long_press_with_vbus_requests_the_bootloader)
 
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER,
 			  APPLICATION_RUN_SUBSTATE_NONE);
+	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
+				 APPLICATION_GESTURE_ACTION_BOOTLOADER);
 }
 
 /** @verifies FR-09, SW-10 */
@@ -592,6 +634,7 @@ ZTEST(application, test_bootloader_request_on_battery_is_ignored)
 
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
 	zassert_equal(recorded_state_count, 2);
+	zassert_equal(recorded_event_count, 0, "a gesture without action has an outcome");
 }
 
 ZTEST(application, test_other_gestures_do_not_change_the_state)
@@ -605,6 +648,45 @@ ZTEST(application, test_other_gestures_do_not_change_the_state)
 
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
 	zassert_equal(recorded_state_count, 2);
+}
+
+/** @verifies SW-10 */
+ZTEST(application, test_gesture_without_an_action_has_no_outcome)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	/* No confirmation is pending: short and multiple presses have nothing to act on. */
+	test_restart(&startup);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_MULTIPLE_PRESS);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+
+	zassert_equal(recorded_event_count, 0, "%zu application events", recorded_event_count);
+}
+
+ZTEST(application, test_gesture_whose_action_is_not_available_is_refused)
+{
+	static const struct {
+		enum input_service_gesture gesture;
+		enum application_gesture_action action;
+	} cases[] = {
+		{INPUT_SERVICE_GESTURE_LONG_PRESS,
+		 APPLICATION_GESTURE_ACTION_BLE_ADVERTISING_TOGGLE},
+		{INPUT_SERVICE_GESTURE_SHORT_THEN_LONG_PRESS,
+		 APPLICATION_GESTURE_ACTION_BLE_SCANNING_TOGGLE},
+		{INPUT_SERVICE_GESTURE_PASSWORD, APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1},
+	};
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	for (size_t index = 0; index < ARRAY_SIZE(cases); index++) {
+		test_restart(&startup);
+		test_publish_gesture(cases[index].gesture);
+
+		test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_REFUSED,
+					 cases[index].action);
+		test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN,
+				  APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	}
 }
 
 ZTEST(application, test_press_phases_do_not_change_the_state)
@@ -660,6 +742,8 @@ ZTEST(application, test_double_press_on_battery_quiesces_then_powers_off)
 	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
 
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF, APPLICATION_RUN_SUBSTATE_NONE);
+	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
+				 APPLICATION_GESTURE_ACTION_DEEP_SLEEP);
 	zassert_equal(application_platform_power_off_fake.call_count, 0, "off before quiesce");
 
 	test_publish_services(true, true);

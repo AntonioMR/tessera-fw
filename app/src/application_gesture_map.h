@@ -1,0 +1,77 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Application: gesture map, the action of each button gesture.
+ *
+ * A pure function of the gesture and of the facts of the application: the buttons of the board,
+ * the power source, the lifecycle state and the user modes.
+ *
+ * With one button (BOOT):
+ *
+ * | Gesture               | USB power             | Battery               |
+ * |-----------------------|-----------------------|-----------------------|
+ * | Short press           | Confirm               | Confirm               |
+ * | Double press          | -                     | Deep sleep            |
+ * | Long press            | BLE advertising       | BLE advertising       |
+ * | Extra-long press      | Bootloader            | -                     |
+ * | Password gesture      | Type password 1       | -                     |
+ * | Short then long press | BLE scanning          | -                     |
+ * | Multiple press        | Reject                | Reject                |
+ *
+ * With two buttons, BOOT keeps these actions except deep sleep, and USER has:
+ *
+ * | Gesture               | USB power             | Battery               |
+ * |-----------------------|-----------------------|-----------------------|
+ * | Short press           | Confirm               | Confirm               |
+ * | Extra-long press      | -                     | Deep sleep            |
+ * | Password gesture      | Type password 2       | -                     |
+ * | Multiple press        | Reject                | Reject                |
+ *
+ * Rules over the tables:
+ * - Confirm and reject act only while a confirmation is pending. Meanwhile every other gesture is
+ *   ignored, except the extra-long press, which keeps its action.
+ * - While a password is being typed, every gesture is ignored.
+ * - In Error, only the bootloader and deep sleep act. In the other states that are not Run, no
+ *   gesture acts.
+ */
+
+#ifndef TESSERA_APPLICATION_GESTURE_MAP_H_
+#define TESSERA_APPLICATION_GESTURE_MAP_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#include <tessera/application.h>
+#include <tessera/input_service.h>
+#include <tessera/power.h>
+
+/** Facts of the application that select the action of a gesture. */
+struct application_gesture_map_context {
+	/** Number of buttons of the board: 1 (BOOT) or 2 (BOOT and USER). */
+	size_t button_count;
+	/** Power source. */
+	enum power_source power_source;
+	/** Lifecycle state. */
+	enum application_lifecycle_state lifecycle_state;
+	/** A request waits for a confirmation on a button. */
+	bool confirmation_pending;
+	/** A password is being typed. */
+	bool typing;
+};
+
+/**
+ * @brief Action of a gesture.
+ *
+ * @param button Button of the gesture.
+ * @param gesture Gesture.
+ * @param context Facts of the application.
+ *
+ * @return Action, APPLICATION_GESTURE_ACTION_NONE when the gesture is ignored.
+ */
+enum application_gesture_action
+application_gesture_map(enum input_service_button button, enum input_service_gesture gesture,
+			const struct application_gesture_map_context *context);
+
+#endif /* TESSERA_APPLICATION_GESTURE_MAP_H_ */

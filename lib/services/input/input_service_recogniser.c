@@ -272,6 +272,12 @@ static void input_service_recogniser_handle_due(struct input_service_recogniser 
 	recogniser->sequence = INPUT_SERVICE_RECOGNISER_SEQUENCE_IDLE;
 }
 
+/**
+ * @brief Initialise a recogniser: released, no sequence.
+ *
+ * @param recogniser Recogniser.
+ * @param button Button reported in the events.
+ */
 void input_service_recogniser_init(struct input_service_recogniser *recogniser,
 				   enum input_service_button button)
 {
@@ -281,6 +287,13 @@ void input_service_recogniser_init(struct input_service_recogniser *recogniser,
 	};
 }
 
+/**
+ * @brief Handle a press: the due deadlines first, then the pressed phase.
+ *
+ * @param recogniser Recogniser.
+ * @param now_ms Time of the press.
+ * @param[out] output Events.
+ */
 void input_service_recogniser_press(struct input_service_recogniser *recogniser, int64_t now_ms,
 				    struct input_service_recogniser_output *output)
 {
@@ -306,6 +319,13 @@ void input_service_recogniser_press(struct input_service_recogniser *recogniser,
 	input_service_recogniser_emit_phase(recogniser, output, INPUT_SERVICE_PRESS_PHASE_PRESSED);
 }
 
+/**
+ * @brief Handle a release: the due deadlines first, then the released phase and the new sequence.
+ *
+ * @param recogniser Recogniser.
+ * @param now_ms Time of the release.
+ * @param[out] output Events.
+ */
 void input_service_recogniser_release(struct input_service_recogniser *recogniser, int64_t now_ms,
 				      struct input_service_recogniser_output *output)
 {
@@ -332,6 +352,13 @@ void input_service_recogniser_release(struct input_service_recogniser *recognise
 	recogniser->release_time_ms = now_ms;
 }
 
+/**
+ * @brief Handle the deadlines due at a time.
+ *
+ * @param recogniser Recogniser.
+ * @param now_ms Current time.
+ * @param[out] output Events.
+ */
 void input_service_recogniser_advance(struct input_service_recogniser *recogniser, int64_t now_ms,
 				      struct input_service_recogniser_output *output)
 {
@@ -339,6 +366,13 @@ void input_service_recogniser_advance(struct input_service_recogniser *recognise
 	input_service_recogniser_handle_due(recogniser, now_ms, output);
 }
 
+/**
+ * @brief Time of the next deadline: press threshold while held, end of the sequence while released.
+ *
+ * @param recogniser Recogniser.
+ *
+ * @return Deadline, or INPUT_SERVICE_RECOGNISER_NO_DEADLINE.
+ */
 int64_t input_service_recogniser_next_deadline(const struct input_service_recogniser *recogniser)
 {
 	const uint8_t reached_threshold_count = recogniser->reached_threshold_count;

@@ -3,10 +3,11 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Application: system lifecycle state, broadcast to the services on application_state_channel.
+ * Application: system lifecycle state, broadcast to the services on application_state_channel,
+ * and outcomes of the button gestures, on application_event_channel.
  *
- * The application does not send commands to the services. Each service observes this channel and
- * implements its own reaction to each state.
+ * The application does not send commands to the services. Each service observes these channels
+ * and implements its own reaction to each state and event.
  */
 
 #ifndef TESSERA_APPLICATION_H_
@@ -81,8 +82,49 @@ struct application_state_message {
 	bool upload_window_open;
 };
 
+/** Action of a button gesture, from the gesture map of the application. */
+enum application_gesture_action {
+	/** No action: the gesture is ignored. */
+	APPLICATION_GESTURE_ACTION_NONE,
+	/** Confirm the pending request. */
+	APPLICATION_GESTURE_ACTION_CONFIRM,
+	/** Reject the pending request. */
+	APPLICATION_GESTURE_ACTION_REJECT,
+	/** Switch BLE advertising on or off. */
+	APPLICATION_GESTURE_ACTION_BLE_ADVERTISING_TOGGLE,
+	/** Switch BLE scanning on or off. */
+	APPLICATION_GESTURE_ACTION_BLE_SCANNING_TOGGLE,
+	/** Reboot into the bootloader. */
+	APPLICATION_GESTURE_ACTION_BOOTLOADER,
+	/** Enter deep sleep (System OFF). */
+	APPLICATION_GESTURE_ACTION_DEEP_SLEEP,
+	/** Type password 1, the password of BOOT. */
+	APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1,
+	/** Type password 2, the password of USER. */
+	APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_2,
+};
+
+/** Type of an event of application_event_channel. */
+enum application_event_type {
+	/** A gesture had an action, which runs. */
+	APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
+	/** A gesture had an action that cannot run now. */
+	APPLICATION_EVENT_TYPE_GESTURE_REFUSED,
+};
+
+/** Message of application_event_channel. */
+struct application_event_message {
+	/** Type of the event. */
+	enum application_event_type type;
+	/** Action of the gesture. */
+	enum application_gesture_action action;
+};
+
 /** State of the application. Published by the application only. */
 ZBUS_CHAN_DECLARE(application_state_channel);
+
+/** Outcomes of the button gestures. Published by the application only. */
+ZBUS_CHAN_DECLARE(application_event_channel);
 
 #ifdef __cplusplus
 }
