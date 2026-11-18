@@ -15,6 +15,41 @@ config TESSERA_INPUT_SERVICE
 
 if TESSERA_INPUT_SERVICE
 
+config TESSERA_INPUT_SERVICE_MODULE
+	bool "Input service module"
+	default y
+	depends on INPUT_GPIO_KEYS
+	depends on $(dt_nodelabel_enabled,boot_button)
+	help
+	  Work queue of the input service. It reads the buttons of the
+	  board, the gpio-keys children with the node labels boot_button
+	  and, when the board has it, user_button, through the input
+	  subsystem, and recognises their gestures. Without it only the
+	  zbus channels and the gesture recogniser of the service are
+	  built.
+
+if TESSERA_INPUT_SERVICE_MODULE
+
+config TESSERA_INPUT_SERVICE_QUEUE_PRIORITY
+	int "Priority of the input service queue"
+	default 4
+	help
+	  Priority of the work queue of the input service. Above the
+	  application queue, so that the timing of the presses is not
+	  delayed by the other modules.
+
+config TESSERA_INPUT_SERVICE_QUEUE_STACK_SIZE
+	int "Stack size of the input service queue"
+	default 1024
+	help
+	  Stack size of the work queue of the input service, in bytes.
+
+module = TESSERA_INPUT_SERVICE
+module-str = Input service
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_INPUT_SERVICE_MODULE
+
 config TESSERA_INPUT_SERVICE_LONG_PRESS_MS
 	int "Long press threshold (ms)"
 	default 1000

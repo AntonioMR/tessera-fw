@@ -7,3 +7,6 @@ zephyr_library_sources(
   input_service_channels.c
   input_service_recogniser.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_INPUT_SERVICE_MODULE
+  input_service_module.c
+)

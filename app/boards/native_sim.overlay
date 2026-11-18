@@ -7,6 +7,9 @@
  *
  * - Hardware-revision straps (HW_VER_0, HW_VER_1, HW_VER_2) on the GPIO emulator. The emulated
  *   inputs read 0: revision 0.
+ * - BOOT button on the GPIO emulator, active high so that it reads released at start (the
+ *   emulated inputs read 0). Nothing drives the pin: the tests press the button with the
+ *   `input report` shell command, which reports its key code to the input subsystem.
  * - ST25DV NFC tag on the I2C emulation controller, with its GPO and low-power-down lines.
  * - STSAFE-A120 secure element on the same controller (a dedicated bus on the badge), with its
  *   supply switch and RESET line, and the supply timing of the badge.
@@ -22,6 +25,7 @@
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/i2c/i2c.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
 
 /delete-node/ &zephyr_udc0;
 
@@ -42,6 +46,17 @@
 				compatible = "zephyr,cdc-acm-uart";
 				label = "Tessera Management";
 			};
+		};
+	};
+
+	buttons {
+		compatible = "gpio-keys";
+		debounce-interval-ms = <30>;
+
+		boot_button: button_0 {
+			gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
+			label = "BOOT microswitch";
+			zephyr,code = <INPUT_KEY_0>;
 		};
 	};
 

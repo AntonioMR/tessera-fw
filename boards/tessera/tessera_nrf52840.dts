@@ -44,6 +44,7 @@
 	/* SW2 to GND with external 510k pull-up (R37). SW1 is the nRESET switch. */
 	buttons {
 		compatible = "gpio-keys";
+		debounce-interval-ms = <30>;
 
 		boot_button: button_0 {
 			gpios = <&gpio0 25 GPIO_ACTIVE_LOW>;

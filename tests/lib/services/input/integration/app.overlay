@@ -1,0 +1,32 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Two buttons on the GPIO emulator, BOOT and USER, active high so that they read released at
+ * start (the emulated inputs read 0).
+ *
+ * no-disconnect: gpio-keys keeps its pins as inputs while it is suspended. The GPIO emulator sets
+ * input pins only, and the suite presses BOOT before the service resumes gpio-keys.
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+	buttons {
+		compatible = "gpio-keys";
+		debounce-interval-ms = <30>;
+		no-disconnect;
+
+		boot_button: button_0 {
+			gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
+			zephyr,code = <INPUT_KEY_0>;
+		};
+
+		user_button: button_1 {
+			gpios = <&gpio0 26 GPIO_ACTIVE_HIGH>;
+			zephyr,code = <INPUT_KEY_1>;
+		};
+	};
+};
