@@ -86,7 +86,7 @@ Requirements derived from the firmware architecture.
 | FW-12 | T | Each runtime parameter SHALL have a Kconfig default and a valid range. A stored value SHALL override the default at boot, values outside the range SHALL be rejected, and a value SHALL be persisted only when changed through the management interface. |
 | FW-13 | T | At boot the application SHALL run a self-test. An image in test mode SHALL be confirmed only when the self-test passes, and SHALL otherwise be left unconfirmed so the bootloader reverts it. |
 | FW-14 | T | At boot the application SHALL compare the hardware-revision straps with the revision it was built for, and SHALL treat a mismatch as a self-test failure. |
-| FW-15 | T | Image uploads over USB and BLE SHALL be accepted only while the upload window is open. The window SHALL be opened by the confirmation gesture and closed after a timeout or when the upload ends. |
+| FW-15 | T | Image uploads over USB and BLE SHALL be accepted only while the upload window is open. The window SHALL be opened by an upload request that the user confirms on a card button, and closed after a timeout or when the upload ends. |
 | FW-16 | T | The management interface over BLE SHALL be available to bonded centrals only. |
 | FW-17 | T | MCUboot SHALL lock its own slots (S0, S1) against reading and writing before starting the application. |
 | FW-18 | T | Serial recovery SHALL reset and boot a valid application after 5 minutes without activity. A reset from the RESET button SHALL NOT enter recovery. |
