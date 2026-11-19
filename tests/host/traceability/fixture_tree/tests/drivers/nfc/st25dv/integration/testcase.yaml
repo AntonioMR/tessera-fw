@@ -1,8 +1,9 @@
-# Traceability script fixture, not a real suite: Twister skips it.
+# Traceability script fixture, not a real suite: Twister skips it. Its scenario names start with
+# "fixture." so that they never clash with a real suite: Twister rejects a duplicate name.
 common:
   tags: integration st25dv
 tests:
-  tessera.drivers.nfc.st25dv.integration.hardware:
+  fixture.drivers.nfc.st25dv.integration.hardware:
     tags: needs-hw
     platform_allow: tessera/nrf52840
     skip: true
