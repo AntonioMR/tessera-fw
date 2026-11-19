@@ -24,6 +24,11 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Connect USB Power, Disconnect USB Power: plug and unplug the USB cable,
 ...                 before power-up or while the badge runs
 ...                 - Power Up The Badge, Power Down The Badge
+...                 - Press Button: a button (BOOT) pressed, held and released, one or more
+...                 times, with the timing given in seconds of badge time; a whole gesture is
+...                 one call. The application must have started
+...                 - Hold Button, Release Button: a button kept pressed until its release;
+...                 before power-up, pressed when the badge starts
 ...                 - Log Should Show: a line of the debug image log, in order
 ...                 - Log Line Values: the values that a regular expression captures from the next
 ...                 log line that it matches

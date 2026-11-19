@@ -28,6 +28,11 @@ ${HARDWARE_REVISION_STRAPS}     3
 
 # Virtual time after which the application has started, from power-up
 ${APPLICATION_START_TIME}       3
+
+# Pulse that primes a button before it is pressed (see Prime Button), and the time for the
+# debounce of gpio-keys (30 ms) to end after it
+${BUTTON_PRIME_PULSE}           0.001
+${BUTTON_PRIME_SETTLE}          0.1
 # Application slot (primary) of the flash layout
 ${APPLICATION_SLOT_START}       0x30000
 ${APPLICATION_SLOT_END}         0x94000
@@ -80,6 +85,7 @@ Prepare The Badge With A Test Image
     Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
 
 Create The Machine With An Erased Flash State
+    Set Test Variable    ${BADGE_POWERED}    ${False}
     Reset Emulation
     # Monitor paths cannot hold spaces
     ${test_directory}=    Evaluate    $TEST_NAME.replace(" ", "_")
@@ -114,12 +120,73 @@ Disconnect USB Power
 
 Power Up The Badge
     Start Emulation
+    Set Test Variable    ${BADGE_POWERED}    ${True}
 
 Power Down The Badge
     [Documentation]    Stops the badge and resets the machine: the next power-up boots from the
     ...    reset vector. The flash and the UICR keep their content.
     Execute Command    pause
     Execute Command    machine Reset
+    Set Test Variable    ${BADGE_POWERED}    ${False}
+
+Press Button
+    [Documentation]    Presses a button ${times} times, each press held ${held} seconds and the
+    ...    presses ${gap} seconds apart, in virtual time, then lets the badge run. The badge
+    ...    must be powered up, with the application started.
+    [Arguments]    ${button}    ${held}=0.1    ${times}=1    ${gap}=0.2
+    ${input}=    Button Input    ${button}
+    Should Be True    ${BADGE_POWERED}    Power up the badge before pressing a button
+    Execute Command    pause
+    Prime Button    ${input}
+    FOR    ${index}    IN RANGE    ${times}
+        IF    ${index} > 0    Execute Command    emulation RunFor "${gap}"
+        Execute Command    board_input "${input}" "asserted"
+        Execute Command    emulation RunFor "${held}"
+        Execute Command    board_input "${input}" "released"
+    END
+    Start Emulation
+
+Hold Button
+    [Documentation]    Presses a button and keeps it pressed. Before power-up, the button is
+    ...    pressed when the badge starts.
+    [Arguments]    ${button}
+    ${input}=    Button Input    ${button}
+    IF    ${BADGE_POWERED}
+        Execute Command    pause
+        Prime Button    ${input}
+        Execute Command    board_input "${input}" "asserted"
+        Start Emulation
+    ELSE
+        Execute Command    board_input "${input}" "asserted"
+    END
+
+Release Button
+    [Documentation]    Releases a button.
+    [Arguments]    ${button}
+    ${input}=    Button Input    ${button}
+    Execute Command    board_input "${input}" "released"
+
+Button Input
+    [Documentation]    The board input of a button (renode/board_inputs.py).
+    [Arguments]    ${button}
+    IF    "${button}" != "BOOT"
+        Fail    Button ${button} is not on the Renode platform
+    END
+    RETURN    boot_button
+
+Prime Button
+    [Documentation]    Workaround for the GPIOTE model of Renode 1.17, which misses the first edge
+    ...    of a pin after its event channel is configured when that edge goes from high to low:
+    ...    the press of BOOT, active low. A pulse of ${BUTTON_PRIME_PULSE} seconds before the
+    ...    press ends with a rising edge, which the model reports. The debounce of gpio-keys
+    ...    then reads the button released, as before, so the pulse gives no input event,
+    ...    whether the model misses its falling edge or not. The machine must be paused; it
+    ...    stays paused. docs/renode_platform.md, section 6.
+    [Arguments]    ${input}
+    Execute Command    board_input "${input}" "asserted"
+    Execute Command    emulation RunFor "${BUTTON_PRIME_PULSE}"
+    Execute Command    board_input "${input}" "released"
+    Execute Command    emulation RunFor "${BUTTON_PRIME_SETTLE}"
 
 Log Should Show
     [Documentation]    Waits for the next log line that contains the text, on the console UART.

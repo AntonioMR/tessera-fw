@@ -413,7 +413,8 @@ jobs:
           else
             echo "::warning::No Twister report: Ztest results are reported as not run"
           fi
-          # JUnit reports of the Twister scenarios with the pytest harness (tests/usbip/).
+          # JUnit reports of the Twister scenarios with the pytest harness (tests/usbip/,
+          # tests/buttons/).
           while IFS= read -r report; do
             results+=(--junit "${report}")
           done < <(find build/twister -name report.xml 2> /dev/null)

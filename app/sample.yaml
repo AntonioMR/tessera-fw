@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Build types of the application. On native_sim the debug image runs and must log its start-up
-# transitions, and the USB/IP build exports its USB device to Linux for the tests of
-# tests/usbip/ (tag usbip: they need the USB/IP set-up of tests/README.md); the tessera/nrf52840
-# images are built with the boot chain (sysbuild).
+# transitions, the USB/IP build exports its USB device to Linux for the tests of tests/usbip/
+# (tag usbip: they need the USB/IP set-up of tests/README.md), and the shell build lets the tests
+# of tests/buttons/ press the buttons; the tessera/nrf52840 images are built with the boot chain
+# (sysbuild).
 
 sample:
   name: Tessera application
@@ -45,6 +46,23 @@ tests:
       pytest_root:
         - "../tests/usbip"
       pytest_dut_scope: session
+    timeout: 180
+
+  tessera.application.buttons:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - integration
+      - input
+    extra_args:
+      - EXTRA_CONF_FILE="debug.conf;native_sim_shell.conf"
+    harness: pytest
+    harness_config:
+      pytest_root:
+        - "../tests/buttons"
+      pytest_dut_scope: function
     timeout: 180
 
   tessera.application.build.debug.tessera:

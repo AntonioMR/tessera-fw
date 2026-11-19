@@ -7,7 +7,7 @@ suite follows.
 | Level | What it tests | Where | Tools |
 |-------|---------------|-------|-------|
 | L1 Unit | One module in isolation, with FFF fakes for everything below it | `tests/lib/…/unit/`, `tests/drivers/…/unit/` | Ztest, Twister, FFF |
-| L2 Integration | Several real modules together: drivers against their emulators, services on real drivers; the USB device on the Linux USB stack | `tests/lib/…/integration/`, `tests/drivers/…/integration/`, `tests/integration/`, `tests/usbip/` | Ztest, Twister, Zephyr emulators; pytest and USB/IP |
+| L2 Integration | Several real modules together: drivers against their emulators, services on real drivers; the USB device on the Linux USB stack; the application driven through its shell | `tests/lib/…/integration/`, `tests/drivers/…/integration/`, `tests/integration/`, `tests/usbip/`, `tests/buttons/` | Ztest, Twister, Zephyr emulators; pytest, USB/IP and the Zephyr shell |
 | L3 Virtual system | The complete image on an emulated nRF52840 | `tests/system/` | Robot Framework, Renode |
 | L4 Hardware-in-the-loop | The prototype on the bench | `tests/system/`, Ztest suites tagged `needs-hw` | Robot Framework, Twister |
 
@@ -34,6 +34,8 @@ tests/
 ├── integration/                    L2, scenarios spanning several modules
 ├── usbip/                          L2, the USB device of the application on the Linux USB stack
 │                                   over USB/IP (pytest harness of tessera.application.usbip)
+├── buttons/                        L2, the button gestures of the application, pressed through
+│                                   its shell (pytest harness of tessera.application.buttons)
 ├── system/                         L3 and L4, Robot Framework suites and keywords
 ├── build/                          pytest checks on the release build output
 └── host/                           pytest suites of the host scripts and tools
@@ -134,6 +136,21 @@ Limitations:
 - Native simulator offloaded sockets (NSOS) cannot carry USB/IP: a connection blocks the whole
   simulation in a host `recv()`. `usbip.conf` uses the TAP interface instead.
 - A device left attached after a crash: `sudo firmware/scripts/usbip_device.sh detach`.
+
+Button tests (L2, `tests/buttons/`): the scenario `tessera.application.buttons` builds the debug
+application for `native_sim` with `app/native_sim_shell.conf`, which puts the Zephyr shell on the
+standard input and output of the process, and starts it again for each test. The tests press
+BOOT with the shell command `input report 1 11 <1|0>`: a key event with the key code of BOOT
+(`INPUT_KEY_0`), pressed or released, which reaches the input service as a press of the
+gpio-keys driver does. They read the log of the application. `native_sim` runs in real time, so
+the sleeps of a test are the times of its presses. No set-up is needed.
+
+```bash
+west twister -T firmware/app -p native_sim -s tessera.application.buttons --outdir twister-out
+```
+
+A manual session: build the same image (`-DEXTRA_CONF_FILE="debug.conf;native_sim_shell.conf"`),
+run `zephyr.exe` and type the commands at the `uart:~$` prompt.
 
 Host script tests and the traceability matrix (Python dependencies in
 `scripts/requirements-traceability.txt` and `scripts/requirements-coverage.txt`):
@@ -280,8 +297,8 @@ ZTEST(version_hardware_revision, test_check_fails_on_mismatching_revision)
 - `scripts/generate_traceability_matrix.py` reads the annotation and links it to the Twister
   result. It fails on an unknown or withdrawn ID and on a malformed annotation.
 - A test without annotation is valid: many tests verify design details, not requirements.
-- A pytest test (`tests/usbip/`) carries a marker instead, `@pytest.mark.verifies("COM-04")`,
-  linked to its JUnit result.
+- A pytest test (`tests/usbip/`, `tests/buttons/`) carries a marker instead,
+  `@pytest.mark.verifies("COM-04")`, linked to its JUnit result.
 
 ### Unstable tests
 
