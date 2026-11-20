@@ -28,6 +28,8 @@ CodeChecker version | awk '/Base package version/ && !shown { print; shown = 1 }
 clang --version | awk 'NR == 1'
 clang-tidy --version | awk '/LLVM version/'
 cppcheck --version
+echo "Doxygen $(doxygen --version)"
+dot -V 2>&1
 
 rm -rf "${output_directory}"
 

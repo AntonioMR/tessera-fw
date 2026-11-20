@@ -37,6 +37,8 @@ and the same commands.
 | pre-commit | 4.6.2 | Commit hooks of the coding standard |
 | CodeChecker | 6.29.1 | Static analysis driver (Zephyr SCA variant `codechecker`) |
 | clang, clang-tidy, cppcheck | Ubuntu 24.04 | Analyzers run by CodeChecker |
+| Doxygen | 1.15.0 | API documentation, the version of the Zephyr documentation of NCS v3.4.1 |
+| Graphviz | Ubuntu 24.04 | Diagrams of the API documentation, drawn by Doxygen with `dot` |
 | imgtool | from the NCS sources (`deps/bootloader/mcuboot/scripts/`) | Image signing, used by the build |
 
 The Python packages of the repository scripts are pinned in `scripts/requirements-*.txt`, the
@@ -50,7 +52,7 @@ other test tools in `.devcontainer/requirements-image.txt` and the static analys
 - Docker Engine, with your user in the `docker` group (`sudo usermod -aG docker $USER`, then log
   in again).
 - git.
-- About 13 GB of free disk: 6.5 GB for the image, 4 GB for `deps/`, the rest for builds.
+- About 14 GB of free disk: 7.5 GB for the image, 4 GB for `deps/`, the rest for builds.
 - Optional: VS Code with the **Dev Containers** extension (`ms-vscode-remote.remote-containers`).
 
 The NCS toolchain, nrfutil and the host packages of the native setup are **not** needed.
@@ -161,7 +163,8 @@ would then use their `python3` for the build. They are reached through these com
 | `smpmgr` | MCUmgr SMP client |
 | `pre-commit` | The commit hooks (`pre-commit run --all-files`) |
 | `CodeChecker` | CodeChecker, found on the `PATH` by the Zephyr static analysis integration |
-| `without-toolchain-environment` | Runs a command with the system tools first on the `PATH` and without the toolchain variables (`LD_LIBRARY_PATH`, `PERL5LIB`, `GIT_EXEC_PATH`…), which break the system Python, Perl and git. `pre-commit` and `CodeChecker` run through it |
+| `doxygen` | Doxygen, from `/opt/doxygen` |
+| `without-toolchain-environment` | Runs a command with the system tools first on the `PATH` and without the toolchain variables (`LD_LIBRARY_PATH`, `PERL5LIB`, `GIT_EXEC_PATH`…), which break the system Python, Perl and git, and make Graphviz load the toolchain libraries. `pre-commit`, `CodeChecker` and `doxygen` run through it |
 
 ---
 

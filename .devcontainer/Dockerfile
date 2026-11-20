@@ -19,9 +19,11 @@
 FROM ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.1@sha256:45b97cad97a9967c52d77d1d1a0f7dd8fe027edd17c05c3eda2eeadc23729418
 
 ARG NCS_VERSION=v3.4.1
-ARG IMAGE_REVISION=4
+ARG IMAGE_REVISION=5
 ARG RENODE_VERSION=1.17.0
 ARG RENODE_SHA256=4ba7c68b59e2447f188ef4b4b112fcccd2802582c460beedceb63b84e5605a5f
+ARG DOXYGEN_VERSION=1.15.0
+ARG DOXYGEN_SHA256=0ec2e5b2c3cd82b7106d19cb42d8466450730b8cb7a9e85af712be38bf4523a1
 
 LABEL org.opencontainers.image.source=https://github.com/AntonioMR/tessera-fw
 LABEL org.opencontainers.image.description="tessera-fw development and CI image"
@@ -42,6 +44,7 @@ SHELL ["/usr/bin/env", "-u", "BASH_ENV", "/bin/bash", "-c"]
 # - kmod: CI loads the vhci-hcd module of the runner kernel for the USB/IP tests
 # - sudo: the developer user starts pcscd and attaches USB/IP devices
 # - clang, clang-tidy, cppcheck: analyzers run by CodeChecker for the static analysis
+# - graphviz: dot, which draws the diagrams of the API documentation for Doxygen
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
         g++-multilib \
@@ -54,6 +57,7 @@ RUN apt-get update \
         kmod \
         sudo \
         clang clang-tidy cppcheck \
+        graphviz \
     && rm -rf /var/lib/apt/lists/*
 
 # The usbip wrapper in /usr/bin selects the tools of the running kernel, which is the host kernel
@@ -118,7 +122,7 @@ RUN /usr/bin/python3 -m venv /opt/venvs/test \
 # without-toolchain-environment runs a command with the system tools first on the PATH and without
 # the variables of the toolchain environment, which break the system Python (sqlite3 against the
 # toolchain libraries), Perl and git. Used by tools that run system programs: pre-commit (its hooks
-# use git and perl) and CodeChecker (clang, clang-tidy, cppcheck).
+# use git and perl), CodeChecker (clang, clang-tidy, cppcheck) and Doxygen (dot).
 RUN printf '%s\n' '#!/bin/sh' \
         'exec env -u LD_LIBRARY_PATH -u PYTHONPATH -u PYTHONHOME -u PERL5LIB -u PERLLIB \' \
         '    -u GIT_EXEC_PATH -u GIT_TEMPLATE_DIR -u TCL_LIBRARY -u TK_LIBRARY \' \
@@ -139,6 +143,21 @@ RUN /usr/bin/python3 -m venv /opt/venvs/static-analysis \
     && printf '#!/bin/sh\nexec without-toolchain-environment /opt/venvs/static-analysis/bin/CodeChecker "$@"\n' \
         > /usr/local/bin/CodeChecker \
     && chmod 0755 /usr/local/bin/CodeChecker
+
+# Doxygen for the API documentation, official binary release: the version the Zephyr
+# documentation of this NCS release uses. The Ubuntu package is older and gives other warnings.
+# Only the binary and its license are kept. It runs without the toolchain environment, otherwise
+# the dot it starts loads libraries of the toolchain bundle (expat, X11) instead of the system ones.
+RUN wget -q -O /tmp/doxygen.tar.gz \
+        "https://github.com/doxygen/doxygen/releases/download/Release_${DOXYGEN_VERSION//./_}/doxygen-${DOXYGEN_VERSION}.linux.bin.tar.gz" \
+    && echo "${DOXYGEN_SHA256}  /tmp/doxygen.tar.gz" | sha256sum -c - \
+    && mkdir -p /opt/doxygen \
+    && tar -xzf /tmp/doxygen.tar.gz -C /opt/doxygen --strip-components=1 \
+        "doxygen-${DOXYGEN_VERSION}/bin/doxygen" "doxygen-${DOXYGEN_VERSION}/LICENSE" \
+    && rm /tmp/doxygen.tar.gz \
+    && printf '#!/bin/sh\nexec without-toolchain-environment /opt/doxygen/bin/doxygen "$@"\n' \
+        > /usr/local/bin/doxygen \
+    && chmod 0755 /usr/local/bin/doxygen
 
 # Load the toolchain environment in interactive shells too. The base image only does it for
 # non-interactive shells (BASH_ENV) and for its own entry point.
