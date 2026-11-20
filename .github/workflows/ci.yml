@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -102,7 +102,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -141,7 +141,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -221,7 +221,7 @@ jobs:
     # runner: the container loads vhci-hcd from the modules of the runner, creates the TAP
     # interface of the firmware network and sees the device nodes of the attached device.
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
       options: --privileged --volume=/dev:/dev --volume=/lib/modules:/lib/modules:ro
       credentials:
         username: ${{ github.actor }}
@@ -308,7 +308,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -370,7 +370,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -451,7 +451,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-4
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
