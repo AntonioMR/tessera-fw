@@ -18,7 +18,7 @@ the deviations from them. It applies from the first line of code: a rule is not 
 | Code | Rules that apply |
 |------|------------------|
 | Product code: `app/`, `lib/`, `drivers/`, `boards/`, `include/` | All rules |
-| Test code: `tests/` (Ztest suites, shared mocks) | Style, formatting and the project rules except P3. Static analysis and the P3 check are not applied: Ztest and FFF macros break the guidelines by design, and test code does not ship |
+| Test code: `tests/` (Ztest suites, shared mocks) | Style, formatting and the project rules except P3 and P11. Static analysis and the P3 check are not applied: Ztest and FFF macros break the guidelines by design, and test code does not ship |
 | Python: `scripts/`, `tests/host/`, `renode/` | Python style (§4.3) |
 | Configuration: Kconfig, devicetree, CMake, YAML | Zephyr style for each language (§4.4) |
 | Third-party code: everything under `deps/` (Zephyr, NCS, MCUboot, modules) | None. It keeps its own rules and is excluded from every check |
@@ -182,13 +182,13 @@ project carry the copyright notice, with the year the file was created, and Apac
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * <description of the file>
  */
 ```
 
 - The same lines in the comment syntax of each file (`#` or `//`), after a shebang if there is
   one.
+- The description of the file follows the license: in C files, in the `@file` block of P11; in
+  the other files, in the same comment, after an empty comment line.
 - The year is not updated when the file changes, and the header has no date or file version:
   the history of a file is in git, and versions belong to the firmware image.
 - Copies of third-party files keep their own copyright and license.
@@ -212,6 +212,58 @@ build nor on the secure element. In `app/` and `lib/`, outside `lib/services/cry
 The drivers are not concerned: the platform layer of STSELib uses PSA for the host session. The
 Bluetooth and USB stacks of Zephyr use PSA inside their own code. Checked by
 `scripts/check_crypto_interface.py`.
+
+### 3.11 P11 — API documentation
+
+Product code (§1) is documented with Doxygen comments, from which `docs/doxygen/Doxyfile`
+generates an HTML reference of every module. Every C file is documented, and so is every symbol
+in it, the `static` ones too.
+
+- **File.** After the license header (P9), a `@file` block gives the group of the file and its
+  description: a one-sentence brief, followed by more paragraphs if needed. Doxygen skips a file
+  without `@file`, and everything in it.
+
+  ```c
+  /*
+   * Copyright (c) 2026 Antonio Morales
+   *
+   * SPDX-License-Identifier: Apache-2.0
+   */
+
+  /**
+   * @file
+   * @ingroup power
+   * @brief Power service: power source and charger status, published on power_state_channel.
+   */
+  ```
+
+- **Module.** Each module is a group named after its root (P2), defined with `@defgroup` in its
+  main public header, with the description of the module. The group belongs to the group of its
+  layer (`@ingroup`, one of the layers of `docs/doxygen/groups.dox`), and `@{ … @}` encloses the
+  declarations of the header. The other headers and the sources of the module join the group
+  with `@ingroup` in their `@file` block. A part with its own interface (the cryptographic
+  interface of the crypto service, the emulator of a driver) is a group inside the group of its
+  module.
+- **Symbols.** Every function, macro, type, enumerator, struct or union member and file-scope
+  variable has a documentation comment: `/** … */` before it, or `/**< … */` after a member, an
+  enumerator or a macro, on the same line. This includes the objects that macros define at file
+  scope: zbus channels, modules and listeners of the module runtime, driver APIs
+  (`DEVICE_API()`), USB descriptors and `DT_DRV_COMPAT`.
+- **Functions and function-like macros.** A brief, `@param` for every parameter, and `@return` or
+  `@retval` for a result.
+- **Declaration and definition.** A function or zbus channel declared in a header and defined in
+  a source file has the same comment in both, word for word. Doxygen merges two identical
+  comments, but reports a difference only in `@param` and `@retval`. Notes about
+  the implementation alone go at the end of the comment of the definition, between `@internal`
+  and `@endinternal`: they stay in the source and are left out of the generated documentation.
+- **Driver APIs.** The structure of a driver API (`__subsystem struct <class>_driver_api`) and its
+  function pointer types stay between `@cond INTERNAL_HIDDEN` and `@endcond`, as in Zephyr. The
+  functions of the driver header are the interface.
+- **Deviations.** The suppression comment of a deviation (§6.1) stays a plain comment, between the
+  documentation comment and the code it applies to.
+- **File-scope macros.** Doxygen does not read Zephyr headers. It expands the macros used at file
+  scope with the definitions of `PREDEFINED` in `docs/doxygen/Doxyfile`, which remove them or
+  replace them with the object they create. A new macro of this kind needs its entry there.
 
 ## 4. Formatting and files
 

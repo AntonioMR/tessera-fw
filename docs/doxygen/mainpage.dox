@@ -1,0 +1,56 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @mainpage tessera-fw
+ *
+ * Firmware of the Tessera badge (Nordic nRF52840 / Insight SiP ISP1807), built on Zephyr RTOS
+ * through the nRF Connect SDK v3.4.1.
+ *
+ * This reference documents the product code of the repository: the public headers of `include/`,
+ * and the headers and sources of every module, with their `static` functions. The tests are not
+ * part of it.
+ *
+ * @section mainpage_layers Layers
+ *
+ * Every module is a topic, inside the topic of its layer:
+ *
+ * | Layer                  | Directory        |
+ * |------------------------|------------------|
+ * | @ref application_layer | `app/src/`       |
+ * | @ref services_layer    | `lib/services/`  |
+ * | @ref transport_layer   | `lib/transport/` |
+ * | @ref platform_layer    | `lib/platform/`  |
+ * | @ref drivers_layer     | `drivers/`       |
+ *
+ * **Topics** lists the layers and their modules. **Files** shows the same code by directory, with
+ * the source of each file.
+ *
+ * @section mainpage_conventions Conventions
+ *
+ * The comments follow rule P11 of the coding standard (`docs/coding_standard.md`):
+ *
+ * - Every file and every symbol is documented: functions, macros, types, enumerators, members
+ *   and variables, the `static` ones too.
+ * - A function declared in a header and defined in a source file has the same comment in both.
+ * - The objects that macros create at file scope (zbus channels, modules of the module runtime
+ *   and their listeners, driver APIs, USB descriptors) are shown as variables of the type the
+ *   macro defines.
+ * - The structures of the driver APIs are left out, as in Zephyr: the functions of the driver
+ *   header are the interface.
+ *
+ * @section mainpage_generation Generation
+ *
+ * The revision next to the project name is the commit the documentation was generated from. To
+ * generate it, in the development container, from the repository root:
+ *
+ * @code{.sh}
+ * doxygen docs/doxygen/Doxyfile
+ * @endcode
+ *
+ * The HTML is written to `build/static-checks/documentation/html/`, the warnings to
+ * `build/static-checks/documentation/warnings.log`.
+ */

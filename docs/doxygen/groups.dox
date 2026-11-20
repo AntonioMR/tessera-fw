@@ -1,0 +1,37 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @defgroup application_layer Application layer
+ * @brief The application (`app/`): system lifecycle and user actions.
+ *
+ * The application module starts the other modules, runs the system lifecycle state machine,
+ * broadcasts the system state to the services and turns the button gestures into actions.
+ */
+
+/**
+ * @defgroup services_layer Services layer
+ * @brief The services of the badge (`lib/services/`), each one owning a function of the badge.
+ */
+
+/**
+ * @defgroup transport_layer Transport layer
+ * @brief The links to the host (`lib/transport/`).
+ */
+
+/**
+ * @defgroup platform_layer Platform layer
+ * @brief The platform services that the other modules rely on (`lib/platform/`).
+ */
+
+/**
+ * @defgroup drivers_layer Drivers layer
+ * @brief The device drivers of the board (`drivers/`), and their emulators for the tests on
+ * `native_sim`.
+ *
+ * Only the drivers and the board reach the hardware directly (rule P5 of the coding standard).
+ * The modules above use Zephyr APIs and these drivers, so the same code builds for `native_sim`.
+ */

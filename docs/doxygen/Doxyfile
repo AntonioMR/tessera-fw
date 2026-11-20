@@ -1,0 +1,133 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Doxygen configuration of the API documentation of tessera-fw (rule P11 of
+# docs/coding_standard.md). Run it from the repository root, in the development container, which
+# has the Doxygen version this configuration is written for:
+#
+#   doxygen docs/doxygen/Doxyfile
+#
+# Paths are relative to the repository root. Only the settings that matter here are listed, the
+# others keep the Doxygen defaults (doxygen -x lists the ones that differ).
+
+#---------------------------------------------------------------------------
+# Project
+#---------------------------------------------------------------------------
+
+PROJECT_NAME           = tessera-fw
+PROJECT_BRIEF          = "Firmware of the Tessera badge"
+# Shown next to the project name: the commit the documentation is generated from, when the caller
+# sets it.
+PROJECT_NUMBER         = $(TESSERA_DOCUMENTATION_REVISION)
+OUTPUT_DIRECTORY       = build/static-checks/documentation
+
+#---------------------------------------------------------------------------
+# Input: the product code of the coding standard (§1), without the tests
+#---------------------------------------------------------------------------
+
+INPUT                  = docs/doxygen/mainpage.dox \
+                         docs/doxygen/groups.dox \
+                         include \
+                         app/src \
+                         lib \
+                         drivers
+FILE_PATTERNS          = *.c \
+                         *.h
+RECURSIVE              = YES
+# Files are shown with their path from the repository root, public headers with the path they are
+# included with (tessera/power.h).
+FULL_PATH_NAMES        = YES
+STRIP_FROM_INC_PATH    = include
+
+#---------------------------------------------------------------------------
+# Reading the comments
+#---------------------------------------------------------------------------
+
+OPTIMIZE_OUTPUT_FOR_C  = YES
+# The first sentence of a comment is its brief description, so one-line comments need no @brief.
+JAVADOC_AUTOBRIEF      = YES
+# Requirement annotation of the tests (tests/README.md). The tests are not part of the
+# documentation; the alias keeps the command known to Doxygen wherever it is used.
+ALIASES                = "verifies=@par Verifies^^"
+
+#---------------------------------------------------------------------------
+# What is documented
+#---------------------------------------------------------------------------
+
+# NO: only documented symbols are extracted, and Doxygen warns about the undocumented ones. YES
+# would extract everything and silence those warnings.
+EXTRACT_ALL            = NO
+EXTRACT_STATIC         = YES
+# NO: implementation notes between @internal and @endinternal stay out of the documentation.
+INTERNAL_DOCS          = NO
+# Members in the order of the header, not sorted by name.
+SORT_MEMBER_DOCS       = NO
+
+#---------------------------------------------------------------------------
+# Warnings: every warning is an error
+#---------------------------------------------------------------------------
+
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_IF_INCOMPLETE_DOC = YES
+WARN_NO_PARAMDOC       = YES
+WARN_IF_UNDOC_ENUM_VAL = YES
+# Lists every warning, generates the documentation anyway, and exits with an error.
+WARN_AS_ERROR          = FAIL_ON_WARNINGS_PRINT
+WARN_LOGFILE           = build/static-checks/documentation/warnings.log
+
+#---------------------------------------------------------------------------
+# Preprocessor
+#---------------------------------------------------------------------------
+
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+SEARCH_INCLUDES        = YES
+INCLUDE_PATH           = include
+# Macros used at file scope. Doxygen expands only these, with these definitions, which take
+# precedence over the real ones:
+# - removed: macros that create nothing to document;
+# - replaced by the object they create, so that its comment is required and shown: zbus channels,
+#   modules and listeners of the module runtime, driver APIs and USB descriptors.
+# A new macro used at file scope needs an entry here, or Doxygen misreads the code around it.
+PREDEFINED             = "__subsystem=" \
+                         "BUILD_ASSERT(...)=" \
+                         "LOG_MODULE_REGISTER(...)=" \
+                         "LOG_MODULE_DECLARE(...)=" \
+                         "ZBUS_CHAN_ADD_OBS(_chan, _obs, _prio)=" \
+                         "MODULE_RUNTIME_DECLARE(_name)=" \
+                         "INPUT_CALLBACK_DEFINE(_dev, _callback, _user_data)=" \
+                         "DT_INST_FOREACH_STATUS_OKAY(_fn)=" \
+                         "ZBUS_CHAN_DECLARE(_name)=extern const struct zbus_channel _name" \
+                         "ZBUS_CHAN_DEFINE(_name, _type, _validator, _user_data, _observers, _init_val)=const struct zbus_channel _name" \
+                         "MODULE_RUNTIME_DEFINE(_name, _order, _priority, _stack_size, _essential, _init)=const struct module_runtime_module module_runtime_module_##_name" \
+                         "MODULE_RUNTIME_LISTENER_DEFINE(_module, _name, _callback)=const struct zbus_observer _name" \
+                         "DEVICE_API(_class, _name)=const struct _class##_driver_api _name" \
+                         "USBD_DEVICE_DEFINE(_name, _udc_dev, _vid, _pid)=static struct usbd_context _name" \
+                         "USBD_DESC_LANG_DEFINE(_name)=static struct usbd_desc_node _name" \
+                         "USBD_DESC_MANUFACTURER_DEFINE(_name, _string)=static struct usbd_desc_node _name" \
+                         "USBD_DESC_PRODUCT_DEFINE(_name, _string)=static struct usbd_desc_node _name" \
+                         "USBD_DESC_SERIAL_NUMBER_DEFINE(_name)=static struct usbd_desc_node _name" \
+                         "USBD_CONFIGURATION_DEFINE(_name, _attrib, _power, _desc_nd)=static struct usbd_config_node _name"
+
+#---------------------------------------------------------------------------
+# Output: HTML with the source code
+#---------------------------------------------------------------------------
+
+SOURCE_BROWSER         = YES
+# The source pages show each file as it is, comments included.
+STRIP_CODE_COMMENTS    = NO
+GENERATE_TREEVIEW      = YES
+GENERATE_LATEX         = NO
+
+#---------------------------------------------------------------------------
+# Diagrams (Graphviz): includes, groups and directories
+#---------------------------------------------------------------------------
+
+HAVE_DOT               = YES
+DOT_IMAGE_FORMAT       = svg
+CLASS_GRAPH            = NO
+COLLABORATION_GRAPH    = NO
