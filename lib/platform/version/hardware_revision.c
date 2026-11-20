@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup version
+ * @brief Version module: hardware-revision straps.
  *
- * Version module: hardware-revision straps. See <tessera/version.h>.
+ * See <tessera/version.h>.
  */
 
 #include <errno.h>
@@ -19,15 +25,25 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(version, CONFIG_TESSERA_VERSION_LOG_LEVEL);
 
+/** The devicetree "zephyr,user" node, which lists the straps in its "hw-ver-gpios" property. */
 #define VERSION_USER_NODE DT_PATH(zephyr_user)
 
-/* HW_VER_0, HW_VER_1, HW_VER_2, in devicetree order. */
+/** Hardware-revision straps: HW_VER_0, HW_VER_1, HW_VER_2, in devicetree order. */
 static const struct gpio_dt_spec version_straps[] = {
 	DT_FOREACH_PROP_ELEM_SEP(VERSION_USER_NODE, hw_ver_gpios, GPIO_DT_SPEC_GET_BY_IDX, (,))};
 
 BUILD_ASSERT(ARRAY_SIZE(version_straps) == VERSION_HARDWARE_REVISION_STRAP_COUNT,
 	     "hw-ver-gpios must list exactly the HW_VER[2:0] straps");
 
+/**
+ * @brief Read the hardware revision from the HW_VER[2:0] straps.
+ *
+ * @param[out] revision Strap value, HW_VER_0 in bit 0.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV A strap GPIO controller is not ready.
+ * @retval <0      Error from the GPIO driver.
+ */
 int version_hardware_revision_read(uint8_t *revision)
 {
 	uint8_t value = 0;
@@ -59,6 +75,16 @@ int version_hardware_revision_read(uint8_t *revision)
 	return 0;
 }
 
+/**
+ * @brief Check that the board matches the hardware revision the image was built for.
+ *
+ * Compares the straps with CONFIG_TESSERA_HARDWARE_REVISION. A failed check is a
+ * self-test failure.
+ *
+ * @retval 0        The board revision matches.
+ * @retval -ENOTSUP The board revision differs from the image revision.
+ * @retval <0       The straps cannot be read (see version_hardware_revision_read()).
+ */
 int version_hardware_revision_check(void)
 {
 	uint8_t revision;

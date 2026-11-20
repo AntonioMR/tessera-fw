@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Application: gesture map, the action of each button gesture.
+ */
+
+/**
+ * @file
+ * @ingroup application
+ * @brief Application: gesture map, the action of each button gesture.
  *
  * A pure function of the gesture and of the facts of the application: the buttons of the board,
  * the power source, the lifecycle state and the user modes.

@@ -2,8 +2,13 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup module_runtime
+ * @brief Module runtime: one work queue per module, with supervision records.
  *
- * Module runtime: one work queue per module, with supervision records.
  * See <tessera/module_runtime.h>.
  */
 
@@ -489,6 +494,8 @@ static void module_runtime_request_work_handler(struct module_runtime_work *work
 /**
  * @brief Initialise the request slot of a module.
  *
+ * Call it from the init function of the module.
+ *
  * @param request Request slot.
  * @param module  Module whose queue runs the requests.
  * @param handler Function that runs a request.
@@ -511,7 +518,8 @@ void module_runtime_request_init(struct module_runtime_request *request,
  * @param request Request slot.
  * @param end     End of the time the caller waits.
  *
- * @retval 0       The caller holds the slot.
+ * @retval 0       The caller holds the slot: it fills the request, then calls
+ *                 module_runtime_request_run().
  * @retval -ENODEV The module is not initialised: it would never run the request.
  * @retval -EAGAIN The slot did not become free in time.
  */
@@ -538,7 +546,7 @@ int module_runtime_request_take(struct module_runtime_request *request, k_timepo
  * @param end     End of the time the caller waits.
  *
  * @retval 0       The request ended: its result is in request->result, and the caller still
- *                 holds the slot.
+ *                 holds the slot and releases it with module_runtime_request_release().
  * @retval -EAGAIN The caller gave up: the request runs later and its handler releases the slot.
  */
 int module_runtime_request_run(struct module_runtime_request *request, k_timepoint_t end)
@@ -708,7 +716,8 @@ const struct module_runtime_module *module_runtime_get_by_name(const char *name)
 /**
  * @brief Run a listener callback as a work item of its module.
  *
- * The callback is not run if the module is not initialised.
+ * Used by MODULE_RUNTIME_LISTENER_DEFINE(), not called directly. The callback is not run if the
+ * module is not initialised.
  *
  * @param module   Module that owns the listener.
  * @param callback Listener callback.

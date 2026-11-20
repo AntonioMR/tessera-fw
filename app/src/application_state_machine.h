@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Application: system lifecycle state machine.
+ */
+
+/**
+ * @file
+ * @ingroup application
+ * @brief Application: system lifecycle state machine.
  *
  * Hierarchical SMF state machine: Init, Run (UsbPowered, Battery), Error, and the transient
  * states Revert, Reboot, EnterBootloader and SystemOff, which quiesce the services before they
@@ -80,16 +84,19 @@ void application_state_machine_on_crypto_state(const struct crypto_state_message
 void application_state_machine_on_nfc_state(const struct nfc_state_message *message);
 
 /**
- * @brief Handle a message of nfc_event_channel: activity.
+ * @brief Handle a message of nfc_event_channel: an RF event is an activity.
  *
  * @param message RF event.
  */
 void application_state_machine_on_nfc_event(const struct nfc_event_message *message);
 
 /**
- * @brief Handle a message of input_service_event_channel: a gesture, mapped to an action.
+ * @brief Handle a message of input_service_event_channel.
  *
- * @param message Button gesture.
+ * Every press phase and gesture is an activity. A gesture runs the action that the gesture map
+ * gives for the buttons of the board, the power source and the lifecycle state.
+ *
+ * @param message Press phase or gesture of a button.
  */
 void application_state_machine_on_input_service_event(
 	const struct input_service_event_message *message);

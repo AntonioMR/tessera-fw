@@ -2,12 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Version module: version information of the firmware and the hardware.
- *
- * Hardware revision: the board carries three revision straps, HW_VER[2:0], read
- * through the "hw-ver-gpios" property of the devicetree "zephyr,user" node. The
- * image is built for one revision, CONFIG_TESSERA_HARDWARE_REVISION.
+ */
+
+/**
+ * @file
+ * @ingroup version
+ * @brief Version module: public interface.
  */
 
 #ifndef TESSERA_VERSION_H_
@@ -18,6 +18,17 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup version Version
+ * @ingroup platform_layer
+ * @brief Version information of the firmware and the hardware.
+ *
+ * Hardware revision: the board carries three revision straps, HW_VER[2:0], read through the
+ * "hw-ver-gpios" property of the devicetree "zephyr,user" node. The image is built for one
+ * revision, CONFIG_TESSERA_HARDWARE_REVISION.
+ * @{
+ */
 
 /** Number of hardware-revision straps (HW_VER[2:0]). */
 #define VERSION_HARDWARE_REVISION_STRAP_COUNT 3
@@ -44,6 +55,8 @@ int version_hardware_revision_read(uint8_t *revision);
  * @retval <0       The straps cannot be read (see version_hardware_revision_read()).
  */
 int version_hardware_revision_check(void);
+
+/** @} */
 
 #ifdef __cplusplus
 }

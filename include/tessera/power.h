@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Power service: power source and charger status, published on power_state_channel.
+ */
+
+/**
+ * @file
+ * @ingroup power
+ * @brief Power service: public interface.
  */
 
 #ifndef TESSERA_POWER_H_
@@ -14,6 +18,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup power Power service
+ * @ingroup platform_layer
+ * @brief Power source and charger status, published on power_state_channel.
+ * @{
+ */
 
 /** Power source of the system. */
 enum power_source {
@@ -43,6 +54,8 @@ struct power_state_message {
 
 /** Power source and charger state. Published by the power service only. */
 ZBUS_CHAN_DECLARE(power_state_channel);
+
+/** @} */
 
 #ifdef __cplusplus
 }

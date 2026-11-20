@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Application entry point.
+ */
+
+/**
+ * @file
+ * @ingroup application
+ * @brief Application entry point.
  *
  * main() starts the application module, whose init function runs the start-up sequence of Init
  * on the application queue, then waits forever. The main thread is reserved for the supervisor,

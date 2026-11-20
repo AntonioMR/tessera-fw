@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup settings_service
+ * @brief Settings service: zbus channels.
  *
- * Settings service: zbus channels. See <tessera/settings_service.h>.
+ * See <tessera/settings_service.h>.
  */
 
 #include <stdbool.h>
@@ -17,6 +23,7 @@ BUILD_ASSERT(sizeof(struct parameter_change_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
 	     "parameter_change_message larger than a zbus message buffer");
 
+/** Changes of the runtime parameters. Published by the settings service only. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 ZBUS_CHAN_DEFINE(parameter_change_channel, struct parameter_change_message, NULL, NULL,
 		 ZBUS_OBSERVERS_EMPTY,

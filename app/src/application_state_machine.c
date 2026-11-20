@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup application
+ * @brief Application: system lifecycle state machine.
  *
- * Application: system lifecycle state machine. See application_state_machine.h.
+ * See application_state_machine.h.
  *
  * States:
  *
@@ -42,15 +48,22 @@ LOG_MODULE_DECLARE(application, CONFIG_TESSERA_APPLICATION_LOG_LEVEL);
 
 MODULE_RUNTIME_DECLARE(application);
 
+/** Time to wait for the application channels when publishing on them. */
 #define APPLICATION_STATE_PUBLISH_TIMEOUT K_MSEC(100)
 
 /** Services that report their state to the application, to attribute faults and quiesce. */
 enum application_service {
+	/** Crypto service. */
 	APPLICATION_SERVICE_CRYPTO,
+	/** Token service. */
 	APPLICATION_SERVICE_TOKEN,
+	/** BLE transport. */
 	APPLICATION_SERVICE_BLE_TRANSPORT,
+	/** NFC content service. */
 	APPLICATION_SERVICE_NFC,
+	/** Input service. */
 	APPLICATION_SERVICE_INPUT_SERVICE,
+	/** Number of services. */
 	APPLICATION_SERVICE_COUNT,
 };
 
@@ -64,7 +77,9 @@ struct application_service_description {
 	bool reports_quiesce;
 };
 
-/*
+/**
+ * Description of each service.
+ *
  * A service counts only when its module is defined and initialised: until then, its health and
  * quiesce state are ignored.
  */
@@ -81,35 +96,60 @@ static const struct application_service_description
 
 /** Event handled by the run functions of the states. */
 enum application_state_machine_event {
+	/** The start-up sequence has ended: its result is in the context. */
 	APPLICATION_STATE_MACHINE_EVENT_STARTUP_COMPLETED,
+	/** The power source changed. */
 	APPLICATION_STATE_MACHINE_EVENT_POWER_SOURCE_CHANGED,
+	/** The health of a service changed. */
 	APPLICATION_STATE_MACHINE_EVENT_HEALTH_CHANGED,
+	/** The quiesce state of a service changed. */
 	APPLICATION_STATE_MACHINE_EVENT_QUIESCE_CHANGED,
+	/** Reboot into the bootloader, requested by a gesture or the management interface. */
 	APPLICATION_STATE_MACHINE_EVENT_BOOTLOADER_REQUEST,
+	/** Reboot into the application, requested by the management interface. */
 	APPLICATION_STATE_MACHINE_EVENT_REBOOT_REQUEST,
+	/** System OFF, requested by a gesture. */
 	APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST,
+	/** The inactivity timer expired. */
 	APPLICATION_STATE_MACHINE_EVENT_INACTIVITY_TIMEOUT,
+	/** The services did not quiesce within the quiesce timeout. */
 	APPLICATION_STATE_MACHINE_EVENT_QUIESCE_TIMEOUT,
 };
 
 /** States, indexes of application_states. */
 enum application_state {
+	/** Init: modules being initialised and self-test running. */
 	APPLICATION_STATE_INIT,
+	/** Run: normal operation, parent of UsbPowered and Battery. */
 	APPLICATION_STATE_RUN,
+	/** Run.UsbPowered: running on USB power. */
 	APPLICATION_STATE_RUN_USB_POWERED,
+	/** Run.Battery: running on battery. */
 	APPLICATION_STATE_RUN_BATTERY,
+	/** Error: unrecoverable functional fault. */
 	APPLICATION_STATE_ERROR,
+	/** Shutdown: parent of the transient states, which quiesce, then reset or power off. */
 	APPLICATION_STATE_SHUTDOWN,
+	/** Shutdown.Revert: reboot into the application, which the bootloader reverts. */
 	APPLICATION_STATE_REVERT,
+	/** Shutdown.Reboot: reboot into the application. */
 	APPLICATION_STATE_REBOOT,
+	/** Shutdown.EnterBootloader: reboot into the bootloader. */
 	APPLICATION_STATE_ENTER_BOOTLOADER,
+	/**
+	 * Shutdown.SystemOff: power off, or back to the previous state if the services do not
+	 * quiesce.
+	 */
 	APPLICATION_STATE_SYSTEM_OFF,
+	/** Number of states. */
 	APPLICATION_STATE_COUNT,
 };
 
 /** Facts reported by a service on its state channel. */
 struct application_service_facts {
+	/** The service reports a fault. */
 	bool unhealthy;
+	/** The service is quiesced. */
 	bool quiesced;
 };
 
@@ -151,9 +191,13 @@ struct application_state_machine_context {
 	bool published;
 };
 
+/** Context of the state machine. */
 static struct application_state_machine_context application_context;
+/** Inactivity timer: System OFF on battery after a period without activity. */
 static struct module_runtime_delayable_work application_inactivity_work;
+/** Quiesce timeout of the transient states. */
 static struct module_runtime_delayable_work application_quiesce_work;
+/** States of the state machine, defined after their functions. */
 static const struct smf_state application_states[APPLICATION_STATE_COUNT];
 
 /**
@@ -897,6 +941,8 @@ application_state_machine_record_startup_faults(const struct application_startup
 /**
  * @brief Start the state machine in Init and apply the result of the start-up sequence.
  *
+ * Resets every fact and timer, so it may be called again to restart the state machine.
+ *
  * @param result Result of the start-up sequence.
  */
 void application_state_machine_start(const struct application_startup_result *result)
@@ -1111,10 +1157,13 @@ static void application_state_machine_run_gesture_action(enum application_gestur
  * @brief Handle a message of input_service_event_channel.
  *
  * Every press phase and gesture is an activity. A gesture runs the action that the gesture map
- * gives for the buttons of the board, the power source and the lifecycle state. No user mode is
- * active yet: no confirmation is pending and no password is being typed.
+ * gives for the buttons of the board, the power source and the lifecycle state.
  *
  * @param message Press phase or gesture of a button.
+ *
+ * @internal
+ * No user mode is active yet: no confirmation is pending and no password is being typed.
+ * @endinternal
  */
 void application_state_machine_on_input_service_event(
 	const struct input_service_event_message *message)

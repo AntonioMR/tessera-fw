@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Application: platform hooks of the state machine.
+ */
+
+/**
+ * @file
+ * @ingroup application
+ * @brief Application: platform hooks of the state machine.
  *
  * The state machine reaches the boot chain, the fault records and the system power through these
  * functions only. application_platform.c gives their default implementation. The services that
@@ -56,14 +60,18 @@ int application_platform_image_confirm(void);
 uint32_t application_platform_quarantined_modules(void);
 
 /**
- * @brief Reboot the device. Does not return on a real target.
+ * @brief Reboot the device.
+ *
+ * Does not return on a real target.
  *
  * @param target Image to boot.
  */
 void application_platform_reboot(enum application_platform_reboot_target target);
 
 /**
- * @brief Enter System OFF. Does not return on a real target.
+ * @brief Enter System OFF.
+ *
+ * Does not return on a real target.
  */
 void application_platform_power_off(void);
 

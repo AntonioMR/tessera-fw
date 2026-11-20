@@ -2,12 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Application: system lifecycle state, broadcast to the services on application_state_channel,
- * and outcomes of the button gestures, on application_event_channel.
- *
- * The application does not send commands to the services. Each service observes these channels
- * and implements its own reaction to each state and event.
+ */
+
+/**
+ * @file
+ * @ingroup application
+ * @brief Application: public interface.
  */
 
 #ifndef TESSERA_APPLICATION_H_
@@ -21,6 +21,20 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup application Application
+ * @ingroup application_layer
+ * @brief System lifecycle and user actions.
+ *
+ * The application module starts the other modules, runs the system lifecycle state machine and
+ * turns the button gestures into actions. It broadcasts the lifecycle state to the services on
+ * application_state_channel, and the outcomes of the button gestures on application_event_channel.
+ *
+ * The application does not send commands to the services. Each service observes these channels
+ * and implements its own reaction to each state and event.
+ * @{
+ */
 
 /** Lifecycle state of the application. */
 enum application_lifecycle_state {
@@ -125,6 +139,8 @@ ZBUS_CHAN_DECLARE(application_state_channel);
 
 /** Outcomes of the button gestures. Published by the application only. */
 ZBUS_CHAN_DECLARE(application_event_channel);
+
+/** @} */
 
 #ifdef __cplusplus
 }

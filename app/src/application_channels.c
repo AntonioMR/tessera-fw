@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup application
+ * @brief Application: zbus channels.
  *
- * Application: zbus channels. See <tessera/application.h>.
+ * See <tessera/application.h>.
  */
 
 #include <zephyr/sys/util.h>
@@ -15,6 +21,7 @@ BUILD_ASSERT(sizeof(struct application_state_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
 	     "application_state_message larger than a zbus message buffer");
 
+/** State of the application. Published by the application only. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 ZBUS_CHAN_DEFINE(application_state_channel, struct application_state_message, NULL, NULL,
 		 ZBUS_OBSERVERS_EMPTY,
@@ -27,6 +34,7 @@ BUILD_ASSERT(sizeof(struct application_event_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
 	     "application_event_message larger than a zbus message buffer");
 
+/** Outcomes of the button gestures. Published by the application only. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 ZBUS_CHAN_DEFINE(application_event_channel, struct application_event_message, NULL, NULL,
 		 ZBUS_OBSERVERS_EMPTY,

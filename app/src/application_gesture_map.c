@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup application
+ * @brief Application: gesture map.
  *
- * Application: gesture map. See application_gesture_map.h.
+ * See application_gesture_map.h.
  */
 
 #include <stdbool.h>
@@ -122,13 +128,17 @@ application_gesture_map_table_action(enum input_service_button button,
 }
 
 /**
- * @brief Action of a gesture: the tables, then the rules of the lifecycle and user modes.
+ * @brief Action of a gesture.
  *
  * @param button Button of the gesture.
  * @param gesture Gesture.
  * @param context Facts of the application.
  *
  * @return Action, APPLICATION_GESTURE_ACTION_NONE when the gesture is ignored.
+ *
+ * @internal
+ * Looks up the tables first, then applies the rules of the lifecycle and of the user modes.
+ * @endinternal
  */
 enum application_gesture_action
 application_gesture_map(enum input_service_button button, enum input_service_gesture gesture,

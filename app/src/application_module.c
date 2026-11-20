@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Application: module, zbus listener and start-up sequence of Init.
+ */
+
+/**
+ * @file
+ * @ingroup application
+ * @brief Application: module, zbus listener and start-up sequence of Init.
  *
  * The application module is the first module, started by main(). Its init function runs the
  * start-up sequence: it prepares every other module, starts them in order, runs the self-test
@@ -40,10 +44,12 @@ LOG_MODULE_REGISTER(application, CONFIG_TESSERA_APPLICATION_LOG_LEVEL);
 /** Notification priority of the application listener on each channel. */
 #define APPLICATION_MODULE_OBSERVER_PRIORITY 1
 
+/** Time to wait for a service channel when reading its current value. */
 #define APPLICATION_MODULE_CHANNEL_READ_TIMEOUT K_MSEC(100)
 
 static int application_module_init(void);
 
+/** The application module: essential, first in start order. */
 MODULE_RUNTIME_DEFINE(application, APPLICATION_MODULE_ORDER,
 		      CONFIG_TESSERA_APPLICATION_QUEUE_PRIORITY,
 		      CONFIG_TESSERA_APPLICATION_QUEUE_STACK_SIZE, true, application_module_init);
@@ -75,6 +81,7 @@ static void application_module_on_message(const struct zbus_channel *channel, co
 	}
 }
 
+/** Listener of the service channels, on the queue of the application module. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 MODULE_RUNTIME_LISTENER_DEFINE(application, application_listener, application_module_on_message);
 
