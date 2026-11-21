@@ -2,11 +2,17 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Emulated provisioning data: the items in RAM, written by the tests. See
- * <tessera/drivers/provisioning_data.h> and <tessera/drivers/provisioning_data_emulated.h>.
  */
 
+/**
+ * @file
+ * @ingroup provisioning_data_emulated
+ * @brief Emulated provisioning data: the items in RAM, written by the tests.
+ *
+ * See <tessera/drivers/provisioning_data.h> and <tessera/drivers/provisioning_data_emulated.h>.
+ */
+
+/** Devicetree compatible of the emulated provisioning data. */
 #define DT_DRV_COMPAT tessera_provisioning_data_emulated
 
 #include <errno.h>
@@ -84,6 +90,17 @@ static int provisioning_data_emulated_read(const struct device *dev,
 	return result;
 }
 
+/**
+ * @brief Provision an item, as production would.
+ *
+ * @param dev Emulated provisioning-data device.
+ * @param item Item to write.
+ * @param data Value of the item.
+ * @param size Size of the value: provisioning_data_item_size(item).
+ *
+ * @retval 0       Success. A provisioned item is replaced.
+ * @retval -EINVAL Unknown item, or size is not the size of the item.
+ */
 int provisioning_data_emulated_write(const struct device *dev, enum provisioning_data_item item,
 				     const void *data, size_t size)
 {
@@ -102,6 +119,11 @@ int provisioning_data_emulated_write(const struct device *dev, enum provisioning
 	return 0;
 }
 
+/**
+ * @brief Erase every item: the provisioning data of a unit before production.
+ *
+ * @param dev Emulated provisioning-data device.
+ */
 void provisioning_data_emulated_erase(const struct device *dev)
 {
 	struct provisioning_data_emulated_data *data = dev->data;
@@ -119,10 +141,16 @@ void provisioning_data_emulated_erase(const struct device *dev)
 	k_spin_unlock(&data->lock, key);
 }
 
+/** Driver API of the emulated provisioning data. */
 static DEVICE_API(provisioning_data, provisioning_data_emulated_api) = {
 	.read = provisioning_data_emulated_read,
 };
 
+/**
+ * @brief Define the device of a devicetree instance.
+ *
+ * @param inst Devicetree instance number.
+ */
 #define PROVISIONING_DATA_EMULATED_DEFINE(inst)                                                    \
 	static struct provisioning_data_emulated_data provisioning_data_emulated_data_##inst;      \
                                                                                                    \

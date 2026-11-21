@@ -2,9 +2,13 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * STSAFE-A120 driver, internal: frame transfers on the I2C bus, for the platform layer of the
- * secure element middleware, and access to the state of the driver for the tests.
+ */
+
+/**
+ * @file
+ * @ingroup stsafe_a120
+ * @brief STSAFE-A120 driver, internal: frame transfers on the I2C bus, for the platform layer of
+ * the secure element middleware, and access to the state of the driver for the tests.
  *
  * A command is a request frame sent to the device and a response frame read back after its
  * processing time. The device must stay powered for the whole command, so the transfers do not

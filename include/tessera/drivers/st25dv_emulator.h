@@ -2,10 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * ST25DV emulator: backend API for the tests (native_sim). The emulator answers on the I2C
- * emulation controller in place of the device of the "st,st25dv" devicetree node. Get it with
- * EMUL_DT_GET(). What it models is described in drivers/nfc/st25dv/emulator/README.md.
+ */
+
+/**
+ * @file
+ * @ingroup st25dv_emulator
+ * @brief ST25DV emulator: public interface.
  */
 
 #ifndef TESSERA_DRIVERS_ST25DV_EMULATOR_H_
@@ -20,6 +22,17 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup st25dv_emulator ST25DV emulator
+ * @ingroup st25dv
+ * @brief Backend API for the tests (native_sim).
+ *
+ * The emulator answers on the I2C emulation controller in place of the device of the "st,st25dv"
+ * devicetree node. Get it with EMUL_DT_GET(). What it models is described in
+ * drivers/nfc/st25dv/emulator/README.md.
+ * @{
+ */
 
 /** Emulated variant. */
 enum st25dv_emulator_variant {
@@ -206,6 +219,8 @@ bool st25dv_emulator_is_low_power_down(const struct emul *target);
  */
 void st25dv_emulator_get_statistics(const struct emul *target,
 				    struct st25dv_emulator_statistics *statistics);
+
+/** @} */
 
 #ifdef __cplusplus
 }

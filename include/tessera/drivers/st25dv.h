@@ -2,9 +2,32 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * ST25DV driver: the I2C side of the STMicroelectronics ST25DV04KC, ST25DV16KC and ST25DV64KC
- * dynamic NFC tags (devicetree compatible "st,st25dv").
+ */
+
+/**
+ * @file
+ * @ingroup st25dv
+ * @brief ST25DV driver: public interface.
+ */
+
+#ifndef TESSERA_DRIVERS_ST25DV_H_
+#define TESSERA_DRIVERS_ST25DV_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/device.h>
+#include <zephyr/sys/util.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @defgroup st25dv ST25DV driver
+ * @ingroup drivers_layer
+ * @brief The I2C side of the STMicroelectronics ST25DV04KC, ST25DV16KC and ST25DV64KC dynamic NFC
+ * tags (devicetree compatible "st,st25dv").
  *
  * - Variant: the identification, with the user memory size, is read from the device on the first
  *   call after each power-up, so the three variants are interchangeable without a firmware
@@ -23,20 +46,8 @@
  * - -EBUSY: the device does not answer. The RF interface is busy (an RF request has priority
  *   until it ends), or the device is not powered. Transient: the caller may retry later.
  * - -ENODEV: the device answers but is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
+ * @{
  */
-
-#ifndef TESSERA_DRIVERS_ST25DV_H_
-#define TESSERA_DRIVERS_ST25DV_H_
-
-#include <stddef.h>
-#include <stdint.h>
-
-#include <zephyr/device.h>
-#include <zephyr/sys/util.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /** Size of the unique identifier (ISO/IEC 15693 UID). */
 #define ST25DV_UID_SIZE 8
@@ -169,8 +180,8 @@ extern "C" {
  * @name LOCK_CCFILE: write lock of the first two RF blocks (bytes 0–3 and 4–7)
  * @{
  */
-#define ST25DV_LOCK_CCFILE_BLOCK0 BIT(0)
-#define ST25DV_LOCK_CCFILE_BLOCK1 BIT(1)
+#define ST25DV_LOCK_CCFILE_BLOCK0 BIT(0) /**< Write lock of block 0 (bytes 0–3) */
+#define ST25DV_LOCK_CCFILE_BLOCK1 BIT(1) /**< Write lock of block 1 (bytes 4–7) */
 /** @} */
 
 /**
@@ -218,14 +229,14 @@ extern "C" {
  * @name IT_STS_Dyn: events since the last read (cleared by the read)
  * @{
  */
-#define ST25DV_IT_STS_RF_USER       BIT(0)
-#define ST25DV_IT_STS_RF_ACTIVITY   BIT(1)
-#define ST25DV_IT_STS_RF_INTERRUPT  BIT(2)
-#define ST25DV_IT_STS_FIELD_FALLING BIT(3)
-#define ST25DV_IT_STS_FIELD_RISING  BIT(4)
-#define ST25DV_IT_STS_RF_PUT_MSG    BIT(5)
-#define ST25DV_IT_STS_RF_GET_MSG    BIT(6)
-#define ST25DV_IT_STS_RF_WRITE      BIT(7)
+#define ST25DV_IT_STS_RF_USER       BIT(0) /**< GPO level set by the RF Manage GPO command */
+#define ST25DV_IT_STS_RF_ACTIVITY   BIT(1) /**< RF command activity */
+#define ST25DV_IT_STS_RF_INTERRUPT  BIT(2) /**< Pulse requested by the RF Manage GPO command */
+#define ST25DV_IT_STS_FIELD_FALLING BIT(3) /**< The RF field disappeared */
+#define ST25DV_IT_STS_FIELD_RISING  BIT(4) /**< The RF field appeared */
+#define ST25DV_IT_STS_RF_PUT_MSG    BIT(5) /**< RF wrote a mailbox message */
+#define ST25DV_IT_STS_RF_GET_MSG    BIT(6) /**< RF has read a mailbox message */
+#define ST25DV_IT_STS_RF_WRITE      BIT(7) /**< RF write in EEPROM */
 /** @} */
 
 /** MB_CTRL_Dyn: fast transfer mode enabled. */
@@ -587,6 +598,8 @@ static inline int st25dv_set_gpo_callback(const struct device *dev, st25dv_gpo_c
 {
 	return DEVICE_API_GET(st25dv, dev)->set_gpo_callback(dev, callback, user_data);
 }
+
+/** @} */
 
 #ifdef __cplusplus
 }

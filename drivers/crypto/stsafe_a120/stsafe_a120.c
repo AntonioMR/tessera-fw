@@ -2,10 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * STSAFE-A120 driver: power and reset sequencing of the switched supply, frame transfers (see
- * "stsafe_a120_bus.h"), and the driver API (<tessera/drivers/stsafe_a120.h>) over STSELib, whose
- * platform layer is "stsafe_a120_platform.c".
+ */
+
+/**
+ * @file
+ * @ingroup stsafe_a120
+ * @brief STSAFE-A120 driver: power and reset sequencing of the switched supply, frame transfers
+ * (see "stsafe_a120_bus.h"), and the driver API (<tessera/drivers/stsafe_a120.h>) over STSELib,
+ * whose platform layer is "stsafe_a120_platform.c".
  *
  * The supply is the power domain of the device. Device runtime power management powers the
  * domain before it resumes the device, and suspends the device before it removes the power of
@@ -40,6 +44,7 @@
  * the device blocks its host MAC key.
  */
 
+/** Devicetree compatible of the STSAFE-A120. */
 #define DT_DRV_COMPAT st_stsafe_a120
 
 #include <errno.h>
@@ -82,82 +87,82 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(stsafe_a120, CONFIG_TESSERA_STSAFE_A120_LOG_LEVEL);
 
-/* Delay from the release of RESET to the first accepted I2C command: tI2C_READY, maximum. */
+/** Delay from the release of RESET to the first accepted I2C command: tI2C_READY, maximum. */
 #define STSAFE_A120_I2C_READY_TIME_MS 20U
 
-/*
+/**
  * Offset of the serial number in the device certificate: the device identifier of STSELib
  * (STSE_CERTIFICATE_DEVICE_ID_OFFSET, private to api/stse_device_authentication.c).
  */
 #define STSAFE_A120_SERIAL_NUMBER_OFFSET 15U
 
-/* Longest read of one Read command: the longest response frame without its status. */
+/** Longest read of one Read command: the longest response frame without its status. */
 #define STSAFE_A120_READ_CHUNK_SIZE (STSAFEA_MAX_FRAME_LENGTH_A120 - 1U)
 
-/* Length of the C-MAC and of the R-MAC of the host session. */
+/** Length of the C-MAC and of the R-MAC of the host session. */
 #define STSAFE_A120_MAC_SIZE 4U
 
-/* Longest read of one Read command with the host session: the R-MAC follows the data. */
+/** Longest read of one Read command with the host session: the R-MAC follows the data. */
 #define STSAFE_A120_PROTECTED_READ_CHUNK_SIZE (STSAFE_A120_READ_CHUNK_SIZE - STSAFE_A120_MAC_SIZE)
 
-/* Update command before its data: command code, option, zone and offset (2 bytes). */
+/** Update command before its data: command code, option, zone and offset (2 bytes). */
 #define STSAFE_A120_UPDATE_HEADER_SIZE 5U
 
-/* Longest write of one Update command: the longest command frame without its header. */
+/** Longest write of one Update command: the longest command frame without its header. */
 #define STSAFE_A120_UPDATE_CHUNK_SIZE                                                              \
 	(STSAFEA_MAX_FRAME_LENGTH_A120 - STSAFE_A120_UPDATE_HEADER_SIZE)
 
-/* Longest write of one Update command with the host session: the C-MAC follows the data. */
+/** Longest write of one Update command with the host session: the C-MAC follows the data. */
 #define STSAFE_A120_PROTECTED_UPDATE_CHUNK_SIZE                                                    \
 	(STSAFE_A120_UPDATE_CHUNK_SIZE - STSAFE_A120_MAC_SIZE)
 
-/* Longest digest of Generate Signature: SHA-512. */
+/** Longest digest of Generate Signature: SHA-512. */
 #define STSAFE_A120_DIGEST_SIZE_MAX 64U
 
-/* Most data zones that the driver reads from the data partition: 12 in the SPL05 profile. */
+/** Most data zones that the driver reads from the data partition: 12 in the SPL05 profile. */
 #define STSAFE_A120_ZONE_COUNT_MAX 16U
 
-/*
+/**
  * Longest record of the data partition: index, type, access conditions, size (2 bytes) and, for a
  * counter zone, the counter (4 bytes).
  */
 #define STSAFE_A120_PARTITION_RECORD_SIZE_MAX 9U
 
-/*
+/**
  * Usage limit of a generated key pair: the largest value. The documentation does not say whether
  * the device counts the uses of a key, nor what the value means.
  */
 #define STSAFE_A120_KEY_USAGE_LIMIT 0xffffU
 
-/* First byte of an uncompressed point. */
+/** First byte of an uncompressed point. */
 #define STSAFE_A120_UNCOMPRESSED_POINT 0x04U
 
-/* Bus speed passed to STSELib when the bus node has no clock-frequency, in hertz. */
+/** Bus speed passed to STSELib when the bus node has no clock-frequency, in hertz. */
 #define STSAFE_A120_DEFAULT_BUS_SPEED_HZ 100000U
 
-/* Size of one host key: the host MAC key comes first, then the host cipher key. */
+/** Size of one host key: the host MAC key comes first, then the host cipher key. */
 #define STSAFE_A120_HOST_KEY_SIZE PROVISIONING_DATA_STSAFE_A120_HOST_KEY_SIZE
 
-/* Provisioning data of the unit, which holds the host keys: none without the chosen node. */
+/** Provisioning data of the unit, which holds the host keys: none without the chosen node. */
 #define STSAFE_A120_PROVISIONING_DATA_DEVICE                                                       \
 	COND_CODE_1(DT_HAS_CHOSEN(tessera_provisioning_data),                                      \
 		    (DEVICE_DT_GET(DT_CHOSEN(tessera_provisioning_data))), (NULL))
 
-/* A pin group of a pin control state has the pull-up bias. */
+/** A pin group of a pin control state has the pull-up bias. */
 #define STSAFE_A120_GROUP_HAS_PULL_UP(group) DT_PROP_OR(group, bias_pull_up, 0)
 
-/* A pin of the pin control state state_index of an I2C bus has the pull-up bias. */
+/** A pin of the pin control state state_index of an I2C bus has the pull-up bias. */
 #define STSAFE_A120_BUS_STATE_HAS_PULL_UP(bus, state_index)                                        \
 	COND_CODE_1(DT_PINCTRL_HAS_IDX(bus, state_index),                                          \
 		    ((DT_FOREACH_CHILD_SEP(DT_PINCTRL_BY_IDX(bus, state_index, 0),                 \
 					   STSAFE_A120_GROUP_HAS_PULL_UP, (||)))),                 \
 		    (0))
 
-/* Provisioning data of the unit, or NULL. */
+/** Provisioning data of the unit, or NULL. */
 static const struct device *const stsafe_a120_provisioning_data =
 	STSAFE_A120_PROVISIONING_DATA_DEVICE;
 
-/* Message of the Echo that checks the pairing: its C-MAC and R-MAC differ at each call. */
+/** Message of the Echo that checks the pairing: its C-MAC and R-MAC differ at each call. */
 static const uint8_t stsafe_a120_pairing_message[] = {'p', 'a', 'i', 'r', 'i', 'n', 'g'};
 
 /**
@@ -177,6 +182,18 @@ static bool stsafe_a120_is_active(const struct device *dev)
 	return state == PM_DEVICE_STATE_ACTIVE;
 }
 
+/**
+ * @brief Send a frame to the device.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param frame Frame to send.
+ * @param length Length of the frame in bytes.
+ *
+ * @retval 0      Success.
+ * @retval -EPERM The device is not active (not powered or in reset). Nothing is sent.
+ * @retval <0     Error from the I2C driver, for example when the device does not acknowledge
+ *                its address.
+ */
 int stsafe_a120_send(const struct device *dev, const uint8_t *frame, size_t length)
 {
 	const struct stsafe_a120_configuration *configuration = dev->config;
@@ -188,6 +205,20 @@ int stsafe_a120_send(const struct device *dev, const uint8_t *frame, size_t leng
 	return i2c_write_dt(&configuration->i2c, frame, length);
 }
 
+/**
+ * @brief Read a frame from the device.
+ *
+ * The device does not acknowledge its address while it processes a command.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param[out] buffer Frame read.
+ * @param length Number of bytes to read.
+ *
+ * @retval 0      Success.
+ * @retval -EPERM The device is not active (not powered or in reset). Nothing is read.
+ * @retval <0     Error from the I2C driver, for example when the device does not acknowledge
+ *                its address.
+ */
 int stsafe_a120_receive(const struct device *dev, uint8_t *buffer, size_t length)
 {
 	const struct stsafe_a120_configuration *configuration = dev->config;
@@ -390,7 +421,7 @@ static void stsafe_a120_open_session(struct stsafe_a120_data *data)
 
 /**
  * @brief Complete a command of a call: follow the host session, then convert the status of
- * STSELib.
+ * STSELib into an error number.
  *
  * A failed call leaves the counter of the device unknown: the device may have counted a command
  * whose response was lost, so the next call reads the counter again. A valid C-MAC (the counter
@@ -401,7 +432,16 @@ static void stsafe_a120_open_session(struct stsafe_a120_data *data)
  * @param status Status returned by STSELib.
  * @param operation Name of the operation, for the log.
  *
- * @return Result of stsafe_a120_result().
+ * @retval 0        Success.
+ * @retval -EACCES  Access condition not satisfied, command not authorised, key usage forbidden by
+ *                  its slot, or host session refused or not open.
+ * @retval -ENOENT  No such entry.
+ * @retval -EINVAL  Inconsistent command data, wrong zone type, value out of range or beyond a
+ *                  boundary.
+ * @retval -ENOTSUP Command not supported by the device.
+ * @retval -EBADMSG Corrupted response.
+ * @retval -ENODEV  The device is not an STSAFE-A120.
+ * @retval -EIO     Any other status.
  */
 int stsafe_a120_complete(struct stsafe_a120_data *data, stse_ReturnCode_t status,
 			 const char *operation)
@@ -1237,6 +1277,12 @@ static int stsafe_a120_api_sign_digest(const struct device *dev, uint8_t slot,
 	return result;
 }
 
+/**
+ * @brief Forget what the driver has learnt about the device, as a reboot would: its
+ * identification, the host session and the count of refused C-MACs. For the tests.
+ *
+ * @param dev STSAFE-A120 device.
+ */
 void stsafe_a120_forget_device(const struct device *dev)
 {
 	struct stsafe_a120_data *data = dev->data;
@@ -1250,6 +1296,15 @@ void stsafe_a120_forget_device(const struct device *dev)
 	(void)k_mutex_unlock(&data->lock);
 }
 
+/**
+ * @brief Check whether the driver holds the host keys in memory. For the tests: the keys are
+ * erased at the end of each call.
+ *
+ * @param dev STSAFE-A120 device.
+ *
+ * @retval true  A byte of the host key buffer is not zero.
+ * @retval false The buffer is erased.
+ */
 bool stsafe_a120_holds_host_keys(const struct device *dev)
 {
 	struct stsafe_a120_data *data = dev->data;
@@ -1353,6 +1408,7 @@ static int stsafe_a120_init(const struct device *dev)
 	return pm_device_driver_init(dev, stsafe_a120_pm_action);
 }
 
+/** Driver API of the STSAFE-A120. */
 static DEVICE_API(stsafe_a120, stsafe_a120_api) = {
 	.echo = stsafe_a120_api_echo,
 	.read_serial_number = stsafe_a120_api_read_serial_number,
@@ -1378,6 +1434,11 @@ static DEVICE_API(stsafe_a120, stsafe_a120_api) = {
 	.derive_key = stsafe_a120_api_derive_key,
 };
 
+/**
+ * @brief Define the device of a devicetree instance.
+ *
+ * @param inst Devicetree instance number.
+ */
 #define STSAFE_A120_DEFINE(inst)                                                                   \
 	BUILD_ASSERT(!STSAFE_A120_BUS_STATE_HAS_PULL_UP(DT_INST_BUS(inst), 0) &&                   \
 			     !STSAFE_A120_BUS_STATE_HAS_PULL_UP(DT_INST_BUS(inst), 1),             \

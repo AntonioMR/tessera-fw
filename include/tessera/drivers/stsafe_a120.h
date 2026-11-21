@@ -2,9 +2,33 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * STSAFE-A120 driver: the secure element of STMicroelectronics on I2C (devicetree compatible
- * "st,stsafe-a120"), through STSELib, the STSAFE-A middleware of STMicroelectronics.
+ */
+
+/**
+ * @file
+ * @ingroup stsafe_a120
+ * @brief STSAFE-A120 driver: public interface.
+ */
+
+#ifndef TESSERA_DRIVERS_STSAFE_A120_H_
+#define TESSERA_DRIVERS_STSAFE_A120_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/device.h>
+#include <zephyr/sys/util.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @defgroup stsafe_a120 STSAFE-A120 driver
+ * @ingroup drivers_layer
+ * @brief The secure element of STMicroelectronics on I2C (devicetree compatible "st,stsafe-a120"),
+ * through STSELib, the STSAFE-A middleware of STMicroelectronics.
  *
  * - Power: the supply of the device is switched by device runtime power management. Each call
  *   powers the device and switches it off again, unless the caller holds a
@@ -36,21 +60,8 @@
  * - -EACCES: a command that needs the host session is refused: no session (no host keys in the
  *   provisioning data, device not paired, or session stopped after refused C-MACs), wrong C-MAC,
  *   or host MAC key blocked.
+ * @{
  */
-
-#ifndef TESSERA_DRIVERS_STSAFE_A120_H_
-#define TESSERA_DRIVERS_STSAFE_A120_H_
-
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-
-#include <zephyr/device.h>
-#include <zephyr/sys/util.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /** Largest message of stsafe_a120_echo(), in bytes: the limit of STSELib for the STSAFE-A120. */
 #define STSAFE_A120_ECHO_SIZE_MAX 750U
@@ -908,6 +919,8 @@ static inline int stsafe_a120_derive_key(const struct device *dev, uint8_t slot,
 		->derive_key(dev, slot, salt, salt_length, info, info_length, output,
 			     output_length);
 }
+
+/** @} */
 
 #ifdef __cplusplus
 }

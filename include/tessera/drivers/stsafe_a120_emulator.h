@@ -2,11 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * STSAFE-A120 emulator: backend API for the tests (native_sim). The emulator answers on the I2C
- * emulation controller in place of the device of the "st,stsafe-a120" devicetree node, and
- * watches its supply switch and RESET line on the GPIO emulator. Get it with EMUL_DT_GET(). What
- * it models is described in drivers/crypto/stsafe_a120/emulator/README.md.
+ */
+
+/**
+ * @file
+ * @ingroup stsafe_a120_emulator
+ * @brief STSAFE-A120 emulator: public interface.
  */
 
 #ifndef TESSERA_DRIVERS_STSAFE_A120_EMULATOR_H_
@@ -22,6 +23,18 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup stsafe_a120_emulator STSAFE-A120 emulator
+ * @ingroup stsafe_a120
+ * @brief Backend API for the tests (native_sim).
+ *
+ * The emulator answers on the I2C emulation controller in place of the device of the
+ * "st,stsafe-a120" devicetree node, and watches its supply switch and RESET line on the GPIO
+ * emulator. Get it with EMUL_DT_GET(). What it models is described in
+ * drivers/crypto/stsafe_a120/emulator/README.md.
+ * @{
+ */
 
 /**
  * Command codes of the emulator: the five low bits of the first byte of a command frame. The three
@@ -573,7 +586,8 @@ int stsafe_a120_emulator_get_symmetric_key_slot(
  *
  * @param target STSAFE-A120 emulator.
  * @param slot Slot number.
- * @param flags Flags: STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_* bits.
+ * @param flags Flags: STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_* bits. The authentication key
+ *              bytes of the control fields are unchanged.
  *
  * @retval 0       Success.
  * @retval -EINVAL No such slot.
@@ -742,6 +756,8 @@ int stsafe_a120_emulator_set_command_authorization(const struct emul *target, ui
 						   uint8_t extended_command,
 						   enum stsafe_a120_emulator_command_access access,
 						   bool encrypt_command, bool encrypt_response);
+
+/** @} */
 
 #ifdef __cplusplus
 }

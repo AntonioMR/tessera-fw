@@ -2,11 +2,16 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup stsafe_a120
+ * @brief STSAFE-A120 driver: the symmetric key slots (<tessera/drivers/stsafe_a120.h>).
  *
- * STSAFE-A120 driver: the symmetric key slots (<tessera/drivers/stsafe_a120.h>). Their keys are
- * written in plaintext, erased, and used for AES-ECB, AES-CCM, AES-GCM, CMAC, HMAC and HKDF. The
- * device does not protect these commands with the host session (SPL05 profile): their data cross
- * the I2C bus in plaintext.
+ * Their keys are written in plaintext, erased, and used for AES-ECB, AES-CCM, AES-GCM, CMAC, HMAC
+ * and HKDF. The device does not protect these commands with the host session (SPL05 profile): their
+ * data cross the I2C bus in plaintext.
  *
  * The frames of Write symmetric key plaintext and of the Query of the symmetric key table are
  * built and decoded here, byte by byte: the STSELib structures of these frames hold enumerations,
@@ -51,49 +56,54 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(stsafe_a120, CONFIG_TESSERA_STSAFE_A120_LOG_LEVEL);
 
-/* AES block size. */
+/** AES block size. */
 #define STSAFE_A120_AES_BLOCK_SIZE 16U
 
-/* Key sizes of AES-128 and AES-256. */
+/** Key size of AES-128. */
 #define STSAFE_A120_AES_128_KEY_SIZE 16U
+/** Key size of AES-256. */
 #define STSAFE_A120_AES_256_KEY_SIZE 32U
 
-/* Flags byte of a symmetric key table record: presence, and the lock indicator in bits 1-2. */
+/** Flags byte of a symmetric key table record: the slot holds a key. */
 #define STSAFE_A120_TABLE_PRESENCE   BIT(0)
+/** Flags byte of a symmetric key table record: position of the lock indicator, bits 1-2. */
 #define STSAFE_A120_TABLE_LOCK_SHIFT 1U
+/** Flags byte of a symmetric key table record: mask of the lock indicator, once shifted. */
 #define STSAFE_A120_TABLE_LOCK_MASK  0x03U
 
-/* Record of a present key before the parameters of its mode: flags, type, mode, usage. */
+/** Record of a present key before the parameters of its mode: flags, type, mode, usage. */
 #define STSAFE_A120_TABLE_RECORD_HEADER_SIZE 5U
 
-/* CCM parameters of a record: bit 7 of the counter flags, then a counter of 4 bytes. */
+/** CCM parameters of a record: bit 7 of the counter flags, a counter follows. */
 #define STSAFE_A120_TABLE_CCM_COUNTER_PRESENT BIT(7)
+/** CCM parameters of a record: size of the counter. */
 #define STSAFE_A120_TABLE_CCM_COUNTER_SIZE    4U
 
-/* Longest record: header, CCM parameters and counter. */
+/** Longest record: header, CCM parameters and counter. */
 #define STSAFE_A120_TABLE_RECORD_SIZE_MAX                                                          \
 	(STSAFE_A120_TABLE_RECORD_HEADER_SIZE + 2U + STSAFE_A120_TABLE_CCM_COUNTER_SIZE)
 
-/* Longest symmetric key table: the number of slots, then a record per slot. */
+/** Longest symmetric key table: the number of slots, then a record per slot. */
 #define STSAFE_A120_TABLE_SIZE_MAX                                                                 \
 	(1U + (STSAFE_A120_SYMMETRIC_KEY_SLOT_COUNT * STSAFE_A120_TABLE_RECORD_SIZE_MAX))
 
-/* Longest key description of Write symmetric key plaintext: lock, slot, type, mode, usage and two
+/** Longest key description of Write symmetric key plaintext: lock, slot, type, mode, usage and two
  * parameter bytes.
  */
 #define STSAFE_A120_KEY_DESCRIPTION_SIZE_MAX 8U
 
-/* HKDF parameters of a key description: the derived keys may be returned to the host. */
+/** HKDF parameters of a key description: the derived keys may be returned to the host. */
 #define STSAFE_A120_DERIVED_KEY_TO_HOST BIT(0)
 
-/* Usages that a key of each family of modes may have. */
+/** Usages that a key of the cipher modes may have. */
 #define STSAFE_A120_CIPHER_USAGES                                                                  \
 	(STSAFE_A120_SYMMETRIC_KEY_USAGE_ENCRYPTION | STSAFE_A120_SYMMETRIC_KEY_USAGE_DECRYPTION)
+/** Usages that a key of the MAC modes may have. */
 #define STSAFE_A120_MAC_USAGES                                                                     \
 	(STSAFE_A120_SYMMETRIC_KEY_USAGE_MAC_GENERATION |                                          \
 	 STSAFE_A120_SYMMETRIC_KEY_USAGE_MAC_VERIFICATION)
 
-/* Verification result of a response: the tag or the MAC is right. */
+/** Verification result of a response: the tag or the MAC is right. */
 #define STSAFE_A120_VERIFICATION_SUCCESS 0x01U
 
 /**

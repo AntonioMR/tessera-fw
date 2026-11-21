@@ -2,10 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Emulated provisioning data (devicetree compatible "tessera,provisioning-data-emulated"):
- * backend functions for the tests. The items are held in RAM. After boot no item is
- * provisioned, as on a unit before production.
+ */
+
+/**
+ * @file
+ * @ingroup provisioning_data_emulated
+ * @brief Emulated provisioning data: public interface.
  */
 
 #ifndef TESSERA_DRIVERS_PROVISIONING_DATA_EMULATED_H_
@@ -20,6 +22,16 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup provisioning_data_emulated Emulated provisioning data
+ * @ingroup provisioning_data
+ * @brief Backend functions for the tests.
+ *
+ * Devicetree compatible "tessera,provisioning-data-emulated". The items are held in RAM. After
+ * boot no item is provisioned, as on a unit before production.
+ * @{
+ */
 
 /**
  * @brief Provision an item, as production would.
@@ -41,6 +53,8 @@ int provisioning_data_emulated_write(const struct device *dev, enum provisioning
  * @param dev Emulated provisioning-data device.
  */
 void provisioning_data_emulated_erase(const struct device *dev);
+
+/** @} */
 
 #ifdef __cplusplus
 }

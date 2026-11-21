@@ -2,14 +2,21 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup st25dv_emulator
+ * @brief ST25DV emulator for native_sim.
  *
- * ST25DV emulator for native_sim. See <tessera/drivers/st25dv_emulator.h> and README.md.
+ * See <tessera/drivers/st25dv_emulator.h> and README.md.
  *
  * The emulator registers on the I2C emulation controller at both device selects of the node:
  * the user memory (E2 = 0, the node address) and the system configuration area (E2 = 1). It
  * watches the low-power-down line through the GPIO emulator.
  */
 
+/** Devicetree compatible of the ST25DV. */
 #define DT_DRV_COMPAT st_st25dv
 
 #include <errno.h>
@@ -37,25 +44,28 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(st25dv_emulator, CONFIG_TESSERA_ST25DV_LOG_LEVEL);
 
-/* Value read from an address that cannot be read: the device releases SDA. */
+/** Value read from an address that cannot be read: the device releases SDA. */
 #define ST25DV_EMULATOR_UNREADABLE 0xff
 
-/* Fixed UID bytes of the emulated device: serial number (bytes 0–4). */
+/** Fixed UID bytes of the emulated device: serial number (bytes 0–4). */
 static const uint8_t st25dv_emulator_serial_number[] = {0x10, 0x32, 0x54, 0x76, 0x98};
 
-/* UID byte 5: ST product code of the JF devices (CMOS GPO, low-power-down input). */
+/** ST product code of the ST25DV04KC-JF (CMOS GPO, low-power-down input), in UID byte 5. */
 #define ST25DV_EMULATOR_PRODUCT_CODE_04KC_JF      0x52
+/** ST product code of the ST25DV16KC-JF and ST25DV64KC-JF, in UID byte 5. */
 #define ST25DV_EMULATOR_PRODUCT_CODE_16KC_64KC_JF 0x53
+/** UID byte that holds the ST product code. */
 #define ST25DV_EMULATOR_PRODUCT_CODE_BYTE         5
 
-/* IC revision of the emulated device: any value, the datasheet gives none. */
+/** IC revision of the emulated device: any value, the datasheet gives none. */
 #define ST25DV_EMULATOR_IC_REVISION 0x12
 
-/* Distance between two area end registers (ENDA1, ENDA2, ENDA3), and between two RFAnSS. */
+/** Distance between two area end registers (ENDA1, ENDA2, ENDA3), and between two RFAnSS. */
 #define ST25DV_EMULATOR_AREA_REGISTER_STEP 2U
 
-/* RF block size and the largest RF write (Write Multiple Blocks: four blocks). */
+/** RF block size. */
 #define ST25DV_EMULATOR_RF_BLOCK_SIZE 4U
+/** Largest RF write: Write Multiple Blocks of four blocks. */
 #define ST25DV_EMULATOR_RF_WRITE_MAX  16U
 
 /** Constant configuration of one emulator, from the devicetree. */
@@ -903,6 +913,7 @@ static int st25dv_emulator_transfer(const struct emul *target, struct i2c_msg *m
 	return result;
 }
 
+/** I2C emulation API of the emulator. */
 static const struct i2c_emul_api st25dv_emulator_bus_api = {
 	.transfer = st25dv_emulator_transfer,
 };
@@ -925,6 +936,10 @@ static bool st25dv_emulator_range_is_valid(const struct st25dv_emulator_data *da
 
 /**
  * @brief Reset the emulator to a factory-new device of a variant.
+ *
+ * Restores the factory values of every register, fills the user memory with 0x00, ends any write
+ * cycle, clears the injected conditions and the statistics. The power state follows the
+ * low-power-down line.
  *
  * @param target ST25DV emulator.
  * @param variant Variant to emulate.
@@ -992,7 +1007,7 @@ void st25dv_emulator_reset(const struct emul *target, enum st25dv_emulator_varia
 }
 
 /**
- * @brief Read the user memory directly, without protection.
+ * @brief Read the user memory directly, as the RF side would see it without protection.
  *
  * @param target ST25DV emulator.
  * @param offset Offset of the first byte.
@@ -1044,8 +1059,10 @@ int st25dv_emulator_write_memory(const struct emul *target, uint16_t offset, con
 /**
  * @brief Set a static register directly, without access checks or write cycle.
  *
+ * Used to prepare unusual or protected states, for example an unknown IC reference.
+ *
  * @param target ST25DV emulator.
- * @param address Address of the register in the system configuration area.
+ * @param address Address of the register in the system configuration area (0x0000–0x0023).
  * @param value New value.
  *
  * @retval 0       Success.
@@ -1066,6 +1083,8 @@ int st25dv_emulator_set_static_register(const struct emul *target, uint16_t addr
 
 /**
  * @brief Set the I2C password directly, as a provisioned unit would have it.
+ *
+ * The factory password is 0x00 in every byte.
  *
  * @param target ST25DV emulator.
  * @param password Password, ST25DV_PASSWORD_SIZE bytes, most significant byte first.
@@ -1095,6 +1114,8 @@ bool st25dv_emulator_is_session_open(const struct emul *target)
 /**
  * @brief Make the RF interface busy or free.
  *
+ * While the RF interface is busy the device acknowledges no I2C transfer.
+ *
  * @param target ST25DV emulator.
  * @param busy true while an RF request is in progress.
  */
@@ -1107,6 +1128,10 @@ void st25dv_emulator_set_rf_busy(const struct emul *target, bool busy)
 
 /**
  * @brief Make an RF field appear or disappear.
+ *
+ * The field powers the device, also in low power down. Reports FIELD_RISING, or FIELD_FALLING
+ * when VCC powers the device, if GPO1 enables FIELD_CHANGE: interrupt status and GPO pulse
+ * (see the fidelity sheet for the RF modes).
  *
  * @param target ST25DV emulator.
  * @param present true while a reader field couples to the antenna.
@@ -1174,12 +1199,16 @@ static bool st25dv_emulator_rf_write_is_allowed(struct st25dv_emulator_data *dat
 /**
  * @brief Write the user memory as an RF reader would (Write Single or Multiple Blocks).
  *
+ * Needs the RF field. Refused in the RF disable, sleep and off modes, while the fast transfer
+ * mode is enabled, across an area border, in an area protected for RF (the RF user session is
+ * not modelled) and in a block locked by LOCK_CCFILE. Reports RF_WRITE if GPO1 enables it.
+ *
  * @param target ST25DV emulator.
  * @param offset Offset of the first byte, a multiple of the 4-byte RF block.
  * @param data Data, one to four RF blocks.
  * @param length Number of bytes.
  *
- * @retval 0       The data is written and the RF_WRITE event reported.
+ * @retval 0       The data is written.
  * @retval -ENODEV No RF field.
  * @retval -EINVAL Not whole RF blocks, more than four blocks, or outside the user memory.
  * @retval -EACCES The device refuses the write.
@@ -1214,6 +1243,8 @@ int st25dv_emulator_rf_write(const struct emul *target, uint16_t offset, const v
 /**
  * @brief Set the write time of one EEPROM row.
  *
+ * The default is the datasheet maximum (tW, 5 ms).
+ *
  * @param target ST25DV emulator.
  * @param write_time_us Write time of one row, in microseconds.
  */
@@ -1226,6 +1257,8 @@ void st25dv_emulator_set_write_time(const struct emul *target, uint32_t write_ti
 
 /**
  * @brief Refuse the next transfers, as a bus fault would.
+ *
+ * Device selects without data count as transfers.
  *
  * @param target ST25DV emulator.
  * @param count Number of transfers to refuse.
@@ -1242,7 +1275,7 @@ void st25dv_emulator_refuse_next_transfers(const struct emul *target, unsigned i
  *
  * @param target ST25DV emulator.
  *
- * @retval true  The low-power-down line is high.
+ * @retval true  The low-power-down line is high: the device is not powered from VCC.
  * @retval false The device is powered from VCC.
  */
 bool st25dv_emulator_is_low_power_down(const struct emul *target)
@@ -1304,6 +1337,11 @@ static int st25dv_emulator_init(const struct emul *target, const struct device *
 	return i2c_emul_register(parent, &data->system_area_bus);
 }
 
+/**
+ * @brief Define the emulator of a devicetree instance.
+ *
+ * @param inst Devicetree instance number.
+ */
 #define ST25DV_EMULATOR_DEFINE(inst)                                                               \
 	static const struct st25dv_emulator_configuration st25dv_emulator_configuration_##inst = { \
 		.low_power_down = GPIO_DT_SPEC_INST_GET_OR(inst, lpd_gpios, {0}),                  \

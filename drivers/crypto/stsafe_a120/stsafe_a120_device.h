@@ -2,9 +2,15 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup stsafe_a120
+ * @brief STSAFE-A120 driver, internal: the state of a device and the steps of an API call, shared
+ * by the sources of the driver.
  *
- * STSAFE-A120 driver, internal: the state of a device and the steps of an API call, shared by the
- * sources of the driver. stsafe_a120.c defines them.
+ * stsafe_a120.c defines them.
  *
  * An API call takes the device with stsafe_a120_acquire(), runs its commands, converts the status
  * of each one with stsafe_a120_complete(), and releases the device with stsafe_a120_release().
@@ -99,6 +105,11 @@ void stsafe_a120_release(const struct device *dev);
 /**
  * @brief Complete a command of a call: follow the host session, then convert the status of
  * STSELib into an error number.
+ *
+ * A failed call leaves the counter of the device unknown: the device may have counted a command
+ * whose response was lost, so the next call reads the counter again. A valid C-MAC (the counter
+ * moved during a successful call) restarts the count of refused C-MACs; too many refusals in a
+ * row, or a blocked host MAC key, stop the session until the next boot.
  *
  * @param data Device data.
  * @param status Status returned by STSELib.

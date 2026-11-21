@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup st25dv
+ * @brief ST25DV driver.
  *
- * ST25DV driver. See <tessera/drivers/st25dv.h>.
+ * See <tessera/drivers/st25dv.h>.
  *
  * Error classification: the I2C controller reports every not-acknowledged byte the same way, so
  * after a failed transfer the driver sends a device select without data. If the device does not
@@ -12,6 +18,7 @@
  * in the device. A second failure means that the device refused the transfer.
  */
 
+/** Devicetree compatible of the ST25DV. */
 #define DT_DRV_COMPAT st_st25dv
 
 #include <errno.h>
@@ -38,13 +45,13 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(st25dv, CONFIG_TESSERA_ST25DV_LOG_LEVEL);
 
-/* Longest wait for the end of one write cycle: the maximum write time with a margin. */
+/** Longest wait for the end of one write cycle: the maximum write time with a margin. */
 #define ST25DV_WRITE_CYCLE_TIMEOUT_MS 10U
 
-/* Interval between two checks for the end of a write cycle. */
+/** Interval between two checks for the end of a write cycle. */
 #define ST25DV_WRITE_CYCLE_POLL_INTERVAL_US 500U
 
-/*
+/**
  * Largest read transfer. The RF interface gets no answer while I2C is busy, so long reads are
  * split to let RF requests in between (256 bytes take about 6 ms at 400 kHz).
  */
@@ -80,7 +87,7 @@ struct st25dv_data {
 	void *gpo_user_data;
 };
 
-/*
+/**
  * Passwords presented to close the I2C security session. One of them is wrong whatever the
  * device password is, and a wrong password closes the session.
  */
@@ -89,7 +96,7 @@ static const uint8_t st25dv_closing_passwords[][ST25DV_PASSWORD_SIZE] = {
 	{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
 };
 
-/* Static registers of the area ends, in programming order of the new ends. */
+/** Static registers of the area ends, in programming order of the new ends. */
 static const uint16_t st25dv_area_end_registers[ST25DV_AREA_END_COUNT] = {
 	ST25DV_REGISTER_ENDA1,
 	ST25DV_REGISTER_ENDA2,
@@ -1239,6 +1246,7 @@ static int st25dv_init(const struct device *dev)
 	return pm_device_driver_init(dev, st25dv_pm_action);
 }
 
+/** Driver API of the ST25DV. */
 static DEVICE_API(st25dv, st25dv_api) = {
 	.get_information = st25dv_api_get_information,
 	.read = st25dv_api_read,
@@ -1254,6 +1262,11 @@ static DEVICE_API(st25dv, st25dv_api) = {
 	.set_gpo_callback = st25dv_api_set_gpo_callback,
 };
 
+/**
+ * @brief Define the device of a devicetree instance.
+ *
+ * @param inst Devicetree instance number.
+ */
 #define ST25DV_DEFINE(inst)                                                                        \
 	BUILD_ASSERT((DT_INST_REG_ADDR(inst) &                                                     \
 		      (ST25DV_DEVICE_SELECT_SYSTEM_AREA | ST25DV_DEVICE_SELECT_E1)) ==             \

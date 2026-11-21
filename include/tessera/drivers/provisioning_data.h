@@ -2,18 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Provisioning-data driver: the factory data of the unit, written once during production and
- * read by the firmware. The device is the devicetree chosen node "tessera,provisioning-data".
- *
- * - Items: each item has a fixed size, given by provisioning_data_item_size(). An item that
- *   production has not written reads as -ENOENT, so the firmware also runs on a unit without
- *   provisioning data and decides itself what to do without the item.
- * - Backends: the emulated backend (compatible "tessera,provisioning-data-emulated") holds the
- *   items in RAM and the tests write them (<tessera/drivers/provisioning_data_emulated.h>). The
- *   backend of the product reads the UICR of the nRF52840.
- * - Secrets: some items, such as passwords, are secrets. The caller erases its copy as soon as it
- *   has used it. The driver keeps no copy outside its storage.
+ */
+
+/**
+ * @file
+ * @ingroup provisioning_data
+ * @brief Provisioning-data driver: public interface.
  */
 
 #ifndef TESSERA_DRIVERS_PROVISIONING_DATA_H_
@@ -26,6 +20,24 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup provisioning_data Provisioning-data driver
+ * @ingroup drivers_layer
+ * @brief The factory data of the unit, written once during production and read by the firmware.
+ *
+ * The device is the devicetree chosen node "tessera,provisioning-data".
+ *
+ * - Items: each item has a fixed size, given by provisioning_data_item_size(). An item that
+ *   production has not written reads as -ENOENT, so the firmware also runs on a unit without
+ *   provisioning data and decides itself what to do without the item.
+ * - Backends: the emulated backend (compatible "tessera,provisioning-data-emulated") holds the
+ *   items in RAM and the tests write them (<tessera/drivers/provisioning_data_emulated.h>). The
+ *   backend of the product reads the UICR of the nRF52840.
+ * - Secrets: some items, such as passwords, are secrets. The caller erases its copy as soon as it
+ *   has used it. The driver keeps no copy outside its storage.
+ * @{
+ */
 
 /** Size of the I2C password of the ST25DV NFC tag: 64 bits. */
 #define PROVISIONING_DATA_ST25DV_PASSWORD_SIZE 8
@@ -120,6 +132,8 @@ static inline int provisioning_data_read(const struct device *dev, enum provisio
 {
 	return DEVICE_API_GET(provisioning_data, dev)->read(dev, item, buffer, size);
 }
+
+/** @} */
 
 #ifdef __cplusplus
 }

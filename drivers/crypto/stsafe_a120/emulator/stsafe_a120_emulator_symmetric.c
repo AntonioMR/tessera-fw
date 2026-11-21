@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup stsafe_a120_emulator
+ * @brief STSAFE-A120 emulator: the symmetric key slots.
  *
- * STSAFE-A120 emulator: the symmetric key slots. See "stsafe_a120_emulator_symmetric.h" and
- * README.md.
+ * See "stsafe_a120_emulator_symmetric.h" and README.md.
  *
  * Sixteen slots, as the SPL05 profile delivers them: empty, every provisioning method forbidden,
  * the control fields changeable once. A key is written in plaintext into an empty slot and used
@@ -37,53 +42,62 @@
 
 #include "stsafe_a120_emulator_symmetric.h"
 
-/* Longest response data: the longest frame without its status. */
+/** Longest response data: the longest frame without its status. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_RESPONSE_SIZE_MAX 751U
 
-/* AES block and key sizes. */
+/** AES block size. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_BLOCK_SIZE   16U
+/** Key size of AES-128. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_AES_128_SIZE 16U
+/** Key size of AES-256. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_AES_256_SIZE 32U
 
-/* Shortest generic secret. */
+/** Shortest generic secret. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_GENERIC_SIZE_MIN 16U
 
-/* Key description before the parameters: lock indicator, slot, type, mode and usage. */
+/** Key description before the parameters: lock indicator, slot, type, mode and usage. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_DESCRIPTION_SIZE 6U
 
-/* Flags of the HKDF parameters: the derived keys may be returned to the host. */
+/** Flags of the HKDF parameters: the derived keys may be returned to the host. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_TO_HOST BIT(0)
 
-/* Table record flags byte: presence, and the lock indicator from bit 1. */
+/** Table record flags byte: the slot holds a key. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_PRESENCE   BIT(0)
+/** Table record flags byte: position of the lock indicator. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_LOCK_SHIFT 1U
 
-/* Sub-command of Encrypt, Decrypt and Verify MAC, and of Generate MAC. */
+/** Sub-command of Encrypt, Decrypt and Verify MAC. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_SUBCOMMAND     0x02U
+/** Sub-command of Generate MAC. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_MAC_SUBCOMMAND 0x03U
 
-/* Nonce of CCM. */
+/** Nonce of CCM. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_CCM_NONCE_SIZE 13U
 
-/* Longest MAC of CMAC and of HMAC-SHA-256, and shortest MAC of HMAC. */
+/** Longest MAC of CMAC. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_CMAC_SIZE     16U
+/** Longest MAC of HMAC-SHA-256. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_HMAC_SIZE     32U
+/** Shortest MAC of HMAC-SHA-256. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_HMAC_SIZE_MIN 16U
 
-/* Verification results of Decrypt and Verify MAC. */
+/** Verification result of Decrypt and Verify MAC: verified. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_VERIFIED     0x01U
+/** Verification result of Decrypt and Verify MAC: not verified. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_NOT_VERIFIED 0x00U
 
-/* Derive keys: input key from a slot, extraction and expansion, salt in the command, output in
- * the response, and the length of an output description to the response.
- */
+/** Derive keys: the input key comes from a slot. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_SOURCE_SLOT      0x02U
+/** Derive keys: extraction and expansion. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_EXTRACT_EXPAND   0x03U
+/** Derive keys: the salt comes from the command. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_SOURCE_COMMAND   0x00U
+/** Derive keys: the output goes to the response. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_TO_RESPONSE      0x01U
+/** Derive keys: length of an output description to the response. */
 #define STSAFE_A120_EMULATOR_SYMMETRIC_OUTPUT_DESC_SIZE 3U
 
-/* Hash algorithm identifier of SHA-256: its length (2 bytes), then its OID. */
+/** Hash algorithm identifier of SHA-256: its length (2 bytes), then its OID. */
 static const uint8_t stsafe_a120_emulator_symmetric_sha256_identifier[] = {
 	0x00, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
 };
@@ -145,7 +159,8 @@ stsafe_a120_emulator_symmetric_take_field(struct stsafe_a120_emulator_symmetric_
 }
 
 /**
- * @brief Reset the slots to those of a new device.
+ * @brief Reset the slots to those of a new device: empty, every provisioning method forbidden and
+ * the change right held.
  *
  * @param table Symmetric key slots.
  */
@@ -286,6 +301,9 @@ uint8_t stsafe_a120_emulator_symmetric_query_provisioning(
 
 /**
  * @brief Put attribute of the provisioning control fields of a slot, once.
+ *
+ * Allowed while the change right is held; the change right is then given up whatever the new
+ * fields say.
  *
  * @param table Symmetric key slots.
  * @param command_data Slot number, then the control fields.

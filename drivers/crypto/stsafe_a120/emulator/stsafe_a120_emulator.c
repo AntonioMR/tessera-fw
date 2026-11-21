@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup stsafe_a120_emulator
+ * @brief STSAFE-A120 emulator for native_sim.
  *
- * STSAFE-A120 emulator for native_sim. See <tessera/drivers/stsafe_a120_emulator.h> and
- * README.md.
+ * See <tessera/drivers/stsafe_a120_emulator.h> and README.md.
  *
  * The emulator registers on the I2C emulation controller at the node address. It watches the
  * supply switch control (enable-gpios of the power domain of the node) and RESET (reset-gpios)
@@ -38,6 +43,7 @@
  * held and requested), apply after it.
  */
 
+/** Devicetree compatible of the STSAFE-A120. */
 #define DT_DRV_COMPAT st_stsafe_a120
 
 #include <errno.h>
@@ -63,98 +69,112 @@
 
 #include "stsafe_a120_emulator_symmetric.h"
 
-/* Delay from the release of RESET to the first acknowledged transfer: tI2C_READY, maximum. */
+/** Delay from the release of RESET to the first acknowledged transfer: tI2C_READY, maximum. */
 #define STSAFE_A120_EMULATOR_I2C_READY_TIME_MS 20U
 
-/* Wake-up time from standby: tWAKE-STDBY, typical. */
+/** Wake-up time from standby: tWAKE-STDBY, typical. */
 #define STSAFE_A120_EMULATOR_WAKE_TIME_US 60U
 
-/* Longest frame of the STSAFE-A120: command code or status, and data. */
+/** Longest frame of the STSAFE-A120: command code or status, and data. */
 #define STSAFE_A120_EMULATOR_FRAME_SIZE_MAX 752U
 
-/* Size of the CRC and of the length field of a response. */
+/** Size of the CRC of a frame. */
 #define STSAFE_A120_EMULATOR_CRC_SIZE    2U
+/** Size of the length field of a response. */
 #define STSAFE_A120_EMULATOR_LENGTH_SIZE 2U
 
-/* Longest command frame: the longest frame and its CRC. */
+/** Longest command frame: the longest frame and its CRC. */
 #define STSAFE_A120_EMULATOR_COMMAND_SIZE_MAX                                                      \
 	(STSAFE_A120_EMULATOR_FRAME_SIZE_MAX + STSAFE_A120_EMULATOR_CRC_SIZE)
 
-/* Offset of the data in a response frame: after the status and the length. */
+/** Offset of the data in a response frame: after the status and the length. */
 #define STSAFE_A120_EMULATOR_RESPONSE_DATA_OFFSET (1U + STSAFE_A120_EMULATOR_LENGTH_SIZE)
 
-/* Largest response data: the longest frame without its status. */
+/** Largest response data: the longest frame without its status. */
 #define STSAFE_A120_EMULATOR_RESPONSE_DATA_SIZE_MAX (STSAFE_A120_EMULATOR_FRAME_SIZE_MAX - 1U)
 
-/* Longest response frame: status, length, data and CRC. */
+/** Longest response frame: status, length, data and CRC. */
 #define STSAFE_A120_EMULATOR_RESPONSE_SIZE_MAX                                                     \
 	(STSAFE_A120_EMULATOR_RESPONSE_DATA_OFFSET + STSAFE_A120_EMULATOR_RESPONSE_DATA_SIZE_MAX + \
 	 STSAFE_A120_EMULATOR_CRC_SIZE)
 
-/* CRC-16/X-25: polynomial 0x1021 reflected, seed and final XOR 0xFFFF. */
+/** Seed of the CRC-16/X-25 of the frames: polynomial 0x1021 reflected. */
 #define STSAFE_A120_EMULATOR_CRC_SEED      0xFFFFU
+/** Final XOR of the CRC-16/X-25 of the frames. */
 #define STSAFE_A120_EMULATOR_CRC_FINAL_XOR 0xFFFFU
 
-/* Host encryption flags of a command authorization record. */
+/** Host encryption flag of a command authorization record: the command is encrypted. */
 #define STSAFE_A120_EMULATOR_ENCRYPT_COMMAND  BIT(1)
+/** Host encryption flag of a command authorization record: the response is encrypted. */
 #define STSAFE_A120_EMULATOR_ENCRYPT_RESPONSE BIT(0)
 
-/* All the protection bits: what STSELib sets on a command of the host session. */
+/** All the protection bits: what STSELib sets on a command of the host session. */
 #define STSAFE_A120_EMULATOR_PROTECTION_ALL                                                        \
 	(STSAFE_A120_EMULATOR_PROTECTION_COMMAND_MAC |                                             \
 	 STSAFE_A120_EMULATOR_PROTECTION_RESPONSE_MAC | STSAFE_A120_EMULATOR_PROTECTION_HOST)
 
-/* First byte of the MAC input, after the subject block: C-MAC or R-MAC. */
+/** First byte of the MAC input, after the subject block, of a C-MAC. */
 #define STSAFE_A120_EMULATOR_MAC_TYPE_COMMAND  0x00U
+/** First byte of the MAC input, after the subject block, of an R-MAC. */
 #define STSAFE_A120_EMULATOR_MAC_TYPE_RESPONSE 0x80U
 
-/* Subjects of the subject block: C-MAC, R-MAC, command encryption, response encryption. */
+/** Subject of the subject block: C-MAC. */
 #define STSAFE_A120_EMULATOR_SUBJECT_COMMAND_MAC         0x00U
+/** Subject of the subject block: R-MAC. */
 #define STSAFE_A120_EMULATOR_SUBJECT_RESPONSE_MAC        0x40U
+/** Subject of the subject block: command encryption. */
 #define STSAFE_A120_EMULATOR_SUBJECT_COMMAND_ENCRYPTION  0x80U
+/** Subject of the subject block: response encryption. */
 #define STSAFE_A120_EMULATOR_SUBJECT_RESPONSE_ENCRYPTION 0xc0U
 
-/* First padding byte: of the subject block and of encrypted data. */
+/** First padding byte: of the subject block and of encrypted data. */
 #define STSAFE_A120_EMULATOR_PADDING_START 0x80U
 
-/* AES block, and size of one host key of each type. */
+/** AES block size. */
 #define STSAFE_A120_EMULATOR_AES_BLOCK_SIZE   16U
+/** Size of an AES-128 host key. */
 #define STSAFE_A120_EMULATOR_AES_128_KEY_SIZE 16U
+/** Size of an AES-256 host key. */
 #define STSAFE_A120_EMULATOR_AES_256_KEY_SIZE 32U
 
-/* Write host key V2 in plaintext: padding and key type before the keys. */
+/** Write host key V2 in plaintext: padding and key type before the keys. */
 #define STSAFE_A120_EMULATOR_HOST_KEY_HEADER_LENGTH 4U
 
-/* Provisioning control fields: bits of the first byte, as STSELib declares them. */
+/** Host key provisioning control fields, first byte as STSELib declares it: plaintext. */
 #define STSAFE_A120_EMULATOR_PROVISIONING_PLAINTEXT    BIT(1)
+/** Host key provisioning control fields, first byte as STSELib declares it: reprovision. */
 #define STSAFE_A120_EMULATOR_PROVISIONING_REPROVISION  BIT(2)
+/** Host key provisioning control fields, first byte as STSELib declares it: change right. */
 #define STSAFE_A120_EMULATOR_PROVISIONING_CHANGE_RIGHT BIT(3)
 
-/* Read command data: option, zone, offset and length. */
+/** Read command data: option, zone, offset and length. */
 #define STSAFE_A120_EMULATOR_READ_DATA_LENGTH 6U
 
-/* Update command data before the bytes to write: option, zone and offset. */
+/** Update command data before the bytes to write: option, zone and offset. */
 #define STSAFE_A120_EMULATOR_UPDATE_HEADER_LENGTH 4U
 
-/* Sizes of the zones of the SPL05 partition after zones 0 to 8 (AN6053 table 4). */
+/** Size of zone 9 of the SPL05 partition (AN6053 table 4). */
 #define STSAFE_A120_EMULATOR_ZONE_9_SIZE  5120U
+/** Size of zone 10 of the SPL05 partition (AN6053 table 4). */
 #define STSAFE_A120_EMULATOR_ZONE_10_SIZE 3072U
+/** Size of zone 11 of the SPL05 partition (AN6053 table 4). */
 #define STSAFE_A120_EMULATOR_ZONE_11_SIZE 2944U
 
-/* Total size of the data zones. */
+/** Total size of the data zones. */
 #define STSAFE_A120_EMULATOR_ZONES_SIZE                                                            \
 	(STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE + (4U * STSAFE_A120_EMULATOR_DATA_ZONE_SIZE) + \
 	 (4U * STSAFE_A120_EMULATOR_COUNTER_ZONE_SIZE) + STSAFE_A120_EMULATOR_ZONE_9_SIZE +        \
 	 STSAFE_A120_EMULATOR_ZONE_10_SIZE + STSAFE_A120_EMULATOR_ZONE_11_SIZE)
 
-/* Value of the one-way counter of a counter zone of a new device: 2^32 - 1 (AN6053 table 4). */
+/** Value of the one-way counter of a counter zone of a new device: 2^32 - 1 (AN6053 table 4). */
 #define STSAFE_A120_EMULATOR_COUNTER_INITIAL_VALUE UINT32_MAX
 
-/* Bits of the access condition byte of a data partition record: change rights. */
+/** Access condition byte of a data partition record: change right of the read condition. */
 #define STSAFE_A120_EMULATOR_READ_CHANGE_RIGHT   BIT(7)
+/** Access condition byte of a data partition record: change right of the update condition. */
 #define STSAFE_A120_EMULATOR_UPDATE_CHANGE_RIGHT BIT(3)
 
-/* Seed of the random bytes: a fixed sequence, the same after each reset. */
+/** Seed of the random bytes: a fixed sequence, the same after each reset. */
 #define STSAFE_A120_EMULATOR_RANDOM_SEED 0x2545f491U
 
 /** One data zone of the partition, as on a new device. */
@@ -171,7 +191,7 @@ struct stsafe_a120_emulator_zone {
 	uint8_t update_access;
 };
 
-/* Data partition of the SPL05 profile, in zone order (AN6053 table 4). */
+/** Data partition of the SPL05 profile, in zone order (AN6053 table 4). */
 static const struct stsafe_a120_emulator_zone
 	stsafe_a120_emulator_zones[STSAFE_A120_EMULATOR_ZONE_COUNT] = {
 		{STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE, false, false,
@@ -205,29 +225,32 @@ BUILD_ASSERT((STSAFE_A120_EMULATOR_CERTIFICATE_ZONE == 0U) &&
 		     (STSAFE_A120_EMULATOR_COUNTER_ZONE == 5U),
 	     "the zone table is in zone order");
 
-/* Generate Key: subject tag of a private key slot. */
+/** Generate Key: subject tag of a private key slot. */
 #define STSAFE_A120_EMULATOR_SUBJECT_PRIVATE_KEY_SLOT 0x13U
 
-/* Generate Key command data before the curve identifier: tag, slot, usage limit and filler. */
+/** Generate Key command data before the curve identifier: tag, slot, usage limit and filler. */
 #define STSAFE_A120_EMULATOR_GENERATE_KEY_HEADER_LENGTH 6U
 
-/* Generate Signature command data before the digest: slot and length of the digest. */
+/** Generate Signature command data before the digest: slot and length of the digest. */
 #define STSAFE_A120_EMULATOR_SIGNATURE_HEADER_LENGTH 3U
 
-/* Point representation of an uncompressed point: the first byte of a NIST public key. */
+/** Point representation of an uncompressed point: the first byte of a NIST public key. */
 #define STSAFE_A120_EMULATOR_UNCOMPRESSED_POINT 0x04U
 
-/* Global usage limit of the private key table: its meaning is not documented. */
+/** Global usage limit of the private key table: its meaning is not documented. */
 #define STSAFE_A120_EMULATOR_GLOBAL_USAGE_LIMIT 0xffffU
 
-/* Access condition of key generation in a private key slot record: never, or free. */
+/** Access condition of key generation in a private key slot record: never. */
 #define STSAFE_A120_EMULATOR_GENERATE_KEY_NEVER 0U
+/** Access condition of key generation in a private key slot record: free. */
 #define STSAFE_A120_EMULATOR_GENERATE_KEY_FREE  1U
 
-/* Curve identifiers (OIDs) of NIST P-256, P-384 and P-521, as STSELib encodes them. */
+/** Curve identifier (OID) of NIST P-256, as STSELib encodes it. */
 static const uint8_t stsafe_a120_emulator_p256_oid[] = {0x2a, 0x86, 0x48, 0xce,
 							0x3d, 0x03, 0x01, 0x07};
+/** Curve identifier (OID) of NIST P-384, as STSELib encodes it. */
 static const uint8_t stsafe_a120_emulator_p384_oid[] = {0x2b, 0x81, 0x04, 0x00, 0x22};
+/** Curve identifier (OID) of NIST P-521, as STSELib encodes it. */
 static const uint8_t stsafe_a120_emulator_p521_oid[] = {0x2b, 0x81, 0x04, 0x00, 0x23};
 
 /** A curve that the emulator generates key pairs on. */
@@ -244,7 +267,7 @@ struct stsafe_a120_emulator_curve_description {
 	psa_algorithm_t nonce_hash;
 };
 
-/* Curves, in the order of enum stsafe_a120_emulator_curve. */
+/** Curves, in the order of enum stsafe_a120_emulator_curve. */
 static const struct stsafe_a120_emulator_curve_description stsafe_a120_emulator_curves[] = {
 	[STSAFE_A120_EMULATOR_CURVE_NIST_P256] = {stsafe_a120_emulator_p256_oid,
 						  sizeof(stsafe_a120_emulator_p256_oid), 256U, 32U,
@@ -271,7 +294,7 @@ struct stsafe_a120_emulator_private_key_policy {
 	bool change_right;
 };
 
-/* Private key slots, in the order of the private key table. */
+/** Private key slots, in the order of the private key table. */
 static const struct stsafe_a120_emulator_private_key_policy
 	stsafe_a120_emulator_private_key_policies[STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT] = {
 		{STSAFE_A120_EMULATOR_DEVICE_KEY_SLOT, false, true, false, false},
@@ -290,7 +313,7 @@ struct stsafe_a120_emulator_key_pair {
 	psa_key_id_t key;
 };
 
-/*
+/**
  * Start of the device certificate in zone 0: an X.509 certificate up to its serial number, the
  * 11 bytes at offset 15 that STSELib reads as the device identifier. The rest of the zone is 0.
  */
@@ -302,7 +325,7 @@ static const uint8_t stsafe_a120_emulator_certificate_start[] = {
 	0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa,
 };
 
-/*
+/**
  * Product data: entries of a sub-tag, a length and a value. The first one is the mask
  * identification, whose last two bytes are the mask number: 0x6000 and above for an STSAFE-A120
  * in STSELib. A second entry with arbitrary content follows, which a host must skip.
@@ -312,7 +335,7 @@ static const uint8_t stsafe_a120_emulator_product_data[] = {
 	0x02, 0x02, 0x5a, 0xa5,       /* Further entry */
 };
 
-/* Offset of the mask number in the product data. */
+/** Offset of the mask number in the product data. */
 #define STSAFE_A120_EMULATOR_MASK_NUMBER_OFFSET 3U
 
 /** Command authorization record of one command. */
@@ -327,7 +350,7 @@ struct stsafe_a120_emulator_authorization {
 	uint8_t encryption;
 };
 
-/*
+/**
  * Command authorization of a new device: every command modelled is free, without encryption, like
  * the SPL05 profile (AN6053 table 5).
  */
@@ -373,7 +396,7 @@ static const struct stsafe_a120_emulator_authorization
 		 .access = STSAFE_A120_EMULATOR_COMMAND_ACCESS_FREE},
 };
 
-/* Number of commands modelled. */
+/** Number of commands modelled. */
 #define STSAFE_A120_EMULATOR_AUTHORIZATION_COUNT                                                   \
 	ARRAY_SIZE(stsafe_a120_emulator_default_authorizations)
 
@@ -2341,10 +2364,22 @@ static int stsafe_a120_emulator_transfer(const struct emul *target, struct i2c_m
 	return 0;
 }
 
+/** I2C emulation API of the emulator. */
 static const struct i2c_emul_api stsafe_a120_emulator_bus_api = {
 	.transfer = stsafe_a120_emulator_transfer,
 };
 
+/**
+ * @brief Reset the emulator to a new device.
+ *
+ * Restores the content of the data zones and their access conditions, empties the host key slot
+ * and restores its provisioning control fields, empties the private and symmetric key slots and
+ * restores the control fields of the symmetric ones, restores the command authorization records,
+ * disables standby, drops the response in progress, clears the injected conditions and the
+ * statistics. The power state follows the supply switch and RESET lines.
+ *
+ * @param target STSAFE-A120 emulator.
+ */
 void stsafe_a120_emulator_reset(const struct emul *target)
 {
 	struct stsafe_a120_emulator_data *data = target->data;
@@ -2385,6 +2420,12 @@ void stsafe_a120_emulator_reset(const struct emul *target)
 	memset(data->key_pairs, 0, sizeof(data->key_pairs));
 }
 
+/**
+ * @brief Get the statistics since the last reset.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param[out] statistics Counters.
+ */
 void stsafe_a120_emulator_get_statistics(const struct emul *target,
 					 struct stsafe_a120_emulator_statistics *statistics)
 {
@@ -2393,6 +2434,13 @@ void stsafe_a120_emulator_get_statistics(const struct emul *target,
 	*statistics = data->statistics;
 }
 
+/**
+ * @brief Number of power sequence violations since the last reset.
+ *
+ * @param target STSAFE-A120 emulator.
+ *
+ * @return Sum of the violation counters of the statistics.
+ */
 unsigned int stsafe_a120_emulator_violations(const struct emul *target)
 {
 	const struct stsafe_a120_emulator_data *data = target->data;
@@ -2403,6 +2451,14 @@ unsigned int stsafe_a120_emulator_violations(const struct emul *target)
 	       data->statistics.reset_released_without_supply;
 }
 
+/**
+ * @brief Check whether the supply of the device is on.
+ *
+ * @param target STSAFE-A120 emulator.
+ *
+ * @retval true  The supply switch is on.
+ * @retval false The supply switch is off.
+ */
 bool stsafe_a120_emulator_is_powered(const struct emul *target)
 {
 	const struct stsafe_a120_emulator_data *data = target->data;
@@ -2410,6 +2466,14 @@ bool stsafe_a120_emulator_is_powered(const struct emul *target)
 	return data->supply_on;
 }
 
+/**
+ * @brief Check whether RESET is low.
+ *
+ * @param target STSAFE-A120 emulator.
+ *
+ * @retval true  RESET is driven low, or not driven (board pull-down).
+ * @retval false RESET is driven high.
+ */
 bool stsafe_a120_emulator_is_in_reset(const struct emul *target)
 {
 	const struct stsafe_a120_emulator_data *data = target->data;
@@ -2417,6 +2481,18 @@ bool stsafe_a120_emulator_is_in_reset(const struct emul *target)
 	return data->reset_low;
 }
 
+/**
+ * @brief Read a data zone directly, without access conditions.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param zone Zone index.
+ * @param offset Offset of the first byte in the zone.
+ * @param[out] buffer Data read.
+ * @param length Number of bytes.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such zone, or beyond its end.
+ */
 int stsafe_a120_emulator_read_zone(const struct emul *target, uint8_t zone, size_t offset,
 				   uint8_t *buffer, size_t length)
 {
@@ -2432,6 +2508,18 @@ int stsafe_a120_emulator_read_zone(const struct emul *target, uint8_t zone, size
 	return 0;
 }
 
+/**
+ * @brief Write a data zone directly, without access conditions.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param zone Zone index.
+ * @param offset Offset of the first byte in the zone.
+ * @param content Bytes to write.
+ * @param length Number of bytes.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such zone, or beyond its end.
+ */
 int stsafe_a120_emulator_write_zone(const struct emul *target, uint8_t zone, size_t offset,
 				    const uint8_t *content, size_t length)
 {
@@ -2447,6 +2535,18 @@ int stsafe_a120_emulator_write_zone(const struct emul *target, uint8_t zone, siz
 	return 0;
 }
 
+/**
+ * @brief Change the access conditions of a data zone, as a change of access condition would (to a
+ * stricter one on the real device).
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param zone Zone index.
+ * @param read_access Access condition of Read.
+ * @param update_access Access condition of Update.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such zone.
+ */
 int stsafe_a120_emulator_set_zone_access(const struct emul *target, uint8_t zone,
 					 enum stsafe_a120_emulator_zone_access read_access,
 					 enum stsafe_a120_emulator_zone_access update_access)
@@ -2491,7 +2591,7 @@ int stsafe_a120_emulator_get_zone_access(const struct emul *target, uint8_t zone
 }
 
 /**
- * @brief Get the content of a symmetric key slot, its key included.
+ * @brief Get the content of a symmetric key slot, its key included, for the tests.
  *
  * @param target STSAFE-A120 emulator.
  * @param slot Slot number.
@@ -2516,12 +2616,16 @@ int stsafe_a120_emulator_get_symmetric_key_slot(
 }
 
 /**
- * @brief Set the provisioning control fields of a symmetric key slot: the flags, the
- * authentication key bytes unchanged.
+ * @brief Set the provisioning control fields of a symmetric key slot, as for a unit configured
+ * before the test.
+ *
+ * A new device forbids every provisioning method and holds the change right, like the SPL05
+ * profile.
  *
  * @param target STSAFE-A120 emulator.
  * @param slot Slot number.
- * @param flags Flags.
+ * @param flags Flags: STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_* bits. The authentication key
+ *              bytes of the control fields are unchanged.
  *
  * @retval 0       Success.
  * @retval -EINVAL No such slot.
@@ -2540,6 +2644,19 @@ int stsafe_a120_emulator_set_symmetric_key_provisioning(const struct emul *targe
 	return 0;
 }
 
+/**
+ * @brief Get the content of a private key slot.
+ *
+ * The device key of slot 0 is generated by the first command or call that needs it.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param slot Slot number: 0 to 4, or STSAFE_A120_EMULATOR_EPHEMERAL_KEY_SLOT.
+ * @param[out] content Content of the slot.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL No such slot.
+ * @retval -EIO    The device key could not be generated.
+ */
 int stsafe_a120_emulator_get_private_key_slot(const struct emul *target, uint8_t slot,
 					      struct stsafe_a120_emulator_private_key_slot *content)
 {
@@ -2561,6 +2678,22 @@ int stsafe_a120_emulator_get_private_key_slot(const struct emul *target, uint8_t
 	return 0;
 }
 
+/**
+ * @brief Get the public key of the key pair of a private key slot, for the tests that check a
+ * signature.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param slot Slot number.
+ * @param[out] public_key Uncompressed point: 0x04, X, then Y.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the public key.
+ *
+ * @retval 0        Success.
+ * @retval -EINVAL  No such slot.
+ * @retval -ENOENT  The slot holds no key pair.
+ * @retval -ENOBUFS The buffer is too small.
+ * @retval -EIO     The device key could not be generated, or PSA failed.
+ */
 int stsafe_a120_emulator_get_public_key(const struct emul *target, uint8_t slot,
 					uint8_t *public_key, size_t size, size_t *length)
 {
@@ -2589,6 +2722,17 @@ int stsafe_a120_emulator_get_public_key(const struct emul *target, uint8_t slot,
 	}
 }
 
+/**
+ * @brief Enable or disable the standby mode, as the LOW POWER MODE attribute would.
+ *
+ * With standby enabled, the device enters standby when the bus has been idle for the idle time,
+ * after the processing of the last command. In standby it does not acknowledge the first
+ * transfer, and wakes up in tWAKE-STDBY (60 us).
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param enabled Standby mode enabled.
+ * @param idle_time_ms Idle bus time to standby (IDLE BUS TIME TO STANDBY), in milliseconds.
+ */
 void stsafe_a120_emulator_set_standby(const struct emul *target, bool enabled,
 				      uint32_t idle_time_ms)
 {
@@ -2598,6 +2742,12 @@ void stsafe_a120_emulator_set_standby(const struct emul *target, bool enabled,
 	data->idle_time_to_standby_ms = idle_time_ms;
 }
 
+/**
+ * @brief Refuse the next transfers, as a bus fault would.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param count Number of transfers to refuse.
+ */
 void stsafe_a120_emulator_refuse_next_transfers(const struct emul *target, unsigned int count)
 {
 	struct stsafe_a120_emulator_data *data = target->data;
@@ -2605,6 +2755,11 @@ void stsafe_a120_emulator_refuse_next_transfers(const struct emul *target, unsig
 	data->refusals_to_inject = count;
 }
 
+/**
+ * @brief Send the next response with a wrong CRC, as a corrupted transfer would.
+ *
+ * @param target STSAFE-A120 emulator.
+ */
 void stsafe_a120_emulator_corrupt_next_response(const struct emul *target)
 {
 	struct stsafe_a120_emulator_data *data = target->data;
@@ -2612,6 +2767,12 @@ void stsafe_a120_emulator_corrupt_next_response(const struct emul *target)
 	data->corrupt_next_response = true;
 }
 
+/**
+ * @brief Send the next R-MAC with a wrong bit, as a response forged on the bus would. The CRC of
+ * the response stays correct.
+ *
+ * @param target STSAFE-A120 emulator.
+ */
 void stsafe_a120_emulator_corrupt_next_response_mac(const struct emul *target)
 {
 	struct stsafe_a120_emulator_data *data = target->data;
@@ -2619,6 +2780,15 @@ void stsafe_a120_emulator_corrupt_next_response_mac(const struct emul *target)
 	data->corrupt_next_response_mac = true;
 }
 
+/**
+ * @brief Change the mask number of the product data, to emulate another model.
+ *
+ * STSELib takes the model from it: STSAFE-A100 from 0x4000, STSAFE-A110 from 0x4600, STSAFE-A120
+ * from 0x6000, and no known model below 0x4000.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param mask_number Mask number.
+ */
 void stsafe_a120_emulator_set_mask_number(const struct emul *target, uint16_t mask_number)
 {
 	struct stsafe_a120_emulator_data *data = target->data;
@@ -2626,6 +2796,12 @@ void stsafe_a120_emulator_set_mask_number(const struct emul *target, uint16_t ma
 	data->mask_number = mask_number;
 }
 
+/**
+ * @brief Get the host key slot.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param[out] slot Content of the slot.
+ */
 void stsafe_a120_emulator_get_host_key_slot(const struct emul *target,
 					    struct stsafe_a120_emulator_host_key_slot *slot)
 {
@@ -2634,6 +2810,18 @@ void stsafe_a120_emulator_get_host_key_slot(const struct emul *target,
 	*slot = data->host_key_slot;
 }
 
+/**
+ * @brief Write the host key slot directly, as for a unit paired before the test.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param key_type Type of the host keys.
+ * @param keys Host MAC key, then host cipher key.
+ * @param length Length of the keys: 32 bytes for AES-128 keys, 64 for AES-256 keys.
+ * @param counter MAC sequence counter.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Unknown key type, or wrong length.
+ */
 int stsafe_a120_emulator_provision_host_keys(const struct emul *target,
 					     enum stsafe_a120_emulator_host_key_type key_type,
 					     const uint8_t *keys, size_t length, uint32_t counter)
@@ -2657,6 +2845,15 @@ int stsafe_a120_emulator_provision_host_keys(const struct emul *target,
 	return 0;
 }
 
+/**
+ * @brief Set the provisioning control fields of the host key slot.
+ *
+ * A new device allows plaintext provisioning and forbids reprovisioning, like the SPL05 profile.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param plaintext_allowed Write host key in plaintext is allowed.
+ * @param reprovision_allowed Host keys may be written again over provisioned ones.
+ */
 void stsafe_a120_emulator_set_host_key_provisioning(const struct emul *target,
 						    bool plaintext_allowed,
 						    bool reprovision_allowed)
@@ -2667,6 +2864,22 @@ void stsafe_a120_emulator_set_host_key_provisioning(const struct emul *target,
 	data->reprovisioning_allowed = reprovision_allowed;
 }
 
+/**
+ * @brief Change the command authorization record of a command, as a reprogramming of the command
+ * authorization table would.
+ *
+ * A new device has every command it models free and without encryption, like the SPL05 profile.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param command Command code, or STSAFE_A120_EMULATOR_COMMAND_EXTENDED.
+ * @param extended_command Code of the extended command. Ignored for the other commands.
+ * @param access Access condition.
+ * @param encrypt_command The command data is encrypted with the host cipher key.
+ * @param encrypt_response The response data is encrypted with the host cipher key.
+ *
+ * @retval 0       Success.
+ * @retval -ENOENT Command not modelled by the emulator.
+ */
 int stsafe_a120_emulator_set_command_authorization(const struct emul *target, uint8_t command,
 						   uint8_t extended_command,
 						   enum stsafe_a120_emulator_command_access access,
@@ -2727,9 +2940,14 @@ static int stsafe_a120_emulator_init(const struct emul *target, const struct dev
 	return gpio_add_callback_dt(&configuration->reset, &data->reset_callback);
 }
 
-/* Power domain of an instance: the supply switch. */
+/** Power domain of an instance: the supply switch. */
 #define STSAFE_A120_EMULATOR_POWER_DOMAIN(inst) DT_INST_PHANDLE(inst, power_domains)
 
+/**
+ * @brief Define the emulator of a devicetree instance.
+ *
+ * @param inst Devicetree instance number.
+ */
 #define STSAFE_A120_EMULATOR_DEFINE(inst)                                                          \
 	BUILD_ASSERT(                                                                              \
 		DT_NODE_HAS_COMPAT(STSAFE_A120_EMULATOR_POWER_DOMAIN(inst), power_domain_gpio),    \

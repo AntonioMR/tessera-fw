@@ -2,11 +2,17 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup stsafe_a120
+ * @brief STSAFE-A120 driver: platform layer of STSELib, the STSAFE-A middleware of
+ * STMicroelectronics ("core/stse_platform.h" of STSELib).
  *
- * STSAFE-A120 driver: platform layer of STSELib, the STSAFE-A middleware of STMicroelectronics
- * ("core/stse_platform.h" of STSELib). It holds the platform functions of the services in use:
- * I2C, delay, CRC, power, and the host-side cryptography of the host session. A service that needs
- * more host-side cryptography comes with its own.
+ * It holds the platform functions of the services in use: I2C, delay, CRC, power, and the host-side
+ * cryptography of the host session. A service that needs more host-side cryptography comes with its
+ * own.
  *
  * I2C. STSELib sends a request and reads a response in pieces: a start with the length of the I2C
  * transaction, then the elements of the frame. The device takes a frame as one I2C transaction,
@@ -38,6 +44,7 @@
  * material and data are erased after use.
  */
 
+/** Devicetree compatible of the STSAFE-A120. */
 #define DT_DRV_COMPAT st_stsafe_a120
 
 #include <errno.h>
@@ -64,19 +71,21 @@
 BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1,
 	     "st,stsafe-a120: the platform layer of STSELib supports one device");
 
-/* I2C address of the device. */
+/** I2C address of the device. */
 #define STSAFE_A120_PLATFORM_ADDRESS DT_INST_REG_ADDR(0)
 
-/* Longest I2C transaction: a response of the longest frame, with its length and its CRC. */
+/** Longest I2C transaction: a response of the longest frame, with its length and its CRC. */
 #define STSAFE_A120_PLATFORM_TRANSACTION_SIZE_MAX                                                  \
 	(STSE_FRAME_LENGTH_SIZE + STSAFEA_MAX_FRAME_LENGTH_A120 + STSE_FRAME_CRC_SIZE)
 
-/* CRC of the frames, CRC-16/X-25: polynomial 0x1021 reflected, seed and final XOR 0xFFFF. */
+/** Seed of the CRC of the frames, CRC-16/X-25: polynomial 0x1021 reflected. */
 #define STSAFE_A120_PLATFORM_CRC_SEED      0xFFFFU
+/** Final XOR of the CRC of the frames. */
 #define STSAFE_A120_PLATFORM_CRC_FINAL_XOR 0xFFFFU
 
-/* AES block, and full AES-CMAC tag. */
+/** AES block size. */
 #define STSAFE_A120_PLATFORM_AES_BLOCK_SIZE PSA_BLOCK_CIPHER_BLOCK_LENGTH(PSA_KEY_TYPE_AES)
+/** Size of a full AES-CMAC tag. */
 #define STSAFE_A120_PLATFORM_CMAC_SIZE      STSAFE_A120_PLATFORM_AES_BLOCK_SIZE
 
 /** I2C transaction gathered (request) or read (response) by the platform layer. */
@@ -99,16 +108,16 @@ struct stsafe_a120_platform_cmac {
 	size_t tag_size;
 };
 
-/* The device. */
+/** The device. */
 static const struct device *const stsafe_a120_platform_device = DEVICE_DT_GET(DT_DRV_INST(0));
 
-/* Transaction in progress. */
+/** Transaction in progress. */
 static struct stsafe_a120_platform_transaction stsafe_a120_platform_transaction;
 
-/* CRC accumulated so far, before the final XOR. */
+/** CRC accumulated so far, before the final XOR. */
 static uint16_t stsafe_a120_platform_crc;
 
-/* AES-CMAC computation in progress. */
+/** AES-CMAC computation in progress. */
 static struct stsafe_a120_platform_cmac stsafe_a120_platform_cmac;
 
 /**
