@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto_interface
+ * @brief Crypto service: key derivation and key agreement of the cryptographic interface.
  *
- * Crypto service: key derivation and key agreement of the cryptographic interface. See
- * <tessera/crypto_interface.h>.
+ * See <tessera/crypto_interface.h>.
  *
  * A key derivation starts in the PSA engine, which checks its steps, in the context of the caller.
  * Until the secret is given, the operation also keeps the salt and the information of HKDF-SHA-256
@@ -355,13 +360,13 @@ crypto_interface_output_secure_element_key(const psa_key_attributes_t *attribute
 }
 
 /**
- * @brief Start a key derivation in the PSA engine.
+ * @brief Start a key derivation. As psa_key_derivation_setup().
  *
  * @param operation Inactive operation.
- * @param alg Key derivation algorithm.
+ * @param alg Key derivation algorithm: PSA_ALG_HKDF(PSA_ALG_SHA_256) for a secret of the secure
+ *            element.
  *
- * @retval PSA_ERROR_BAD_STATE An active operation.
- * @return Otherwise the status of psa_key_derivation_setup().
+ * @return As psa_key_derivation_setup().
  */
 psa_status_t
 tessera_crypto_key_derivation_setup(tessera_crypto_key_derivation_operation_t *operation,
@@ -382,13 +387,13 @@ tessera_crypto_key_derivation_setup(tessera_crypto_key_derivation_operation_t *o
 }
 
 /**
- * @brief Read the capacity of a key derivation.
+ * @brief Read the capacity: the bytes that may still be output. As
+ * psa_key_derivation_get_capacity().
  *
  * @param operation Active operation.
  * @param[out] capacity Capacity.
  *
- * @return PSA_SUCCESS for a derivation of the secure element, otherwise the status of
- *         psa_key_derivation_get_capacity().
+ * @return As psa_key_derivation_get_capacity().
  */
 psa_status_t tessera_crypto_key_derivation_get_capacity(
 	const tessera_crypto_key_derivation_operation_t *operation, size_t *capacity)
@@ -402,15 +407,12 @@ psa_status_t tessera_crypto_key_derivation_get_capacity(
 }
 
 /**
- * @brief Lower the capacity of a key derivation.
+ * @brief Lower the capacity. As psa_key_derivation_set_capacity().
  *
  * @param operation Active operation.
- * @param capacity New capacity.
+ * @param capacity New capacity, at most the current one.
  *
- * @retval PSA_ERROR_INVALID_ARGUMENT A derivation of the secure element, and more than its
- *                                    capacity.
- * @return Otherwise PSA_SUCCESS for a derivation of the secure element, or the status of
- *         psa_key_derivation_set_capacity().
+ * @return As psa_key_derivation_set_capacity().
  */
 psa_status_t
 tessera_crypto_key_derivation_set_capacity(tessera_crypto_key_derivation_operation_t *operation,
@@ -428,15 +430,23 @@ tessera_crypto_key_derivation_set_capacity(tessera_crypto_key_derivation_operati
 }
 
 /**
- * @brief Give an input step of a key derivation as bytes.
+ * @brief Give an input step as bytes. As psa_key_derivation_input_bytes().
+ *
+ * With a secret of the secure element, the salt and the information are kept by the operation:
+ * at most TESSERA_CRYPTO_DERIVATION_INPUT_SIZE_MAX bytes together.
  *
  * @param operation Active operation.
  * @param step Input step.
  * @param data Input.
  * @param data_length Length of the input.
  *
- * @return Status of crypto_interface_input_secure_element_info() for a derivation of the secure
- *         element, otherwise of psa_key_derivation_input_bytes().
+ * @retval PSA_ERROR_NOT_SUPPORTED    A secret of the secure element, and information that does
+ *                                    not fit with the salt.
+ * @retval PSA_ERROR_BAD_STATE        A secret of the secure element, and the salt, the secret, the
+ *                                    information twice or after an output.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A secret of the secure element, and a step that HKDF does not
+ *                                    have.
+ * @return Otherwise as psa_key_derivation_input_bytes().
  */
 psa_status_t
 tessera_crypto_key_derivation_input_bytes(tessera_crypto_key_derivation_operation_t *operation,
@@ -459,16 +469,23 @@ tessera_crypto_key_derivation_input_bytes(tessera_crypto_key_derivation_operatio
 }
 
 /**
- * @brief Give an input step of a key derivation as a key: a local key, or the secret of
- * HKDF-SHA-256 in a symmetric key slot.
+ * @brief Give an input step as a key. As psa_key_derivation_input_key().
+ *
+ * A key of a symmetric key slot is taken as the secret step of HKDF-SHA-256: a generic secret in
+ * HKDF mode (PSA_KEY_TYPE_DERIVE), whose derived keys may leave the secure element.
  *
  * @param operation Active operation.
  * @param step Input step.
  * @param key Identifier of the key.
  *
- * @retval PSA_ERROR_BAD_STATE A local key, and a derivation of the secure element.
- * @return Otherwise the status of crypto_interface_input_secure_element_secret() for a key of the
- *         secure element, or of psa_key_derivation_input_key().
+ * @retval PSA_ERROR_NOT_SUPPORTED  A key of the secure element other than the secret step of a
+ *                                  symmetric key slot, or a salt that did not fit.
+ * @retval PSA_ERROR_NOT_PERMITTED  A key of a symmetric key slot and another algorithm than
+ *                                  HKDF-SHA-256, or a key that is not such a secret.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval PSA_ERROR_BAD_STATE      The secret is given already.
+ * @return Otherwise as psa_key_derivation_input_key(), or common to the operations of the secure
+ *         element (see @ref crypto_interface).
  */
 psa_status_t
 tessera_crypto_key_derivation_input_key(tessera_crypto_key_derivation_operation_t *operation,
@@ -492,17 +509,18 @@ tessera_crypto_key_derivation_input_key(tessera_crypto_key_derivation_operation_
 }
 
 /**
- * @brief Give the shared secret of an ECDH with a local private key as an input step.
+ * @brief Give the shared secret of an ECDH with a local private key as an input step. As
+ * psa_key_derivation_key_agreement().
  *
  * @param operation Active operation.
  * @param step Input step.
  * @param private_key Identifier of a local private key.
- * @param peer_key Public key of the peer.
+ * @param peer_key Public key of the peer, in the format of psa_export_public_key().
  * @param peer_key_length Length of the public key of the peer.
  *
  * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @retval PSA_ERROR_BAD_STATE     A derivation of the secure element.
- * @return Otherwise the status of psa_key_derivation_key_agreement().
+ * @retval PSA_ERROR_BAD_STATE     The secret comes from the secure element.
+ * @return Otherwise as psa_key_derivation_key_agreement().
  */
 psa_status_t tessera_crypto_key_derivation_key_agreement(
 	tessera_crypto_key_derivation_operation_t *operation, psa_key_derivation_step_t step,
@@ -527,14 +545,16 @@ psa_status_t tessera_crypto_key_derivation_key_agreement(
 }
 
 /**
- * @brief Output derived bytes.
+ * @brief Output derived bytes. As psa_key_derivation_output_bytes().
  *
  * @param operation Active operation.
  * @param[out] output Derived bytes.
  * @param output_length Number of bytes.
  *
- * @return Status of crypto_interface_output_secure_element() for a derivation of the secure
- *         element, otherwise of psa_key_derivation_output_bytes().
+ * @retval PSA_ERROR_INSUFFICIENT_DATA More than the capacity: the capacity drops to 0.
+ * @retval PSA_ERROR_BAD_STATE         A secret of the secure element and no information yet.
+ * @return Otherwise as psa_key_derivation_output_bytes(), or common to the operations of the
+ *         secure element (see @ref crypto_interface).
  */
 psa_status_t
 tessera_crypto_key_derivation_output_bytes(tessera_crypto_key_derivation_operation_t *operation,
@@ -548,16 +568,20 @@ tessera_crypto_key_derivation_output_bytes(tessera_crypto_key_derivation_operati
 }
 
 /**
- * @brief Output a derived key: a volatile local key.
+ * @brief Output a derived key, a volatile local key. As psa_key_derivation_output_key().
  *
- * @param attributes Attributes of the new key.
+ * From a secret of the secure element, the key is made of the next derived bytes: a key type
+ * without structure (AES, HMAC, DERIVE, raw data…) of 8 to 512 bits.
+ *
+ * @param attributes Attributes of the new key: a volatile local key.
  * @param operation Active operation.
  * @param[out] key Identifier of the new key.
  *
- * @retval PSA_ERROR_INVALID_ARGUMENT No attributes or no identifier.
- * @retval PSA_ERROR_NOT_SUPPORTED    Not a volatile local key.
- * @return Otherwise the status of crypto_interface_output_secure_element_key() for a derivation of
- *         the secure element, or of psa_key_derivation_output_key().
+ * @retval PSA_ERROR_NOT_SUPPORTED A key that is not a volatile local key, or from a secret of the
+ *                                 secure element, a key type with structure (an ECC key) or of
+ *                                 more than 512 bits.
+ * @return Otherwise as psa_key_derivation_output_key() and
+ *         tessera_crypto_key_derivation_output_bytes().
  */
 psa_status_t
 tessera_crypto_key_derivation_output_key(const psa_key_attributes_t *attributes,
@@ -579,11 +603,12 @@ tessera_crypto_key_derivation_output_key(const psa_key_attributes_t *attributes,
 }
 
 /**
- * @brief Abort a key derivation, and erase what the operation keeps.
+ * @brief Abort a key derivation, and erase what the operation keeps. As
+ * psa_key_derivation_abort().
  *
- * @param operation Operation.
+ * @param operation Operation, in any state.
  *
- * @return Status of psa_key_derivation_abort().
+ * @return As psa_key_derivation_abort().
  */
 psa_status_t
 tessera_crypto_key_derivation_abort(tessera_crypto_key_derivation_operation_t *operation)
@@ -596,18 +621,21 @@ tessera_crypto_key_derivation_abort(tessera_crypto_key_derivation_operation_t *o
 }
 
 /**
- * @brief ECDH with a local private key: the shared secret.
+ * @brief ECDH with a local private key: the shared secret. As psa_raw_key_agreement().
  *
- * @param alg Key agreement algorithm.
+ * Feed the shared secret to a key derivation rather than use it as a key:
+ * tessera_crypto_key_derivation_key_agreement() does both without returning it.
+ *
+ * @param alg Key agreement algorithm: PSA_ALG_ECDH.
  * @param private_key Identifier of a local private key.
- * @param peer_key Public key of the peer.
+ * @param peer_key Public key of the peer, in the format of psa_export_public_key().
  * @param peer_key_length Length of the public key of the peer.
  * @param[out] output Shared secret.
  * @param output_size Size of the buffer.
  * @param[out] output_length Length of the shared secret.
  *
  * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_raw_key_agreement().
+ * @return Otherwise as psa_raw_key_agreement().
  */
 psa_status_t tessera_crypto_raw_key_agreement(psa_algorithm_t alg, psa_key_id_t private_key,
 					      const uint8_t *peer_key, size_t peer_key_length,

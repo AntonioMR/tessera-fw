@@ -2,11 +2,16 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto
+ * @brief Crypto service, internal to the module: the request of the module queue and the steps of
+ * an operation, shared by the sources of the module.
  *
- * Crypto service, internal to the module: the request of the module queue and the steps of an
- * operation, shared by the sources of the module. crypto_module.c defines them;
- * crypto_module_symmetric.c holds the operations of the symmetric key slots,
- * crypto_module_storage.c those of the trusted public keys and of the data zones.
+ * crypto_module.c defines them; crypto_module_symmetric.c holds the operations of the symmetric key
+ * slots, crypto_module_storage.c those of the trusted public keys and of the data zones.
  *
  * An operation of the secure element runs in two halves. In the context of the caller, a function
  * of crypto_module.h takes the request slot (crypto_module_take()), fills the request, runs it
@@ -44,29 +49,53 @@
 
 /** Operation of a request. */
 enum crypto_module_operation {
+	/** Pair the secure element: tessera_crypto_pair_secure_element(). */
 	CRYPTO_MODULE_OPERATION_PAIR,
+	/** Check the pairing: tessera_crypto_check_secure_element_pairing(). */
 	CRYPTO_MODULE_OPERATION_CHECK_PAIRING,
+	/** Configure the secure element: tessera_crypto_configure_secure_element(). */
 	CRYPTO_MODULE_OPERATION_CONFIGURE,
+	/** Generate a key pair in a private key slot: crypto_module_generate_key(). */
 	CRYPTO_MODULE_OPERATION_GENERATE_KEY,
+	/** Find the key of a private key slot: crypto_module_get_key(). */
 	CRYPTO_MODULE_OPERATION_GET_KEY,
+	/** Read the public key of a private key slot: crypto_module_export_public_key(). */
 	CRYPTO_MODULE_OPERATION_EXPORT_PUBLIC_KEY,
+	/** Sign a digest: crypto_module_sign_digest(). */
 	CRYPTO_MODULE_OPERATION_SIGN_DIGEST,
+	/** Destroy the key of a private key slot: crypto_module_destroy_key(). */
 	CRYPTO_MODULE_OPERATION_DESTROY_KEY,
+	/** Read the certificate: tessera_crypto_read_certificate(). */
 	CRYPTO_MODULE_OPERATION_READ_CERTIFICATE,
+	/** Write the certificate: tessera_crypto_import_certificate(). */
 	CRYPTO_MODULE_OPERATION_IMPORT_CERTIFICATE,
+	/** Write the key of a symmetric key slot: crypto_module_import_symmetric_key(). */
 	CRYPTO_MODULE_OPERATION_IMPORT_SYMMETRIC_KEY,
+	/** Find the key of a symmetric key slot: crypto_module_get_symmetric_key(). */
 	CRYPTO_MODULE_OPERATION_GET_SYMMETRIC_KEY,
+	/** Erase the key of a symmetric key slot: crypto_module_destroy_symmetric_key(). */
 	CRYPTO_MODULE_OPERATION_DESTROY_SYMMETRIC_KEY,
+	/** Encrypt or decrypt blocks in ECB mode: crypto_module_cipher(). */
 	CRYPTO_MODULE_OPERATION_CIPHER,
+	/** Encrypt and authenticate: crypto_module_encrypt_aead(). */
 	CRYPTO_MODULE_OPERATION_ENCRYPT_AEAD,
+	/** Check and decrypt: crypto_module_decrypt_aead(). */
 	CRYPTO_MODULE_OPERATION_DECRYPT_AEAD,
+	/** Compute a MAC: crypto_module_compute_mac(). */
 	CRYPTO_MODULE_OPERATION_COMPUTE_MAC,
+	/** Verify a MAC: crypto_module_verify_mac(). */
 	CRYPTO_MODULE_OPERATION_VERIFY_MAC,
+	/** Derive with HKDF-SHA-256: crypto_module_derive_key(). */
 	CRYPTO_MODULE_OPERATION_DERIVE_KEY,
+	/** Write a trusted public key: crypto_module_import_trusted_key(). */
 	CRYPTO_MODULE_OPERATION_IMPORT_TRUSTED_KEY,
+	/** Read a trusted public key: crypto_module_get_trusted_key(). */
 	CRYPTO_MODULE_OPERATION_GET_TRUSTED_KEY,
+	/** Erase a trusted public key: crypto_module_destroy_trusted_key(). */
 	CRYPTO_MODULE_OPERATION_DESTROY_TRUSTED_KEY,
+	/** Read a data zone: tessera_crypto_read_data_zone(). */
 	CRYPTO_MODULE_OPERATION_READ_DATA_ZONE,
+	/** Update a data zone: tessera_crypto_update_data_zone(). */
 	CRYPTO_MODULE_OPERATION_UPDATE_DATA_ZONE,
 };
 
@@ -126,7 +155,9 @@ extern const struct device *const crypto_module_device;
 
 /**
  * @brief Note the result of a call of the driver for the health of the service, and pass it on.
- * Module queue only.
+ *
+ * A fault in any call of an operation makes the service unhealthy; otherwise a success makes it
+ * healthy again. Module queue only.
  *
  * @param result Result of the call.
  *
@@ -173,8 +204,9 @@ psa_status_t crypto_module_run(enum crypto_module_operation operation, k_timepoi
 psa_status_t crypto_module_finish(void);
 
 /**
- * @brief Execute an operation of a symmetric key slot, the secure element powered. Module queue
- * only.
+ * @brief Execute an operation of a symmetric key slot, the secure element powered.
+ *
+ * Module queue only.
  *
  * @param request Request.
  *
@@ -183,14 +215,18 @@ psa_status_t crypto_module_finish(void);
 psa_status_t crypto_module_execute_symmetric(struct crypto_module_request *request);
 
 /**
- * @brief Forget what the service knows of the symmetric key slots: the secure element may change
- * while the service is stopped. Module queue only.
+ * @brief Forget what the service knows of the symmetric key slots.
+ *
+ * The secure element may change while the service is stopped: the next operation reads the
+ * symmetric key table again. Module queue only.
  */
 void crypto_module_forget_symmetric_keys(void);
 
 /**
  * @brief Execute an operation of the trusted public keys or of the data zones, the secure element
- * powered. Module queue only.
+ * powered.
+ *
+ * Module queue only.
  *
  * @param request Request.
  *

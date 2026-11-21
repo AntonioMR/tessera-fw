@@ -2,8 +2,31 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Crypto service: the cryptographic interface of the other modules.
+ */
+
+/**
+ * @file
+ * @ingroup crypto_interface
+ * @brief Crypto service: the cryptographic interface.
+ */
+
+#ifndef TESSERA_CRYPTO_INTERFACE_H_
+#define TESSERA_CRYPTO_INTERFACE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <psa/crypto.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @defgroup crypto_interface Cryptographic interface
+ * @ingroup crypto
+ * @brief The cryptographic interface of the other modules.
  *
  * The functions have the form of PSA Crypto: PSA types, constants and status codes, with the
  * prefix tessera_crypto_ instead of psa_. The functions of the secure element without a PSA
@@ -101,20 +124,8 @@
  *   a device that does not answer its identification this way.
  * - PSA_ERROR_NOT_PERMITTED: a command that needs the host session is refused: no host keys,
  *   wrong C-MAC, host MAC key blocked, or the host session stopped after refused C-MACs.
+ * @{
  */
-
-#ifndef TESSERA_CRYPTO_INTERFACE_H_
-#define TESSERA_CRYPTO_INTERFACE_H_
-
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-
-#include <psa/crypto.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /** Key location of the STSAFE-A120: a vendor location, "SA". */
 #define TESSERA_CRYPTO_KEY_LOCATION_STSAFE_A120                                                    \
@@ -297,7 +308,7 @@ psa_status_t tessera_crypto_init(void);
  * @retval PSA_ERROR_NOT_SUPPORTED    A persistent local key, a key of another location, or a key
  *                                    of the secure element of other attributes.
  * @retval other                      As psa_generate_key(), or common to the operations of the
- *                                    secure element (see the top of this file).
+ *                                    secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes, psa_key_id_t *key);
 
@@ -306,7 +317,7 @@ psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes,
  *
  * A key of the secure element: lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120, and either
  * - identifier TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0 to 15), and one of the types, sizes,
- *   algorithms and usages of the symmetric key slots (see the top of this file); or
+ *   algorithms and usages of the symmetric key slots (see @ref crypto_interface); or
  * - identifier TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(0 to 15), type
  *   PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1) of 256, 384 or 521 bits, an uncompressed
  *   point as key material, usages among VERIFY_HASH, VERIFY_MESSAGE and EXPORT, algorithm none or
@@ -330,7 +341,7 @@ psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes,
  *                                    key slot, or attributes that the slot or entry does not
  *                                    take.
  * @retval other                      As psa_import_key(), or common to the operations of the
- *                                    secure element (see the top of this file).
+ *                                    secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, const uint8_t *data,
 				       size_t data_length, psa_key_id_t *key);
@@ -367,7 +378,7 @@ psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t d
  * @retval PSA_ERROR_NOT_SUPPORTED The device key: read its certificate.
  * @retval PSA_ERROR_DATA_CORRUPT  The record of the key in its zone is not consistent.
  * @retval other                   As psa_export_public_key(), or common to the operations of the
- *                                 secure element (see the top of this file).
+ *                                 secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, size_t data_size,
 					      size_t *data_length);
@@ -385,7 +396,7 @@ psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, s
  * @retval PSA_ERROR_INVALID_HANDLE The slot or entry holds no key.
  * @retval PSA_ERROR_NOT_PERMITTED  The device key, or a locked key of a symmetric key slot.
  * @retval other                   As psa_destroy_key(), or common to the operations of the secure
- *                                 element (see the top of this file).
+ *                                 element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_destroy_key(psa_key_id_t key);
 
@@ -406,7 +417,7 @@ psa_status_t tessera_crypto_destroy_key(psa_key_id_t key);
  *
  * @retval PSA_SUCCESS Read.
  * @retval other       As psa_get_key_attributes(), or common to the operations of the secure
- *                     element (see the top of this file).
+ *                     element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attributes_t *attributes);
 
@@ -426,7 +437,7 @@ psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attribu
  *
  * @retval PSA_SUCCESS Signed.
  * @retval other       As psa_sign_hash(), or common to the operations of the secure element (see
- *                     the top of this file).
+ *                     @ref crypto_interface).
  */
 psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *hash,
 				      size_t hash_length, uint8_t *signature, size_t signature_size,
@@ -449,7 +460,7 @@ psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, con
  * @retval PSA_SUCCESS                 Valid signature.
  * @retval PSA_ERROR_INVALID_SIGNATURE Wrong signature.
  * @retval other                       As psa_verify_hash(), or common to the operations of the
- *                                     secure element (see the top of this file).
+ *                                     secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_verify_hash(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *hash,
 					size_t hash_length, const uint8_t *signature,
@@ -471,7 +482,7 @@ psa_status_t tessera_crypto_verify_hash(psa_key_id_t key, psa_algorithm_t alg, c
  *
  * @retval PSA_SUCCESS Encrypted.
  * @retval other       As psa_cipher_encrypt(), or common to the operations of the secure element
- *                     (see the top of this file).
+ *                     (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_cipher_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 					   const uint8_t *input, size_t input_length,
@@ -493,7 +504,7 @@ psa_status_t tessera_crypto_cipher_encrypt(psa_key_id_t key, psa_algorithm_t alg
  *
  * @retval PSA_SUCCESS Decrypted.
  * @retval other       As psa_cipher_decrypt(), or common to the operations of the secure element
- *                     (see the top of this file).
+ *                     (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 					   const uint8_t *input, size_t input_length,
@@ -520,7 +531,7 @@ psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg
  *
  * @retval PSA_SUCCESS Encrypted.
  * @retval other       As psa_aead_encrypt(), or common to the operations of the secure element
- *                     (see the top of this file).
+ *                     (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 					 const uint8_t *nonce, size_t nonce_length,
@@ -549,7 +560,7 @@ psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
  * @retval PSA_SUCCESS                 Decrypted.
  * @retval PSA_ERROR_INVALID_SIGNATURE Wrong tag: nothing is returned.
  * @retval other                       As psa_aead_decrypt(), or common to the operations of the
- *                                     secure element (see the top of this file).
+ *                                     secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 					 const uint8_t *nonce, size_t nonce_length,
@@ -574,7 +585,7 @@ psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
  *
  * @retval PSA_SUCCESS Computed.
  * @retval other       As psa_mac_compute(), or common to the operations of the secure element
- *                     (see the top of this file).
+ *                     (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *input,
 					size_t input_length, uint8_t *mac, size_t mac_size,
@@ -595,7 +606,7 @@ psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, c
  * @retval PSA_SUCCESS                 Valid MAC.
  * @retval PSA_ERROR_INVALID_SIGNATURE Wrong MAC.
  * @retval other                       As psa_mac_verify(), or common to the operations of the
- *                                     secure element (see the top of this file).
+ *                                     secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_mac_verify(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *input,
 				       size_t input_length, const uint8_t *mac, size_t mac_length);
@@ -652,7 +663,7 @@ psa_status_t tessera_crypto_hash_compute(psa_algorithm_t alg, const uint8_t *inp
  * @retval PSA_ERROR_BUFFER_TOO_SMALL The buffer is too small.
  * @retval PSA_ERROR_DATA_CORRUPT     Zone 0 does not start with a DER certificate, or the record of
  *                                    the key is not consistent.
- * @retval other                      Status common to every operation (see the top of this file).
+ * @retval other                      Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_read_certificate(psa_key_id_t key, uint8_t *certificate, size_t size,
 					     size_t *length);
@@ -675,7 +686,7 @@ psa_status_t tessera_crypto_read_certificate(psa_key_id_t key, uint8_t *certific
  * @retval PSA_ERROR_INVALID_ARGUMENT No certificate, too long, or not a DER SEQUENCE of its length.
  * @retval PSA_ERROR_INVALID_HANDLE   The slot holds no key.
  * @retval PSA_ERROR_DATA_CORRUPT     The record of the key is not consistent.
- * @retval other                      Status common to every operation (see the top of this file).
+ * @retval other                      Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_import_certificate(psa_key_id_t key, const uint8_t *certificate,
 					       size_t length);
@@ -691,7 +702,7 @@ psa_status_t tessera_crypto_import_certificate(psa_key_id_t key, const uint8_t *
  * @retval PSA_SUCCESS                Read.
  * @retval PSA_ERROR_INVALID_ARGUMENT No such zone, no buffer, or a length out of range or beyond
  *                                    the end of the zone.
- * @retval other                      Status common to every operation (see the top of this file):
+ * @retval other                      Status common to every operation (see @ref crypto_interface):
  *                                    PSA_ERROR_NOT_PERMITTED for a unit that is not paired.
  */
 psa_status_t tessera_crypto_read_data_zone(uint8_t zone, size_t offset, uint8_t *buffer,
@@ -726,7 +737,7 @@ psa_status_t tessera_crypto_update_data_zone(uint8_t zone, size_t offset, const 
  * @retval PSA_ERROR_ALREADY_EXISTS The secure element already holds host keys. Nothing is written.
  * @retval PSA_ERROR_NOT_PERMITTED  The secure element forbids writing host keys in plaintext, or
  *                                  refuses the C-MAC of the check.
- * @retval other                    Status common to every operation (see the top of this file).
+ * @retval other                    Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_pair_secure_element(void);
 
@@ -743,7 +754,7 @@ psa_status_t tessera_crypto_pair_secure_element(void);
  * @retval PSA_ERROR_NOT_PERMITTED  The secure element refuses the C-MAC (paired with other keys,
  *                                  or host MAC key blocked), its host keys are not AES-128, or the
  *                                  host session stopped after refused C-MACs.
- * @retval other                    Status common to every operation (see the top of this file).
+ * @retval other                    Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_check_secure_element_pairing(void);
 
@@ -762,7 +773,7 @@ psa_status_t tessera_crypto_check_secure_element_pairing(void);
  * @retval PSA_ERROR_NOT_PERMITTED  The secure element refuses the C-MAC of the pairing check, or
  *                                  a slot or a zone can no longer take the configuration: changed
  *                                  otherwise before.
- * @retval other                    Status common to every operation (see the top of this file).
+ * @retval other                    Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_configure_secure_element(void);
 
@@ -1223,7 +1234,7 @@ tessera_crypto_key_derivation_input_bytes(tessera_crypto_key_derivation_operatio
  * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
  * @retval PSA_ERROR_BAD_STATE      The secret is given already.
  * @return Otherwise as psa_key_derivation_input_key(), or common to the operations of the secure
- *         element (see the top of this file).
+ *         element (see @ref crypto_interface).
  */
 psa_status_t
 tessera_crypto_key_derivation_input_key(tessera_crypto_key_derivation_operation_t *operation,
@@ -1257,7 +1268,7 @@ psa_status_t tessera_crypto_key_derivation_key_agreement(
  * @retval PSA_ERROR_INSUFFICIENT_DATA More than the capacity: the capacity drops to 0.
  * @retval PSA_ERROR_BAD_STATE         A secret of the secure element and no information yet.
  * @return Otherwise as psa_key_derivation_output_bytes(), or common to the operations of the
- *         secure element (see the top of this file).
+ *         secure element (see @ref crypto_interface).
  */
 psa_status_t
 tessera_crypto_key_derivation_output_bytes(tessera_crypto_key_derivation_operation_t *operation,
@@ -1316,6 +1327,8 @@ psa_status_t tessera_crypto_raw_key_agreement(psa_algorithm_t alg, psa_key_id_t 
 					      const uint8_t *peer_key, size_t peer_key_length,
 					      uint8_t *output, size_t output_size,
 					      size_t *output_length);
+
+/** @} */
 
 #ifdef __cplusplus
 }

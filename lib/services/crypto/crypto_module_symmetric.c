@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto
+ * @brief Crypto service: operations of the symmetric key slots of the secure element.
  *
- * Crypto service: operations of the symmetric key slots of the secure element. See
- * crypto_module.h and crypto_module_internal.h.
+ * See crypto_module.h and crypto_module_internal.h.
  *
  * The service keeps the symmetric key table of the device, read at the first operation, updated by
  * each import and destruction, and forgotten when the service stops. Each operation checks the key
@@ -37,15 +42,18 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 
-/* The symmetric key table, as the service knows it. Module queue only. */
+/** The symmetric key table, as the service knows it. Module queue only. */
 static struct stsafe_a120_symmetric_key
 	crypto_module_symmetric_keys[STSAFE_A120_SYMMETRIC_KEY_SLOT_COUNT];
 
-/* The table above is read from the device. Module queue only. */
+/** The table above is read from the device. Module queue only. */
 static bool crypto_module_symmetric_keys_known;
 
 /**
- * @brief Forget the symmetric key table: the next operation reads it again.
+ * @brief Forget what the service knows of the symmetric key slots.
+ *
+ * The secure element may change while the service is stopped: the next operation reads the
+ * symmetric key table again. Module queue only.
  */
 void crypto_module_forget_symmetric_keys(void)
 {
@@ -376,6 +384,8 @@ static psa_status_t crypto_module_run_derive_key(struct crypto_module_request *r
 /**
  * @brief Execute an operation of a symmetric key slot, the secure element powered.
  *
+ * Module queue only.
+ *
  * @param request Request.
  *
  * @return Status of the operation.
@@ -470,12 +480,16 @@ static psa_status_t crypto_module_run_symmetric(enum crypto_module_operation ope
 }
 
 /**
- * @brief Write a key in an empty symmetric key slot, as a request on the module queue.
+ * @brief Write a key in an empty symmetric key slot.
  *
  * @param key Slot and description of the key.
- * @param value Key.
+ * @param value Key, key->key_length bytes.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS              Written.
+ * @retval PSA_ERROR_ALREADY_EXISTS The slot holds a key.
+ * @retval PSA_ERROR_NOT_PERMITTED  The slot forbids the plaintext method: the secure element is
+ *                                  not configured.
+ * @retval other                    Status common to every function.
  */
 psa_status_t crypto_module_import_symmetric_key(const struct stsafe_a120_symmetric_key *key,
 						const uint8_t *value)
@@ -502,12 +516,14 @@ psa_status_t crypto_module_import_symmetric_key(const struct stsafe_a120_symmetr
 }
 
 /**
- * @brief Find the key of a symmetric key slot, as a request on the module queue.
+ * @brief Find the key of a symmetric key slot.
  *
  * @param slot Slot number.
  * @param[out] key Description of the key.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS              The slot holds a key.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval other                    Status common to every function.
  */
 psa_status_t crypto_module_get_symmetric_key(uint8_t slot, struct stsafe_a120_symmetric_key *key)
 {
@@ -537,11 +553,14 @@ psa_status_t crypto_module_get_symmetric_key(uint8_t slot, struct stsafe_a120_sy
 }
 
 /**
- * @brief Erase the key of a symmetric key slot, as a request on the module queue.
+ * @brief Erase the key of a symmetric key slot.
  *
  * @param slot Slot number.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS              Erased.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval PSA_ERROR_NOT_PERMITTED  The key is locked.
+ * @retval other                    Status common to every function.
  */
 psa_status_t crypto_module_destroy_symmetric_key(uint8_t slot)
 {
@@ -564,15 +583,15 @@ psa_status_t crypto_module_destroy_symmetric_key(uint8_t slot)
 }
 
 /**
- * @brief Encrypt or decrypt blocks in ECB mode, as a request on the module queue.
+ * @brief Encrypt or decrypt blocks with the key of a symmetric key slot, in ECB mode.
  *
  * @param slot Slot number.
- * @param encrypt True to encrypt.
+ * @param encrypt True to encrypt, false to decrypt.
  * @param input Blocks.
  * @param[out] output Encrypted or decrypted blocks.
- * @param length Length.
+ * @param length Length: whole blocks, at most STSAFE_A120_ECB_SIZE_MAX bytes.
  *
- * @return Status, see crypto_module.h.
+ * @return PSA_SUCCESS, a status of the key check, or a status common to every function.
  */
 psa_status_t crypto_module_cipher(uint8_t slot, bool encrypt, const uint8_t *input, uint8_t *output,
 				  size_t length)
@@ -638,15 +657,16 @@ static bool crypto_module_aead_fits(const struct crypto_module_aead *aead, size_
 }
 
 /**
- * @brief Encrypt and authenticate, as a request on the module queue.
+ * @brief Encrypt and authenticate with the key of a symmetric key slot.
  *
- * @param aead Parameters.
- * @param plaintext Plaintext.
- * @param length Length of the plaintext.
- * @param[out] ciphertext Ciphertext.
+ * @param aead Slot, mode, nonce, additional data and tag length.
+ * @param plaintext Plaintext, or NULL.
+ * @param length Length of the plaintext: with the additional data, at most
+ *               STSAFE_A120_AEAD_SIZE_MAX bytes.
+ * @param[out] ciphertext Ciphertext, length bytes.
  * @param[out] tag Tag.
  *
- * @return Status, see crypto_module.h.
+ * @return PSA_SUCCESS, a status of the key check, or a status common to every function.
  */
 psa_status_t crypto_module_encrypt_aead(const struct crypto_module_aead *aead,
 					const uint8_t *plaintext, size_t length,
@@ -681,15 +701,18 @@ psa_status_t crypto_module_encrypt_aead(const struct crypto_module_aead *aead,
 }
 
 /**
- * @brief Check and decrypt, as a request on the module queue.
+ * @brief Check and decrypt with the key of a symmetric key slot.
  *
- * @param aead Parameters.
- * @param ciphertext Ciphertext.
- * @param length Length of the ciphertext.
+ * @param aead Slot, mode, nonce, additional data and tag length.
+ * @param ciphertext Ciphertext, or NULL.
+ * @param length Length of the ciphertext: with the additional data, at most
+ *               STSAFE_A120_AEAD_SIZE_MAX bytes.
  * @param tag Tag.
- * @param[out] plaintext Plaintext.
+ * @param[out] plaintext Plaintext, length bytes: untouched when the tag is wrong.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS                 Decrypted.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong tag.
+ * @return Otherwise a status of the key check, or a status common to every function.
  */
 psa_status_t crypto_module_decrypt_aead(const struct crypto_module_aead *aead,
 					const uint8_t *ciphertext, size_t length,
@@ -716,16 +739,16 @@ psa_status_t crypto_module_decrypt_aead(const struct crypto_module_aead *aead,
 }
 
 /**
- * @brief Compute the MAC of a message, as a request on the module queue.
+ * @brief Compute the MAC of a message with the key of a symmetric key slot.
  *
  * @param slot Slot number.
- * @param mode CMAC or HMAC.
+ * @param mode Mode of the key: CMAC or HMAC.
  * @param message Message.
- * @param message_length Length of the message.
+ * @param message_length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
  * @param[out] mac MAC.
- * @param mac_length Length of the MAC.
+ * @param mac_length Length of the MAC: the full MAC of the mode.
  *
- * @return Status, see crypto_module.h.
+ * @return PSA_SUCCESS, a status of the key check, or a status common to every function.
  */
 psa_status_t crypto_module_compute_mac(uint8_t slot, enum stsafe_a120_symmetric_key_mode mode,
 				       const uint8_t *message, size_t message_length, uint8_t *mac,
@@ -752,16 +775,18 @@ psa_status_t crypto_module_compute_mac(uint8_t slot, enum stsafe_a120_symmetric_
 }
 
 /**
- * @brief Verify the MAC of a message, as a request on the module queue.
+ * @brief Verify the MAC of a message with the key of a symmetric key slot.
  *
  * @param slot Slot number.
- * @param mode CMAC or HMAC.
+ * @param mode Mode of the key: CMAC or HMAC.
  * @param message Message.
- * @param message_length Length of the message.
+ * @param message_length Length of the message, 1 to STSAFE_A120_MAC_MESSAGE_SIZE_MAX bytes.
  * @param mac MAC.
- * @param mac_length Length of the MAC.
+ * @param mac_length Length of the MAC: the full MAC of the mode.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS                 Right MAC.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong MAC.
+ * @return Otherwise a status of the key check, or a status common to every function.
  */
 psa_status_t crypto_module_verify_mac(uint8_t slot, enum stsafe_a120_symmetric_key_mode mode,
 				      const uint8_t *message, size_t message_length,
@@ -789,19 +814,29 @@ psa_status_t crypto_module_verify_mac(uint8_t slot, enum stsafe_a120_symmetric_k
 }
 
 /**
- * @brief Derive with HKDF-SHA-256 from the secret of a symmetric key slot and return part of the
- * output, as a request on the module queue. The output of the request is erased once copied.
+ * @brief Derive with HKDF-SHA-256 from the secret of a symmetric key slot, in the secure element,
+ * and return part of the output: the secure element derives offset + length bytes, of which the
+ * service returns the last length bytes.
  *
- * @param slot Slot number.
+ * @param slot Slot number: a generic secret in HKDF mode, with the derivation usage and the
+ *             derived keys returned to the host.
  * @param salt Salt, or NULL.
  * @param salt_length Length of the salt.
  * @param info Information, or NULL.
- * @param info_length Length of the information.
+ * @param info_length Length of the information. Salt and information: at most
+ *                    STSAFE_A120_DERIVATION_INPUT_SIZE_MAX bytes together.
  * @param offset Bytes of the output to skip.
  * @param[out] output Output.
- * @param length Number of bytes of the output.
+ * @param length Number of bytes of the output: offset + length at most
+ *               STSAFE_A120_DERIVED_KEY_SIZE_MAX.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS             Derived.
+ * @retval PSA_ERROR_NOT_PERMITTED The key of the slot is not such a secret.
+ * @return Otherwise a status of the key check, or a status common to every function.
+ *
+ * @internal
+ * The output of the request is erased once copied.
+ * @endinternal
  */
 psa_status_t crypto_module_derive_key(uint8_t slot, const uint8_t *salt, size_t salt_length,
 				      const uint8_t *info, size_t info_length, size_t offset,

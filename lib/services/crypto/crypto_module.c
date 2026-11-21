@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto
+ * @brief Crypto service: module, requests, power, state, and the operations of the secure element.
  *
- * Crypto service: module, requests, power, state, and the operations of the secure element. See
- * <tessera/crypto.h>, <tessera/crypto_interface.h> and crypto_module.h.
+ * See <tessera/crypto.h>, <tessera/crypto_interface.h> and crypto_module.h.
  *
  * The service owns the STSAFE-A120: its operations run on the module queue, one at a time, as
  * requests of the module runtime. The service holds a power reference on the device from the
@@ -83,9 +88,11 @@ LOG_MODULE_REGISTER(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 /** DER tag of a SEQUENCE: the first byte of a certificate. */
 #define CRYPTO_MODULE_DER_SEQUENCE 0x30U
 
-/** First byte of a DER length in long form; then its length on one or two bytes. */
+/** Flag of the first byte of a DER length in long form. */
 #define CRYPTO_MODULE_DER_LENGTH_LONG_FORM 0x80U
+/** First byte of a DER length in long form, the length on one byte. */
 #define CRYPTO_MODULE_DER_LENGTH_ONE_BYTE  0x81U
+/** First byte of a DER length in long form, the length on two bytes. */
 #define CRYPTO_MODULE_DER_LENGTH_TWO_BYTES 0x82U
 
 /** Size of the data zones of private key slots 1 to 4 (SPL05 profile). */
@@ -101,7 +108,7 @@ BUILD_ASSERT(TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX ==
  */
 #define CRYPTO_MODULE_CONFIGURATION_TIMEOUT_MS 10000
 
-/* Zones whose access condition of Update the configuration restricts to the host session: those
+/** Zones whose access condition of Update the configuration restricts to the host session: those
  * of private key slots 1 to 4, and zones 9 to 11.
  */
 static const uint8_t crypto_module_restricted_zones[] = {1U, 2U, 3U, 4U, 9U, 10U, 11U};
@@ -138,37 +145,40 @@ enum crypto_module_health {
 
 static int crypto_module_init(void);
 
+/** The crypto service module: not essential. */
 MODULE_RUNTIME_DEFINE(crypto, CRYPTO_MODULE_ORDER, CONFIG_TESSERA_CRYPTO_QUEUE_PRIORITY,
 		      CONFIG_TESSERA_CRYPTO_QUEUE_STACK_SIZE, false, crypto_module_init);
 
-/* The secure element. */
+/** The secure element. */
 const struct device *const crypto_module_device = DEVICE_DT_GET_ONE(st_stsafe_a120);
 
-/* The request of the module queue. */
+/** The request of the module queue: one at a time. */
 struct crypto_module_request crypto_module_request;
 
-/* Switches the secure element off after the idle time. */
+/** Switches the secure element off after the idle time. */
 static struct module_runtime_delayable_work crypto_module_power_off_work;
 
-/* The service holds a power reference on the secure element. Module queue only. */
+/** The service holds a power reference on the secure element. Module queue only. */
 static bool crypto_module_powered;
 
-/* The application is in the Error state or a transient state: no new operation. Module queue
+/**
+ * The application is in the Error state or a transient state: no new operation. Module queue
  * only.
  */
 static bool crypto_module_stopped;
 
-/* Private key slots 0 to 4, as the service knows them. Module queue only. */
+/** Private key slots 0 to 4, as the service knows them. Module queue only. */
 static struct crypto_module_key crypto_module_keys[CRYPTO_MODULE_KEY_COUNT];
 
-/* Effect of the operation in progress on the health. Module queue only. */
+/** Effect of the operation in progress on the health. Module queue only. */
 static enum crypto_module_health crypto_module_operation_health;
 
-/* Key record of the operation in progress, and its encoded form. Module queue only. */
+/** Key record of the operation in progress. Module queue only. */
 static struct crypto_key_record crypto_module_record;
+/** Encoded key record of the operation in progress. Module queue only. */
 static uint8_t crypto_module_record_buffer[CRYPTO_KEY_RECORD_SIZE_MAX];
 
-/* State published on crypto_state_channel. Changed on the module queue only. */
+/** State published on crypto_state_channel. Changed on the module queue only. */
 static struct crypto_state_message crypto_module_state = {
 	.activity = CRYPTO_ACTIVITY_IDLE,
 	.healthy = true,
@@ -231,7 +241,7 @@ static bool crypto_module_is_fault(int result)
  * @brief Note the result of a call of the driver for the health of the service, and pass it on.
  *
  * A fault in any call of an operation makes the service unhealthy; otherwise a success makes it
- * healthy again.
+ * healthy again. Module queue only.
  *
  * @param result Result of the call.
  *
@@ -1026,12 +1036,15 @@ static psa_status_t crypto_module_call_with_output(enum crypto_module_operation 
 }
 
 /**
- * @brief Generate a key pair in a private key slot, as a request on the module queue.
+ * @brief Generate a key pair in a private key slot and record its public key.
  *
- * @param slot Slot number.
- * @param bits Size of the key pair in bits.
+ * @param slot Slot number, 1 to TESSERA_CRYPTO_PRIVATE_SLOT_LAST.
+ * @param bits Size of the NIST key pair: 256, 384 or 521.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS              Generated and recorded.
+ * @retval PSA_ERROR_ALREADY_EXISTS The slot holds a key: destroy it first.
+ * @retval other                    Status common to every function. If the record is not written,
+ *                                  the slot holds no key.
  */
 psa_status_t crypto_module_generate_key(uint8_t slot, size_t bits)
 {
@@ -1059,12 +1072,15 @@ psa_status_t crypto_module_generate_key(uint8_t slot, size_t bits)
 }
 
 /**
- * @brief Find the key of a private key slot, as a request on the module queue.
+ * @brief Find the key of a private key slot.
  *
- * @param slot Slot number.
- * @param[out] bits Size of the key pair in bits.
+ * @param slot Slot number, 0 to TESSERA_CRYPTO_PRIVATE_SLOT_LAST.
+ * @param[out] bits Size of the NIST key pair.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS              The slot holds a key.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval PSA_ERROR_DATA_CORRUPT   The record of the slot is not consistent.
+ * @retval other                    Status common to every function.
  */
 psa_status_t crypto_module_get_key(uint8_t slot, size_t *bits)
 {
@@ -1096,14 +1112,18 @@ psa_status_t crypto_module_get_key(uint8_t slot, size_t *bits)
 }
 
 /**
- * @brief Read the public key of a private key slot, as a request on the module queue.
+ * @brief Read the public key of the key of a private key slot from its record.
  *
- * @param slot Slot number.
- * @param[out] public_key Public key.
+ * @param slot Slot number, 1 to TESSERA_CRYPTO_PRIVATE_SLOT_LAST.
+ * @param[out] public_key Uncompressed point.
  * @param size Size of the buffer.
  * @param[out] length Length of the public key.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS                Read.
+ * @retval PSA_ERROR_INVALID_HANDLE   The slot holds no key.
+ * @retval PSA_ERROR_DATA_CORRUPT     The record of the slot is not consistent.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL The buffer is too small.
+ * @retval other                      Status common to every function.
  */
 psa_status_t crypto_module_export_public_key(uint8_t slot, uint8_t *public_key, size_t size,
 					     size_t *length)
@@ -1127,16 +1147,21 @@ psa_status_t crypto_module_export_public_key(uint8_t slot, uint8_t *public_key, 
 }
 
 /**
- * @brief Sign a digest with the key of a private key slot, as a request on the module queue.
+ * @brief Sign a digest with the key of a private key slot: ECDSA, in the secure element.
  *
- * @param slot Slot number.
+ * @param slot Slot number, 0 to TESSERA_CRYPTO_PRIVATE_SLOT_LAST.
  * @param digest Digest.
- * @param digest_length Length of the digest.
- * @param[out] signature Signature.
+ * @param digest_length Length of the digest, 1 to 64.
+ * @param[out] signature R, then S.
  * @param size Size of the buffer.
  * @param[out] length Length of the signature.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS                Signed.
+ * @retval PSA_ERROR_INVALID_HANDLE   The slot holds no key.
+ * @retval PSA_ERROR_DATA_CORRUPT     The record of the slot is not consistent, or the secure
+ *                                    element holds no key pair in a slot that has a record.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL The buffer is too small for the curve of the key.
+ * @retval other                      Status common to every function.
  */
 psa_status_t crypto_module_sign_digest(uint8_t slot, const uint8_t *digest, size_t digest_length,
 				       uint8_t *signature, size_t size, size_t *length)
@@ -1164,11 +1189,14 @@ psa_status_t crypto_module_sign_digest(uint8_t slot, const uint8_t *digest, size
 }
 
 /**
- * @brief Destroy the key of a private key slot, as a request on the module queue.
+ * @brief Destroy the key of a private key slot: erase its record. The key pair stays in the
+ * secure element until the next generation in the slot, but the service no longer uses it.
  *
- * @param slot Slot number.
+ * @param slot Slot number, 1 to TESSERA_CRYPTO_PRIVATE_SLOT_LAST.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS              Destroyed.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot holds no key.
+ * @retval other                    Status common to every function.
  */
 psa_status_t crypto_module_destroy_key(uint8_t slot)
 {
@@ -1201,14 +1229,29 @@ static bool crypto_module_private_slot_of(psa_key_id_t key, uint8_t *slot)
 }
 
 /**
- * @brief Read the certificate of a key of a private key slot, as a request on the module queue.
+ * @brief Read the certificate of a key of a private key slot, in DER.
  *
- * @param key Identifier of the key.
+ * The device certificate (TESSERA_CRYPTO_KEY_ID_DEVICE): the X.509 certificate of the device key,
+ * written by STMicroelectronics in data zone 0. The host checks it against the certificate
+ * authority of STMicroelectronics, then a challenge signed by the device key
+ * (tessera_crypto_sign_hash() with TESSERA_CRYPTO_KEY_ID_DEVICE): the badge holds a genuine
+ * STSAFE-A120. A key of slots 1 to 4: the certificate imported for it, read with the host session.
+ *
+ * @param key Identifier of a key of a private key slot.
  * @param[out] certificate Certificate.
- * @param size Size of the buffer.
+ * @param size Size of the buffer: at most TESSERA_CRYPTO_DEVICE_CERTIFICATE_SIZE_MAX, or
+ *             TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX for a key of slots 1 to 4, is needed.
  * @param[out] length Length of the certificate.
  *
- * @return Status, see <tessera/crypto_interface.h>.
+ * @retval PSA_SUCCESS                Read.
+ * @retval PSA_ERROR_NOT_SUPPORTED    Not a key of a private key slot.
+ * @retval PSA_ERROR_INVALID_ARGUMENT No buffer or no length.
+ * @retval PSA_ERROR_INVALID_HANDLE   The slot holds no key.
+ * @retval PSA_ERROR_DOES_NOT_EXIST   No certificate imported for the key.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL The buffer is too small.
+ * @retval PSA_ERROR_DATA_CORRUPT     Zone 0 does not start with a DER certificate, or the record of
+ *                                    the key is not consistent.
+ * @retval other                      Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_read_certificate(psa_key_id_t key, uint8_t *certificate, size_t size,
 					     size_t *length)
@@ -1236,14 +1279,24 @@ psa_status_t tessera_crypto_read_certificate(psa_key_id_t key, uint8_t *certific
 }
 
 /**
- * @brief Import the certificate of a key of private key slots 1 to 4, as a request on the module
- * queue.
+ * @brief Import the certificate of a key of private key slots 1 to 4: a DER certificate, written
+ * after the record of the key with the host session, in place of the previous one.
  *
- * @param key Identifier of the key.
- * @param certificate Certificate, in DER.
- * @param length Length of the certificate.
+ * The service does not parse the certificate: the host checks that it certifies the public key of
+ * the key (tessera_crypto_export_public_key()).
  *
- * @return Status, see <tessera/crypto_interface.h>.
+ * @param key Identifier of a key of private key slots 1 to 4.
+ * @param certificate Certificate: a DER SEQUENCE of its whole length.
+ * @param length Length of the certificate, at most TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX.
+ *
+ * @retval PSA_SUCCESS                Imported.
+ * @retval PSA_ERROR_NOT_PERMITTED    The device key, whose certificate is written for good; or a
+ *                                    unit that is not paired.
+ * @retval PSA_ERROR_NOT_SUPPORTED    Not a key of a private key slot.
+ * @retval PSA_ERROR_INVALID_ARGUMENT No certificate, too long, or not a DER SEQUENCE of its length.
+ * @retval PSA_ERROR_INVALID_HANDLE   The slot holds no key.
+ * @retval PSA_ERROR_DATA_CORRUPT     The record of the key is not consistent.
+ * @retval other                      Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_import_certificate(psa_key_id_t key, const uint8_t *certificate,
 					       size_t length)
@@ -1282,9 +1335,18 @@ psa_status_t tessera_crypto_import_certificate(psa_key_id_t key, const uint8_t *
 }
 
 /**
- * @brief Pair the secure element with the unit, as a request on the module queue.
+ * @brief Pair the secure element with the unit: write the host keys of the provisioning data in
+ * it, then check them.
  *
- * @return Status of the pairing, see <tessera/crypto_interface.h>.
+ * For production, once per unit, in a trusted environment: the host keys cross the I2C bus in
+ * plaintext, and the secure element accepts them once.
+ *
+ * @retval PSA_SUCCESS              Paired: the secure element holds the host keys of the unit.
+ * @retval PSA_ERROR_DOES_NOT_EXIST No host keys in the provisioning data.
+ * @retval PSA_ERROR_ALREADY_EXISTS The secure element already holds host keys. Nothing is written.
+ * @retval PSA_ERROR_NOT_PERMITTED  The secure element forbids writing host keys in plaintext, or
+ *                                  refuses the C-MAC of the check.
+ * @retval other                    Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_pair_secure_element(void)
 {
@@ -1292,9 +1354,19 @@ psa_status_t tessera_crypto_pair_secure_element(void)
 }
 
 /**
- * @brief Check the pairing of the secure element, as a request on the module queue.
+ * @brief Check that the secure element is paired with the unit: an Echo authenticated by the host
+ * session.
  *
- * @return Status of the check, see <tessera/crypto_interface.h>.
+ * A secure element paired with other keys refuses the C-MAC; each refusal counts towards the
+ * block of its host MAC key.
+ *
+ * @retval PSA_SUCCESS              Paired.
+ * @retval PSA_ERROR_DOES_NOT_EXIST No host keys in the provisioning data, or none in the secure
+ *                                  element: not paired.
+ * @retval PSA_ERROR_NOT_PERMITTED  The secure element refuses the C-MAC (paired with other keys,
+ *                                  or host MAC key blocked), its host keys are not AES-128, or the
+ *                                  host session stopped after refused C-MACs.
+ * @retval other                    Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_check_secure_element_pairing(void)
 {
@@ -1303,10 +1375,21 @@ psa_status_t tessera_crypto_check_secure_element_pairing(void)
 }
 
 /**
- * @brief Configure the secure element, as a request on the module queue, with the longer wait of
- * the configuration.
+ * @brief Configure the paired secure element for the service, for good: allow the import of keys
+ * in plaintext into every symmetric key slot, and restrict the update of the data zones that the
+ * service writes (zones 1 to 4 and 9 to 11) to the host session.
  *
- * @return Status of the configuration, see <tessera/crypto_interface.h>.
+ * For production, once per unit, after tessera_crypto_pair_secure_element(): neither change can be
+ * undone, and a zone restricted to the host session is updated only by a paired unit. A unit
+ * already configured, or configured in part, is configured again without harm. Waits up to 10 s.
+ *
+ * @retval PSA_SUCCESS              Configured.
+ * @retval PSA_ERROR_DOES_NOT_EXIST The unit is not paired: no host keys in the provisioning data,
+ *                                  or none in the secure element. Nothing is changed.
+ * @retval PSA_ERROR_NOT_PERMITTED  The secure element refuses the C-MAC of the pairing check, or
+ *                                  a slot or a zone can no longer take the configuration: changed
+ *                                  otherwise before.
+ * @retval other                    Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_configure_secure_element(void)
 {
@@ -1368,6 +1451,7 @@ static void crypto_module_on_message(const struct zbus_channel *channel, const v
 	}
 }
 
+/** Listener of the application state, on the queue of the module. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 MODULE_RUNTIME_LISTENER_DEFINE(crypto, crypto_listener, crypto_module_on_message);
 

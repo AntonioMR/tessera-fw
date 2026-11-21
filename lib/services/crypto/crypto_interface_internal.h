@@ -2,8 +2,13 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto_interface
+ * @brief Crypto service, internal to the cryptographic interface: what its sources share.
  *
- * Crypto service, internal to the cryptographic interface: what its sources share.
  * crypto_interface.c defines it; crypto_interface_multipart.c holds the multi-part operations,
  * crypto_interface_derivation.c the key derivation and the key agreement.
  */

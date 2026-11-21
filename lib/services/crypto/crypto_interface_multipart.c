@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto_interface
+ * @brief Crypto service: multi-part operations of the cryptographic interface.
  *
- * Crypto service: multi-part operations of the cryptographic interface. See
- * <tessera/crypto_interface.h>.
+ * See <tessera/crypto_interface.h>.
  *
  * Each function passes its operation to the matching psa_ function, in the context of the caller.
  * A setup with a key of the secure element is refused: the secure element takes each operation in
@@ -21,12 +26,12 @@
 #include "crypto_interface_internal.h"
 
 /**
- * @brief Start a multi-part hash.
+ * @brief Start a multi-part hash. As psa_hash_setup().
  *
  * @param operation Inactive operation.
  * @param alg Hash algorithm.
  *
- * @return Status of psa_hash_setup().
+ * @return As psa_hash_setup().
  */
 psa_status_t tessera_crypto_hash_setup(tessera_crypto_hash_operation_t *operation,
 				       psa_algorithm_t alg)
@@ -35,13 +40,13 @@ psa_status_t tessera_crypto_hash_setup(tessera_crypto_hash_operation_t *operatio
 }
 
 /**
- * @brief Add a piece of the message to a hash.
+ * @brief Add a piece of the message. As psa_hash_update().
  *
  * @param operation Active operation.
  * @param input Piece of the message.
  * @param input_length Length of the piece.
  *
- * @return Status of psa_hash_update().
+ * @return As psa_hash_update().
  */
 psa_status_t tessera_crypto_hash_update(tessera_crypto_hash_operation_t *operation,
 					const uint8_t *input, size_t input_length)
@@ -50,14 +55,14 @@ psa_status_t tessera_crypto_hash_update(tessera_crypto_hash_operation_t *operati
 }
 
 /**
- * @brief Finish a hash and return it.
+ * @brief Finish the hash and return it. As psa_hash_finish().
  *
  * @param operation Active operation.
  * @param[out] hash Hash.
  * @param hash_size Size of the buffer.
  * @param[out] hash_length Length of the hash.
  *
- * @return Status of psa_hash_finish().
+ * @return As psa_hash_finish().
  */
 psa_status_t tessera_crypto_hash_finish(tessera_crypto_hash_operation_t *operation, uint8_t *hash,
 					size_t hash_size, size_t *hash_length)
@@ -66,13 +71,13 @@ psa_status_t tessera_crypto_hash_finish(tessera_crypto_hash_operation_t *operati
 }
 
 /**
- * @brief Finish a hash and compare it with an expected one.
+ * @brief Finish the hash and compare it with an expected one. As psa_hash_verify().
  *
  * @param operation Active operation.
  * @param hash Expected hash.
  * @param hash_length Length of the expected hash.
  *
- * @return Status of psa_hash_verify().
+ * @return As psa_hash_verify(): PSA_ERROR_INVALID_SIGNATURE for another hash.
  */
 psa_status_t tessera_crypto_hash_verify(tessera_crypto_hash_operation_t *operation,
 					const uint8_t *hash, size_t hash_length)
@@ -81,11 +86,11 @@ psa_status_t tessera_crypto_hash_verify(tessera_crypto_hash_operation_t *operati
 }
 
 /**
- * @brief Abort a hash.
+ * @brief Abort a hash. As psa_hash_abort().
  *
- * @param operation Operation.
+ * @param operation Operation, in any state.
  *
- * @return Status of psa_hash_abort().
+ * @return As psa_hash_abort().
  */
 psa_status_t tessera_crypto_hash_abort(tessera_crypto_hash_operation_t *operation)
 {
@@ -93,12 +98,12 @@ psa_status_t tessera_crypto_hash_abort(tessera_crypto_hash_operation_t *operatio
 }
 
 /**
- * @brief Copy a hash in progress.
+ * @brief Copy a hash in progress. As psa_hash_clone().
  *
  * @param source_operation Active operation.
- * @param target_operation Inactive operation.
+ * @param target_operation Inactive operation, the copy.
  *
- * @return Status of psa_hash_clone().
+ * @return As psa_hash_clone().
  */
 psa_status_t tessera_crypto_hash_clone(const tessera_crypto_hash_operation_t *source_operation,
 				       tessera_crypto_hash_operation_t *target_operation)
@@ -107,14 +112,14 @@ psa_status_t tessera_crypto_hash_clone(const tessera_crypto_hash_operation_t *so
 }
 
 /**
- * @brief Start a multi-part encryption with a local key.
+ * @brief Start a multi-part encryption with a local key. As psa_cipher_encrypt_setup().
  *
  * @param operation Inactive operation.
  * @param key Identifier of the key.
  * @param alg Cipher algorithm.
  *
  * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_cipher_encrypt_setup().
+ * @return Otherwise as psa_cipher_encrypt_setup().
  */
 psa_status_t tessera_crypto_cipher_encrypt_setup(tessera_crypto_cipher_operation_t *operation,
 						 psa_key_id_t key, psa_algorithm_t alg)
@@ -127,14 +132,14 @@ psa_status_t tessera_crypto_cipher_encrypt_setup(tessera_crypto_cipher_operation
 }
 
 /**
- * @brief Start a multi-part decryption with a local key.
+ * @brief Start a multi-part decryption with a local key. As psa_cipher_decrypt_setup().
  *
  * @param operation Inactive operation.
  * @param key Identifier of the key.
  * @param alg Cipher algorithm.
  *
  * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_cipher_decrypt_setup().
+ * @return Otherwise as psa_cipher_decrypt_setup().
  */
 psa_status_t tessera_crypto_cipher_decrypt_setup(tessera_crypto_cipher_operation_t *operation,
 						 psa_key_id_t key, psa_algorithm_t alg)
@@ -147,14 +152,14 @@ psa_status_t tessera_crypto_cipher_decrypt_setup(tessera_crypto_cipher_operation
 }
 
 /**
- * @brief Generate a random initial value.
+ * @brief Generate a random initial value. As psa_cipher_generate_iv().
  *
  * @param operation Active encryption.
  * @param[out] iv Initial value.
  * @param iv_size Size of the buffer.
  * @param[out] iv_length Length of the initial value.
  *
- * @return Status of psa_cipher_generate_iv().
+ * @return As psa_cipher_generate_iv().
  */
 psa_status_t tessera_crypto_cipher_generate_iv(tessera_crypto_cipher_operation_t *operation,
 					       uint8_t *iv, size_t iv_size, size_t *iv_length)
@@ -163,13 +168,13 @@ psa_status_t tessera_crypto_cipher_generate_iv(tessera_crypto_cipher_operation_t
 }
 
 /**
- * @brief Set the initial value.
+ * @brief Set the initial value. As psa_cipher_set_iv().
  *
  * @param operation Active operation.
  * @param iv Initial value.
  * @param iv_length Length of the initial value.
  *
- * @return Status of psa_cipher_set_iv().
+ * @return As psa_cipher_set_iv().
  */
 psa_status_t tessera_crypto_cipher_set_iv(tessera_crypto_cipher_operation_t *operation,
 					  const uint8_t *iv, size_t iv_length)
@@ -178,7 +183,7 @@ psa_status_t tessera_crypto_cipher_set_iv(tessera_crypto_cipher_operation_t *ope
 }
 
 /**
- * @brief Encrypt or decrypt a piece of the message.
+ * @brief Encrypt or decrypt a piece of the message. As psa_cipher_update().
  *
  * @param operation Active operation.
  * @param input Piece of the message.
@@ -187,7 +192,7 @@ psa_status_t tessera_crypto_cipher_set_iv(tessera_crypto_cipher_operation_t *ope
  * @param output_size Size of the buffer.
  * @param[out] output_length Length of the output.
  *
- * @return Status of psa_cipher_update().
+ * @return As psa_cipher_update().
  */
 psa_status_t tessera_crypto_cipher_update(tessera_crypto_cipher_operation_t *operation,
 					  const uint8_t *input, size_t input_length,
@@ -199,14 +204,14 @@ psa_status_t tessera_crypto_cipher_update(tessera_crypto_cipher_operation_t *ope
 }
 
 /**
- * @brief Finish an encryption or decryption.
+ * @brief Finish the encryption or decryption. As psa_cipher_finish().
  *
  * @param operation Active operation.
  * @param[out] output Last output.
  * @param output_size Size of the buffer.
  * @param[out] output_length Length of the output.
  *
- * @return Status of psa_cipher_finish().
+ * @return As psa_cipher_finish().
  */
 psa_status_t tessera_crypto_cipher_finish(tessera_crypto_cipher_operation_t *operation,
 					  uint8_t *output, size_t output_size,
@@ -216,11 +221,11 @@ psa_status_t tessera_crypto_cipher_finish(tessera_crypto_cipher_operation_t *ope
 }
 
 /**
- * @brief Abort a cipher operation.
+ * @brief Abort a cipher operation. As psa_cipher_abort().
  *
- * @param operation Operation.
+ * @param operation Operation, in any state.
  *
- * @return Status of psa_cipher_abort().
+ * @return As psa_cipher_abort().
  */
 psa_status_t tessera_crypto_cipher_abort(tessera_crypto_cipher_operation_t *operation)
 {
@@ -228,14 +233,15 @@ psa_status_t tessera_crypto_cipher_abort(tessera_crypto_cipher_operation_t *oper
 }
 
 /**
- * @brief Start a multi-part authenticated encryption with a local key.
+ * @brief Start a multi-part authenticated encryption with a local key. As
+ * psa_aead_encrypt_setup().
  *
  * @param operation Inactive operation.
  * @param key Identifier of the key.
  * @param alg AEAD algorithm.
  *
  * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_aead_encrypt_setup().
+ * @return Otherwise as psa_aead_encrypt_setup().
  */
 psa_status_t tessera_crypto_aead_encrypt_setup(tessera_crypto_aead_operation_t *operation,
 					       psa_key_id_t key, psa_algorithm_t alg)
@@ -248,14 +254,15 @@ psa_status_t tessera_crypto_aead_encrypt_setup(tessera_crypto_aead_operation_t *
 }
 
 /**
- * @brief Start a multi-part authenticated decryption with a local key.
+ * @brief Start a multi-part authenticated decryption with a local key. As
+ * psa_aead_decrypt_setup().
  *
  * @param operation Inactive operation.
  * @param key Identifier of the key.
  * @param alg AEAD algorithm.
  *
  * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_aead_decrypt_setup().
+ * @return Otherwise as psa_aead_decrypt_setup().
  */
 psa_status_t tessera_crypto_aead_decrypt_setup(tessera_crypto_aead_operation_t *operation,
 					       psa_key_id_t key, psa_algorithm_t alg)
@@ -268,13 +275,14 @@ psa_status_t tessera_crypto_aead_decrypt_setup(tessera_crypto_aead_operation_t *
 }
 
 /**
- * @brief Declare the lengths of the additional data and of the message.
+ * @brief Declare the lengths of the additional data and of the message, which CCM needs before
+ * any data. As psa_aead_set_lengths().
  *
  * @param operation Active operation.
  * @param additional_data_length Length of the additional data.
  * @param plaintext_length Length of the plaintext.
  *
- * @return Status of psa_aead_set_lengths().
+ * @return As psa_aead_set_lengths().
  */
 psa_status_t tessera_crypto_aead_set_lengths(tessera_crypto_aead_operation_t *operation,
 					     size_t additional_data_length, size_t plaintext_length)
@@ -283,14 +291,14 @@ psa_status_t tessera_crypto_aead_set_lengths(tessera_crypto_aead_operation_t *op
 }
 
 /**
- * @brief Generate a random nonce.
+ * @brief Generate a random nonce. As psa_aead_generate_nonce().
  *
  * @param operation Active encryption.
  * @param[out] nonce Nonce.
  * @param nonce_size Size of the buffer.
  * @param[out] nonce_length Length of the nonce.
  *
- * @return Status of psa_aead_generate_nonce().
+ * @return As psa_aead_generate_nonce().
  */
 psa_status_t tessera_crypto_aead_generate_nonce(tessera_crypto_aead_operation_t *operation,
 						uint8_t *nonce, size_t nonce_size,
@@ -300,13 +308,13 @@ psa_status_t tessera_crypto_aead_generate_nonce(tessera_crypto_aead_operation_t 
 }
 
 /**
- * @brief Set the nonce.
+ * @brief Set the nonce. As psa_aead_set_nonce().
  *
  * @param operation Active operation.
  * @param nonce Nonce.
  * @param nonce_length Length of the nonce.
  *
- * @return Status of psa_aead_set_nonce().
+ * @return As psa_aead_set_nonce().
  */
 psa_status_t tessera_crypto_aead_set_nonce(tessera_crypto_aead_operation_t *operation,
 					   const uint8_t *nonce, size_t nonce_length)
@@ -315,13 +323,13 @@ psa_status_t tessera_crypto_aead_set_nonce(tessera_crypto_aead_operation_t *oper
 }
 
 /**
- * @brief Add a piece of the additional data.
+ * @brief Add a piece of the additional data. As psa_aead_update_ad().
  *
  * @param operation Active operation.
  * @param input Piece of the additional data.
  * @param input_length Length of the piece.
  *
- * @return Status of psa_aead_update_ad().
+ * @return As psa_aead_update_ad().
  */
 psa_status_t tessera_crypto_aead_update_ad(tessera_crypto_aead_operation_t *operation,
 					   const uint8_t *input, size_t input_length)
@@ -330,16 +338,16 @@ psa_status_t tessera_crypto_aead_update_ad(tessera_crypto_aead_operation_t *oper
 }
 
 /**
- * @brief Encrypt or decrypt a piece of the message.
+ * @brief Encrypt or decrypt a piece of the message. As psa_aead_update().
  *
  * @param operation Active operation.
  * @param input Piece of the message.
  * @param input_length Length of the piece.
- * @param[out] output Output.
+ * @param[out] output Output. In a decryption, unverified until tessera_crypto_aead_verify().
  * @param output_size Size of the buffer.
  * @param[out] output_length Length of the output.
  *
- * @return Status of psa_aead_update().
+ * @return As psa_aead_update().
  */
 psa_status_t tessera_crypto_aead_update(tessera_crypto_aead_operation_t *operation,
 					const uint8_t *input, size_t input_length, uint8_t *output,
@@ -350,7 +358,7 @@ psa_status_t tessera_crypto_aead_update(tessera_crypto_aead_operation_t *operati
 }
 
 /**
- * @brief Finish an authenticated encryption.
+ * @brief Finish an authenticated encryption: last ciphertext and the tag. As psa_aead_finish().
  *
  * @param operation Active encryption.
  * @param[out] ciphertext Last ciphertext.
@@ -360,7 +368,7 @@ psa_status_t tessera_crypto_aead_update(tessera_crypto_aead_operation_t *operati
  * @param tag_size Size of the buffer.
  * @param[out] tag_length Length of the tag.
  *
- * @return Status of psa_aead_finish().
+ * @return As psa_aead_finish().
  */
 psa_status_t tessera_crypto_aead_finish(tessera_crypto_aead_operation_t *operation,
 					uint8_t *ciphertext, size_t ciphertext_size,
@@ -372,7 +380,8 @@ psa_status_t tessera_crypto_aead_finish(tessera_crypto_aead_operation_t *operati
 }
 
 /**
- * @brief Finish an authenticated decryption and check the tag.
+ * @brief Finish an authenticated decryption: last plaintext and the check of the tag. As
+ * psa_aead_verify().
  *
  * @param operation Active decryption.
  * @param[out] plaintext Last plaintext.
@@ -381,7 +390,8 @@ psa_status_t tessera_crypto_aead_finish(tessera_crypto_aead_operation_t *operati
  * @param tag Tag.
  * @param tag_length Length of the tag.
  *
- * @return Status of psa_aead_verify().
+ * @return As psa_aead_verify(): PSA_ERROR_INVALID_SIGNATURE for a wrong tag, and then none of the
+ *         plaintext of the operation is authentic.
  */
 psa_status_t tessera_crypto_aead_verify(tessera_crypto_aead_operation_t *operation,
 					uint8_t *plaintext, size_t plaintext_size,
@@ -393,11 +403,11 @@ psa_status_t tessera_crypto_aead_verify(tessera_crypto_aead_operation_t *operati
 }
 
 /**
- * @brief Abort an AEAD operation.
+ * @brief Abort an AEAD operation. As psa_aead_abort().
  *
- * @param operation Operation.
+ * @param operation Operation, in any state.
  *
- * @return Status of psa_aead_abort().
+ * @return As psa_aead_abort().
  */
 psa_status_t tessera_crypto_aead_abort(tessera_crypto_aead_operation_t *operation)
 {
@@ -405,14 +415,14 @@ psa_status_t tessera_crypto_aead_abort(tessera_crypto_aead_operation_t *operatio
 }
 
 /**
- * @brief Start a multi-part MAC computation with a local key.
+ * @brief Start a multi-part MAC computation with a local key. As psa_mac_sign_setup().
  *
  * @param operation Inactive operation.
  * @param key Identifier of the key.
  * @param alg MAC algorithm.
  *
  * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_mac_sign_setup().
+ * @return Otherwise as psa_mac_sign_setup().
  */
 psa_status_t tessera_crypto_mac_sign_setup(tessera_crypto_mac_operation_t *operation,
 					   psa_key_id_t key, psa_algorithm_t alg)
@@ -425,14 +435,14 @@ psa_status_t tessera_crypto_mac_sign_setup(tessera_crypto_mac_operation_t *opera
 }
 
 /**
- * @brief Start a multi-part MAC verification with a local key.
+ * @brief Start a multi-part MAC verification with a local key. As psa_mac_verify_setup().
  *
  * @param operation Inactive operation.
  * @param key Identifier of the key.
  * @param alg MAC algorithm.
  *
  * @retval PSA_ERROR_NOT_SUPPORTED A key of the secure element.
- * @return Otherwise the status of psa_mac_verify_setup().
+ * @return Otherwise as psa_mac_verify_setup().
  */
 psa_status_t tessera_crypto_mac_verify_setup(tessera_crypto_mac_operation_t *operation,
 					     psa_key_id_t key, psa_algorithm_t alg)
@@ -445,13 +455,13 @@ psa_status_t tessera_crypto_mac_verify_setup(tessera_crypto_mac_operation_t *ope
 }
 
 /**
- * @brief Add a piece of the message to a MAC.
+ * @brief Add a piece of the message. As psa_mac_update().
  *
  * @param operation Active operation.
  * @param input Piece of the message.
  * @param input_length Length of the piece.
  *
- * @return Status of psa_mac_update().
+ * @return As psa_mac_update().
  */
 psa_status_t tessera_crypto_mac_update(tessera_crypto_mac_operation_t *operation,
 				       const uint8_t *input, size_t input_length)
@@ -460,14 +470,14 @@ psa_status_t tessera_crypto_mac_update(tessera_crypto_mac_operation_t *operation
 }
 
 /**
- * @brief Finish a MAC computation and return the MAC.
+ * @brief Finish the MAC computation and return the MAC. As psa_mac_sign_finish().
  *
  * @param operation Active computation.
  * @param[out] mac MAC.
  * @param mac_size Size of the buffer.
  * @param[out] mac_length Length of the MAC.
  *
- * @return Status of psa_mac_sign_finish().
+ * @return As psa_mac_sign_finish().
  */
 psa_status_t tessera_crypto_mac_sign_finish(tessera_crypto_mac_operation_t *operation, uint8_t *mac,
 					    size_t mac_size, size_t *mac_length)
@@ -476,13 +486,13 @@ psa_status_t tessera_crypto_mac_sign_finish(tessera_crypto_mac_operation_t *oper
 }
 
 /**
- * @brief Finish a MAC verification.
+ * @brief Finish the MAC verification. As psa_mac_verify_finish().
  *
  * @param operation Active verification.
  * @param mac Expected MAC.
  * @param mac_length Length of the MAC.
  *
- * @return Status of psa_mac_verify_finish().
+ * @return As psa_mac_verify_finish(): PSA_ERROR_INVALID_SIGNATURE for a wrong MAC.
  */
 psa_status_t tessera_crypto_mac_verify_finish(tessera_crypto_mac_operation_t *operation,
 					      const uint8_t *mac, size_t mac_length)
@@ -491,11 +501,11 @@ psa_status_t tessera_crypto_mac_verify_finish(tessera_crypto_mac_operation_t *op
 }
 
 /**
- * @brief Abort a MAC operation.
+ * @brief Abort a MAC operation. As psa_mac_abort().
  *
- * @param operation Operation.
+ * @param operation Operation, in any state.
  *
- * @return Status of psa_mac_abort().
+ * @return As psa_mac_abort().
  */
 psa_status_t tessera_crypto_mac_abort(tessera_crypto_mac_operation_t *operation)
 {

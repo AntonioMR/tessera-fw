@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto_interface
+ * @brief Crypto service: routing of the cryptographic interface.
  *
- * Crypto service: routing of the cryptographic interface. See <tessera/crypto_interface.h>.
+ * See <tessera/crypto_interface.h>.
  *
  * Each call goes by its key: a key of the secure element, recognised by the location in its
  * attributes or by its identifier, to the secure element; a volatile local key to the matching
@@ -64,8 +70,9 @@
 /** Nonce of GCM with a key of a symmetric key slot. */
 #define CRYPTO_INTERFACE_GCM_NONCE_SIZE 12U
 
-/** Shortest and longest HMAC and HKDF key of a symmetric key slot, in bits. */
+/** Shortest HMAC and HKDF key of a symmetric key slot, in bits. */
 #define CRYPTO_INTERFACE_GENERIC_SECRET_BITS_MIN 128U
+/** Longest HMAC and HKDF key of a symmetric key slot, in bits. */
 #define CRYPTO_INTERFACE_GENERIC_SECRET_BITS_MAX 256U
 
 /** Usages of the keys of the cipher modes (ECB, CCM, GCM). */
@@ -136,7 +143,8 @@ static enum crypto_interface_slot crypto_interface_slot_of(psa_key_id_t key)
 }
 
 /**
- * @brief Tell whether a key identifier names a slot of the secure element.
+ * @brief Tell whether a key identifier names a slot or a trusted public key of the secure
+ * element.
  *
  * @param key Identifier of the key.
  *
@@ -953,9 +961,12 @@ static psa_status_t crypto_interface_symmetric_mac(psa_algorithm_t alg, const ui
 }
 
 /**
- * @brief Initialise the PSA engine of the local keys.
+ * @brief Initialise the PSA engine of the local keys. As psa_crypto_init().
  *
- * @return Status of psa_crypto_init().
+ * Call it before any operation on local keys, random numbers or hashes. It may be called again.
+ *
+ * @retval PSA_SUCCESS Initialised.
+ * @retval other       As psa_crypto_init().
  */
 psa_status_t tessera_crypto_init(void)
 {
@@ -963,14 +974,25 @@ psa_status_t tessera_crypto_init(void)
 }
 
 /**
- * @brief Generate a key: a volatile local key in the PSA engine.
+ * @brief Generate a key. As psa_generate_key().
  *
- * @param attributes Attributes of the key.
+ * A key of the secure element: lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120, identifier
+ * TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(1 to 4), type
+ * PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1) of 256, 384 or 521 bits, usage
+ * PSA_KEY_USAGE_SIGN_HASH (verification accepted), algorithm none or randomized ECDSA.
+ *
+ * @param attributes Attributes of the key: a volatile local key, or a key of the secure element.
  * @param[out] key Identifier of the key.
  *
- * @retval PSA_ERROR_INVALID_ARGUMENT No attributes or no identifier.
- * @retval PSA_ERROR_NOT_SUPPORTED    Not a volatile local key.
- * @return Otherwise the status of psa_generate_key().
+ * @retval PSA_SUCCESS                Generated.
+ * @retval PSA_ERROR_ALREADY_EXISTS   The slot holds a key: destroy it first.
+ * @retval PSA_ERROR_NOT_PERMITTED    The device key, or a unit that is not paired.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A key of the secure element without the identifier of a
+ *                                    slot.
+ * @retval PSA_ERROR_NOT_SUPPORTED    A persistent local key, a key of another location, or a key
+ *                                    of the secure element of other attributes.
+ * @retval other                      As psa_generate_key(), or common to the operations of the
+ *                                    secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes, psa_key_id_t *key)
 {
@@ -990,17 +1012,35 @@ psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes,
 }
 
 /**
- * @brief Import a key: a volatile local key in the PSA engine, or a key of a symmetric key slot.
+ * @brief Import a key. As psa_import_key().
  *
- * @param attributes Attributes of the key.
- * @param data Key material.
+ * A key of the secure element: lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120, and either
+ * - identifier TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(0 to 15), and one of the types, sizes,
+ *   algorithms and usages of the symmetric key slots (see @ref crypto_interface); or
+ * - identifier TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(0 to 15), type
+ *   PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1) of 256, 384 or 521 bits, an uncompressed
+ *   point as key material, usages among VERIFY_HASH, VERIFY_MESSAGE and EXPORT, algorithm none or
+ *   ECDSA. The point is checked on the local PSA engine before it is written.
+ * The bits may be 0: the length of the key material gives them.
+ *
+ * @param attributes Attributes of the key: a volatile local key, or a key of the secure element.
+ * @param data Key material, in the format of psa_import_key().
  * @param data_length Length of the key material.
  * @param[out] key Identifier of the key.
  *
- * @retval PSA_ERROR_INVALID_ARGUMENT No attributes or no identifier.
- * @retval PSA_ERROR_NOT_SUPPORTED    A persistent local key, or a key of another location.
- * @return Otherwise the status of psa_import_key() or of
- *         crypto_interface_import_secure_element_key().
+ * @retval PSA_SUCCESS                Imported.
+ * @retval PSA_ERROR_ALREADY_EXISTS   The slot or entry holds a key: destroy it first.
+ * @retval PSA_ERROR_NOT_PERMITTED    The slot does not take keys in plaintext: the secure element
+ *                                    is not configured; or a trusted key and a unit that is not
+ *                                    paired.
+ * @retval PSA_ERROR_INVALID_ARGUMENT A key of the secure element without the identifier of a slot,
+ *                                    volatile, without key material, whose bits are not those of
+ *                                    the key material, or not a point of its curve.
+ * @retval PSA_ERROR_NOT_SUPPORTED    A persistent local key, a key of another location, a private
+ *                                    key slot, or attributes that the slot or entry does not
+ *                                    take.
+ * @retval other                      As psa_import_key(), or common to the operations of the
+ *                                    secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, const uint8_t *data,
 				       size_t data_length, psa_key_id_t *key)
@@ -1022,16 +1062,18 @@ psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, c
 }
 
 /**
- * @brief Export a public key.
+ * @brief Export a public key. As psa_export_key(), restricted to public keys.
  *
- * @param key Identifier of the key.
- * @param[out] data Key material.
+ * A trusted public key comes from its entry in the secure element.
+ *
+ * @param key Identifier of a public key.
+ * @param[out] data Key material, in the format of psa_export_key().
  * @param data_size Size of the buffer.
  * @param[out] data_length Length of the key material.
  *
- * @retval PSA_ERROR_NOT_PERMITTED A private or secret key.
- * @return Otherwise the status of psa_get_key_attributes(), psa_export_key() or
- *         crypto_interface_export_trusted_key().
+ * @retval PSA_SUCCESS             Exported.
+ * @retval PSA_ERROR_NOT_PERMITTED A private or secret key: never exported.
+ * @retval other                   As psa_export_key().
  */
 psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t data_size,
 				       size_t *data_length)
@@ -1068,17 +1110,21 @@ psa_status_t tessera_crypto_export_key(psa_key_id_t key, uint8_t *data, size_t d
 }
 
 /**
- * @brief Export the public key of a key: a local key, a key of private key slots 1 to 4, or a
- * trusted public key.
+ * @brief Export the public key of a key pair, or a public key. As psa_export_public_key().
+ *
+ * The public key of a key of the secure element comes from the data zone of its slot, or from the
+ * entry of a trusted public key.
  *
  * @param key Identifier of the key.
- * @param[out] data Public key.
+ * @param[out] data Public key, in the format of psa_export_public_key().
  * @param data_size Size of the buffer.
  * @param[out] data_length Length of the public key.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED The device key, or a key of a symmetric key slot.
- * @return Otherwise the status of psa_export_public_key(), crypto_module_export_public_key() or
- *         crypto_interface_export_trusted_key().
+ * @retval PSA_SUCCESS             Exported.
+ * @retval PSA_ERROR_NOT_SUPPORTED The device key: read its certificate.
+ * @retval PSA_ERROR_DATA_CORRUPT  The record of the key in its zone is not consistent.
+ * @retval other                   As psa_export_public_key(), or common to the operations of the
+ *                                 secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, size_t data_size,
 					      size_t *data_length)
@@ -1101,14 +1147,19 @@ psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, s
 }
 
 /**
- * @brief Destroy a key: a local key, a key of private key slots 1 to 4 or of a symmetric key slot,
- * or a trusted public key.
+ * @brief Destroy a key. As psa_destroy_key().
+ *
+ * A key of a private key slot is destroyed for the service: its record is erased, and its key
+ * pair stays in the secure element, unused, until the next generation in the slot. A key of a
+ * symmetric key slot is erased from the secure element.
  *
  * @param key Identifier of the key.
  *
- * @retval PSA_ERROR_NOT_PERMITTED The device key.
- * @return Otherwise the status of psa_destroy_key(), crypto_module_destroy_key(),
- *         crypto_module_destroy_symmetric_key() or crypto_module_destroy_trusted_key().
+ * @retval PSA_SUCCESS              Destroyed.
+ * @retval PSA_ERROR_INVALID_HANDLE The slot or entry holds no key.
+ * @retval PSA_ERROR_NOT_PERMITTED  The device key, or a locked key of a symmetric key slot.
+ * @retval other                   As psa_destroy_key(), or common to the operations of the secure
+ *                                 element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_destroy_key(psa_key_id_t key)
 {
@@ -1130,15 +1181,23 @@ psa_status_t tessera_crypto_destroy_key(psa_key_id_t key)
 }
 
 /**
- * @brief Read the attributes of a key: a local key, a key of a private or symmetric key slot, or
- * a trusted public key.
+ * @brief Read the attributes of a key. As psa_get_key_attributes().
+ *
+ * A key of a private key slot: its identifier, lifetime TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120,
+ * a NIST key pair of its size, usage PSA_KEY_USAGE_SIGN_HASH, algorithm
+ * PSA_ALG_ECDSA(PSA_ALG_ANY_HASH). A key of a symmetric key slot: its identifier, the same
+ * lifetime, and the type, size, usages and algorithm of its slot; a key written by other means
+ * with a shorter tag or MAC has the shortened algorithm (PSA_ALG_AEAD_WITH_SHORTENED_TAG,
+ * PSA_ALG_AT_LEAST_THIS_LENGTH_MAC). A trusted public key: its identifier, the same lifetime, a
+ * NIST public key of its size, usages PSA_KEY_USAGE_VERIFY_HASH and PSA_KEY_USAGE_VERIFY_MESSAGE,
+ * algorithm PSA_ALG_ECDSA(PSA_ALG_ANY_HASH).
  *
  * @param key Identifier of the key.
- * @param[out] attributes Attributes of the key.
+ * @param[out] attributes Attributes of the key. Free them with psa_reset_key_attributes().
  *
- * @retval PSA_ERROR_INVALID_ARGUMENT No attributes.
- * @return Otherwise the status of psa_get_key_attributes(), crypto_module_get_key(),
- *         crypto_interface_symmetric_attributes() or crypto_interface_trusted_attributes().
+ * @retval PSA_SUCCESS Read.
+ * @retval other       As psa_get_key_attributes(), or common to the operations of the secure
+ *                     element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attributes_t *attributes)
 {
@@ -1179,8 +1238,10 @@ psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attribu
 }
 
 /**
- * @brief Sign a hash: with a local key, or in the secure element with a key of a private key
- * slot.
+ * @brief Sign a hash. As psa_sign_hash().
+ *
+ * A key of the secure element signs with randomized ECDSA: PSA_ALG_ECDSA(hash) with a hash of the
+ * length of that algorithm, or PSA_ALG_ECDSA_ANY with a hash of 1 to 64 bytes.
  *
  * @param key Identifier of the key.
  * @param alg Signature algorithm.
@@ -1190,12 +1251,9 @@ psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attribu
  * @param signature_size Size of the buffer.
  * @param[out] signature_length Length of the signature.
  *
- * @retval PSA_ERROR_NOT_PERMITTED    A key of the secure element and an algorithm other than
- *                                    randomized ECDSA.
- * @retval PSA_ERROR_INVALID_ARGUMENT A key of the secure element and a hash of the wrong length,
- *                                    or a wildcard algorithm.
- * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
- * @return Otherwise the status of psa_sign_hash() or of crypto_module_sign_digest().
+ * @retval PSA_SUCCESS Signed.
+ * @retval other       As psa_sign_hash(), or common to the operations of the secure element (see
+ *                     @ref crypto_interface).
  */
 psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *hash,
 				      size_t hash_length, uint8_t *signature, size_t signature_size,
@@ -1230,7 +1288,11 @@ psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, con
 }
 
 /**
- * @brief Verify the signature of a hash: with a local key, or a trusted public key.
+ * @brief Verify the signature of a hash. As psa_verify_hash().
+ *
+ * A trusted public key verifies ECDSA signatures (PSA_ALG_ECDSA(hash), deterministic or not, or
+ * PSA_ALG_ECDSA_ANY) on the local PSA engine: its public key is read from the secure element
+ * first. A key of a private key slot does not verify: import its public key as a local key.
  *
  * @param key Identifier of the key.
  * @param alg Signature algorithm.
@@ -1239,9 +1301,10 @@ psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, con
  * @param signature Signature.
  * @param signature_length Length of the signature.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of a slot of the secure element.
- * @return Otherwise the status of psa_verify_hash() or of
- *         crypto_interface_verify_with_trusted_key().
+ * @retval PSA_SUCCESS                 Valid signature.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong signature.
+ * @retval other                       As psa_verify_hash(), or common to the operations of the
+ *                                     secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_verify_hash(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *hash,
 					size_t hash_length, const uint8_t *signature,
@@ -1259,19 +1322,22 @@ psa_status_t tessera_crypto_verify_hash(psa_key_id_t key, psa_algorithm_t alg, c
 }
 
 /**
- * @brief Encrypt with a cipher: a local key, or a key of a symmetric key slot.
+ * @brief Encrypt with a cipher. As psa_cipher_encrypt().
+ *
+ * A key of a symmetric key slot: PSA_ALG_ECB_NO_PADDING only (another cipher algorithm:
+ * PSA_ERROR_NOT_PERMITTED), whole blocks of one frame.
  *
  * @param key Identifier of the key.
  * @param alg Cipher algorithm.
  * @param input Plaintext.
  * @param input_length Length of the plaintext.
- * @param[out] output Initial value, if any, then the ciphertext.
+ * @param[out] output Initial value, if the algorithm has one, then the ciphertext.
  * @param output_size Size of the buffer.
  * @param[out] output_length Length of the output.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of another slot of the secure element.
- * @return Otherwise the status of psa_cipher_encrypt() or of
- *         crypto_interface_symmetric_cipher().
+ * @retval PSA_SUCCESS Encrypted.
+ * @retval other       As psa_cipher_encrypt(), or common to the operations of the secure element
+ *                     (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_cipher_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 					   const uint8_t *input, size_t input_length,
@@ -1291,19 +1357,21 @@ psa_status_t tessera_crypto_cipher_encrypt(psa_key_id_t key, psa_algorithm_t alg
 }
 
 /**
- * @brief Decrypt with a cipher: a local key, or a key of a symmetric key slot.
+ * @brief Decrypt with a cipher. As psa_cipher_decrypt().
+ *
+ * A key of a symmetric key slot: as tessera_crypto_cipher_encrypt().
  *
  * @param key Identifier of the key.
  * @param alg Cipher algorithm.
- * @param input Initial value, if any, then the ciphertext.
+ * @param input Initial value, if the algorithm has one, then the ciphertext.
  * @param input_length Length of the input.
  * @param[out] output Plaintext.
  * @param output_size Size of the buffer.
  * @param[out] output_length Length of the plaintext.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED A key of another slot of the secure element.
- * @return Otherwise the status of psa_cipher_decrypt() or of
- *         crypto_interface_symmetric_cipher().
+ * @retval PSA_SUCCESS Decrypted.
+ * @retval other       As psa_cipher_decrypt(), or common to the operations of the secure element
+ *                     (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 					   const uint8_t *input, size_t input_length,
@@ -1323,7 +1391,10 @@ psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg
 }
 
 /**
- * @brief Encrypt and authenticate: with a local key, or a key of a symmetric key slot.
+ * @brief Encrypt and authenticate. As psa_aead_encrypt().
+ *
+ * A key of a symmetric key slot: PSA_ALG_CCM with a nonce of 13 bytes, or PSA_ALG_GCM with a
+ * nonce of 12 bytes; at most TESSERA_CRYPTO_AEAD_SIZE_MAX bytes of additional data and plaintext.
  *
  * @param key Identifier of the key.
  * @param alg AEAD algorithm.
@@ -1337,13 +1408,9 @@ psa_status_t tessera_crypto_cipher_decrypt(psa_key_id_t key, psa_algorithm_t alg
  * @param ciphertext_size Size of the buffer.
  * @param[out] ciphertext_length Length of the ciphertext and the tag.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
- * @retval PSA_ERROR_INVALID_ARGUMENT A key of a symmetric key slot without a ciphertext buffer, or
- *                                    a plaintext length without a plaintext.
- * @retval PSA_ERROR_BUFFER_TOO_SMALL A key of a symmetric key slot, and no room for the
- *                                    ciphertext and its tag.
- * @return Otherwise the status of psa_aead_encrypt(), crypto_interface_symmetric_aead() or
- *         crypto_module_encrypt_aead().
+ * @retval PSA_SUCCESS Encrypted.
+ * @retval other       As psa_aead_encrypt(), or common to the operations of the secure element
+ *                     (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 					 const uint8_t *nonce, size_t nonce_length,
@@ -1386,7 +1453,9 @@ psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
 }
 
 /**
- * @brief Check and decrypt: with a local key, or a key of a symmetric key slot.
+ * @brief Check and decrypt. As psa_aead_decrypt().
+ *
+ * A key of a symmetric key slot: as tessera_crypto_aead_encrypt().
  *
  * @param key Identifier of the key.
  * @param alg AEAD algorithm.
@@ -1400,12 +1469,10 @@ psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
  * @param plaintext_size Size of the buffer.
  * @param[out] plaintext_length Length of the plaintext.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
- * @retval PSA_ERROR_INVALID_ARGUMENT A key of a symmetric key slot, and a ciphertext shorter than
- *                                    its tag or a missing buffer.
- * @retval PSA_ERROR_BUFFER_TOO_SMALL A key of a symmetric key slot, and no room for the plaintext.
- * @return Otherwise the status of psa_aead_decrypt(), crypto_interface_symmetric_aead() or
- *         crypto_module_decrypt_aead().
+ * @retval PSA_SUCCESS                 Decrypted.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong tag: nothing is returned.
+ * @retval other                       As psa_aead_decrypt(), or common to the operations of the
+ *                                     secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 					 const uint8_t *nonce, size_t nonce_length,
@@ -1453,7 +1520,10 @@ psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
 }
 
 /**
- * @brief Compute a MAC: with a local key, or a key of a symmetric key slot.
+ * @brief Compute a MAC. As psa_mac_compute().
+ *
+ * A key of a symmetric key slot: PSA_ALG_CMAC or PSA_ALG_HMAC(PSA_ALG_SHA_256), over a message of
+ * 1 to TESSERA_CRYPTO_MAC_MESSAGE_SIZE_MAX bytes.
  *
  * @param key Identifier of the key.
  * @param alg MAC algorithm.
@@ -1463,11 +1533,9 @@ psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
  * @param mac_size Size of the buffer.
  * @param[out] mac_length Length of the MAC.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED    A key of another slot of the secure element.
- * @retval PSA_ERROR_INVALID_ARGUMENT A key of a symmetric key slot without a MAC buffer.
- * @retval PSA_ERROR_BUFFER_TOO_SMALL A key of a symmetric key slot, and no room for the MAC.
- * @return Otherwise the status of psa_mac_compute(), crypto_interface_symmetric_mac() or
- *         crypto_module_compute_mac().
+ * @retval PSA_SUCCESS Computed.
+ * @retval other       As psa_mac_compute(), or common to the operations of the secure element
+ *                     (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *input,
 					size_t input_length, uint8_t *mac, size_t mac_size,
@@ -1503,7 +1571,9 @@ psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, c
 }
 
 /**
- * @brief Verify a MAC: with a local key, or a key of a symmetric key slot.
+ * @brief Verify a MAC. As psa_mac_verify().
+ *
+ * A key of a symmetric key slot: as tessera_crypto_mac_compute(), a MAC of full length.
  *
  * @param key Identifier of the key.
  * @param alg MAC algorithm.
@@ -1512,10 +1582,10 @@ psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, c
  * @param mac MAC.
  * @param mac_length Length of the MAC.
  *
- * @retval PSA_ERROR_NOT_SUPPORTED     A key of another slot of the secure element.
- * @retval PSA_ERROR_INVALID_SIGNATURE A key of a symmetric key slot, and a MAC of another length.
- * @return Otherwise the status of psa_mac_verify(), crypto_interface_symmetric_mac() or
- *         crypto_module_verify_mac().
+ * @retval PSA_SUCCESS                 Valid MAC.
+ * @retval PSA_ERROR_INVALID_SIGNATURE Wrong MAC.
+ * @retval other                       As psa_mac_verify(), or common to the operations of the
+ *                                     secure element (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_mac_verify(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *input,
 				       size_t input_length, const uint8_t *mac, size_t mac_length)
@@ -1543,12 +1613,14 @@ psa_status_t tessera_crypto_mac_verify(psa_key_id_t key, psa_algorithm_t alg, co
 }
 
 /**
- * @brief Generate random bytes with the random generator of the PSA engine.
+ * @brief Generate random bytes. As psa_generate_random(): the random generator of the PSA engine,
+ * seeded by the entropy source of the system.
  *
  * @param[out] output Random bytes.
  * @param output_size Number of bytes.
  *
- * @return Status of psa_generate_random().
+ * @retval PSA_SUCCESS Generated.
+ * @retval other       As psa_generate_random().
  */
 psa_status_t tessera_crypto_generate_random(uint8_t *output, size_t output_size)
 {
@@ -1556,7 +1628,7 @@ psa_status_t tessera_crypto_generate_random(uint8_t *output, size_t output_size)
 }
 
 /**
- * @brief Compute a hash with the PSA engine.
+ * @brief Compute a hash. As psa_hash_compute().
  *
  * @param alg Hash algorithm.
  * @param input Message.
@@ -1565,7 +1637,8 @@ psa_status_t tessera_crypto_generate_random(uint8_t *output, size_t output_size)
  * @param hash_size Size of the buffer.
  * @param[out] hash_length Length of the hash.
  *
- * @return Status of psa_hash_compute().
+ * @retval PSA_SUCCESS Computed.
+ * @retval other       As psa_hash_compute().
  */
 psa_status_t tessera_crypto_hash_compute(psa_algorithm_t alg, const uint8_t *input,
 					 size_t input_length, uint8_t *hash, size_t hash_size,

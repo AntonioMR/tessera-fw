@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto
+ * @brief Crypto service: trusted public keys and data zones in the secure element.
  *
- * Crypto service: trusted public keys and data zones in the secure element. See crypto_module.h,
- * crypto_module_internal.h and <tessera/crypto_interface.h>.
+ * See crypto_module.h, crypto_module_internal.h and <tessera/crypto_interface.h>.
  *
  * Trusted public keys: the public keys of other devices, whose signatures the unit verifies. Each
  * one is a record (crypto_key_record.h) in its entry of zone 10,
@@ -41,8 +46,9 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 
-/** Zone of the trusted public keys, and the size of each entry in it. */
+/** Zone of the trusted public keys. */
 #define CRYPTO_MODULE_TRUSTED_KEY_ZONE       10U
+/** Size of each entry in the zone of the trusted public keys. */
 #define CRYPTO_MODULE_TRUSTED_KEY_ENTRY_SIZE 192U
 
 /** Size of the zone of the trusted public keys (SPL05 profile). */
@@ -68,7 +74,7 @@ struct crypto_module_data_zone {
 	size_t size;
 };
 
-/* Data zones of the interface, in their order. */
+/** Data zones of the interface, in their order. */
 static const struct crypto_module_data_zone crypto_module_data_zones[] = {
 	{9U, TESSERA_CRYPTO_DATA_ZONE_0_SIZE},
 	{11U, TESSERA_CRYPTO_DATA_ZONE_1_SIZE},
@@ -79,10 +85,10 @@ BUILD_ASSERT(ARRAY_SIZE(crypto_module_data_zones) == TESSERA_CRYPTO_DATA_ZONE_CO
 BUILD_ASSERT(TESSERA_CRYPTO_DATA_ZONE_ACCESS_SIZE_MAX <= CRYPTO_MODULE_DATA_SIZE_MAX,
 	     "one access fits in the request");
 
-/* Record of the trusted public key of the operation in progress. Module queue only. */
+/** Record of the trusted public key of the operation in progress. Module queue only. */
 static struct crypto_key_record crypto_module_trusted_key;
 
-/* Encoded record of the trusted public key of the operation in progress. Module queue only. */
+/** Encoded record of the trusted public key of the operation in progress. Module queue only. */
 static uint8_t crypto_module_trusted_key_buffer[CRYPTO_KEY_RECORD_SIZE_MAX];
 
 /**
@@ -244,7 +250,10 @@ static psa_status_t crypto_module_run_data_zone(struct crypto_module_request *re
 }
 
 /**
- * @brief Execute an operation of the trusted public keys or of the data zones.
+ * @brief Execute an operation of the trusted public keys or of the data zones, the secure element
+ * powered.
+ *
+ * Module queue only.
  *
  * @param request Request.
  *
@@ -269,14 +278,16 @@ psa_status_t crypto_module_execute_storage(struct crypto_module_request *request
 }
 
 /**
- * @brief Write a trusted public key in a free entry, as a request on the module queue.
+ * @brief Write a trusted public key in a free entry.
  *
- * @param entry Number of the entry.
- * @param bits Size of the key.
+ * @param entry Number of the entry, 0 to TESSERA_CRYPTO_TRUSTED_KEY_LAST.
+ * @param bits Size of the NIST key: 256, 384 or 521.
  * @param public_key Uncompressed point.
- * @param length Length of the public key.
+ * @param length Length of the public key: that of the size.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS              Written.
+ * @retval PSA_ERROR_ALREADY_EXISTS The entry holds a key, consistent or not.
+ * @retval other                    Status common to every function.
  */
 psa_status_t crypto_module_import_trusted_key(uint8_t entry, size_t bits, const uint8_t *public_key,
 					      size_t length)
@@ -307,7 +318,7 @@ psa_status_t crypto_module_import_trusted_key(uint8_t entry, size_t bits, const 
 }
 
 /**
- * @brief Read a trusted public key, as a request on the module queue.
+ * @brief Read a trusted public key.
  *
  * @param entry Number of the entry.
  * @param[out] bits Size of the key.
@@ -315,7 +326,11 @@ psa_status_t crypto_module_import_trusted_key(uint8_t entry, size_t bits, const 
  * @param size Size of the buffer.
  * @param[out] length Length of the public key.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS                Read.
+ * @retval PSA_ERROR_INVALID_HANDLE   The entry holds no key.
+ * @retval PSA_ERROR_DATA_CORRUPT     The record of the entry is not consistent.
+ * @retval PSA_ERROR_BUFFER_TOO_SMALL The buffer is too small.
+ * @retval other                      Status common to every function.
  */
 psa_status_t crypto_module_get_trusted_key(uint8_t entry, size_t *bits, uint8_t *public_key,
 					   size_t size, size_t *length)
@@ -353,11 +368,13 @@ psa_status_t crypto_module_get_trusted_key(uint8_t entry, size_t *bits, uint8_t 
 }
 
 /**
- * @brief Erase a trusted public key, as a request on the module queue.
+ * @brief Erase a trusted public key.
  *
  * @param entry Number of the entry.
  *
- * @return Status, see crypto_module.h.
+ * @retval PSA_SUCCESS              Erased.
+ * @retval PSA_ERROR_INVALID_HANDLE The entry holds no key.
+ * @retval other                    Status common to every function.
  */
 psa_status_t crypto_module_destroy_trusted_key(uint8_t entry)
 {
@@ -401,14 +418,18 @@ static bool crypto_module_data_zone_access_is_valid(uint8_t zone, size_t offset,
 }
 
 /**
- * @brief Read bytes of a data zone, as a request on the module queue.
+ * @brief Read bytes of a data zone, with the host session.
  *
- * @param zone Data zone.
- * @param offset Offset of the first byte.
+ * @param zone Data zone, 0 to TESSERA_CRYPTO_DATA_ZONE_COUNT - 1.
+ * @param offset Offset of the first byte in the zone.
  * @param[out] buffer Bytes read.
- * @param length Number of bytes.
+ * @param length Number of bytes, 1 to TESSERA_CRYPTO_DATA_ZONE_ACCESS_SIZE_MAX, inside the zone.
  *
- * @return Status, see <tessera/crypto_interface.h>.
+ * @retval PSA_SUCCESS                Read.
+ * @retval PSA_ERROR_INVALID_ARGUMENT No such zone, no buffer, or a length out of range or beyond
+ *                                    the end of the zone.
+ * @retval other                      Status common to every operation (see @ref crypto_interface):
+ *                                    PSA_ERROR_NOT_PERMITTED for a unit that is not paired.
  */
 psa_status_t tessera_crypto_read_data_zone(uint8_t zone, size_t offset, uint8_t *buffer,
 					   size_t length)
@@ -441,14 +462,18 @@ psa_status_t tessera_crypto_read_data_zone(uint8_t zone, size_t offset, uint8_t 
 }
 
 /**
- * @brief Write bytes of a data zone, as a request on the module queue.
+ * @brief Write bytes of a data zone, with the host session.
  *
- * @param zone Data zone.
- * @param offset Offset of the first byte.
+ * Up to one frame of the secure element (743 bytes) the write is atomic. A longer one takes two
+ * commands, each atomic: a failure may leave the first one written.
+ *
+ * @param zone Data zone, 0 to TESSERA_CRYPTO_DATA_ZONE_COUNT - 1.
+ * @param offset Offset of the first byte in the zone.
  * @param data Bytes to write.
- * @param length Number of bytes.
+ * @param length Number of bytes, 1 to TESSERA_CRYPTO_DATA_ZONE_ACCESS_SIZE_MAX, inside the zone.
  *
- * @return Status, see <tessera/crypto_interface.h>.
+ * @retval PSA_SUCCESS Written.
+ * @retval other       As tessera_crypto_read_data_zone().
  */
 psa_status_t tessera_crypto_update_data_zone(uint8_t zone, size_t offset, const uint8_t *data,
 					     size_t length)

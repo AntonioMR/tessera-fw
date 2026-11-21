@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto
+ * @brief Crypto service: record of a NIST key in a data zone.
  *
- * Crypto service: record of a NIST key in a data zone. See crypto_key_record.h.
+ * See crypto_key_record.h.
  */
 
 #include <errno.h>
@@ -17,15 +23,15 @@
 
 #include "crypto_key_record.h"
 
-/* First byte of an uncompressed point. */
+/** First byte of an uncompressed point. */
 #define CRYPTO_KEY_RECORD_UNCOMPRESSED_POINT 0x04U
 
 /**
  * @brief Length of the public key of a NIST key pair: an uncompressed point.
  *
- * @param bits Size of the key in bits.
+ * @param bits Size of the key in bits: 256, 384 or 521.
  *
- * @return Length of the public key, or 0 for a size other than 256, 384 or 521 bits.
+ * @return Length of the public key, or 0 for another size.
  */
 size_t crypto_key_record_public_key_length(size_t bits)
 {
@@ -42,8 +48,8 @@ size_t crypto_key_record_public_key_length(size_t bits)
 /**
  * @brief Encode a record.
  *
- * @param record Key of the record.
- * @param[out] buffer Record.
+ * @param record Key of the record, consistent (see crypto_key_record_parse()).
+ * @param[out] buffer Record, at least CRYPTO_KEY_RECORD_SIZE_MAX bytes.
  *
  * @return Length of the record.
  */
@@ -64,13 +70,14 @@ size_t crypto_key_record_encode(const struct crypto_key_record *record, uint8_t 
  * @brief Parse a record.
  *
  * @param buffer Start of the record.
- * @param length Number of bytes of the buffer.
+ * @param length Number of bytes of the buffer, at least CRYPTO_KEY_RECORD_HEADER_SIZE.
  * @param slot Slot or entry of the record.
- * @param type PSA key type that the record must hold.
+ * @param type PSA key type that the record must hold: a NIST key pair or public key.
  * @param[out] record Key of the record.
  *
- * @retval 0       A consistent record.
- * @retval -ENOENT No record.
+ * @retval 0       A consistent record: a key of this type, of 256, 384 or 521 bits, uncompressed
+ *                 public key of the matching length, for this slot or entry.
+ * @retval -ENOENT No record: the version byte is not CRYPTO_KEY_RECORD_VERSION.
  * @retval -EILSEQ A record that is not consistent.
  */
 int crypto_key_record_parse(const uint8_t *buffer, size_t length, uint8_t slot, psa_key_type_t type,

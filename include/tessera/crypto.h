@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Crypto service: activity, health and quiesce state, published on crypto_state_channel.
+ */
+
+/**
+ * @file
+ * @ingroup crypto
+ * @brief Crypto service: public interface.
  */
 
 #ifndef TESSERA_CRYPTO_H_
@@ -16,6 +20,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup crypto Crypto service
+ * @ingroup services_layer
+ * @brief Activity, health and quiesce state, published on crypto_state_channel.
+ * @{
+ */
 
 /** Activity of the crypto service. */
 enum crypto_activity {
@@ -37,6 +48,8 @@ struct crypto_state_message {
 
 /** State of the crypto service. Published by the crypto service only. */
 ZBUS_CHAN_DECLARE(crypto_state_channel);
+
+/** @} */
 
 #ifdef __cplusplus
 }

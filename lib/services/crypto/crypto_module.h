@@ -2,10 +2,16 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto
+ * @brief Crypto service: operations on the keys of the private and symmetric key slots of the
+ * secure element, run as requests on the queue of the module.
  *
- * Crypto service: operations on the keys of the private and symmetric key slots of the secure
- * element, run as requests on the queue of the module. Internal to the service: the cryptographic
- * interface (crypto_interface.c) maps them to the functions of PSA form.
+ * Internal to the service: the cryptographic interface (crypto_interface.c) maps them to the
+ * functions of PSA form.
  *
  * Slots 1 to 4 hold the key pairs that the service generates: a key exists when the zone of its
  * slot holds its record (crypto_key_record.h), read and written with the C-MAC and R-MAC of the

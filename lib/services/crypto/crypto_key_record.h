@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup crypto
+ * @brief Crypto service: record of a NIST key kept in a data zone of the secure element.
  *
- * Crypto service: record of a NIST key kept in a data zone of the secure element. Internal to the
- * service.
+ * Internal to the service.
  *
  * - Key of a private key slot, at the start of the data zone of the slot: the secure element
  *   answers the public key of a key pair once, when it generates it, so the service keeps it in
