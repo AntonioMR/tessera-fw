@@ -6,8 +6,16 @@
  * tessera/nrf52840: the functions of the USB device of the application.
  *
  * - Management interface: a CDC ACM class instance on the USB device controller. Its label is
- *   the interface string that the host shows.
+ *   the interface string that the host shows. The SMP server of MCUmgr serves it (chosen
+ *   zephyr,uart-mcumgr). Without hardware flow control: when the host stops reading, a response
+ *   that does not fit in the transmit buffer is lost, instead of blocking the SMP server.
  */
+
+/ {
+	chosen {
+		zephyr,uart-mcumgr = &management_cdc_acm;
+	};
+};
 
 &zephyr_udc0 {
 	management_cdc_acm: management-cdc-acm {

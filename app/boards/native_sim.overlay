@@ -20,7 +20,8 @@
  *   With usbip.conf, the Zephyr USB host stack enumerates it on that controller and exports it
  *   over USB/IP to Linux. It replaces the USB controller of native_sim, which serves the previous
  *   USB device stack only.
- * - Management interface: the CDC ACM class instance of the badge.
+ * - Management interface: the CDC ACM class instance of the badge, served by the SMP server of
+ *   MCUmgr (chosen zephyr,uart-mcumgr, instead of uart0, the default of native_sim).
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
@@ -32,6 +33,7 @@
 / {
 	chosen {
 		tessera,provisioning-data = &provisioning_data;
+		zephyr,uart-mcumgr = &management_cdc_acm;
 	};
 
 	zephyr_uhc0: uhc_vrt0 {

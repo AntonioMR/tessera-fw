@@ -82,6 +82,53 @@ config TESSERA_USB_TRANSPORT_PRODUCT
 	  Product string descriptor of the application. ASCII characters
 	  only.
 
+config TESSERA_USB_TRANSPORT_MANAGEMENT
+	bool "Management interface commands"
+	default y
+	depends on MCUMGR_GRP_OS
+	select MCUMGR_MGMT_NOTIFICATION_HOOKS
+	select MCUMGR_SMP_COMMAND_STATUS_HOOKS
+	select MCUMGR_GRP_OS_RESET_HOOK
+	help
+	  Commands of the management interface (MCUmgr SMP): the command
+	  groups of the badge, the reset of the OS group handed to the
+	  application, and the policy that allows each command in each
+	  state of the application. The application configuration enables
+	  MCUmgr, its OS group and the SMP transport on the CDC ACM
+	  instance of the management interface (chosen
+	  zephyr,uart-mcumgr).
+
+if TESSERA_USB_TRANSPORT_MANAGEMENT
+
+config TESSERA_USB_TRANSPORT_MANAGEMENT_REQUEST_DELAY_MS
+	int "Delay of the reboot and bootloader requests"
+	default 250
+	range 0 5000
+	help
+	  Time between the response to a reset or bootloader command and
+	  the request to the application, in milliseconds, so that the
+	  response leaves the device before the device reboots.
+
+config TESSERA_USB_TRANSPORT_MANAGEMENT_SERVICE_TIMEOUT_MS
+	int "Timeout of the service requests of a command"
+	default 1500
+	range 100 10000
+	help
+	  Longest wait for a service that a command calls, for example the
+	  NFC content service for a vCard write, in milliseconds. Below the
+	  2 s response timeout of the usual SMP clients, so that the device
+	  answers before the client gives up.
+
+config TESSERA_USB_TRANSPORT_MANAGEMENT_VCARD
+	bool "vCard commands"
+	default y
+	depends on TESSERA_NFC
+	help
+	  Read, write and erase the vCard of the NFC tag (FR-03), through
+	  the NFC content service.
+
+endif # TESSERA_USB_TRANSPORT_MANAGEMENT
+
 module = TESSERA_USB_TRANSPORT
 module-str = USB transport
 source "subsys/logging/Kconfig.template.log_config"

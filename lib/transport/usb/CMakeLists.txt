@@ -10,3 +10,10 @@ zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MODULE
   usb_transport_device.c
   usb_transport_module.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT
+  usb_transport_management.c
+  usb_transport_management_system.c
+)
+zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_VCARD
+  usb_transport_management_vcard.c
+)

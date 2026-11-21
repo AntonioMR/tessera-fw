@@ -106,6 +106,7 @@ PREDEFINED             = "__subsystem=" \
                          "MODULE_RUNTIME_DEFINE(_name, _order, _priority, _stack_size, _essential, _init)=const struct module_runtime_module module_runtime_module_##_name" \
                          "MODULE_RUNTIME_LISTENER_DEFINE(_module, _name, _callback)=const struct zbus_observer _name" \
                          "DEVICE_API(_class, _name)=const struct _class##_driver_api _name" \
+                         "MCUMGR_HANDLER_DEFINE(_name, _init)=const struct mcumgr_handler _name" \
                          "USBD_DEVICE_DEFINE(_name, _udc_dev, _vid, _pid)=static struct usbd_context _name" \
                          "USBD_DESC_LANG_DEFINE(_name)=static struct usbd_desc_node _name" \
                          "USBD_DESC_MANUFACTURER_DEFINE(_name, _string)=static struct usbd_desc_node _name" \
