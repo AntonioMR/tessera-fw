@@ -2,9 +2,33 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * NFC content service: health, tag configuration and quiesce state, published on
- * nfc_state_channel, RF events, published on nfc_event_channel, and the vCard of the tag.
+ */
+
+/**
+ * @file
+ * @ingroup nfc
+ * @brief NFC content service: public interface.
+ */
+
+#ifndef TESSERA_NFC_H_
+#define TESSERA_NFC_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/zbus/zbus.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @defgroup nfc NFC content service
+ * @ingroup services_layer
+ * @brief Health, tag configuration and quiesce state, published on nfc_state_channel, RF events,
+ * published on nfc_event_channel, and the vCard of the tag.
  *
  * The service owns the ST25DV NFC tag. The tag holds the vCard in an NDEF message (NFC Forum Type
  * 5 Tag), which phones read without an application, also when the badge is not powered.
@@ -26,21 +50,8 @@
  *   one is cancelled. A request already queued still runs to its end.
  * - -EBUSY: the tag does not answer: an RF request has priority until it ends. Transient: the
  *   caller may retry later.
+ * @{
  */
-
-#ifndef TESSERA_NFC_H_
-#define TESSERA_NFC_H_
-
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-
-#include <zephyr/kernel.h>
-#include <zephyr/zbus/zbus.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /** Largest vCard, in bytes. */
 #define NFC_VCARD_SIZE_MAX 483
@@ -148,6 +159,8 @@ int nfc_write_vcard(const uint8_t *vcard, size_t length, k_timeout_t timeout);
  * @retval <0       Other error from the ST25DV driver.
  */
 int nfc_read_vcard(uint8_t *buffer, size_t size, size_t *length, k_timeout_t timeout);
+
+/** @} */
 
 #ifdef __cplusplus
 }

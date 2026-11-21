@@ -2,8 +2,29 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Input service: button presses and gestures, published on input_service_event_channel.
+ */
+
+/**
+ * @file
+ * @ingroup input_service
+ * @brief Input service: public interface.
+ */
+
+#ifndef TESSERA_INPUT_SERVICE_H_
+#define TESSERA_INPUT_SERVICE_H_
+
+#include <stddef.h>
+
+#include <zephyr/zbus/zbus.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @defgroup input_service Input service
+ * @ingroup services_layer
+ * @brief Button presses and gestures, published on input_service_event_channel.
  *
  * The service publishes facts: the phases of each press and the gestures recognised on each
  * button. The application decides what a gesture does, with the power source and the user modes.
@@ -25,18 +46,8 @@
  * after the release, is the third press of the password gesture. Every gesture except the
  * extra-long press is recognised at the end of its sequence. A sequence that matches no gesture is
  * discarded whole.
+ * @{
  */
-
-#ifndef TESSERA_INPUT_SERVICE_H_
-#define TESSERA_INPUT_SERVICE_H_
-
-#include <stddef.h>
-
-#include <zephyr/zbus/zbus.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /** Button of the card. */
 enum input_service_button {
@@ -113,6 +124,8 @@ ZBUS_CHAN_DECLARE(input_service_event_channel);
  * @return 1 (BOOT) or 2 (BOOT and USER).
  */
 size_t input_service_button_count(void);
+
+/** @} */
 
 #ifdef __cplusplus
 }

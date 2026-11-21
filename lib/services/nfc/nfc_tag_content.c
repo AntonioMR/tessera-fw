@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup nfc
+ * @brief NFC content service: image of the tag content.
  *
- * NFC content service: image of the tag content. See nfc_tag_content.h.
+ * See nfc_tag_content.h.
  *
  * References: NFC Forum Type 5 Tag Technical Specification 1.0 (capability container and TLV
  * blocks) and NFC Data Exchange Format (NDEF) Technical Specification 1.0 (record layout).
@@ -20,57 +26,66 @@
 
 #include "nfc_tag_content.h"
 
-/* Size of the capability container. */
+/** Size of the capability container. */
 #define NFC_TAG_CONTENT_CC_SIZE 4U
 
-/* CC byte 0: NDEF magic number, 1-byte block addresses. */
+/** CC byte 0: NDEF magic number, 1-byte block addresses. */
 #define NFC_TAG_CONTENT_CC_MAGIC_NUMBER 0xe1U
 
-/* NDEF magic number of a T5T with 2-byte block addresses, not used by this layout. */
+/** NDEF magic number of a T5T with 2-byte block addresses, not used by this layout. */
 #define NFC_TAG_CONTENT_CC_MAGIC_NUMBER_EXTENDED 0xe2U
 
-/* CC byte 1: mapping version 1.0 (bits 7-4), read access always (3-2), write access never (1-0). */
+/**
+ * CC byte 1: mapping version 1.0 (bits 7-4), read access always (3-2), write access never (1-0).
+ */
 #define NFC_TAG_CONTENT_CC_VERSION_AND_ACCESS 0x43U
 
-/* CC byte 2: size of the T5T area, in units of 8 bytes. */
+/** CC byte 2: size of the T5T area, in units of 8 bytes. */
 #define NFC_TAG_CONTENT_CC_AREA_SIZE ((NFC_TAG_CONTENT_SIZE - NFC_TAG_CONTENT_CC_SIZE) / 8U)
 
-/* CC byte 3: Read Multiple Blocks supported. */
+/** CC byte 3: Read Multiple Blocks supported. */
 #define NFC_TAG_CONTENT_CC_FEATURES 0x01U
 
-/* Offset of the first byte after the T5T area. */
+/** Offset of the first byte after the T5T area. */
 #define NFC_TAG_CONTENT_AREA_END (NFC_TAG_CONTENT_CC_SIZE + (8U * NFC_TAG_CONTENT_CC_AREA_SIZE))
 
-/* Types of the TLV blocks. */
+/** Type of the TLV block that holds the NDEF message. */
 #define NFC_TAG_CONTENT_TLV_NDEF_MESSAGE 0x03U
+/** Type of the terminator TLV block. */
 #define NFC_TAG_CONTENT_TLV_TERMINATOR   0xfeU
 
-/* First byte of a 3-byte TLV length field, used for lengths from 255. */
+/** First byte of a 3-byte TLV length field, used for lengths from 255. */
 #define NFC_TAG_CONTENT_TLV_LONG_LENGTH 0xffU
 
-/* Size of a TLV type and length field, with a 1-byte or a 3-byte length. */
+/** Size of the type and length fields of a TLV block with a 1-byte length. */
 #define NFC_TAG_CONTENT_TLV_SHORT_HEADER_SIZE 2U
+/** Size of the type and length fields of a TLV block with a 3-byte length. */
 #define NFC_TAG_CONTENT_TLV_LONG_HEADER_SIZE  4U
 
-/* NDEF record header: flags and type name format. */
+/** NDEF record header: Message Begin flag. */
 #define NFC_TAG_CONTENT_RECORD_MESSAGE_BEGIN  BIT(7)
+/** NDEF record header: Message End flag. */
 #define NFC_TAG_CONTENT_RECORD_MESSAGE_END    BIT(6)
+/** NDEF record header: Short Record flag, a 1-byte payload length. */
 #define NFC_TAG_CONTENT_RECORD_SHORT_RECORD   BIT(4)
+/** NDEF record header: type name format of a media type (RFC 2046). */
 #define NFC_TAG_CONTENT_RECORD_TNF_MEDIA_TYPE 0x02U
 
-/* Largest payload of a short record: its payload length field has 1 byte. */
+/** Largest payload of a short record: its payload length field has 1 byte. */
 #define NFC_TAG_CONTENT_RECORD_SHORT_PAYLOAD_MAX 255U
 
-/* Record type: the media type of a vCard. */
+/** Record type: the media type of a vCard. */
 static const char nfc_tag_content_record_type[] = "text/vcard";
 
-/* Length of the record type, without the string terminator. */
+/** Length of the record type, without the string terminator. */
 #define NFC_TAG_CONTENT_RECORD_TYPE_LENGTH (sizeof(nfc_tag_content_record_type) - 1U)
 
-/* Size of a record header: flags, type length, payload length (1 or 4 bytes) and type. */
+/** Size of the header of a short record: flags, type length, 1-byte payload length and type. */
 #define NFC_TAG_CONTENT_RECORD_SHORT_HEADER_SIZE (3U + NFC_TAG_CONTENT_RECORD_TYPE_LENGTH)
+/** Size of the header of a long record: flags, type length, 4-byte payload length and type. */
 #define NFC_TAG_CONTENT_RECORD_LONG_HEADER_SIZE  (6U + NFC_TAG_CONTENT_RECORD_TYPE_LENGTH)
 
+/** Capability container, the first 4 bytes of the tag content. */
 static const uint8_t nfc_tag_content_capability_container[NFC_TAG_CONTENT_CC_SIZE] = {
 	NFC_TAG_CONTENT_CC_MAGIC_NUMBER,
 	NFC_TAG_CONTENT_CC_VERSION_AND_ACCESS,
@@ -162,6 +177,18 @@ static size_t nfc_tag_content_put_record_header(uint8_t *buffer, size_t payload_
 	return size;
 }
 
+/**
+ * @brief Build the image of the tag content for a vCard.
+ *
+ * @param vcard vCard, the payload of the NDEF record. May be NULL if length is 0.
+ * @param length Length of the vCard in bytes, 0 to NFC_TAG_CONTENT_VCARD_SIZE_MAX. 0 gives an
+ *               empty NDEF message.
+ * @param[out] image Image of the tag content, NFC_TAG_CONTENT_SIZE bytes.
+ *
+ * @retval 0         Success.
+ * @retval -EINVAL   vcard is NULL with a length other than 0.
+ * @retval -EMSGSIZE The vCard is longer than NFC_TAG_CONTENT_VCARD_SIZE_MAX. image is unchanged.
+ */
 int nfc_tag_content_build(const uint8_t *vcard, size_t length, uint8_t *image)
 {
 	size_t message_length = 0U;
@@ -238,6 +265,21 @@ static int nfc_tag_content_check_record(const uint8_t *record, size_t message_le
 	return 0;
 }
 
+/**
+ * @brief Find the vCard in an image of the tag content.
+ *
+ * Accepts only the layout that nfc_tag_content_build() produces, so that every byte of the
+ * header is checked before it is used. The bytes after the terminator TLV are not checked.
+ *
+ * @param image Image of the tag content, NFC_TAG_CONTENT_SIZE bytes read from the tag.
+ * @param[out] offset Offset of the vCard in the image.
+ * @param[out] length Length of the vCard in bytes. 0 for an empty NDEF message.
+ *
+ * @retval 0        Success.
+ * @retval -ENODATA The image has no capability container: its first byte is not an NDEF magic
+ *                  number (E1 or E2), as on a factory-new tag.
+ * @retval -EBADMSG The image does not have the layout of nfc_tag_content_build().
+ */
 int nfc_tag_content_parse(const uint8_t *image, size_t *offset, size_t *length)
 {
 	size_t message_offset;

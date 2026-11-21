@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup nfc
+ * @brief NFC content service: operations on the ST25DV tag.
  *
- * NFC content service: operations on the ST25DV tag. See nfc_tag.h.
+ * See nfc_tag.h.
  *
  * Tag configuration, kept in the EEPROM of the tag:
  *
@@ -47,16 +53,16 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(nfc, CONFIG_TESSERA_NFC_LOG_LEVEL);
 
-/* EEPROM row of the ST25DV: the unit of one write cycle. */
+/** EEPROM row of the ST25DV: the unit of one write cycle. */
 #define NFC_TAG_ROW_SIZE 16U
 
-/* Rows of the tag content. */
+/** Rows of the tag content. */
 #define NFC_TAG_ROW_COUNT (NFC_TAG_CONTENT_SIZE / NFC_TAG_ROW_SIZE)
 
-/* Attempts to close the I2C security session, which keeps the tag out of low power down. */
+/** Attempts to close the I2C security session, which keeps the tag out of low power down. */
 #define NFC_TAG_CLOSE_ATTEMPTS 3
 
-/* Wait between two attempts: an RF request lasts a few milliseconds. */
+/** Wait between two attempts: an RF request lasts a few milliseconds. */
 #define NFC_TAG_CLOSE_RETRY_DELAY K_MSEC(5)
 
 BUILD_ASSERT((NFC_TAG_CONTENT_SIZE % NFC_TAG_ROW_SIZE) == 0U, "tag content not in whole rows");
@@ -96,7 +102,7 @@ static const uint16_t nfc_tag_area_end_registers[ST25DV_AREA_END_COUNT] = {
 /** The tag. */
 static const struct device *const nfc_tag_device = DEVICE_DT_GET_ONE(st_st25dv);
 
-/* Provisioning-data device of the chosen node, or NULL if the devicetree has none. */
+/** Provisioning-data device of the chosen node, or NULL if the devicetree has none. */
 #define NFC_TAG_PROVISIONING_DATA_DEVICE                                                           \
 	COND_CODE_1(DT_HAS_CHOSEN(tessera_provisioning_data),                                      \
 		    (DEVICE_DT_GET(DT_CHOSEN(tessera_provisioning_data))), (NULL))
@@ -104,20 +110,40 @@ static const struct device *const nfc_tag_device = DEVICE_DT_GET_ONE(st_st25dv);
 /** Provisioning data, which holds the ST25DV password. */
 static const struct device *const nfc_tag_provisioning_data = NFC_TAG_PROVISIONING_DATA_DEVICE;
 
-/* Image to write, and content read from the tag. */
+/** Image to write to the tag. */
 static uint8_t nfc_tag_image[NFC_TAG_CONTENT_SIZE];
+/** Content read from the tag. */
 static uint8_t nfc_tag_current[NFC_TAG_CONTENT_SIZE];
 
+/**
+ * @brief Check that the ST25DV device is ready.
+ *
+ * @retval true  The device initialised.
+ * @retval false The device did not initialise.
+ */
 bool nfc_tag_is_ready(void)
 {
 	return device_is_ready(nfc_tag_device);
 }
 
+/**
+ * @brief Keep the tag powered for one operation.
+ *
+ * Between two driver calls the tag would go back to low power down, and the driver would boot and
+ * identify it again on the next call. Each operation below runs between nfc_tag_power_on() and
+ * nfc_tag_power_off().
+ *
+ * @retval 0  The tag is powered.
+ * @retval <0 Error from device power management.
+ */
 int nfc_tag_power_on(void)
 {
 	return pm_device_runtime_get(nfc_tag_device);
 }
 
+/**
+ * @brief Let the tag go back to low power down after an operation.
+ */
 void nfc_tag_power_off(void)
 {
 	int result = pm_device_runtime_put(nfc_tag_device);
@@ -255,6 +281,17 @@ static int nfc_tag_compare_configuration(uint32_t *differing_settings, uint8_t *
 	return 0;
 }
 
+/**
+ * @brief Check the tag configuration and write the registers that differ.
+ *
+ * Opens the I2C security session only when a register differs, with the ST25DV password of the
+ * provisioning data, and closes it before returning.
+ *
+ * @retval 0       The tag is configured.
+ * @retval -ENOENT The provisioning data holds no ST25DV password.
+ * @retval -EACCES The tag refused the password, or a write.
+ * @retval <0      Other error from the ST25DV or provisioning-data driver.
+ */
 int nfc_tag_configure(void)
 {
 	uint8_t area_ends[ST25DV_AREA_END_COUNT];
@@ -294,6 +331,14 @@ int nfc_tag_configure(void)
 	return (result != 0) ? result : close_result;
 }
 
+/**
+ * @brief Unlock the blocks of the capability container if an RF reader has locked them.
+ *
+ * @retval 0       The blocks are writable from I2C.
+ * @retval -EACCES The blocks are locked and the session does not open: no ST25DV password, or a
+ *                 wrong one.
+ * @retval <0      Other error from the ST25DV or provisioning-data driver.
+ */
 int nfc_tag_unlock_capability_container(void)
 {
 	int close_result;
@@ -342,6 +387,20 @@ static uint32_t nfc_tag_changed_rows(void)
 	return changed_rows;
 }
 
+/**
+ * @brief Write the tag content for a vCard and read it back.
+ *
+ * Writes only the rows that change. The tag holds an empty NDEF message while the rows are
+ * written, and the first row, written last, makes the new vCard visible.
+ *
+ * @param vcard vCard. May be NULL if length is 0.
+ * @param length Length of the vCard, 0 to NFC_TAG_CONTENT_VCARD_SIZE_MAX.
+ *
+ * @retval 0         The tag holds the vCard.
+ * @retval -EMSGSIZE The vCard is too long.
+ * @retval -EIO      The tag content does not read back as written.
+ * @retval <0        Other error from the ST25DV driver.
+ */
 int nfc_tag_write_vcard(const uint8_t *vcard, size_t length)
 {
 	uint32_t changed_rows;
@@ -391,6 +450,17 @@ int nfc_tag_write_vcard(const uint8_t *vcard, size_t length)
 	return (memcmp(nfc_tag_current, nfc_tag_image, sizeof(nfc_tag_image)) == 0) ? 0 : -EIO;
 }
 
+/**
+ * @brief Read the vCard of the tag.
+ *
+ * @param[out] vcard vCard, NFC_TAG_CONTENT_VCARD_SIZE_MAX bytes.
+ * @param[out] length Length of the vCard. 0 for an empty NDEF message.
+ *
+ * @retval 0        Success.
+ * @retval -ENODATA The tag holds no capability container.
+ * @retval -EBADMSG The tag content does not have the layout of the service.
+ * @retval <0       Other error from the ST25DV driver.
+ */
 int nfc_tag_read_vcard(uint8_t *vcard, size_t *length)
 {
 	size_t offset;

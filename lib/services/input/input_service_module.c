@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup input_service
+ * @brief Input service: module.
  *
- * Input service: module. See <tessera/input_service.h>.
+ * See <tessera/input_service.h>.
  *
  * The buttons are children of a gpio-keys node: boot_button and, when the board has it,
  * user_button. The gpio-keys driver debounces them (debounce-interval-ms) and reports each change
@@ -54,7 +60,9 @@ LOG_MODULE_REGISTER(input_service, CONFIG_TESSERA_INPUT_SERVICE_LOG_LEVEL);
 /** Longest wait to publish a zbus message. */
 #define INPUT_SERVICE_MODULE_CHANNEL_TIMEOUT K_MSEC(100)
 
+/** Devicetree node of the BOOT button. */
 #define INPUT_SERVICE_MODULE_BOOT_NODE DT_NODELABEL(boot_button)
+/** Devicetree node of the USER button, on the boards that have one. */
 #define INPUT_SERVICE_MODULE_USER_NODE DT_NODELABEL(user_button)
 
 /** A button of the board. */
@@ -113,6 +121,7 @@ static const struct input_service_module_button_description input_service_module
 
 static int input_service_module_init(void);
 
+/** The input service module: not essential. */
 MODULE_RUNTIME_DEFINE(input_service, INPUT_SERVICE_MODULE_ORDER,
 		      CONFIG_TESSERA_INPUT_SERVICE_QUEUE_PRIORITY,
 		      CONFIG_TESSERA_INPUT_SERVICE_QUEUE_STACK_SIZE, false,
@@ -122,7 +131,7 @@ BUILD_ASSERT(sizeof(struct input_service_key_event_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
 	     "input_service_key_event_message larger than a zbus message buffer");
 
-/*
+/**
  * Changes of the buttons: published by the input callback, observed by the module listener only,
  * so not declared in a header. Nothing reads the initial value.
  */
@@ -132,7 +141,7 @@ ZBUS_CHAN_DEFINE(input_service_key_event_channel, struct input_service_key_event
 		 ZBUS_MSG_INIT(.button = INPUT_SERVICE_BUTTON_BOOT, .pressed = false,
 			       .time_ms = 0));
 
-/* State of each button, indexed by enum input_service_button. */
+/** State of each button, indexed by enum input_service_button. */
 static struct input_service_module_button_context
 	input_service_module_contexts[INPUT_SERVICE_BUTTON_COUNT];
 
@@ -317,6 +326,7 @@ static void input_service_module_on_message(const struct zbus_channel *channel, 
 	}
 }
 
+/** Listener of the button changes, on the queue of the module. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 MODULE_RUNTIME_LISTENER_DEFINE(input_service, input_service_listener,
 			       input_service_module_on_message);

@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup nfc
+ * @brief NFC content service: module, requests and state.
  *
- * NFC content service: module, requests and state. See <tessera/nfc.h>.
+ * See <tessera/nfc.h>.
  *
  * Everything that touches the tag runs on the module queue: the start-up check of the tag
  * configuration, the requests of the API (module runtime request slot) and the reaction to the
@@ -45,8 +51,11 @@ BUILD_ASSERT(NFC_VCARD_SIZE_MAX == NFC_TAG_CONTENT_VCARD_SIZE_MAX,
 
 /** Operation of a request. */
 enum nfc_module_operation {
+	/** Configure the tag: nfc_configure_tag(). */
 	NFC_MODULE_OPERATION_CONFIGURE_TAG,
+	/** Write the vCard: nfc_write_vcard(). */
 	NFC_MODULE_OPERATION_WRITE_VCARD,
+	/** Read the vCard: nfc_read_vcard(). */
 	NFC_MODULE_OPERATION_READ_VCARD,
 };
 
@@ -62,18 +71,20 @@ struct nfc_module_request {
 
 static int nfc_module_init(void);
 
+/** The NFC content service module: not essential. */
 MODULE_RUNTIME_DEFINE(nfc, NFC_MODULE_ORDER, CONFIG_TESSERA_NFC_QUEUE_PRIORITY,
 		      CONFIG_TESSERA_NFC_QUEUE_STACK_SIZE, false, nfc_module_init);
 
+/** The request slot of the module, with the data of its request. */
 static struct nfc_module_request nfc_module_request;
 
-/* vCard of the request in the slot. */
+/** vCard of the request in the slot. */
 static uint8_t nfc_module_vcard[NFC_VCARD_SIZE_MAX];
 
-/* Start-up check of the tag configuration. */
+/** Start-up check of the tag configuration. */
 static struct module_runtime_work nfc_module_startup_work;
 
-/* State published on nfc_state_channel. Changed on the module queue only. */
+/** State published on nfc_state_channel. Changed on the module queue only. */
 static struct nfc_state_message nfc_module_state = {
 	.healthy = true,
 	.quiesced = false,
@@ -297,6 +308,22 @@ static bool nfc_module_run_request(enum nfc_module_operation operation, k_timepo
 	return module_runtime_request_run(&nfc_module_request.request, end) == 0;
 }
 
+/**
+ * @brief Check the tag configuration and write what differs.
+ *
+ * Writes nothing when the tag is already configured. The state channel reports the result.
+ *
+ * @param timeout Longest wait for the end of the request.
+ *
+ * @retval 0          The tag is configured.
+ * @retval -ENOENT    The provisioning data holds no ST25DV password: the tag is left as it is.
+ * @retval -EACCES    The tag refused the password: the tag is left as it is.
+ * @retval -ESHUTDOWN The service is quiesced for a reboot or System OFF.
+ * @retval -ENODEV    See the common errors.
+ * @retval -EAGAIN    See the common errors.
+ * @retval -EBUSY     See the common errors. The configuration may be partly written.
+ * @retval <0         Other error from the ST25DV driver.
+ */
 int nfc_configure_tag(k_timeout_t timeout)
 {
 	const k_timepoint_t end = sys_timepoint_calc(timeout);
@@ -317,6 +344,34 @@ int nfc_configure_tag(k_timeout_t timeout)
 	return result;
 }
 
+/**
+ * @brief Write the vCard to the tag.
+ *
+ * The service copies the vCard, so the caller may reuse its buffer as soon as the call returns.
+ * The content is not checked: the caller supplies a vCard (text/vcard).
+ *
+ * The tag shows either the previous vCard or, while the new one is written, an empty NDEF
+ * message: RF readers never see a partial vCard. If the write fails, the tag may hold the empty
+ * message. Before the write, the service applies the tag configuration if it is not applied, and
+ * unlocks the blocks of the capability container if an RF reader has locked them.
+ *
+ * @param vcard vCard. May be NULL if length is 0.
+ * @param length Length of the vCard, 0 to NFC_VCARD_SIZE_MAX. 0 erases the vCard: the tag holds
+ *               an empty NDEF message.
+ * @param timeout Longest wait for the end of the request.
+ *
+ * @retval 0          The tag holds the vCard and it reads back.
+ * @retval -EINVAL    vcard is NULL with a length other than 0.
+ * @retval -EMSGSIZE  The vCard is longer than NFC_VCARD_SIZE_MAX.
+ * @retval -EACCES    The tag refused the write, for example blocks locked by an RF reader that
+ *                    the service cannot unlock without the ST25DV password.
+ * @retval -EIO       The tag content does not read back as written.
+ * @retval -ESHUTDOWN The service is quiesced for a reboot or System OFF.
+ * @retval -ENODEV    See the common errors.
+ * @retval -EAGAIN    See the common errors.
+ * @retval -EBUSY     See the common errors.
+ * @retval <0         Other error from the ST25DV driver.
+ */
 int nfc_write_vcard(const uint8_t *vcard, size_t length, k_timeout_t timeout)
 {
 	const k_timepoint_t end = sys_timepoint_calc(timeout);
@@ -349,6 +404,24 @@ int nfc_write_vcard(const uint8_t *vcard, size_t length, k_timeout_t timeout)
 	return result;
 }
 
+/**
+ * @brief Read the vCard of the tag.
+ *
+ * @param[out] buffer vCard.
+ * @param size Size of the buffer. NFC_VCARD_SIZE_MAX holds every vCard.
+ * @param[out] length Length of the vCard, also on -ENOBUFS. 0 if the tag holds an empty NDEF
+ *                    message.
+ * @param timeout Longest wait for the end of the request.
+ *
+ * @retval 0        Success.
+ * @retval -ENOBUFS The buffer is smaller than the vCard. Nothing is copied.
+ * @retval -ENODATA The tag holds no NDEF content, as a factory-new tag.
+ * @retval -EBADMSG The tag holds content that the service did not write.
+ * @retval -ENODEV  See the common errors.
+ * @retval -EAGAIN  See the common errors.
+ * @retval -EBUSY   See the common errors.
+ * @retval <0       Other error from the ST25DV driver.
+ */
 int nfc_read_vcard(uint8_t *buffer, size_t size, size_t *length, k_timeout_t timeout)
 {
 	const k_timepoint_t end = sys_timepoint_calc(timeout);
@@ -423,6 +496,7 @@ static void nfc_module_on_message(const struct zbus_channel *channel, const void
 	}
 }
 
+/** Listener of the application state, on the queue of the module. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 MODULE_RUNTIME_LISTENER_DEFINE(nfc, nfc_listener, nfc_module_on_message);
 

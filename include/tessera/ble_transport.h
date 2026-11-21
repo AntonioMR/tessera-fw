@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * BLE transport: BLE state, health and quiesce state, published on ble_transport_state_channel.
+ */
+
+/**
+ * @file
+ * @ingroup ble_transport
+ * @brief BLE transport: public interface.
  */
 
 #ifndef TESSERA_BLE_TRANSPORT_H_
@@ -16,6 +20,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup ble_transport BLE transport
+ * @ingroup transport_layer
+ * @brief BLE state, health and quiesce state, published on ble_transport_state_channel.
+ * @{
+ */
 
 /** State of BLE. */
 enum ble_transport_state {
@@ -41,6 +52,8 @@ struct ble_transport_state_message {
 
 /** State of BLE. Published by the BLE transport only. */
 ZBUS_CHAN_DECLARE(ble_transport_state_channel);
+
+/** @} */
 
 #ifdef __cplusplus
 }

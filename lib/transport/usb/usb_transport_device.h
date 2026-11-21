@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup usb_transport
+ * @brief USB transport, module-internal: the USB device of the badge as the host sees it.
  *
- * USB transport, module-internal: the USB device of the badge as the host sees it. It owns the
- * device context of the USB device stack, the descriptors and the serial number.
+ * It owns the device context of the USB device stack, the descriptors and the serial number.
  *
  * The files of the module include the API of the USB device stack through this header only, so
  * that its warning suppression (deviation D-5) stays in one place.
@@ -46,7 +51,7 @@ int usb_transport_device_init(usbd_msg_cb_t callback);
  *
  * @retval 0         Success.
  * @retval -EALREADY The device is already on the bus.
- * @retval <0        Error from the USB device stack.
+ * @retval <0        Error from usbd_enable().
  */
 int usb_transport_device_enable(void);
 
@@ -55,7 +60,7 @@ int usb_transport_device_enable(void);
  *
  * @retval 0         Success.
  * @retval -EALREADY The device is already off the bus.
- * @retval <0        Error from the USB device stack.
+ * @retval <0        Error from usbd_disable().
  */
 int usb_transport_device_disable(void);
 

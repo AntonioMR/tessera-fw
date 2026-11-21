@@ -2,9 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup nfc
+ * @brief NFC content service, internal: operations on the ST25DV tag.
  *
- * NFC content service, internal: operations on the ST25DV tag. They run on the queue of the
- * module, which owns the tag (nfc_module.c), one at a time.
+ * They run on the queue of the module, which owns the tag (nfc_module.c), one at a time.
  */
 
 #ifndef TESSERA_NFC_TAG_H_

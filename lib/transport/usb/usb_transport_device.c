@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup usb_transport
+ * @brief USB transport: the USB device of the badge as the host sees it.
  *
- * USB transport: the USB device of the badge as the host sees it. See usb_transport_device.h.
+ * See usb_transport_device.h.
  *
  * - Device descriptor: USB 2.0, full speed, the vendor and product IDs and the device release
  *   number of the Kconfig options, and the class triple of a composite device whose functions
@@ -65,32 +71,35 @@ LOG_MODULE_DECLARE(usb_transport, CONFIG_TESSERA_USB_TRANSPORT_LOG_LEVEL);
 	COND_CODE_1(DT_HAS_CHOSEN(tessera_provisioning_data),                                      \
 		    (DEVICE_DT_GET(DT_CHOSEN(tessera_provisioning_data))), (NULL))
 
+/** Provisioning data of the unit, which holds the product serial number. */
 static const struct device *const usb_transport_device_provisioning_data =
 	USB_TRANSPORT_DEVICE_PROVISIONING_DATA;
 
-/* Device context of the USB device stack, on the USB device controller of the board. */
+/** Device context of the USB device stack, on the USB device controller of the board. */
 USBD_DEVICE_DEFINE(usb_transport_device_context, DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0)),
 		   CONFIG_TESSERA_USB_TRANSPORT_VENDOR_ID, CONFIG_TESSERA_USB_TRANSPORT_PRODUCT_ID);
 
-/* String descriptor 0: the languages of the strings, US English only. */
+/** String descriptor 0: the languages of the strings, US English only. */
 USBD_DESC_LANG_DEFINE(usb_transport_device_language);
 
+/** String descriptor of the manufacturer. */
 USBD_DESC_MANUFACTURER_DEFINE(usb_transport_device_manufacturer,
 			      CONFIG_TESSERA_USB_TRANSPORT_MANUFACTURER);
 
+/** String descriptor of the product. */
 USBD_DESC_PRODUCT_DEFINE(usb_transport_device_product, CONFIG_TESSERA_USB_TRANSPORT_PRODUCT);
 
-/*
+/**
  * Serial number of a unit without a product serial number: the device stack reads the device ID
  * from HWINFO on each request and sends it in hexadecimal.
  */
 USBD_DESC_SERIAL_NUMBER_DEFINE(usb_transport_device_identifier_serial_number);
 
-/* Serial number of a unit with a product serial number: its digits, ASCII, ended by NUL. */
+/** Serial number of a unit with a product serial number: its digits, ASCII, ended by NUL. */
 static uint8_t usb_transport_device_product_serial_number
 	[USB_TRANSPORT_DEVICE_PRODUCT_SERIAL_NUMBER_LENGTH + 1U];
 
-/* String descriptor of the product serial number. The device stack converts it to UTF-16LE. */
+/** String descriptor of the product serial number. The device stack converts it to UTF-16LE. */
 static struct usbd_desc_node usb_transport_device_product_serial_number_descriptor = {
 	.str.utype = USBD_DUT_STRING_SERIAL_NUMBER,
 	.str.ascii7 = true,
@@ -100,7 +109,7 @@ static struct usbd_desc_node usb_transport_device_product_serial_number_descript
 	.bDescriptorType = USB_DESC_STRING,
 };
 
-/* The only configuration of the device, at full speed. */
+/** The only configuration of the device, at full speed. */
 USBD_CONFIGURATION_DEFINE(usb_transport_device_configuration,
 			  USB_TRANSPORT_DEVICE_CONFIGURATION_ATTRIBUTES,
 			  USB_TRANSPORT_DEVICE_MAX_POWER_MILLIAMPERES /
@@ -202,14 +211,20 @@ static struct usbd_desc_node *usb_transport_device_select_serial_number(void)
 /**
  * @brief Set up the USB device and initialise the USB device controller.
  *
- * The order matters: the strings and the configuration are added before the class instances,
- * and the message callback is registered before the controller is initialised, which may report
- * VBUS at once.
+ * Adds the string descriptors (language, manufacturer, product, serial number), the full-speed
+ * configuration and every class instance of the image, registers the message callback, and
+ * initialises the device. The device stays off the bus until usb_transport_device_enable().
  *
- * @param callback Receives the messages of the USB device stack.
+ * @param callback Receives the messages of the USB device stack. Runs on the system work queue.
  *
  * @retval 0  Success.
  * @retval <0 Error from the USB device stack.
+ *
+ * @internal
+ * The order matters: the strings and the configuration are added before the class instances, and
+ * the message callback is registered before the controller is initialised, which may report VBUS
+ * at once.
+ * @endinternal
  */
 int usb_transport_device_init(usbd_msg_cb_t callback)
 {
@@ -254,7 +269,7 @@ int usb_transport_device_init(usbd_msg_cb_t callback)
 }
 
 /**
- * @brief Put the device on the bus.
+ * @brief Put the device on the bus: the host sees it and enumerates it.
  *
  * @retval 0         Success.
  * @retval -EALREADY The device is already on the bus.
@@ -278,10 +293,10 @@ int usb_transport_device_disable(void)
 }
 
 /**
- * @brief Tell whether the USB device controller detects VBUS.
+ * @brief Tell whether the USB device controller detects the USB power (VBUS).
  *
- * @retval true  The controller reports VBUS.
- * @retval false No VBUS detection.
+ * @retval true  The controller reports VBUS: the device goes on the bus when VBUS is ready.
+ * @retval false No VBUS detection: the device goes on the bus at start-up.
  */
 bool usb_transport_device_can_detect_vbus(void)
 {

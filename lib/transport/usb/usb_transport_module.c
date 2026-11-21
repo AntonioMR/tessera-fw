@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup usb_transport
+ * @brief USB transport: module, USB power and device state.
  *
- * USB transport: module, USB power and device state. See <tessera/usb_transport.h>.
+ * See <tessera/usb_transport.h>.
  *
  * The USB device stack reports its events (VBUS ready or removed, bus reset, suspend, resume,
  * configuration, errors) through a message callback on the system work queue. The callback only
@@ -64,6 +70,7 @@ struct usb_transport_module_status {
 
 static int usb_transport_module_init(void);
 
+/** The USB transport module: not essential. */
 MODULE_RUNTIME_DEFINE(usb_transport, USB_TRANSPORT_MODULE_ORDER,
 		      CONFIG_TESSERA_USB_TRANSPORT_QUEUE_PRIORITY,
 		      CONFIG_TESSERA_USB_TRANSPORT_QUEUE_STACK_SIZE, false,
@@ -73,7 +80,7 @@ BUILD_ASSERT(sizeof(struct usb_transport_device_event_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
 	     "usb_transport_device_event_message larger than a zbus message buffer");
 
-/*
+/**
  * Events of the USB device stack: published by the message callback, observed by the module
  * listener only, so not declared in a header. Nothing reads the initial value.
  */
@@ -82,10 +89,10 @@ ZBUS_CHAN_DEFINE(usb_transport_device_event_channel, struct usb_transport_device
 		 NULL, NULL, ZBUS_OBSERVERS_EMPTY,
 		 ZBUS_MSG_INIT(.type = USBD_MSG_VBUS_REMOVED, .status = 0));
 
-/* Facts about the device. Changed on the module queue only. */
+/** Facts about the device. Changed on the module queue only. */
 static struct usb_transport_module_status usb_transport_module_status;
 
-/* State published on usb_transport_state_channel. Changed on the module queue only. */
+/** State published on usb_transport_state_channel. Changed on the module queue only. */
 static struct usb_transport_state_message usb_transport_module_state = {
 	.state = USB_TRANSPORT_STATE_DETACHED,
 };
@@ -227,6 +234,7 @@ static void usb_transport_module_on_message(const struct zbus_channel *channel, 
 	}
 }
 
+/** Listener of the events of the USB device stack, on the queue of the module. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 MODULE_RUNTIME_LISTENER_DEFINE(usb_transport, usb_transport_listener,
 			       usb_transport_module_on_message);

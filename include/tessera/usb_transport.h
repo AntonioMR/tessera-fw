@@ -2,13 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * USB transport: USB device state, published on usb_transport_state_channel, and requests of the
- * management interface, published on management_request_channel.
- *
- * The USB transport owns the USB device of the badge: its descriptors, the USB power (VBUS)
- * detection that puts the device on the bus and takes it off, and the state of the device as
- * the host drives it.
+ */
+
+/**
+ * @file
+ * @ingroup usb_transport
+ * @brief USB transport: public interface.
  */
 
 #ifndef TESSERA_USB_TRANSPORT_H_
@@ -19,6 +18,18 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup usb_transport USB transport
+ * @ingroup transport_layer
+ * @brief USB device state, published on usb_transport_state_channel, and requests of the management
+ * interface, published on management_request_channel.
+ *
+ * The USB transport owns the USB device of the badge: its descriptors, the USB power (VBUS)
+ * detection that puts the device on the bus and takes it off, and the state of the device as
+ * the host drives it.
+ * @{
+ */
 
 /** State of the USB device. */
 enum usb_transport_state {
@@ -68,6 +79,8 @@ ZBUS_CHAN_DECLARE(usb_transport_state_channel);
 
 /** Requests of the management interface. Published by the USB transport only. */
 ZBUS_CHAN_DECLARE(management_request_channel);
+
+/** @} */
 
 #ifdef __cplusplus
 }

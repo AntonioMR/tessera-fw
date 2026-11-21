@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup input_service
+ * @brief Input service: buttons of the board, from the devicetree.
  *
- * Input service: buttons of the board, from the devicetree. See <tessera/input_service.h>.
+ * See <tessera/input_service.h>.
  */
 
 #include <stddef.h>
@@ -14,9 +20,11 @@
 #include <tessera/input_service.h>
 
 /**
- * @brief Number of buttons of the board: BOOT, and USER when the board has a user_button node.
+ * @brief Number of buttons of the board.
  *
- * @return 1 or 2.
+ * A constant of the devicetree: BOOT, and USER when the board has a user_button node.
+ *
+ * @return 1 (BOOT) or 2 (BOOT and USER).
  */
 size_t input_service_button_count(void)
 {

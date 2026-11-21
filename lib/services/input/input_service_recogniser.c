@@ -2,8 +2,14 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup input_service
+ * @brief Input service: gesture recogniser of one button.
  *
- * Input service: gesture recogniser of one button. See input_service_recogniser.h.
+ * See input_service_recogniser.h.
  */
 
 #include <stdbool.h>
@@ -288,11 +294,13 @@ void input_service_recogniser_init(struct input_service_recogniser *recogniser,
 }
 
 /**
- * @brief Handle a press: the due deadlines first, then the pressed phase.
+ * @brief Handle a press of the button.
+ *
+ * A press while the button is already held gives no event.
  *
  * @param recogniser Recogniser.
  * @param now_ms Time of the press.
- * @param[out] output Events.
+ * @param[out] output Events: the gesture of a sequence that has ended, then the pressed phase.
  */
 void input_service_recogniser_press(struct input_service_recogniser *recogniser, int64_t now_ms,
 				    struct input_service_recogniser_output *output)
@@ -320,11 +328,14 @@ void input_service_recogniser_press(struct input_service_recogniser *recogniser,
 }
 
 /**
- * @brief Handle a release: the due deadlines first, then the released phase and the new sequence.
+ * @brief Handle a release of the button.
+ *
+ * A release without a known press gives no event.
  *
  * @param recogniser Recogniser.
  * @param now_ms Time of the release.
- * @param[out] output Events.
+ * @param[out] output Events: the phases reached by the press, the extra-long press gesture if it
+ *                    is due, then the released phase.
  */
 void input_service_recogniser_release(struct input_service_recogniser *recogniser, int64_t now_ms,
 				      struct input_service_recogniser_output *output)
@@ -353,11 +364,12 @@ void input_service_recogniser_release(struct input_service_recogniser *recognise
 }
 
 /**
- * @brief Handle the deadlines due at a time.
+ * @brief Handle the deadlines due at a time: press thresholds and end of the sequence.
  *
  * @param recogniser Recogniser.
  * @param now_ms Current time.
- * @param[out] output Events.
+ * @param[out] output Events: the phases reached by the press and the extra-long press gesture,
+ *                    or the gesture of a sequence that has ended. Empty when nothing is due.
  */
 void input_service_recogniser_advance(struct input_service_recogniser *recogniser, int64_t now_ms,
 				      struct input_service_recogniser_output *output)
@@ -367,11 +379,13 @@ void input_service_recogniser_advance(struct input_service_recogniser *recognise
 }
 
 /**
- * @brief Time of the next deadline: press threshold while held, end of the sequence while released.
+ * @brief Time of the next deadline of a recogniser.
  *
  * @param recogniser Recogniser.
  *
- * @return Deadline, or INPUT_SERVICE_RECOGNISER_NO_DEADLINE.
+ * @return Time at which input_service_recogniser_advance() must run next: the next press
+ *         threshold while the button is held, or the end of the sequence while it is released.
+ *         INPUT_SERVICE_RECOGNISER_NO_DEADLINE when nothing is pending.
  */
 int64_t input_service_recogniser_next_deadline(const struct input_service_recogniser *recogniser)
 {

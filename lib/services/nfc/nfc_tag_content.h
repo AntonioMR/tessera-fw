@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * NFC content service, internal: the image of the tag content, an NFC Forum Type 5 Tag (T5T)
+ */
+
+/**
+ * @file
+ * @ingroup nfc
+ * @brief NFC content service, internal: the image of the tag content, an NFC Forum Type 5 Tag (T5T)
  * holding the vCard in one NDEF record.
  *
  * The layout is the same on the three ST25DV variants. It uses the first NFC_TAG_CONTENT_SIZE

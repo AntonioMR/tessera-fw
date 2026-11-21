@@ -2,8 +2,12 @@
  * Copyright (c) 2026 Antonio Morales
  *
  * SPDX-License-Identifier: Apache-2.0
- *
- * Input service, internal: gesture recogniser of one button.
+ */
+
+/**
+ * @file
+ * @ingroup input_service
+ * @brief Input service, internal: gesture recogniser of one button.
  *
  * A pure state machine: it reads no clock and starts no timer. The caller passes the time of each
  * press and release, in milliseconds of a monotonic clock, and calls
