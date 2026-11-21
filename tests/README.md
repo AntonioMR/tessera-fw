@@ -88,7 +88,18 @@ USB/IP tests (L2, `tests/usbip/`): the scenario `tessera.application.usbip` (`ap
 builds the debug application for `native_sim` with `app/usbip.conf` and runs the tests with the
 pytest harness of Twister. The firmware exports its USB device over USB/IP, and the tests attach
 it to the Linux USB stack, which enumerates it and binds its own class drivers to it, as for a
-badge plugged into a USB port. They need:
+badge plugged into a USB port.
+
+- `test_usb_device.py`: enumeration, identity, drivers and the serial port of the management
+  interface.
+- `test_management.py`: SMP commands on the management interface, sent with smpmgr and the plugin
+  of the badge command groups (`scripts/smpmgr/tessera_group.py`), as a host tool would.
+- The scenario `tessera.application.usbip.error` builds the application for another hardware
+  revision: the self-test fails and the application enters the Error state. It runs only the
+  tests marked `error_state`, and the first scenario all the others.
+- Tests marked `reboots_device` end the firmware instance that the session shares, and run last.
+
+They need:
 
 - The virtual host controller in the host kernel: `sudo modprobe vhci-hcd`, on the host, again
   after every reboot.
@@ -103,7 +114,8 @@ Without them the tests are skipped, with the reason; in CI they fail. A full Twi
 them, and `-e usbip` leaves them out.
 
 ```bash
-west twister -T firmware/app -p native_sim -s tessera.application.usbip --outdir twister-out
+west twister -T firmware/app -p native_sim -s tessera.application.usbip \
+  -s tessera.application.usbip.error --outdir twister-out
 ```
 
 A manual session, for example to try a host tool on the device:
@@ -114,9 +126,16 @@ west build -p --no-sysbuild -b native_sim -d build/usbip firmware/app -- \
 sudo firmware/scripts/usbip_device.sh network
 build/usbip/zephyr/zephyr.exe &
 sudo firmware/scripts/usbip_device.sh attach    # prints the bus ID, for example 3-1
+smpmgr --port /dev/ttyACM0 os echo hello
+smpmgr --port /dev/ttyACM0 --plugin-path=firmware/scripts/smpmgr tessera vcard read
 sudo firmware/scripts/usbip_device.sh detach
 kill %1
 ```
+
+The serial port is the one that Linux created for the management interface (`ls
+/sys/bus/usb/devices/<bus ID>:*/tty`). smpmgr takes `--plugin-path` with an equals sign, before
+the command. With the plugin and without `--line-length` or `--line-buffers`, the badge commands
+send messages of up to six lines, as many as the badge buffers: enough for a whole vCard.
 
 Limitations:
 
@@ -131,11 +150,20 @@ Limitations:
   ```
 
 - One firmware instance with `usbip.conf` per network namespace: it needs `zeth` and port 3240 of
-  192.0.2.1.
+  192.0.2.1. Each test session holds a lock file (`tessera-usbip.lock` in the temporary
+  directory), so the two USB/IP scenarios of a Twister run take turns.
+- A reboot of the firmware (a reset or bootloader request) ends its process, and with it the
+  USB/IP connection, without closing it. Linux keeps the device attached, and closing its serial
+  port then blocks in the kernel until the device is detached; closing the port takes about 1 s
+  over USB/IP even while the firmware runs. In `usbip.conf` the firmware reboots 5 s after the
+  response, and the reset tests detach the device as soon as smpmgr has ended. In a manual
+  session, detach the device before the firmware reboots.
 - The USB host stack and the USB/IP server of Zephyr are experimental.
 - Native simulator offloaded sockets (NSOS) cannot carry USB/IP: a connection blocks the whole
   simulation in a host `recv()`. `usbip.conf` uses the TAP interface instead.
-- A device left attached after a crash: `sudo firmware/scripts/usbip_device.sh detach`.
+- A device left attached after a crash: `sudo firmware/scripts/usbip_device.sh detach`. When the
+  connection of a device died without closing, `usbip` cannot list the ports any more: the script
+  then detaches every port in use through the driver (`/sys/devices/platform/vhci_hcd.0/detach`).
 
 Button tests (L2, `tests/buttons/`): the scenario `tessera.application.buttons` builds the debug
 application for `native_sim` with `app/native_sim_shell.conf`, which puts the Zephyr shell on the

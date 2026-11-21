@@ -33,7 +33,7 @@ and the same commands.
 | pcscd, libccid, pcsc-tools, pyscard | Ubuntu 24.04 / 2.3.1 | Host smart-card stack for the CCID tests over USB/IP |
 | usbip | user-space tool | Attaching the `native_sim` USB device |
 | iproute2, kmod | Ubuntu 24.04 | The TAP interface of the USB/IP tests; loading `vhci-hcd` in CI |
-| smpmgr | 0.19.1 | MCUmgr SMP client for the management interface |
+| smpmgr | 0.19.1 | MCUmgr SMP client for the management interface; the badge command groups are a plugin, `scripts/smpmgr/` |
 | pre-commit | 4.6.2 | Commit hooks of the coding standard |
 | CodeChecker | 6.29.1 | Static analysis driver (Zephyr SCA variant `codechecker`) |
 | clang, clang-tidy, cppcheck | Ubuntu 24.04 | Analyzers run by CodeChecker |

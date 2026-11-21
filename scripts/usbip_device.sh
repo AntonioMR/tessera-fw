@@ -111,11 +111,26 @@ attach_device() {
 	echo "${local_bus_id}"
 }
 
+# vhci-hcd ports in use (status 6), from the status file of the driver.
+used_ports() {
+	awk '$2 ~ /^[0-9]+$/ && $3 == "006" { print $2 + 0 }' "${vhci}/status"
+}
+
 detach_devices() {
 	local port
 
-	for port in $(attached_ports); do
-		usbip detach --port="${port}" >&2
+	if usbip port > /dev/null 2>&1; then
+		for port in $(attached_ports); do
+			usbip detach --port="${port}" >&2
+		done
+		return
+	fi
+	# usbip cannot list the ports while the USB/IP connection of one of them died without
+	# closing (the firmware ended with its device attached): detach every port in use, through
+	# the driver.
+	for port in $(used_ports); do
+		echo "${port}" > "${vhci}/detach"
+		echo "usbip_device.sh: port ${port} detached through ${vhci}" >&2
 	done
 }
 

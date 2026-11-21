@@ -46,7 +46,36 @@ tests:
       pytest_root:
         - "../tests/usbip"
       pytest_dut_scope: session
-    timeout: 180
+      pytest_args:
+        - "-m"
+        - "not error_state"
+    # Includes the wait for the other USB/IP scenario: one runs at a time.
+    timeout: 400
+
+  # The application built for another hardware revision: the self-test fails at start-up and the
+  # application enters the Error state, where the management interface stays available.
+  tessera.application.usbip.error:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - integration
+      - usb
+      - usbip
+    extra_args:
+      - EXTRA_CONF_FILE="debug.conf;usbip.conf"
+    extra_configs:
+      - CONFIG_TESSERA_HARDWARE_REVISION=1
+    harness: pytest
+    harness_config:
+      pytest_root:
+        - "../tests/usbip"
+      pytest_dut_scope: session
+      pytest_args:
+        - "-m"
+        - "error_state"
+    timeout: 400
 
   tessera.application.buttons:
     platform_allow:

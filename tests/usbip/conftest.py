@@ -12,11 +12,19 @@ binds its own class drivers to it, as for a badge plugged into a USB port.
 
 The set-up of the host is in tests/README.md. Without it the tests are skipped, except in CI
 (environment variable CI), where they fail.
+
+Two scenarios run these tests: tessera.application.usbip, with the application in Run, and
+tessera.application.usbip.error, built for another hardware revision so that the application
+enters the Error state at start-up (marker error_state). One firmware instance with USB/IP can
+run at a time (it needs the TAP interface and port 3240): each session takes a lock first.
 """
 
+import fcntl
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -32,10 +40,31 @@ DEVICE_ON_THE_BUS = "USB device on the bus"
 START_TIMEOUT = 30.0  # seconds
 SCRIPT_TIMEOUT = 60.0
 DRIVER_TIMEOUT = 10.0
+# Held for the whole session: one firmware instance with USB/IP at a time.
+SESSION_LOCK = Path(tempfile.gettempdir()) / "tessera-usbip.lock"
+# smpmgr, the SMP client of the management interface, with the plugin of the badge groups.
+SMPMGR = "smpmgr"
+SMPMGR_PLUGIN_DIRECTORY = REPOSITORY_ROOT / "scripts" / "smpmgr"
+SMPMGR_RESPONSE_TIMEOUT = 5.0  # seconds, for each request
+SMPMGR_PROCESS_TIMEOUT = 60.0
 
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "verifies(*identifiers): requirements verified by the test")
+    config.addinivalue_line(
+        "markers", "error_state: runs with the application in the Error state (own scenario)"
+    )
+    config.addinivalue_line(
+        "markers", "reboots_device: ends the firmware instance; runs after the other tests"
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Run the tests that reboot the firmware last: the session shares one firmware instance.
+
+    The sort is stable: the other tests keep their order.
+    """
+    items.sort(key=lambda item: item.get_closest_marker("reboots_device") is not None)
 
 
 def unavailable(reason: str) -> None:
@@ -136,17 +165,21 @@ class AttachedDevice:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def usbip_network() -> None:
-    """The TAP interface of the firmware, created before it starts.
+def usbip_network():
+    """The TAP interface of the firmware, created before it starts, and the session lock.
 
     Autouse fixtures of a scope run before the other fixtures of that scope, so this one runs
-    before the dut fixture starts the firmware, which opens the interface at start-up.
+    before the dut fixture starts the firmware, which opens the interface at start-up. It ends
+    last, after the firmware has stopped, and releases the lock then.
     """
     if not VHCI.is_dir():
         unavailable("vhci-hcd is not loaded: run sudo modprobe vhci-hcd on the host")
-    result = run_usbip_device("network")
-    if result.returncode != 0:
-        unavailable(f"no TAP interface for the firmware: {result.stderr.strip()}")
+    with SESSION_LOCK.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = run_usbip_device("network")
+        if result.returncode != 0:
+            unavailable(f"no TAP interface for the firmware: {result.stderr.strip()}")
+        yield
 
 
 @pytest.fixture(scope="session")
@@ -163,3 +196,61 @@ def usb_device(usbip_network, dut):
         yield AttachedDevice()
     finally:
         run_usbip_device("detach")
+
+
+@pytest.fixture(scope="session")
+def management_port(usb_device) -> str:
+    """Serial port of the management interface, for example /dev/ttyACM0."""
+    usb_device.wait_for_drivers()
+    for interface in usb_device.interfaces():
+        if (interface / "tty").is_dir():
+            return f"/dev/{usb_device.tty_name(interface)}"
+    pytest.fail("no serial port for the management interface")
+
+
+def smpmgr(port: str, *arguments: str) -> subprocess.CompletedProcess:
+    """Run smpmgr on the management port, with the plugin of the badge groups."""
+    if shutil.which(SMPMGR) is None:
+        unavailable("smpmgr is not installed (development image)")
+    command = [
+        SMPMGR,
+        "--port",
+        port,
+        "--timeout",
+        str(SMPMGR_RESPONSE_TIMEOUT),
+        f"--plugin-path={SMPMGR_PLUGIN_DIRECTORY}",
+        *arguments,
+    ]
+    return subprocess.run(
+        command, capture_output=True, text=True, timeout=SMPMGR_PROCESS_TIMEOUT, check=False
+    )
+
+
+@pytest.fixture(scope="session")
+def management(management_port):
+    """smpmgr on the management port: management("os", "echo", "hello") runs it."""
+
+    def run(*arguments: str) -> subprocess.CompletedProcess:
+        return smpmgr(management_port, *arguments)
+
+    return run
+
+
+@pytest.fixture
+def management_reset(management, usb_device):
+    """Reset the device with smpmgr, then detach it: returns the smpmgr process.
+
+    A reboot ends the firmware process, and with it the USB/IP connection without closing it.
+    Linux keeps the device attached, and closing its port then blocks in the kernel until the
+    device is detached. smpmgr has closed the port when it ends, before the reboot
+    (CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_REQUEST_DELAY_MS in app/usbip.conf), and the device
+    is detached right after, so that nothing waits on it.
+    """
+
+    def reset() -> subprocess.CompletedProcess:
+        try:
+            return management("os", "reset")
+        finally:
+            usb_device.detach()
+
+    return reset

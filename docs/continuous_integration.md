@@ -71,12 +71,12 @@ python scripts/generate_traceability_matrix.py \
   --twister-report ../twister-out/twister.json \
   --robot-output renode=build/renode-tests/robot_output.xml \
   --junit build/traceability/host-junit.xml \
-  --junit "$(find ../twister-out -path '*tessera.application.usbip/report.xml')" \
+  $(find ../twister-out -name report.xml -printf '--junit %p ') \
   --output-dir build/traceability
 ```
 
-The second `--junit` is the report of the USB/IP tests, which Twister runs with its pytest
-harness.
+The other `--junit` options are the reports of the scenarios that Twister runs with its pytest
+harness: the USB/IP tests and the button tests.
 
 In the development container, the repository scripts run with `test-python` instead of `python`
 ([development_container.md](development_container.md) §6).
@@ -176,7 +176,8 @@ analysis build does not use a cache.
   images.
 - **New Ztest suite:** picked up by Twister from `tests/` and `app/`.
 - **New USB/IP test:** a `test_*.py` file in `tests/usbip/` runs in the
-  `tessera.application.usbip` scenario without changes to the workflow.
+  `tessera.application.usbip` scenario without changes to the workflow; with the marker
+  `error_state`, in `tessera.application.usbip.error` instead.
 - **Check the workflow** before pushing, with actionlint (it also runs shellcheck on the steps):
 
   ```bash
