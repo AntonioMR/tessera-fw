@@ -274,9 +274,11 @@ pre-commit install                # installs the pre-commit and commit-msg hooks
 The first commit afterwards takes a few minutes, while pre-commit downloads the pinned tools. To
 run every hook on the whole repository: `pre-commit run --all-files`.
 
-The slow checks that only CI runs (builds with warnings as errors, static analysis, MISRA) are run
-locally with `scripts/run_static_checks.sh`, see the
-[coding standard](coding_standard.md#51-running-the-ci-checks-locally).
+The slow checks that only CI runs (builds with warnings as errors, static analysis, API
+documentation) are run locally with `scripts/run_static_checks.sh`, see the
+[coding standard](coding_standard.md#51-running-the-ci-checks-locally). The API documentation
+check runs in the [development container](development_container.md) only: it needs the Doxygen
+version of the image, and other versions give other warnings.
 
 ---
 

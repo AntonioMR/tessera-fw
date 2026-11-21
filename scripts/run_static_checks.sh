@@ -12,6 +12,8 @@
 #   pre-commit       every pre-commit hook on every file
 #   checkpatch       checkpatch on the changes of the branch (base...HEAD)
 #   gitlint          commit messages of the branch (base..HEAD)
+#   documentation    API documentation of the product code with Doxygen, warnings as errors
+#                    (build/static-checks/documentation/); needs no west workspace
 #   static-analysis  CodeChecker on the product code (dedicated build, all modules enabled)
 #   builds           tessera/nrf52840 (sysbuild) and native_sim builds, warnings as errors, the
 #                    release image with its build checks (tests/build), and the footprint of the
@@ -30,15 +32,7 @@ script_path="$(realpath "${BASH_SOURCE[0]}")"
 repository_root="$(git -C "$(dirname "${script_path}")" rev-parse --show-toplevel)"
 cd "${repository_root}"
 
-# checkpatch and the hardware isolation check need the Zephyr tree. A workspace that has only been
-# initialised and updated has no zephyr.base in .west/config, and the hooks run without the
-# toolchain environment, where west is not available, so it is resolved here.
-if [[ -z "${ZEPHYR_BASE:-}" ]]; then
-	ZEPHYR_BASE="$(west list -f '{abspath}' zephyr)"
-	export ZEPHYR_BASE
-fi
-
-all_checks=(pre-commit checkpatch gitlint static-analysis builds)
+all_checks=(pre-commit checkpatch gitlint documentation static-analysis builds)
 base_reference=origin/master
 jobs="$(nproc)"
 output_directory=build/static-checks
@@ -54,13 +48,26 @@ section() {
 	echo "=== $1"
 }
 
+# checkpatch and the hardware isolation check need the Zephyr tree, the builds and the static
+# analysis the west workspace. A workspace that has only been initialised and updated has no
+# zephyr.base in .west/config, and the hooks run without the toolchain environment, where west is
+# not available, so it is resolved here, by the checks that need it only.
+require_zephyr_base() {
+	if [[ -z "${ZEPHYR_BASE:-}" ]]; then
+		ZEPHYR_BASE="$(west list -f '{abspath}' zephyr)"
+		export ZEPHYR_BASE
+	fi
+}
+
 check_pre_commit() {
 	section "pre-commit: every hook on every file"
+	require_zephyr_base
 	pre-commit run --all-files --show-diff-on-failure
 }
 
 check_checkpatch() {
 	section "checkpatch: ${base_reference}...HEAD"
+	require_zephyr_base
 	scripts/checkpatch.sh "${base_reference}...HEAD"
 }
 
@@ -73,11 +80,45 @@ check_gitlint() {
 	gitlint --commits "${base_reference}..HEAD"
 }
 
+check_documentation() {
+	section "documentation: Doxygen on the product code (docs/doxygen/Doxyfile)"
+	local documentation_directory="${output_directory}/documentation"
+	local status=0
+	local file
+	local missing_files=()
+
+	# Doxygen skips a file without a @file block, and everything in it, without a warning.
+	# The directories are the INPUT of the Doxyfile.
+	while IFS= read -r file; do
+		if ! grep -q -E '^ \* @file$' "${file}"; then
+			missing_files+=("${file}")
+		fi
+	done < <(find include app/src lib drivers -type f -name '*.[ch]' | sort)
+	if [[ ${#missing_files[@]} -gt 0 ]]; then
+		echo "Files without a @file block (docs/coding_standard.md P11):"
+		printf '  %s\n' "${missing_files[@]}"
+		status=1
+	fi
+
+	# The output of a previous run must never be taken for the current one.
+	rm -rf "${documentation_directory}"
+	mkdir -p "${documentation_directory}"
+	if ! TESSERA_DOCUMENTATION_REVISION="$(git rev-parse --short HEAD)" \
+		doxygen docs/doxygen/Doxyfile; then
+		echo "Doxygen warnings, also in ${documentation_directory}/warnings.log:" \
+			"document every symbol (docs/coding_standard.md P11)."
+		status=1
+	fi
+	echo "Documentation: ${documentation_directory}/html/index.html"
+	return "${status}"
+}
+
 check_static_analysis() {
 	section "static analysis: CodeChecker on the product code"
 	local build_directory="${output_directory}/static-analysis-build"
 	local results_directory="${output_directory}/static-analysis-results"
 	local skipfile="${static_analysis_directory}/codechecker_skipfile.txt"
+	require_zephyr_base
 
 	west build -p always -b tessera/nrf52840 --no-sysbuild -d "${build_directory}" \
 		-o="-j${jobs}" app -- \
@@ -114,6 +155,7 @@ check_static_analysis() {
 
 check_builds() {
 	section "builds: tessera/nrf52840 and native_sim, warnings as errors"
+	require_zephyr_base
 	west build -p always -b tessera/nrf52840 -d "${output_directory}/tessera" \
 		-o="-j${jobs}" app
 	west build -p always -b native_sim -d "${output_directory}/native_sim" \

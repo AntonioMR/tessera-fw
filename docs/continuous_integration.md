@@ -21,8 +21,9 @@ The image of the development container is built by its own workflow, `container.
 - **Same commands as a developer.** Every job calls the script a developer runs locally
   (`scripts/run_static_checks.sh`, `scripts/run_renode_tests.sh`, the Python scripts of
   `scripts/`), in the same image. A CI failure is reproduced with the command of §2.
-- **Same workspace layout.** Each job checks this repository out to `firmware/` and fetches the
-  west modules to `deps/`, as in a local workspace.
+- **Same workspace layout.** Each job that needs the nRF Connect SDK checks this repository out
+  to `firmware/` and fetches the west modules to `deps/`, as in a local workspace. `documentation`
+  and `traceability` need this repository only.
 - **CI only checks.** No job commits, formats or fixes anything.
 - **One result.** `ci-result` fails when any job fails or is cancelled. It is the check to
   require for merging (§5).
@@ -33,6 +34,7 @@ The image of the development container is built by its own workflow, `container.
 | Job | What it does | Local command |
 |-----|--------------|---------------|
 | `commit-checks` | Every pre-commit hook on every file, checkpatch on the changes and gitlint on the commits of the pull request (or of the push) | `scripts/run_static_checks.sh pre-commit checkpatch gitlint` |
+| `documentation` | API documentation of the product code with Doxygen: every file has a `@file` block, no Doxygen warning ([coding_standard.md](coding_standard.md) P11). Needs no west workspace | `scripts/run_static_checks.sh documentation` |
 | `static-analysis` | CodeChecker on the product code, zero findings ([coding_standard.md](coding_standard.md) §5) | `scripts/run_static_checks.sh static-analysis` |
 | `builds` | `tessera/nrf52840` debug and release (sysbuild), `native_sim`, warnings as errors; build checks of the release image; footprint report (§4) | `scripts/run_static_checks.sh builds` |
 | `twister` | L1 and L2 Ztest suites and the USB/IP tests (L2) on `native_sim` with coverage, coverage per layer | see below |
@@ -111,6 +113,7 @@ The absolute targets of each layer (`summarize --enforce-targets`) are not enfor
 |----------|-----|----------|
 | `firmware-images-development-keys` | `builds` | For the debug (`tessera/`) and release (`tessera-release/`) builds: the merged hex file of all images (`merged_tessera_nrf52840.hex`), the ELF files of every image, the signed application, MCUboot signed for b0 (`signed_by_*`), b0, the provisioning data and the DFU packages |
 | `footprint-report` | `builds` | `footprint.md` and `.json`, ROM and RAM reports of the application (`<build>-app-rom.json`, `-ram.json`, `-rom-ram.txt`) |
+| `api-documentation` | `documentation`, also on failure | HTML API documentation (`html/index.html`) and the Doxygen warnings (`warnings.log`) |
 | `static-analysis-results` | `static-analysis`, on failure | CodeChecker results |
 | `twister-report` | `twister` | `twister.json`, `twister.xml`, `twister.log`, the JUnit `report.xml` of the pytest scenarios (USB/IP tests) |
 | `coverage-report` | `twister` | gcovr report, `coverage_summary.json`, coverage per layer |

@@ -84,6 +84,14 @@ repos:
         entry: scripts/check_license_header.py
         types: [text]
 
+      # A declaration and its definition are in different files: the pairs with one of them in a
+      # staged file are checked, against the whole product code.
+      - id: definition-comments
+        name: declaration and definition comments (rule P11)
+        language: python
+        entry: scripts/check_definition_comments.py
+        types_or: [c]
+
       # The rules involve several files: every product C file is checked on each run.
       - id: zbus-channels
         name: zbus channels (rule P8)

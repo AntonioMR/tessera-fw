@@ -9,6 +9,8 @@ name: CI
 # calls the same script a developer runs (docs/continuous_integration.md):
 #
 # - commit-checks: pre-commit on every file, checkpatch and gitlint on the new commits
+# - documentation: API documentation of the product code with Doxygen, warnings as errors;
+#   publishes the HTML
 # - static-analysis: CodeChecker on the product code
 # - builds: tessera/nrf52840 debug and release (sysbuild), native_sim, release build checks,
 #   footprint report; publishes the images, signed with the development keys
@@ -97,6 +99,36 @@ jobs:
             base="HEAD~1"
           fi
           firmware/scripts/run_static_checks.sh --base "${base}" pre-commit checkpatch gitlint
+
+  documentation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      image: ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    defaults:
+      run:
+        shell: bash
+
+    # Doxygen reads this repository only: no west workspace.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate the API documentation
+        run: scripts/run_static_checks.sh documentation
+
+      # Also when the check fails: the warning log and the pages show what to fix.
+      - name: Upload API documentation
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-documentation
+          path: |
+            build/static-checks/documentation/html/
+            build/static-checks/documentation/warnings.log
 
   static-analysis:
     runs-on: ubuntu-24.04
@@ -511,6 +543,7 @@ jobs:
   ci-result:
     needs:
       - commit-checks
+      - documentation
       - static-analysis
       - builds
       - twister

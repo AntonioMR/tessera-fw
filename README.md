@@ -41,6 +41,18 @@ coding standard, the builds with their footprint report and every virtual test l
 development container. Its jobs, artefacts and the local command of each job:
 **[docs/continuous_integration.md](docs/continuous_integration.md)**.
 
+## API documentation
+
+The modules, files and functions of the firmware are documented with Doxygen comments in the code
+(rule P11 of the [coding standard](docs/coding_standard.md)). The `documentation` job of the CI
+generates the HTML reference, fails on any undocumented symbol, and publishes the reference as the
+`api-documentation` artefact. To generate it locally, in the
+[development container](docs/development_container.md):
+
+```bash
+scripts/run_static_checks.sh documentation   # build/static-checks/documentation/html/index.html
+```
+
 ## Board targets
 
 | Target | Use | Boot chain |

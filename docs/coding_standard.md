@@ -253,7 +253,8 @@ in it, the `static` ones too.
   `@retval` for a result.
 - **Declaration and definition.** A function or zbus channel declared in a header and defined in
   a source file has the same comment in both, word for word. Doxygen merges two identical
-  comments, but reports a difference only in `@param` and `@retval`. Notes about
+  comments, but reports a difference only in `@param` and `@retval`, so
+  `scripts/check_definition_comments.py` compares the whole comments. Notes about
   the implementation alone go at the end of the comment of the definition, between `@internal`
   and `@endinternal`: they stay in the source and are left out of the generated documentation.
 - **Driver APIs.** The structure of a driver API (`__subsystem struct <class>_driver_api`) and its
@@ -264,6 +265,10 @@ in it, the `static` ones too.
 - **File-scope macros.** Doxygen does not read Zephyr headers. It expands the macros used at file
   scope with the definitions of `PREDEFINED` in `docs/doxygen/Doxyfile`, which remove them or
   replace them with the object they create. A new macro of this kind needs its entry there.
+
+Checked by the documentation check of `scripts/run_static_checks.sh` (§5.1): a file without
+`@file` and any Doxygen warning fail it. The comments of declarations and definitions are checked
+by `scripts/check_definition_comments.py`.
 
 ## 4. Formatting and files
 
@@ -304,6 +309,8 @@ checked with yamllint, using a copy of Zephyr's `.yamllint`.
 | zbus channel check (`scripts/check_zbus_channels.py`) | P8 | Yes | Yes |
 | License header check (`scripts/check_license_header.py`) | P9 | Yes | Yes |
 | Cryptographic interface check (`scripts/check_crypto_interface.py`) | P10 | Yes | Yes |
+| Declaration and definition comments (`scripts/check_definition_comments.py`) | P11 | Yes | Yes |
+| API documentation: `@file` blocks and Doxygen with warnings as errors | P11 | — | Yes |
 | ruff, yamllint | §4.3, §4.4 | Yes | Yes |
 | gitlint (`.gitlint`, body structure rule in `scripts/gitlint/`) | P7 | Yes (commit message) | Yes (commits of the pull request) |
 | Compiler warnings | P6 | — | Every build |
@@ -328,9 +335,9 @@ P1 and P2 are checked in review.
 
 ### 5.1 Running the CI checks locally
 
-The checks that pre-commit leaves to CI (builds with warnings, static analysis, gitlint over every
-commit of the branch) are slow, so they do not run on every commit. One script runs all of them
-locally, with the same commands as CI, which calls the same script:
+The checks that pre-commit leaves to CI (builds with warnings, static analysis, API documentation,
+gitlint over every commit of the branch) are slow, so they do not run on every commit. One script
+runs all of them locally, with the same commands as CI, which calls the same script:
 
 ```bash
 scripts/run_static_checks.sh            # every check
@@ -345,15 +352,16 @@ Running it before opening a pull request means the static-checks workflow will n
 | `pre-commit` | Every pre-commit hook on every file |
 | `checkpatch` | checkpatch on the changes of the branch (`--base`, default `origin/master`) |
 | `gitlint` | Commit messages of the branch |
+| `documentation` | Every product file has a `@file` block, and Doxygen generates the API documentation without a warning (P11). Output in `build/static-checks/documentation/`: `html/index.html` and `warnings.log`. It needs no west workspace, but runs in the development container only: other Doxygen versions warn differently |
 | `static-analysis` | Static analysis build and CodeChecker (§5) |
 | `builds` | `tessera/nrf52840` (sysbuild) and `native_sim` builds, the `tessera/nrf52840` release image with its build checks (`tests/build/`), and the footprint report of the `tessera/nrf52840` images (`build/static-checks/footprint/`) |
 
 Builds and analysis run as many parallel jobs as there are CPUs; `--jobs` sets another number.
 
-In CI, `.github/workflows/ci.yml` runs the script in three jobs, on every push to `master` and
+In CI, `.github/workflows/ci.yml` runs the script in four jobs, on every push to `master` and
 every pull request: `commit-checks` (`pre-commit`, `checkpatch` and `gitlint` on the commits of
-the pull request), `static-analysis` and `builds`. A failed analysis uploads the CodeChecker
-results as an artefact.
+the pull request), `documentation`, `static-analysis` and `builds`. A failed analysis uploads the
+CodeChecker results as an artefact; `documentation` always uploads the API documentation.
 
 ### 5.2 Coverage of the Zephyr Coding Guidelines
 
