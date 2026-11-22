@@ -11,4 +11,7 @@ project(tessera_test_password_unit)
 target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/services/password
 )
-target_sources(app PRIVATE src/test_layout.c)
+target_sources(app PRIVATE
+  src/test_layout.c
+  src/test_slot.c
+)
