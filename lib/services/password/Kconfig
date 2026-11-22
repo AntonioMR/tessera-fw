@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Password keyboard service. Stored passwords, typed as USB HID boot keyboard reports.
+
+config TESSERA_PASSWORD
+	bool "Password keyboard service"
+	help
+	  Stored passwords, typed as the reports of a USB HID boot keyboard
+	  for the keyboard layout of the host. Builds the keyboard layout
+	  tables.

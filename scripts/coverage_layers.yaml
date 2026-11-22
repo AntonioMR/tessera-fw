@@ -36,6 +36,10 @@ layers:
     paths: [lib/services/crypto/, lib/services/token/]
     targets: {lines: 90, branches: 80}
 
+  - name: "Domain: Security key, Password keyboard"
+    paths: [lib/services/security_key/, lib/services/password/]
+    targets: {lines: 90, branches: 80}
+
   - name: "Domain: NFC content, LED, Input"
     paths: [lib/services/nfc/, lib/services/led/, lib/services/input/]
     targets: {lines: 85, branches: 75}
