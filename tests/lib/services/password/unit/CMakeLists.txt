@@ -14,4 +14,5 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/test_layout.c
   src/test_slot.c
+  src/test_typing.c
 )

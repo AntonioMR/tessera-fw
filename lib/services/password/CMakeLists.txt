@@ -7,6 +7,7 @@ zephyr_library_sources(
   password_channels.c
   password_layout.c
   password_slot.c
+  password_typing.c
 )
 zephyr_library_sources_ifdef(CONFIG_TESSERA_PASSWORD_MODULE
   password_module.c
