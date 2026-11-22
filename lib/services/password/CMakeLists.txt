@@ -11,4 +11,8 @@ zephyr_library_sources(
 )
 zephyr_library_sources_ifdef(CONFIG_TESSERA_PASSWORD_MODULE
   password_module.c
+  password_module_typing.c
+)
+zephyr_library_sources_ifdef(CONFIG_TESSERA_PASSWORD_KEYBOARD
+  password_keyboard.c
 )

@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The USB device of the badge on the Linux USB stack: enumeration, drivers, management port.
+"""The USB device of the badge on the Linux USB stack: enumeration, drivers, management port,
+keyboard.
 
 The tests share one firmware instance and one attached device (conftest.py), and run in file
 order: the last one detaches and attaches the device again.
@@ -23,6 +24,8 @@ COMPOSITE_DEVICE_WITH_ASSOCIATIONS = ("ef", "02", "01")  # Miscellaneous, IAD
 CDC_ACM_COMMUNICATION = "02/02/00"  # Communications, Abstract Control Model, no protocol
 CDC_DATA = "0a/00/00"
 CDC_ACM_DRIVER = "cdc_acm"
+BOOT_KEYBOARD = "03/01/01"  # HID, boot interface, keyboard protocol
+HID_DRIVER = "usbhid"
 # bmAttributes: bit 7 is always set; self-powered (bit 6) and remote wakeup (bit 5) are not.
 BUS_POWERED_WITHOUT_REMOTE_WAKEUP = "80"
 SEND_TIMEOUT = 5.0  # seconds
@@ -39,13 +42,27 @@ def kconfig_hex(configuration: dict[str, str], symbol: str) -> str:
     return f"{int(configuration[symbol], 16):04x}"
 
 
+def interfaces_of_class(usb_device, interface_class: str) -> list:
+    """The interfaces of a class, subclass and protocol, in order."""
+    return [
+        interface
+        for interface in usb_device.interfaces()
+        if usb_device.interface_class(interface) == interface_class
+    ]
+
+
+def all_interface_classes(usb_device) -> list[str]:
+    """Class, subclass and protocol of every interface, for the messages."""
+    return [usb_device.interface_class(interface) for interface in usb_device.interfaces()]
+
+
 def management_interfaces(usb_device):
     """The communication and data interfaces of the management CDC ACM function."""
-    by_class = {
-        usb_device.interface_class(interface): interface for interface in usb_device.interfaces()
-    }
-    assert set(by_class) == {CDC_ACM_COMMUNICATION, CDC_DATA}, f"interfaces {sorted(by_class)}"
-    return by_class[CDC_ACM_COMMUNICATION], by_class[CDC_DATA]
+    communication = interfaces_of_class(usb_device, CDC_ACM_COMMUNICATION)
+    data = interfaces_of_class(usb_device, CDC_DATA)
+    assert len(communication) == 1, f"interfaces {all_interface_classes(usb_device)}"
+    assert len(data) == 1, f"interfaces {all_interface_classes(usb_device)}"
+    return communication[0], data[0]
 
 
 def bytes_waiting_to_be_sent(file_descriptor: int) -> int:
@@ -110,6 +127,16 @@ def test_management_interface_is_bound_to_the_standard_cdc_acm_driver(usb_device
     drivers = usb_device.wait_for_drivers()
     assert drivers[communication.name] == CDC_ACM_DRIVER
     assert drivers[data.name] == CDC_ACM_DRIVER
+
+
+@pytest.mark.verifies("COM-04")
+def test_password_keyboard_is_a_boot_keyboard_bound_to_the_standard_hid_driver(usb_device):
+    """The HID class driver of Linux takes the keyboard. As a boot keyboard, BIOS and UEFI
+    firmware can use it too."""
+    keyboards = interfaces_of_class(usb_device, BOOT_KEYBOARD)
+    assert len(keyboards) == 1, f"interfaces {all_interface_classes(usb_device)}"
+    drivers = usb_device.wait_for_drivers()
+    assert drivers[keyboards[0].name] == HID_DRIVER
 
 
 @pytest.mark.verifies("COM-04")

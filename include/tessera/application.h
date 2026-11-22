@@ -132,6 +132,11 @@ struct application_event_message {
 	enum application_event_type type;
 	/** Action of the gesture. */
 	enum application_gesture_action action;
+	/**
+	 * Password slot of an accepted APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1 or _2 action,
+	 * chosen by the gesture map. 0 for the other actions.
+	 */
+	uint8_t slot;
 };
 
 /** State of the application. Published by the application only. */

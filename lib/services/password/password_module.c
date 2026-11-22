@@ -7,14 +7,14 @@
 /**
  * @file
  * @ingroup password
- * @brief Password keyboard service: module, requests and state.
+ * @brief Password keyboard service: module, requests, state and listeners.
  *
- * See <tessera/password.h>.
+ * See <tessera/password.h>. The typing is in password_module_typing.c.
  *
  * Everything that touches the password area runs on the module queue: the start-up reading of the
- * slots and the requests of the API (module runtime request slot). The service keeps no copy of
- * the slots: it reads their headers from the secure element on every request, and publishes the
- * state from what it read.
+ * slots, the requests of the API (module runtime request slot) and the typing. The service keeps
+ * no copy of the slots: it reads their headers from the secure element on every request, and
+ * publishes the state from what it read.
  */
 
 #include <errno.h>
@@ -25,15 +25,18 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/zbus/zbus.h>
 
 #include <psa/crypto.h>
 
+#include <tessera/application.h>
 #include <tessera/crypto_interface.h>
 #include <tessera/module_runtime.h>
 #include <tessera/password.h>
 
+#include "password_module.h"
 #include "password_slot.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
@@ -42,7 +45,10 @@ LOG_MODULE_REGISTER(password, CONFIG_TESSERA_PASSWORD_LOG_LEVEL);
 /** Start order of the password keyboard module: a domain service, after the crypto service. */
 #define PASSWORD_MODULE_ORDER 230
 
-/** Longest wait to publish a zbus message. */
+/** Notification priority of the module listener on each channel. */
+#define PASSWORD_MODULE_OBSERVER_PRIORITY 1
+
+/** Longest wait to publish or read a zbus message. */
 #define PASSWORD_MODULE_CHANNEL_TIMEOUT K_MSEC(100)
 
 /** Size of the area header and the records together, from the start of the area. */
@@ -103,22 +109,39 @@ static uint8_t password_module_buffer[PASSWORD_MODULE_AREA_USED_SIZE];
 /** Start-up reading of the slots. */
 static struct module_runtime_work password_module_startup_work;
 
+/** Update of the typable slots after a change of the trusted phone. */
+static struct module_runtime_work password_module_trusted_phone_work;
+
+/** The trusted phone is connected: set by password_module_set_trusted_phone(). */
+static atomic_t password_module_trusted_phone;
+
+/**
+ * Slots that hold a password that leaves out no character, typed only with the trusted phone.
+ * Changed on the module queue only.
+ */
+static uint8_t password_module_complete_only_slots;
+
 /** State published on password_state_channel. Changed on the module queue only. */
 static struct password_state_message password_module_state = {
 	.healthy = true,
 	.available = false,
+	.keyboard_ready = false,
+	.typing = false,
 	.stored_slots = 0U,
+	.typable_slots = 0U,
 };
 
 /**
  * @brief Erase a buffer that held a password, so that no copy stays in memory.
  *
- * Volatile accesses: the compiler cannot drop the stores to a buffer that is not used again.
- *
  * @param buffer Buffer to erase.
  * @param size Size of the buffer in bytes.
+ *
+ * @internal
+ * Volatile accesses: the compiler cannot drop the stores to a buffer that is not used again.
+ * @endinternal
  */
-static void password_module_erase(uint8_t *buffer, size_t size)
+void password_module_erase(uint8_t *buffer, size_t size)
 {
 	volatile uint8_t *byte = buffer;
 
@@ -158,9 +181,12 @@ static int password_module_error_from_status(psa_status_t status)
  * @param[out] buffer Bytes read.
  * @param size Number of bytes.
  *
- * @return 0, or an error of password_module_error_from_status().
+ * @retval 0           Success.
+ * @retval -EPERM      The unit is not paired with the secure element.
+ * @retval -ESHUTDOWN  The crypto service is stopped.
+ * @retval -EIO        No answer, corrupted response, not an STSAFE-A120.
  */
-static int password_module_read(size_t offset, uint8_t *buffer, size_t size)
+int password_module_read(size_t offset, uint8_t *buffer, size_t size)
 {
 	return password_module_error_from_status(
 		tessera_crypto_read_data_zone(PASSWORD_SLOT_DATA_ZONE, offset, buffer, size));
@@ -182,17 +208,30 @@ static int password_module_write_zone(size_t offset, const uint8_t *data, size_t
 }
 
 /**
+ * @brief Get the state of the service.
+ *
+ * @return State last published, or about to be.
+ */
+struct password_state_message password_module_get_state(void)
+{
+	return password_module_state;
+}
+
+/**
  * @brief Publish the state if it changed.
  *
  * @param state New state.
  */
-static void password_module_set_state(const struct password_state_message *state)
+void password_module_set_state(const struct password_state_message *state)
 {
 	int result;
 
 	if ((state->healthy == password_module_state.healthy) &&
 	    (state->available == password_module_state.available) &&
-	    (state->stored_slots == password_module_state.stored_slots)) {
+	    (state->keyboard_ready == password_module_state.keyboard_ready) &&
+	    (state->typing == password_module_state.typing) &&
+	    (state->stored_slots == password_module_state.stored_slots) &&
+	    (state->typable_slots == password_module_state.typable_slots)) {
 		return;
 	}
 
@@ -206,13 +245,105 @@ static void password_module_set_state(const struct password_state_message *state
 }
 
 /**
+ * @brief Record whether the trusted phone is connected over BLE.
+ *
+ * Until the trusted phone is implemented, nothing in the image calls it: the phone is never
+ * connected, and no password is typed complete. The integration tests call it. May be called from
+ * any thread.
+ *
+ * @param connected The trusted phone is connected.
+ */
+void password_module_set_trusted_phone(bool connected)
+{
+	atomic_set(&password_module_trusted_phone, connected ? 1 : 0);
+	(void)module_runtime_work_submit(&password_module_trusted_phone_work);
+}
+
+/**
+ * @brief Tell whether the trusted phone is connected.
+ *
+ * @retval true  It is: the complete passwords may be typed.
+ * @retval false It is not.
+ */
+bool password_module_trusted_phone_connected(void)
+{
+	return atomic_get(&password_module_trusted_phone) != 0;
+}
+
+/**
+ * @brief Slots that a password gesture would type, among the slots that hold a password.
+ *
+ * @param stored_slots Slots that hold a password.
+ *
+ * @return The stored slots, without those typed only with the trusted phone while it is not
+ *         connected.
+ */
+static uint8_t password_module_typable_slots(uint8_t stored_slots)
+{
+	if (password_module_trusted_phone_connected()) {
+		return stored_slots;
+	}
+
+	return stored_slots & (uint8_t)~password_module_complete_only_slots;
+}
+
+/**
+ * @brief Update the typable slots after a change of the trusted phone. Handler of its work item.
+ *
+ * @param work Unused.
+ */
+static void password_module_on_trusted_phone(struct module_runtime_work *work)
+{
+	struct password_state_message state = password_module_state;
+
+	ARG_UNUSED(work);
+
+	state.typable_slots = password_module_typable_slots(state.stored_slots);
+	password_module_set_state(&state);
+}
+
+/**
+ * @brief Update the state after an access to the secure element that failed.
+ *
+ * -EPERM and -ESHUTDOWN make the slots unavailable. -EIO and -EBADMSG also clear the health.
+ * Other results change nothing.
+ *
+ * @param result Result of the access.
+ */
+void password_module_record_failure(int result)
+{
+	struct password_state_message state = password_module_state;
+
+	switch (result) {
+	case -EPERM:
+	case -ESHUTDOWN:
+		/* Not a fault of the service: the unit is not paired, or the crypto service stops.
+		 */
+		LOG_WRN("Slots not available (%d)", result);
+		break;
+	case -EIO:
+	case -EBADMSG:
+		LOG_ERR("Slots not read (%d)", result);
+		state.healthy = false;
+		break;
+	default:
+		return;
+	}
+
+	state.available = false;
+	state.stored_slots = 0U;
+	state.typable_slots = 0U;
+	password_module_set_state(&state);
+}
+
+/**
  * @brief Read and check the area header.
  *
  * @retval 0        An area of this format.
  * @retval -EBADMSG The area holds data of another format.
  * @return Otherwise an error of password_module_read().
  */
-static int password_module_check_area(void)
+int password_module_check_area(void)
 {
 	uint8_t header[PASSWORD_SLOT_AREA_HEADER_SIZE];
 	int result;
@@ -279,37 +410,28 @@ static int password_module_refresh(struct password_slot_status *statuses)
 	int result;
 
 	result = password_module_read_statuses(statuses);
+	if (result != 0) {
+		password_module_record_failure(result);
+		return result;
+	}
 
-	switch (result) {
-	case 0:
-		state.healthy = true;
-		state.available = true;
-		state.stored_slots = 0U;
-		for (uint8_t slot = 0U; slot < PASSWORD_SLOT_COUNT; slot++) {
-			if (statuses[slot].stored) {
-				state.stored_slots |= (uint8_t)BIT(slot);
+	state.healthy = true;
+	state.available = true;
+	state.stored_slots = 0U;
+	password_module_complete_only_slots = 0U;
+	for (uint8_t slot = 0U; slot < PASSWORD_SLOT_COUNT; slot++) {
+		if (statuses[slot].stored) {
+			state.stored_slots |= (uint8_t)BIT(slot);
+			if (statuses[slot].settings.omitted_count == 0U) {
+				password_module_complete_only_slots |= (uint8_t)BIT(slot);
 			}
 		}
-		break;
-	case -EPERM:
-	case -ESHUTDOWN:
-		/* Not a fault of the service: the unit is not paired, or the crypto service stops.
-		 */
-		LOG_WRN("Slots not available (%d)", result);
-		state.available = false;
-		state.stored_slots = 0U;
-		break;
-	default:
-		LOG_ERR("Slots not read (%d)", result);
-		state.healthy = false;
-		state.available = false;
-		state.stored_slots = 0U;
-		break;
 	}
+	state.typable_slots = password_module_typable_slots(state.stored_slots);
 
 	password_module_set_state(&state);
 
-	return result;
+	return 0;
 }
 
 /**
@@ -631,6 +753,30 @@ int password_list(struct password_slot_status *statuses, k_timeout_t timeout)
 }
 
 /**
+ * @brief Listener of the observed channels.
+ *
+ * @param channel Channel of the message.
+ * @param message Copy of the message.
+ */
+static void password_module_on_message(const struct zbus_channel *channel, const void *message)
+{
+	if (channel == &application_state_channel) {
+		password_module_typing_on_application_state(message);
+	} else if (channel == &application_event_channel) {
+		password_module_typing_on_application_event(message);
+	} else {
+		LOG_WRN("Message of an unexpected channel");
+	}
+}
+
+/** Listener of the application state and events, on the queue of the module. */
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
+MODULE_RUNTIME_LISTENER_DEFINE(password, password_listener, password_module_on_message);
+
+ZBUS_CHAN_ADD_OBS(application_state_channel, password_listener, PASSWORD_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(application_event_channel, password_listener, PASSWORD_MODULE_OBSERVER_PRIORITY);
+
+/**
  * @brief Start-up reading of the slots. Handler of the start-up work item.
  *
  * @param work Unused.
@@ -647,20 +793,35 @@ static void password_module_read_at_startup(struct module_runtime_work *work)
 /**
  * @brief Init of the password keyboard module.
  *
- * Does not access the secure element, so that the start-up of the badge does not wait for it: the
- * slots are read by the next work item of the module.
+ * Registers the keyboard, which the USB transport initialises later. Does not access the secure
+ * element, so that the start-up of the badge does not wait for it: the slots are read by the next
+ * work item of the module.
  *
  * @retval 0  Success.
- * @retval <0 Error from module_runtime_work_submit().
+ * @retval <0 Error from password_module_typing_init() or module_runtime_work_submit().
  */
 static int password_module_init(void)
 {
+	struct application_state_message application_state;
 	int result;
 
 	module_runtime_request_init(&password_module_request.request, MODULE_RUNTIME_GET(password),
 				    password_module_handle_request);
 	module_runtime_work_init(&password_module_startup_work, MODULE_RUNTIME_GET(password),
 				 password_module_read_at_startup);
+	module_runtime_work_init(&password_module_trusted_phone_work, MODULE_RUNTIME_GET(password),
+				 password_module_on_trusted_phone);
+
+	result = password_module_typing_init();
+	if (result != 0) {
+		LOG_ERR("Keyboard not registered (%d)", result);
+		return result;
+	}
+
+	if (zbus_chan_read(&application_state_channel, &application_state,
+			   PASSWORD_MODULE_CHANNEL_TIMEOUT) == 0) {
+		password_module_typing_on_application_state(&application_state);
+	}
 
 	result = module_runtime_work_submit(&password_module_startup_work);
 

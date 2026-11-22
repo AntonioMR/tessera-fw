@@ -94,6 +94,7 @@ INCLUDE_PATH           = include
 #   modules and listeners of the module runtime, driver APIs and USB descriptors.
 # A new macro used at file scope needs an entry here, or Doxygen misreads the code around it.
 PREDEFINED             = "__subsystem=" \
+                         "__aligned(_alignment)=" \
                          "BUILD_ASSERT(...)=" \
                          "LOG_MODULE_REGISTER(...)=" \
                          "LOG_MODULE_DECLARE(...)=" \

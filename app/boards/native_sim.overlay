@@ -22,6 +22,7 @@
  *   USB device stack only.
  * - Management interface: the CDC ACM class instance of the badge, served by the SMP server of
  *   MCUmgr (chosen zephyr,uart-mcumgr, instead of uart0, the default of native_sim).
+ * - Password keyboard: the HID boot keyboard of the badge, as on tessera/nrf52840.
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
@@ -47,6 +48,14 @@
 			management_cdc_acm: management-cdc-acm {
 				compatible = "zephyr,cdc-acm-uart";
 				label = "Tessera Management";
+			};
+
+			password_keyboard: password-keyboard {
+				compatible = "zephyr,hid-device";
+				label = "Tessera Keyboard";
+				protocol-code = "keyboard";
+				in-report-size = <8>;
+				in-polling-period-us = <10000>;
 			};
 		};
 	};

@@ -9,6 +9,9 @@
  *   the interface string that the host shows. The SMP server of MCUmgr serves it (chosen
  *   zephyr,uart-mcumgr). Without hardware flow control: when the host stops reading, a response
  *   that does not fit in the transmit buffer is lost, instead of blocking the SMP server.
+ * - Password keyboard: a HID boot keyboard, so that BIOS and UEFI firmware can use it too, served
+ *   by the password keyboard service. One interrupt IN endpoint, polled every 10 ms for the 8-byte
+ *   input report; the host sets the LEDs (Caps Lock) with Set_Report on the control endpoint.
  */
 
 / {
@@ -21,5 +24,13 @@
 	management_cdc_acm: management-cdc-acm {
 		compatible = "zephyr,cdc-acm-uart";
 		label = "Tessera Management";
+	};
+
+	password_keyboard: password-keyboard {
+		compatible = "zephyr,hid-device";
+		label = "Tessera Keyboard";
+		protocol-code = "keyboard";
+		in-report-size = <8>;
+		in-polling-period-us = <10000>;
 	};
 };

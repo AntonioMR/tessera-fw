@@ -13,3 +13,7 @@ common:
 
 tests:
   tessera.services.password.integration: {}
+  # The same tests with a pause after each keyboard report.
+  tessera.services.password.integration.pause:
+    extra_configs:
+      - CONFIG_TESSERA_PASSWORD_REPORT_PAUSE_MS=5

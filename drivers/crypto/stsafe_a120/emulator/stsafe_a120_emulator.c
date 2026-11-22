@@ -1197,6 +1197,7 @@ static uint8_t stsafe_a120_emulator_read(struct stsafe_a120_emulator_data *data,
 	memcpy(response_data,
 	       &data->zones[stsafe_a120_emulator_zone_start(command_data[1]) + offset], length);
 	*response_length = length;
+	data->statistics.read_bytes += length;
 	stsafe_a120_emulator_apply_access_change(command_data[0],
 						 &data->zone_read_access[command_data[1]],
 						 &data->zone_read_change_right[command_data[1]]);

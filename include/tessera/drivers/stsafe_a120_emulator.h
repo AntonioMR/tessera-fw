@@ -443,6 +443,8 @@ struct stsafe_a120_emulator_statistics {
 	unsigned int valid_c_macs;
 	/** Commands with a wrong C-MAC. */
 	unsigned int invalid_c_macs;
+	/** Bytes of the data zones returned by Read commands. */
+	unsigned int read_bytes;
 	/** The supply was switched on while RESET was high: RESET must be low before VCC. */
 	unsigned int supply_on_with_reset_released;
 	/** The supply was switched on before VCC fell to 0.3 V after the previous power-off. */

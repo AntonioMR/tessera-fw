@@ -24,10 +24,41 @@ config TESSERA_PASSWORD_MODULE
 	help
 	  Work queue of the password keyboard service, which keeps the
 	  passwords in a data zone of the secure element through the crypto
-	  service. Without the crypto module only the tables, the records and
-	  the zbus channels of the service are built.
+	  service and types them on the USB HID keyboard. Without the crypto
+	  module only the tables, the records, the report sequencer and the
+	  zbus channels of the service are built. It observes the channels of
+	  the application.
 
 if TESSERA_PASSWORD_MODULE
+
+config TESSERA_PASSWORD_KEYBOARD
+	bool "USB HID keyboard of the password keyboard service"
+	default y
+	depends on USBD_HID_SUPPORT
+	depends on $(dt_nodelabel_enabled,password_keyboard)
+	help
+	  The USB HID boot keyboard that the service types on: the HID class
+	  instance with the node label password_keyboard. Without it, the
+	  image provides the keyboard functions of the service itself, as
+	  the integration tests of the service do with a fake keyboard.
+
+config TESSERA_PASSWORD_REPORT_PAUSE_MS
+	int "Pause between two keyboard reports"
+	default 0
+	range 0 1000
+	help
+	  Pause after a keyboard report is sent, before the next one, in
+	  milliseconds. The host already reads one report per polling
+	  interval of the keyboard. A pause helps a host that drops the keys
+	  typed too fast.
+
+config TESSERA_PASSWORD_REPORT_TIMEOUT_MS
+	int "Longest wait for a keyboard report to be sent"
+	default 1000
+	range 100 60000
+	help
+	  The typing stops when a keyboard report is not sent within this
+	  time, in milliseconds: for example while the host suspends the bus.
 
 config TESSERA_PASSWORD_QUEUE_PRIORITY
 	int "Priority of the password keyboard queue"
