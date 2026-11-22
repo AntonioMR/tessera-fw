@@ -6,7 +6,46 @@
 
 config TESSERA_PASSWORD
 	bool "Password keyboard service"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
 	help
 	  Stored passwords, typed as the reports of a USB HID boot keyboard
 	  for the keyboard layout of the host. Builds the keyboard layout
-	  tables.
+	  tables, the records of the password slots and the zbus channels of
+	  the service, and with the crypto module the module itself.
+
+if TESSERA_PASSWORD
+
+config TESSERA_PASSWORD_MODULE
+	bool "Password keyboard module"
+	default y
+	depends on TESSERA_CRYPTO_MODULE
+	help
+	  Work queue of the password keyboard service, which keeps the
+	  passwords in a data zone of the secure element through the crypto
+	  service. Without the crypto module only the tables, the records and
+	  the zbus channels of the service are built.
+
+if TESSERA_PASSWORD_MODULE
+
+config TESSERA_PASSWORD_QUEUE_PRIORITY
+	int "Priority of the password keyboard queue"
+	default 7
+	help
+	  Priority of the work queue of the password keyboard service.
+
+config TESSERA_PASSWORD_QUEUE_STACK_SIZE
+	int "Stack size of the password keyboard queue"
+	default 1536
+	help
+	  Stack size of the work queue of the password keyboard service, in
+	  bytes.
+
+module = TESSERA_PASSWORD
+module-str = Password keyboard
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_PASSWORD_MODULE
+
+endif # TESSERA_PASSWORD

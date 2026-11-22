@@ -30,8 +30,8 @@ static const uint8_t password_test_password[] = {
 	0x43, 0x6f, 0x6e, 0x74, 0x72, 0x61, 0x73, 0x65, 0xc3, 0xb1, 0x61, 0x2d, 0x31,
 };
 
-/* Header of its record, 3 characters left out and Enter: flags, size, characters, left out,
- * prefix, reserved.
+/* Header of its record for Spanish (Spain), 3 characters left out and Enter: flags, size,
+ * characters, left out, prefix, layout, reserved.
  */
 static const uint8_t password_test_header[PASSWORD_SLOT_RECORD_HEADER_SIZE] = {
 	0x03, 0x0d, 0x0c, 0x03, 0x0a, 0x00, 0x00, 0x00,
@@ -62,7 +62,30 @@ static void password_test_assert_record_unchanged(void)
 }
 
 /**
- * @brief Encode a C string with Spanish (Spain).
+ * @brief Encode a C string for a layout.
+ *
+ * @param layout Keyboard layout.
+ * @param password Password, a C string in UTF-8.
+ * @param omitted_count Characters left out without the trusted phone.
+ * @param enter Enter after the complete password.
+ * @param[out] error_position Position of the character that fails, or NULL.
+ *
+ * @return Result of password_slot_encode_record().
+ */
+static int password_test_encode_for(enum password_layout layout, const char *password,
+				    uint8_t omitted_count, bool enter, size_t *error_position)
+{
+	return password_slot_encode_record((const uint8_t *)password, strlen(password),
+					   (struct password_slot_settings){
+						   .layout = layout,
+						   .omitted_count = omitted_count,
+						   .enter = enter,
+					   },
+					   password_test_record, error_position);
+}
+
+/**
+ * @brief Encode a C string for Spanish (Spain).
  *
  * @param password Password, a C string in UTF-8.
  * @param omitted_count Characters left out without the trusted phone.
@@ -74,10 +97,8 @@ static void password_test_assert_record_unchanged(void)
 static int password_test_encode(const char *password, uint8_t omitted_count, bool enter,
 				size_t *error_position)
 {
-	return password_slot_encode_record(
-		PASSWORD_LAYOUT_SPANISH_SPAIN, (const uint8_t *)password, strlen(password),
-		(struct password_slot_settings){.omitted_count = omitted_count, .enter = enter},
-		password_test_record, error_position);
+	return password_test_encode_for(PASSWORD_LAYOUT_SPANISH_SPAIN, password, omitted_count,
+					enter, error_position);
 }
 
 /**
@@ -102,56 +123,48 @@ static size_t password_test_repeat(uint8_t *buffer, size_t count, const char *ch
 ZTEST_SUITE(password_slot, NULL, NULL, password_test_before, NULL, NULL);
 
 /** @verifies FR-15 */
-ZTEST(password_slot, test_area_holds_two_records)
+ZTEST(password_slot, test_area_holds_four_records)
 {
-	zassert_equal(PASSWORD_SLOT_COUNT, 2U);
+	zassert_equal(PASSWORD_SLOT_COUNT, 4U);
 	zassert_equal(PASSWORD_SLOT_RECORD_SIZE, 136U);
 	zassert_equal(PASSWORD_SLOT_RECORD_OFFSET(0), 8U);
 	zassert_equal(PASSWORD_SLOT_RECORD_OFFSET(1), 144U);
-	zassert_equal(PASSWORD_SLOT_PASSWORD_OFFSET(1), 152U);
+	zassert_equal(PASSWORD_SLOT_RECORD_OFFSET(2), 280U);
+	zassert_equal(PASSWORD_SLOT_RECORD_OFFSET(3), 416U);
+	zassert_equal(PASSWORD_SLOT_PASSWORD_OFFSET(3), 424U);
+	zassert_equal(PASSWORD_SLOT_RECORD_OFFSET(PASSWORD_SLOT_COUNT), 552U);
 	zassert_true(PASSWORD_SLOT_RECORD_OFFSET(PASSWORD_SLOT_COUNT) <= PASSWORD_SLOT_AREA_SIZE);
 }
 
-ZTEST(password_slot, test_area_header_holds_the_layout)
+ZTEST(password_slot, test_area_header_holds_the_format_version)
 {
 	static const uint8_t zeros[PASSWORD_SLOT_AREA_HEADER_SIZE] = {0};
-	static const uint8_t english[PASSWORD_SLOT_AREA_HEADER_SIZE] = {0x00, 0x01};
 	uint8_t header[PASSWORD_SLOT_AREA_HEADER_SIZE];
-	enum password_layout layout = PASSWORD_LAYOUT_COUNT;
 
-	/* A zone of zeros: the default layout. */
-	zassert_ok(password_slot_decode_area_header(zeros, &layout));
-	zassert_equal(layout, PASSWORD_LAYOUT_DEFAULT);
+	/* A zone of zeros is an area of this format. */
+	zassert_ok(password_slot_check_area_header(zeros));
 
 	memset(header, PASSWORD_TEST_FILL, sizeof(header));
-	zassert_ok(password_slot_encode_area_header(PASSWORD_LAYOUT_ENGLISH_UNITED_STATES, header));
-	zassert_mem_equal(header, english, sizeof(header));
-	zassert_ok(password_slot_decode_area_header(header, &layout));
-	zassert_equal(layout, PASSWORD_LAYOUT_ENGLISH_UNITED_STATES);
+	zassert_ok(password_slot_encode_area_header(header));
+	zassert_mem_equal(header, zeros, sizeof(header));
 }
 
 ZTEST(password_slot, test_area_header_refuses_another_format)
 {
 	static const uint8_t headers[][PASSWORD_SLOT_AREA_HEADER_SIZE] = {
-		{0x01, 0x00},                                     /* Unknown version. */
-		{0x00, 0x02},                                     /* Unknown layout. */
+		{0x01},                                           /* Unknown version. */
+		{0x00, 0x01},                                     /* Reserved byte. */
 		{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}, /* Reserved byte. */
 		{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, /* Erased to ones. */
 	};
-	enum password_layout layout = PASSWORD_LAYOUT_COUNT;
 
 	ARRAY_FOR_EACH(headers, index) {
-		zassert_equal(password_slot_decode_area_header(headers[index], &layout), -EBADMSG,
+		zassert_equal(password_slot_check_area_header(headers[index]), -EBADMSG,
 			      "header %zu", index);
 	}
-	zassert_equal(layout, PASSWORD_LAYOUT_COUNT);
 
-	zassert_equal(password_slot_decode_area_header(NULL, &layout), -EINVAL);
-	zassert_equal(password_slot_decode_area_header(headers[0], NULL), -EINVAL);
-	zassert_equal(password_slot_encode_area_header(PASSWORD_LAYOUT_COUNT, password_test_record),
-		      -EINVAL);
-	zassert_equal(password_slot_encode_area_header(PASSWORD_LAYOUT_SPANISH_SPAIN, NULL),
-		      -EINVAL);
+	zassert_equal(password_slot_check_area_header(NULL), -EINVAL);
+	zassert_equal(password_slot_encode_area_header(NULL), -EINVAL);
 }
 
 /** @verifies FR-15 */
@@ -175,23 +188,42 @@ ZTEST(password_slot, test_record_holds_the_password_and_its_settings)
 ZTEST(password_slot, test_record_prefix_ends_on_a_character)
 {
 	static const struct {
+		enum password_layout layout;
 		const char *password;
 		uint8_t omitted_count;
 		bool enter;
-		uint8_t header[5];
+		uint8_t header[6];
 	} vectors[] = {
 		/* Nothing left out: the prefix is the whole password. */
-		{"abc", 0U, false, {0x01, 0x03, 0x03, 0x00, 0x03}},
+		{PASSWORD_LAYOUT_SPANISH_SPAIN,
+		 "abc",
+		 0U,
+		 false,
+		 {0x01, 0x03, 0x03, 0x00, 0x03, 0x00}},
 		/* The two characters left out start with a two-byte one. */
-		{"aña", 2U, false, {0x01, 0x04, 0x03, 0x02, 0x01}},
+		{PASSWORD_LAYOUT_SPANISH_SPAIN,
+		 "aña",
+		 2U,
+		 false,
+		 {0x01, 0x04, 0x03, 0x02, 0x01, 0x00}},
 		/* The prefix ends after a two-byte character. */
-		{"ñab", 2U, true, {0x03, 0x04, 0x03, 0x02, 0x02}},
+		{PASSWORD_LAYOUT_SPANISH_SPAIN,
+		 "ñab",
+		 2U,
+		 true,
+		 {0x03, 0x04, 0x03, 0x02, 0x02, 0x00}},
+		/* English (United States): layout 1, and ~ is typed. */
+		{PASSWORD_LAYOUT_ENGLISH_UNITED_STATES,
+		 "Pa~ss",
+		 1U,
+		 false,
+		 {0x01, 0x05, 0x05, 0x01, 0x04, 0x01}},
 	};
 
 	ARRAY_FOR_EACH(vectors, index) {
-		zassert_ok(password_test_encode(vectors[index].password,
-						vectors[index].omitted_count, vectors[index].enter,
-						NULL),
+		zassert_ok(password_test_encode_for(vectors[index].layout, vectors[index].password,
+						    vectors[index].omitted_count,
+						    vectors[index].enter, NULL),
 			   "vector %zu", index);
 		zassert_mem_equal(password_test_record, vectors[index].header,
 				  sizeof(vectors[index].header), "vector %zu", index);
@@ -208,24 +240,23 @@ ZTEST(password_slot, test_record_size_limits)
 
 	/* 64 characters of two bytes: 128 bytes, one left out, a prefix of 126 bytes. */
 	size = password_test_repeat(password, PASSWORD_CHARACTERS_MAX, "ñ");
-	zassert_ok(password_slot_encode_record(PASSWORD_LAYOUT_SPANISH_SPAIN, password, size,
-					       one_left_out, password_test_record, NULL));
+	zassert_ok(password_slot_encode_record(password, size, one_left_out, password_test_record,
+					       NULL));
 	zassert_mem_equal(password_test_record, longest_header, sizeof(longest_header));
 
 	/* 65 characters of one byte. */
 	memset(password_test_record, PASSWORD_TEST_FILL, sizeof(password_test_record));
 	size = password_test_repeat(password, PASSWORD_CHARACTERS_MAX + 1U, "a");
-	zassert_equal(password_slot_encode_record(PASSWORD_LAYOUT_SPANISH_SPAIN, password, size,
-						  one_left_out, password_test_record, NULL),
+	zassert_equal(password_slot_encode_record(password, size, one_left_out,
+						  password_test_record, NULL),
 		      -EMSGSIZE);
 	password_test_assert_record_unchanged();
 
 	/* 129 bytes. */
 	size = password_test_repeat(password, PASSWORD_CHARACTERS_MAX, "ñ");
 	password[size] = 'a';
-	zassert_equal(password_slot_encode_record(PASSWORD_LAYOUT_SPANISH_SPAIN, password,
-						  size + 1U, one_left_out, password_test_record,
-						  NULL),
+	zassert_equal(password_slot_encode_record(password, size + 1U, one_left_out,
+						  password_test_record, NULL),
 		      -EMSGSIZE);
 	password_test_assert_record_unchanged();
 }
@@ -234,25 +265,27 @@ ZTEST(password_slot, test_record_size_limits)
 ZTEST(password_slot, test_record_refuses_an_invalid_password)
 {
 	static const struct {
+		enum password_layout layout;
 		const char *password;
 		uint8_t omitted_count;
 		int result;
 		size_t error_position;
 	} vectors[] = {
-		{"", 0U, -ENODATA, SIZE_MAX},
-		{"Pa~ss", 0U, -ENOTSUP, 2U},
-		{"ab\xc3", 0U, -EILSEQ, 2U},
+		{PASSWORD_LAYOUT_SPANISH_SPAIN, "", 0U, -ENODATA, SIZE_MAX},
+		{PASSWORD_LAYOUT_SPANISH_SPAIN, "Pa~ss", 0U, -ENOTSUP, 2U},
+		{PASSWORD_LAYOUT_ENGLISH_UNITED_STATES, "Contraseña", 1U, -ENOTSUP, 8U},
+		{PASSWORD_LAYOUT_SPANISH_SPAIN, "ab\xc3", 0U, -EILSEQ, 2U},
 		/* As many characters left out as the password has. */
-		{"abc", 3U, -ERANGE, SIZE_MAX},
-		{"abc", 255U, -ERANGE, SIZE_MAX},
+		{PASSWORD_LAYOUT_SPANISH_SPAIN, "abc", 3U, -ERANGE, SIZE_MAX},
+		{PASSWORD_LAYOUT_SPANISH_SPAIN, "abc", 255U, -ERANGE, SIZE_MAX},
 	};
 
 	ARRAY_FOR_EACH(vectors, index) {
 		size_t error_position = SIZE_MAX;
 
-		zassert_equal(password_test_encode(vectors[index].password,
-						   vectors[index].omitted_count, false,
-						   &error_position),
+		zassert_equal(password_test_encode_for(
+				      vectors[index].layout, vectors[index].password,
+				      vectors[index].omitted_count, false, &error_position),
 			      vectors[index].result, "vector %zu", index);
 		zassert_equal(error_position, vectors[index].error_position, "vector %zu", index);
 		password_test_assert_record_unchanged();
@@ -267,16 +300,14 @@ ZTEST(password_slot, test_record_refuses_invalid_arguments)
 {
 	static const uint8_t password[] = {0x61};
 	const struct password_slot_settings settings = {0};
+	const struct password_slot_settings no_layout = {.layout = PASSWORD_LAYOUT_COUNT};
 
-	zassert_equal(password_slot_encode_record(PASSWORD_LAYOUT_COUNT, password, 1U, settings,
-						  password_test_record, NULL),
+	zassert_equal(
+		password_slot_encode_record(password, 1U, no_layout, password_test_record, NULL),
+		-EINVAL);
+	zassert_equal(password_slot_encode_record(NULL, 1U, settings, password_test_record, NULL),
 		      -EINVAL);
-	zassert_equal(password_slot_encode_record(PASSWORD_LAYOUT_SPANISH_SPAIN, NULL, 1U, settings,
-						  password_test_record, NULL),
-		      -EINVAL);
-	zassert_equal(password_slot_encode_record(PASSWORD_LAYOUT_SPANISH_SPAIN, password, 1U,
-						  settings, NULL, NULL),
-		      -EINVAL);
+	zassert_equal(password_slot_encode_record(password, 1U, settings, NULL, NULL), -EINVAL);
 	password_test_assert_record_unchanged();
 }
 
@@ -288,6 +319,7 @@ ZTEST(password_slot, test_header_of_an_empty_slot)
 	memset(&header, PASSWORD_TEST_FILL, sizeof(header));
 	zassert_ok(password_slot_decode_header(zeros, &header));
 	zassert_false(header.stored);
+	zassert_equal(header.settings.layout, PASSWORD_LAYOUT_DEFAULT);
 	zassert_false(header.settings.enter);
 	zassert_equal(header.settings.omitted_count, 0U);
 	zassert_equal(header.size, 0U);
@@ -301,6 +333,7 @@ ZTEST(password_slot, test_header_of_a_stored_password)
 
 	zassert_ok(password_slot_decode_header(password_test_header, &header));
 	zassert_true(header.stored);
+	zassert_equal(header.settings.layout, PASSWORD_LAYOUT_SPANISH_SPAIN);
 	zassert_true(header.settings.enter);
 	zassert_equal(header.settings.omitted_count, 3U);
 	zassert_equal(header.size, 13U);
@@ -312,6 +345,11 @@ ZTEST(password_slot, test_header_of_a_stored_password)
 	zassert_ok(password_slot_decode_header(password_test_record, &header));
 	zassert_equal(header.settings.omitted_count, 0U);
 	zassert_equal(header.prefix_size, header.size);
+
+	zassert_ok(password_test_encode_for(PASSWORD_LAYOUT_ENGLISH_UNITED_STATES, "Pa~ss", 1U,
+					    false, NULL));
+	zassert_ok(password_slot_decode_header(password_test_record, &header));
+	zassert_equal(header.settings.layout, PASSWORD_LAYOUT_ENGLISH_UNITED_STATES);
 }
 
 ZTEST(password_slot, test_header_refuses_inconsistent_fields)
@@ -334,7 +372,8 @@ ZTEST(password_slot, test_header_refuses_inconsistent_fields)
 		{4, 0x0d}, /* Prefix of the whole password, with characters left out. */
 		{4, 0x08}, /* Prefix shorter than its characters. */
 		{4, 0x0e}, /* Prefix longer than the password. */
-		{5, 0x01}, /* Reserved byte. */
+		{5, 0x02}, /* Unknown layout. */
+		{6, 0x01}, /* Reserved byte. */
 		{7, 0x01}, /* Reserved byte. */
 	};
 	static const uint8_t ones[PASSWORD_SLOT_RECORD_HEADER_SIZE] = {
@@ -367,12 +406,14 @@ ZTEST(password_slot, test_select_the_complete_password_only_with_the_trusted_pho
 	zassert_ok(password_slot_select(&header, true, &selection));
 	zassert_equal(selection.size, 13U);
 	zassert_equal(selection.character_count, 12U);
+	zassert_equal(selection.layout, PASSWORD_LAYOUT_SPANISH_SPAIN);
 	zassert_true(selection.enter);
 
 	/* Without it: the 10 bytes of the first 9 characters, never Enter. */
 	zassert_ok(password_slot_select(&header, false, &selection));
 	zassert_equal(selection.size, 10U);
 	zassert_equal(selection.character_count, 9U);
+	zassert_equal(selection.layout, PASSWORD_LAYOUT_SPANISH_SPAIN);
 	zassert_false(selection.enter);
 }
 
@@ -404,35 +445,27 @@ ZTEST(password_slot, test_check_selection_before_typing)
 	struct password_slot_header header;
 	struct password_slot_selection complete;
 	struct password_slot_selection prefix;
+	struct password_slot_selection other;
 
 	zassert_ok(password_slot_decode_header(password_test_header, &header));
 	zassert_ok(password_slot_select(&header, true, &complete));
 	zassert_ok(password_slot_select(&header, false, &prefix));
 
-	zassert_ok(password_slot_check_selection(PASSWORD_LAYOUT_SPANISH_SPAIN, &complete,
-						 password_test_password));
-	zassert_ok(password_slot_check_selection(PASSWORD_LAYOUT_SPANISH_SPAIN, &prefix,
-						 password_test_password));
+	zassert_ok(password_slot_check_selection(&complete, password_test_password));
+	zassert_ok(password_slot_check_selection(&prefix, password_test_password));
 
 	/* Another number of characters, a character of no layout, a cut sequence. */
-	zassert_equal(password_slot_check_selection(PASSWORD_LAYOUT_SPANISH_SPAIN, &prefix, ascii),
-		      -EBADMSG);
-	zassert_equal(
-		password_slot_check_selection(PASSWORD_LAYOUT_SPANISH_SPAIN, &prefix, with_tilde),
-		-EBADMSG);
-	zassert_equal(password_slot_check_selection(PASSWORD_LAYOUT_SPANISH_SPAIN, &prefix, cut),
-		      -EBADMSG);
-	/* A layout that does not type ñ. */
-	zassert_equal(password_slot_check_selection(PASSWORD_LAYOUT_ENGLISH_UNITED_STATES, &prefix,
-						    password_test_password),
-		      -EBADMSG);
+	zassert_equal(password_slot_check_selection(&prefix, ascii), -EBADMSG);
+	zassert_equal(password_slot_check_selection(&prefix, with_tilde), -EBADMSG);
+	zassert_equal(password_slot_check_selection(&prefix, cut), -EBADMSG);
 
-	zassert_equal(password_slot_check_selection(PASSWORD_LAYOUT_COUNT, &prefix,
-						    password_test_password),
-		      -EINVAL);
-	zassert_equal(password_slot_check_selection(PASSWORD_LAYOUT_SPANISH_SPAIN, NULL,
-						    password_test_password),
-		      -EINVAL);
-	zassert_equal(password_slot_check_selection(PASSWORD_LAYOUT_SPANISH_SPAIN, &prefix, NULL),
-		      -EINVAL);
+	/* A layout that does not type ñ. */
+	other = prefix;
+	other.layout = PASSWORD_LAYOUT_ENGLISH_UNITED_STATES;
+	zassert_equal(password_slot_check_selection(&other, password_test_password), -EBADMSG);
+
+	other.layout = PASSWORD_LAYOUT_COUNT;
+	zassert_equal(password_slot_check_selection(&other, password_test_password), -EINVAL);
+	zassert_equal(password_slot_check_selection(NULL, password_test_password), -EINVAL);
+	zassert_equal(password_slot_check_selection(&prefix, NULL), -EINVAL);
 }

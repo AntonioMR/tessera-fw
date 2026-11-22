@@ -31,11 +31,8 @@
 /** Area header: offset of the format version. */
 #define PASSWORD_SLOT_AREA_FIELD_VERSION 0U
 
-/** Area header: offset of the keyboard layout. */
-#define PASSWORD_SLOT_AREA_FIELD_LAYOUT 1U
-
 /** Area header: offset of the first reserved byte. */
-#define PASSWORD_SLOT_AREA_FIELD_RESERVED 2U
+#define PASSWORD_SLOT_AREA_FIELD_RESERVED 1U
 
 /** Record: offset of the flags. */
 #define PASSWORD_SLOT_FIELD_FLAGS 0U
@@ -52,8 +49,11 @@
 /** Record: offset of the size of the prefix. */
 #define PASSWORD_SLOT_FIELD_PREFIX_SIZE 4U
 
+/** Record: offset of the keyboard layout. */
+#define PASSWORD_SLOT_FIELD_LAYOUT 5U
+
 /** Record: offset of the first reserved byte. */
-#define PASSWORD_SLOT_FIELD_RESERVED 5U
+#define PASSWORD_SLOT_FIELD_RESERVED 6U
 
 /** Flag: a password is stored. */
 #define PASSWORD_SLOT_FLAG_STORED BIT(0)
@@ -70,6 +70,9 @@
 BUILD_ASSERT(PASSWORD_SLOT_RECORD_OFFSET(PASSWORD_SLOT_COUNT) <=
 		     PASSWORD_SLOT_AREA_OFFSET + PASSWORD_SLOT_AREA_SIZE,
 	     "The records of the slots must fit in the password area");
+BUILD_ASSERT(PASSWORD_SLOT_PASSWORD_SIZE_MAX ==
+		     (PASSWORD_CHARACTERS_MAX * PASSWORD_SLOT_CHARACTER_SIZE_MAX),
+	     "A password of the most characters, each of the largest size, must fit");
 BUILD_ASSERT(PASSWORD_SLOT_PASSWORD_SIZE_MAX <= UINT8_MAX,
 	     "The size of a password must fit in its field of one byte");
 
@@ -141,52 +144,47 @@ static size_t password_slot_prefix_size(const uint8_t *text, size_t size, size_t
 }
 
 /**
- * @brief Build the area header for a layout.
+ * @brief Build the area header.
  *
- * @param layout Keyboard layout.
  * @param[out] header Area header, PASSWORD_SLOT_AREA_HEADER_SIZE bytes.
  *
  * @retval 0       Success.
- * @retval -EINVAL No such layout, or no output.
+ * @retval -EINVAL No output.
  */
-int password_slot_encode_area_header(enum password_layout layout, uint8_t *header)
+int password_slot_encode_area_header(uint8_t *header)
 {
-	if (((size_t)layout >= PASSWORD_LAYOUT_COUNT) || (header == NULL)) {
+	if (header == NULL) {
 		return -EINVAL;
 	}
 
 	memset(header, 0, PASSWORD_SLOT_AREA_HEADER_SIZE);
 	header[PASSWORD_SLOT_AREA_FIELD_VERSION] = PASSWORD_SLOT_FORMAT_VERSION;
-	header[PASSWORD_SLOT_AREA_FIELD_LAYOUT] = (uint8_t)layout;
 	return 0;
 }
 
 /**
- * @brief Read the layout from the area header.
+ * @brief Check the area header.
  *
  * @param header Area header, PASSWORD_SLOT_AREA_HEADER_SIZE bytes.
- * @param[out] layout Keyboard layout.
  *
- * @retval 0        Success.
- * @retval -EINVAL  No header or no output.
- * @retval -EBADMSG Not an area header of this format: unknown version or layout, or reserved
- *                  bytes other than zero.
+ * @retval 0        An area of this format.
+ * @retval -EINVAL  No header.
+ * @retval -EBADMSG Not an area header of this format: unknown version, or reserved bytes other
+ *                  than zero.
  */
-int password_slot_decode_area_header(const uint8_t *header, enum password_layout *layout)
+int password_slot_check_area_header(const uint8_t *header)
 {
-	if ((header == NULL) || (layout == NULL)) {
+	if (header == NULL) {
 		return -EINVAL;
 	}
 
 	if ((header[PASSWORD_SLOT_AREA_FIELD_VERSION] != PASSWORD_SLOT_FORMAT_VERSION) ||
-	    (header[PASSWORD_SLOT_AREA_FIELD_LAYOUT] >= PASSWORD_LAYOUT_COUNT) ||
 	    !password_slot_is_zero(&header[PASSWORD_SLOT_AREA_FIELD_RESERVED],
 				   PASSWORD_SLOT_AREA_HEADER_SIZE -
 					   PASSWORD_SLOT_AREA_FIELD_RESERVED)) {
 		return -EBADMSG;
 	}
 
-	*layout = (enum password_layout)header[PASSWORD_SLOT_AREA_FIELD_LAYOUT];
 	return 0;
 }
 
@@ -195,30 +193,30 @@ int password_slot_decode_area_header(const uint8_t *header, enum password_layout
  *
  * The password is checked first, and the record is written only when it is valid.
  *
- * @param layout Keyboard layout, which must type every character of the password.
  * @param password Password in UTF-8.
  * @param size Size of the password in bytes.
- * @param settings Settings of the slot.
+ * @param settings Settings of the slot. Their layout must type every character of the password.
  * @param[out] record Record, PASSWORD_SLOT_RECORD_SIZE bytes. Unchanged on error.
  * @param[out] error_position On -EILSEQ or -ENOTSUP, the position of the character that fails,
  *                            from 0. Unchanged otherwise. May be NULL.
  *
  * @retval 0         Success.
- * @retval -EINVAL   No such layout, no password, or no record.
+ * @retval -EINVAL   No such layout in the settings, no password, or no record.
  * @retval -ENODATA  An empty password.
  * @retval -EMSGSIZE More than PASSWORD_CHARACTERS_MAX characters.
  * @retval -EILSEQ   The password is not well-formed UTF-8.
  * @retval -ENOTSUP  The layout does not type a character of the password.
  * @retval -ERANGE   The settings leave out as many characters as the password has, or more.
  */
-int password_slot_encode_record(enum password_layout layout, const uint8_t *password, size_t size,
+int password_slot_encode_record(const uint8_t *password, size_t size,
 				struct password_slot_settings settings, uint8_t *record,
 				size_t *error_position)
 {
 	size_t character_count = 0U;
 	int result;
 
-	if (((size_t)layout >= PASSWORD_LAYOUT_COUNT) || (password == NULL) || (record == NULL)) {
+	if (((size_t)settings.layout >= PASSWORD_LAYOUT_COUNT) || (password == NULL) ||
+	    (record == NULL)) {
 		return -EINVAL;
 	}
 	if (size == 0U) {
@@ -228,7 +226,7 @@ int password_slot_encode_record(enum password_layout layout, const uint8_t *pass
 		return -EMSGSIZE;
 	}
 
-	result = password_layout_check(layout, password, size, &character_count);
+	result = password_layout_check(settings.layout, password, size, &character_count);
 	if (result != 0) {
 		if (error_position != NULL) {
 			*error_position = character_count;
@@ -250,6 +248,7 @@ int password_slot_encode_record(enum password_layout layout, const uint8_t *pass
 	record[PASSWORD_SLOT_FIELD_OMITTED_COUNT] = settings.omitted_count;
 	record[PASSWORD_SLOT_FIELD_PREFIX_SIZE] = (uint8_t)password_slot_prefix_size(
 		password, size, character_count - settings.omitted_count);
+	record[PASSWORD_SLOT_FIELD_LAYOUT] = (uint8_t)settings.layout;
 	memcpy(&record[PASSWORD_SLOT_RECORD_HEADER_SIZE], password, size);
 	return 0;
 }
@@ -262,8 +261,9 @@ int password_slot_encode_record(enum password_layout layout, const uint8_t *pass
  *
  * @retval 0        Success, for a stored password or an empty slot.
  * @retval -EINVAL  No bytes or no output.
- * @retval -EBADMSG Not the header of a record: unknown flags, a size or a number of characters out
- *                  of range or not consistent with each other, or reserved bytes other than zero.
+ * @retval -EBADMSG Not the header of a record: unknown flags or layout, a size or a number of
+ *                  characters out of range or not consistent with each other, or reserved bytes
+ *                  other than zero.
  */
 int password_slot_decode_header(const uint8_t *bytes, struct password_slot_header *header)
 {
@@ -281,12 +281,14 @@ int password_slot_decode_header(const uint8_t *bytes, struct password_slot_heade
 	uint8_t character_count = bytes[PASSWORD_SLOT_FIELD_CHARACTER_COUNT];
 	uint8_t omitted_count = bytes[PASSWORD_SLOT_FIELD_OMITTED_COUNT];
 	uint8_t prefix_size = bytes[PASSWORD_SLOT_FIELD_PREFIX_SIZE];
+	uint8_t layout = bytes[PASSWORD_SLOT_FIELD_LAYOUT];
 
 	if (((flags & PASSWORD_SLOT_FLAG_STORED) == 0U) ||
 	    ((flags & ~(PASSWORD_SLOT_FLAG_STORED | PASSWORD_SLOT_FLAG_ENTER)) != 0U) ||
-	    (character_count == 0U) || (character_count > PASSWORD_CHARACTERS_MAX) ||
-	    (omitted_count >= character_count) || (size > PASSWORD_SLOT_PASSWORD_SIZE_MAX) ||
-	    (prefix_size > size) || !password_slot_size_fits(size, character_count) ||
+	    (layout >= PASSWORD_LAYOUT_COUNT) || (character_count == 0U) ||
+	    (character_count > PASSWORD_CHARACTERS_MAX) || (omitted_count >= character_count) ||
+	    (size > PASSWORD_SLOT_PASSWORD_SIZE_MAX) || (prefix_size > size) ||
+	    !password_slot_size_fits(size, character_count) ||
 	    !password_slot_size_fits(prefix_size, character_count - omitted_count) ||
 	    !password_slot_size_fits(size - prefix_size, omitted_count) ||
 	    !password_slot_is_zero(&bytes[PASSWORD_SLOT_FIELD_RESERVED],
@@ -297,6 +299,7 @@ int password_slot_decode_header(const uint8_t *bytes, struct password_slot_heade
 
 	*header = (struct password_slot_header){
 		.stored = true,
+		.settings.layout = (enum password_layout)layout,
 		.settings.omitted_count = omitted_count,
 		.settings.enter = (flags & PASSWORD_SLOT_FLAG_ENTER) != 0U,
 		.size = size,
@@ -312,7 +315,7 @@ int password_slot_decode_header(const uint8_t *bytes, struct password_slot_heade
  * @param header Header of the record of the slot.
  * @param complete The trusted phone is connected: the complete password may be typed.
  * @param[out] selection The bytes to read from the start of the password, their number of
- *                       characters, and whether Enter follows them.
+ *                       characters, their keyboard layout, and whether Enter follows them.
  *
  * @retval 0       Success: the complete password with its Enter setting, or the prefix without
  *                 Enter.
@@ -335,6 +338,7 @@ int password_slot_select(const struct password_slot_header *header, bool complet
 		*selection = (struct password_slot_selection){
 			.size = header->size,
 			.character_count = header->character_count,
+			.layout = header->settings.layout,
 			.enter = header->settings.enter,
 		};
 		return 0;
@@ -347,6 +351,7 @@ int password_slot_select(const struct password_slot_header *header, bool complet
 	*selection = (struct password_slot_selection){
 		.size = header->prefix_size,
 		.character_count = header->character_count - header->settings.omitted_count,
+		.layout = header->settings.layout,
 		.enter = false,
 	};
 	return 0;
@@ -355,26 +360,27 @@ int password_slot_select(const struct password_slot_header *header, bool complet
 /**
  * @brief Check the bytes read for a selection before typing them.
  *
- * @param layout Keyboard layout.
  * @param selection Selection the bytes were read for.
  * @param text Bytes read from the start of the password, selection->size of them.
  *
- * @retval 0        The bytes hold selection->character_count characters that the layout types.
- * @retval -EINVAL  No such layout, no selection or no text.
+ * @retval 0        The bytes hold selection->character_count characters that the layout of the
+ *                  selection types.
+ * @retval -EINVAL  No selection, a selection with no such layout, or no text.
  * @retval -EBADMSG Not the characters of the selection: malformed UTF-8, another number of
  *                  characters, or a character that the layout does not type.
  */
-int password_slot_check_selection(enum password_layout layout,
-				  const struct password_slot_selection *selection,
+int password_slot_check_selection(const struct password_slot_selection *selection,
 				  const uint8_t *text)
 {
 	size_t character_count = 0U;
 
-	if (((size_t)layout >= PASSWORD_LAYOUT_COUNT) || (selection == NULL) || (text == NULL)) {
+	if ((selection == NULL) || ((size_t)selection->layout >= PASSWORD_LAYOUT_COUNT) ||
+	    (text == NULL)) {
 		return -EINVAL;
 	}
 
-	if ((password_layout_check(layout, text, selection->size, &character_count) != 0) ||
+	if ((password_layout_check(selection->layout, text, selection->size, &character_count) !=
+	     0) ||
 	    (character_count != selection->character_count)) {
 		return -EBADMSG;
 	}
