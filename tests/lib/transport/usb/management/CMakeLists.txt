@@ -14,6 +14,8 @@ set(APPLICATION_SOURCE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../app/
 # interface.
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/transport/usb)
 target_sources(app PRIVATE
+  src/management_test.c
   src/test_management.c
+  src/test_management_password.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )

@@ -17,3 +17,6 @@ zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT
 zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_VCARD
   usb_transport_management_vcard.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_PASSWORD
+  usb_transport_management_password.c
+)

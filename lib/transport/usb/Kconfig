@@ -127,6 +127,16 @@ config TESSERA_USB_TRANSPORT_MANAGEMENT_VCARD
 	  Read, write and erase the vCard of the NFC tag (FR-03), through
 	  the NFC content service.
 
+config TESSERA_USB_TRANSPORT_MANAGEMENT_PASSWORD
+	bool "Password commands"
+	default y
+	depends on TESSERA_PASSWORD
+	select MCUMGR_SMP_CBOR_MIN_ENCODING_LEVEL_3
+	help
+	  Write, erase and list the password slots (FR-15), through the
+	  password keyboard service. No command reads a password back. The
+	  list is a CBOR list of maps in the response map: three levels.
+
 endif # TESSERA_USB_TRANSPORT_MANAGEMENT
 
 module = TESSERA_USB_TRANSPORT
