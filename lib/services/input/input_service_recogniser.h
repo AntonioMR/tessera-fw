@@ -29,6 +29,7 @@
  * | S S          | Double press                                    |
  * | S S S...     | Multiple press                                  |
  * | S S pause S  | Password gesture                                |
+ * | S S pause S S| Second password gesture                         |
  * | L            | Long press                                      |
  * | S L          | Short then long press                           |
  * | first press  | Extra-long press, at the extra-long threshold   |
@@ -65,6 +66,8 @@ enum input_service_recogniser_sequence {
 	INPUT_SERVICE_RECOGNISER_SEQUENCE_MULTIPLE_PRESS,
 	/** A double press, a pause and a short press. */
 	INPUT_SERVICE_RECOGNISER_SEQUENCE_PASSWORD,
+	/** A double press, a pause and a double press. */
+	INPUT_SERVICE_RECOGNISER_SEQUENCE_SECOND_PASSWORD,
 	/** One long press. */
 	INPUT_SERVICE_RECOGNISER_SEQUENCE_LONG_PRESS,
 	/** One short press, then one long press. */

@@ -43,7 +43,9 @@ extern "C" {
  * A press continues the sequence when it starts at most
  * CONFIG_TESSERA_INPUT_SERVICE_SEQUENCE_GAP_MS (400 ms) after the previous release. After a double
  * press, a press that starts later, up to CONFIG_TESSERA_INPUT_SERVICE_PASSWORD_PAUSE_MS (1.5 s)
- * after the release, is the third press of the password gesture. Every gesture except the
+ * after the release, is the third press of a password gesture: alone, it gives the password
+ * gesture; followed by a fourth short press within the sequence gap, the second password
+ * gesture. Every gesture except the
  * extra-long press is recognised at the end of its sequence. A sequence that matches no gesture is
  * discarded whole.
  * @{
@@ -91,8 +93,10 @@ enum input_service_gesture {
 	INPUT_SERVICE_GESTURE_LONG_PRESS,
 	/** One press held up to the extra-long press threshold, the first of its sequence. */
 	INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS,
-	/** A double press, a pause, then a short press. */
+	/** A double press, a pause, then a short press: the first password of the button. */
 	INPUT_SERVICE_GESTURE_PASSWORD,
+	/** A double press, a pause, then a double press: the second password of the button. */
+	INPUT_SERVICE_GESTURE_SECOND_PASSWORD,
 	/** One short press, then one long press. */
 	INPUT_SERVICE_GESTURE_SHORT_THEN_LONG_PRESS,
 	/** Three or more short presses. */

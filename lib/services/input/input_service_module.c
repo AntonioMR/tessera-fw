@@ -183,6 +183,8 @@ static const char *input_service_module_gesture_name(enum input_service_gesture 
 		return "extra-long press";
 	case INPUT_SERVICE_GESTURE_PASSWORD:
 		return "password gesture";
+	case INPUT_SERVICE_GESTURE_SECOND_PASSWORD:
+		return "second password gesture";
 	case INPUT_SERVICE_GESTURE_SHORT_THEN_LONG_PRESS:
 		return "short then long press";
 	case INPUT_SERVICE_GESTURE_MULTIPLE_PRESS:
