@@ -54,8 +54,9 @@ extern "C" {
  * never the characters left out, and sends one keyboard report per key press and release. Each
  * report waits for the previous one, sent at the polling rate of the host, and for a pause of
  * CONFIG_TESSERA_PASSWORD_REPORT_PAUSE_MS. The typing stops when the host releases the keyboard,
- * when the application leaves Run on USB power, or when a report is not sent within
- * CONFIG_TESSERA_PASSWORD_REPORT_TIMEOUT_MS (a suspended bus); a report then releases every key.
+ * when the application leaves Run on USB power or ends its typing user mode, or when a report is
+ * not sent within CONFIG_TESSERA_PASSWORD_REPORT_TIMEOUT_MS (a suspended bus); a report then
+ * releases every key.
  * Each gesture ends with one message on password_event_channel.
  *
  * Calls: the functions below run on the queue of the service. They queue the request and wait

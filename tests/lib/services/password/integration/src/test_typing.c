@@ -94,7 +94,7 @@ static void password_test_publish_gesture(enum application_event_type type,
 static void password_test_type(uint8_t slot)
 {
 	password_test_publish_gesture(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
-				      APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1, slot);
+				      APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0, slot);
 }
 
 /**
@@ -338,15 +338,15 @@ ZTEST(password_typing_service, test_gestures_that_cannot_type)
 	password_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_RUN,
 						APPLICATION_RUN_SUBSTATE_USB_POWERED);
 	password_test_publish_gesture(APPLICATION_EVENT_TYPE_GESTURE_REFUSED,
-				      APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_2, 0U);
+				      APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_1, 0U);
 	password_test_publish_gesture(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
 				      APPLICATION_GESTURE_ACTION_CONFIRM, 0U);
 	password_test_expect_no_outcome();
 	zassert_equal(fake_password_keyboard_report_count(), 0U);
 
-	/* The second password action types too. */
+	/* Another password action types too: the slot is in the message. */
 	password_test_publish_gesture(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
-				      APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_2, 0U);
+				      APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_1, 0U);
 	password_test_expect_outcome(0U, 0);
 }
 
@@ -502,4 +502,38 @@ ZTEST(password_typing_service, test_damaged_password_bytes_are_not_typed)
 	password_test_expect_outcome(0U, -EBADMSG);
 	zassert_false(password_test_read_state().healthy);
 	zassert_equal(fake_password_keyboard_report_count(), 0U);
+}
+
+/**
+ * @brief Publish Run on USB power with a typing user mode, as the application does.
+ *
+ * @param typing Typing user mode.
+ */
+static void password_test_publish_typing_mode(bool typing)
+{
+	const struct application_state_message message = {
+		.lifecycle_state = APPLICATION_LIFECYCLE_STATE_RUN,
+		.run_substate = APPLICATION_RUN_SUBSTATE_USB_POWERED,
+		.typing = typing,
+	};
+
+	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
+}
+
+ZTEST(password_typing_service, test_the_end_of_the_typing_mode_stops_the_typing)
+{
+	password_test_write(0U);
+	fake_password_keyboard_hold(true);
+
+	/* The application accepts the gesture, then enters its typing user mode. */
+	password_test_type(0U);
+	password_test_publish_typing_mode(true);
+	password_test_wait_for_reports(1U);
+
+	/* The application ends the mode, for example on a suspended bus. */
+	password_test_publish_typing_mode(false);
+	password_test_expect_outcome(0U, -ECANCELED);
+	zassert_equal(fake_password_keyboard_report_count(), 2U);
+	password_test_assert_last_report_releases_every_key();
+	(void)fake_password_keyboard_send_held();
 }

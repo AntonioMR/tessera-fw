@@ -114,7 +114,8 @@ void password_module_record_failure(int result);
 int password_module_typing_init(void);
 
 /**
- * @brief React to the application state: stop the typing outside Run on USB power.
+ * @brief React to the application state: stop the typing outside Run on USB power, or when the
+ * application ends its typing user mode.
  *
  * @param message Application state.
  */

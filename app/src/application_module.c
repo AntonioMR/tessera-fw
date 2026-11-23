@@ -29,6 +29,7 @@
 #include <tessera/input_service.h>
 #include <tessera/module_runtime.h>
 #include <tessera/nfc.h>
+#include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/usb_transport.h>
 
@@ -76,6 +77,12 @@ static void application_module_on_message(const struct zbus_channel *channel, co
 		application_state_machine_on_input_service_event(message);
 	} else if (channel == &management_request_channel) {
 		application_state_machine_on_management_request(message);
+	} else if (channel == &usb_transport_state_channel) {
+		application_state_machine_on_usb_transport_state(message);
+	} else if (channel == &password_state_channel) {
+		application_state_machine_on_password_state(message);
+	} else if (channel == &password_event_channel) {
+		application_state_machine_on_password_event(message);
 	} else {
 		LOG_WRN("Message of an unexpected channel");
 	}
@@ -94,6 +101,12 @@ ZBUS_CHAN_ADD_OBS(nfc_event_channel, application_listener, APPLICATION_MODULE_OB
 ZBUS_CHAN_ADD_OBS(input_service_event_channel, application_listener,
 		  APPLICATION_MODULE_OBSERVER_PRIORITY);
 ZBUS_CHAN_ADD_OBS(management_request_channel, application_listener,
+		  APPLICATION_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(usb_transport_state_channel, application_listener,
+		  APPLICATION_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(password_state_channel, application_listener,
+		  APPLICATION_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(password_event_channel, application_listener,
 		  APPLICATION_MODULE_OBSERVER_PRIORITY);
 
 /**

@@ -28,6 +28,7 @@
 #include <tessera/crypto.h>
 #include <tessera/input_service.h>
 #include <tessera/nfc.h>
+#include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/usb_transport.h>
 
@@ -100,6 +101,32 @@ void application_state_machine_on_nfc_event(const struct nfc_event_message *mess
  */
 void application_state_machine_on_input_service_event(
 	const struct input_service_event_message *message);
+
+/**
+ * @brief Handle a message of usb_transport_state_channel.
+ *
+ * The typing user mode ends when the USB device is no longer configured.
+ *
+ * @param message State of the USB device.
+ */
+void application_state_machine_on_usb_transport_state(
+	const struct usb_transport_state_message *message);
+
+/**
+ * @brief Handle a message of password_state_channel.
+ *
+ * Keeps whether the keyboard is ready and which slots a password gesture would type.
+ *
+ * @param message State of the password keyboard service.
+ */
+void application_state_machine_on_password_state(const struct password_state_message *message);
+
+/**
+ * @brief Handle a message of password_event_channel: the typing user mode ends.
+ *
+ * @param message Outcome of a password gesture.
+ */
+void application_state_machine_on_password_event(const struct password_event_message *message);
 
 /**
  * @brief Handle a message of management_request_channel.

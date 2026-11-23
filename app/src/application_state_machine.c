@@ -38,6 +38,8 @@
 
 #include <tessera/application.h>
 #include <tessera/module_runtime.h>
+#include <tessera/password.h>
+#include <tessera/usb_transport.h>
 
 #include "application_gesture_map.h"
 #include "application_platform.h"
@@ -171,6 +173,14 @@ struct application_state_machine_context {
 	bool ble_connected;
 	/** A crypto operation is in progress. */
 	bool crypto_busy;
+	/** State of the USB device. */
+	enum usb_transport_state usb_state;
+	/** The host configured the keyboard of the password keyboard service. */
+	bool password_keyboard_ready;
+	/** Slots that a password gesture would type, one bit per slot. */
+	uint8_t password_typable_slots;
+	/** Typing user mode: a password is being typed. */
+	bool typing;
 	/** Facts of each service. */
 	struct application_service_facts facts[APPLICATION_SERVICE_COUNT];
 	/** Lifecycle state to publish. */
@@ -330,22 +340,40 @@ application_state_machine_state_name(enum application_lifecycle_state lifecycle_
  */
 static void application_state_machine_publish(void)
 {
-	const struct application_state_message message = {
+	const struct application_state_message *previous = &application_context.published_message;
+	struct application_state_message message;
+	bool state_changed;
+	bool fault_changed;
+	bool mode_changed;
+	int result;
+
+	/* The typing user mode needs Run on USB power: a change of power source or Error ends it.
+	 */
+	if ((application_context.lifecycle_state != APPLICATION_LIFECYCLE_STATE_RUN) ||
+	    (application_context.run_substate != APPLICATION_RUN_SUBSTATE_USB_POWERED)) {
+		application_context.typing = false;
+	}
+
+	message = (struct application_state_message){
 		.lifecycle_state = application_context.lifecycle_state,
 		.run_substate = application_context.run_substate,
 		.error_code = application_state_machine_error_code(),
 		.quarantined_modules = application_context.startup.quarantined_modules,
 		.upload_window_open = false,
+		.typing = application_context.typing,
 	};
-	const struct application_state_message *previous = &application_context.published_message;
-	const bool state_changed = (message.lifecycle_state != previous->lifecycle_state) ||
-				   (message.run_substate != previous->run_substate);
-	const bool fault_changed = (message.error_code != previous->error_code) ||
-				   (message.quarantined_modules != previous->quarantined_modules);
-	int result;
+	state_changed = (message.lifecycle_state != previous->lifecycle_state) ||
+			(message.run_substate != previous->run_substate);
+	fault_changed = (message.error_code != previous->error_code) ||
+			(message.quarantined_modules != previous->quarantined_modules);
+	mode_changed = (message.typing != previous->typing);
 
-	if (application_context.published && !state_changed && !fault_changed) {
+	if (application_context.published && !state_changed && !fault_changed && !mode_changed) {
 		return;
+	}
+
+	if (application_context.published && mode_changed) {
+		LOG_INF("Typing %s", message.typing ? "started" : "ended");
 	}
 
 	if (!application_context.published) {
@@ -1084,10 +1112,14 @@ static const char *application_state_machine_action_name(enum application_gestur
 		return "bootloader";
 	case APPLICATION_GESTURE_ACTION_DEEP_SLEEP:
 		return "deep sleep";
-	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1:
-		return "type password 1";
-	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_2:
-		return "type password 2";
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0:
+		return "type the password of slot 0";
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_1:
+		return "type the password of slot 1";
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_2:
+		return "type the password of slot 2";
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_3:
+		return "type the password of slot 3";
 	default:
 		return "unknown";
 	}
@@ -1106,6 +1138,9 @@ application_state_machine_publish_gesture_outcome(enum application_event_type ty
 	const struct application_event_message message = {
 		.type = type,
 		.action = action,
+		.slot = APPLICATION_GESTURE_ACTION_TYPES_PASSWORD(action)
+				? APPLICATION_GESTURE_ACTION_PASSWORD_SLOT(action)
+				: 0U,
 	};
 	int result;
 
@@ -1121,11 +1156,61 @@ application_state_machine_publish_gesture_outcome(enum application_event_type ty
 }
 
 /**
+ * @brief Set the typing user mode, and publish the state if it changed.
+ *
+ * @param typing A password is being typed.
+ */
+static void application_state_machine_set_typing(bool typing)
+{
+	application_context.typing = typing;
+	application_state_machine_publish();
+}
+
+/**
+ * @brief Tell whether the USB device is configured by a host: not detached, attached or
+ * suspended.
+ *
+ * @retval true  Configured, with or without a token session.
+ * @retval false Not configured, or suspended.
+ */
+static bool application_state_machine_usb_configured(void)
+{
+	return (application_context.usb_state == USB_TRANSPORT_STATE_CONFIGURED) ||
+	       (application_context.usb_state == USB_TRANSPORT_STATE_SESSION_OPEN);
+}
+
+/**
+ * @brief Accept or refuse a password action, and start the typing user mode when accepted.
+ *
+ * The action is accepted when the host configured the USB device and the keyboard, and the
+ * password keyboard service would type the slot. The outcome comes before the state, as for
+ * the other actions.
+ *
+ * @param action Action that types a password.
+ */
+static void application_state_machine_type_password(enum application_gesture_action action)
+{
+	const uint8_t slot = APPLICATION_GESTURE_ACTION_PASSWORD_SLOT(action);
+
+	if (!application_state_machine_usb_configured() ||
+	    !application_context.password_keyboard_ready ||
+	    ((application_context.password_typable_slots & BIT(slot)) == 0U)) {
+		application_state_machine_publish_gesture_outcome(
+			APPLICATION_EVENT_TYPE_GESTURE_REFUSED, action);
+		return;
+	}
+
+	application_state_machine_publish_gesture_outcome(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
+							  action);
+	application_state_machine_set_typing(true);
+}
+
+/**
  * @brief Run the action of a gesture and publish its outcome.
  *
  * The outcome comes first, so that LED shows "gesture accepted" before the state that follows.
- * The actions of the confirmations, the BLE switches and the password keyboard are not available
- * yet: their gestures are refused.
+ * The actions of the confirmations and the BLE switches are not available yet: their gestures
+ * are refused.
  *
  * @param action Action of the gesture.
  */
@@ -1146,6 +1231,12 @@ static void application_state_machine_run_gesture_action(enum application_gestur
 		application_state_machine_run_event(
 			APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST);
 		break;
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0:
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_1:
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_2:
+	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_3:
+		application_state_machine_type_password(action);
+		break;
 	default:
 		application_state_machine_publish_gesture_outcome(
 			APPLICATION_EVENT_TYPE_GESTURE_REFUSED, action);
@@ -1162,7 +1253,7 @@ static void application_state_machine_run_gesture_action(enum application_gestur
  * @param message Press phase or gesture of a button.
  *
  * @internal
- * No user mode is active yet: no confirmation is pending and no password is being typed.
+ * No confirmation is pending yet: the first requester of a confirmation adds it.
  * @endinternal
  */
 void application_state_machine_on_input_service_event(
@@ -1181,11 +1272,59 @@ void application_state_machine_on_input_service_event(
 		.power_source = application_context.power_source,
 		.lifecycle_state = application_context.lifecycle_state,
 		.confirmation_pending = false,
-		.typing = false,
+		.typing = application_context.typing,
 	};
 
 	application_state_machine_run_gesture_action(
 		application_gesture_map(message->button, message->gesture, &gesture_context));
+}
+
+/**
+ * @brief Handle a message of usb_transport_state_channel.
+ *
+ * The typing user mode ends when the USB device is no longer configured.
+ *
+ * @param message State of the USB device.
+ */
+void application_state_machine_on_usb_transport_state(
+	const struct usb_transport_state_message *message)
+{
+	application_context.usb_state = message->state;
+
+	if (application_context.typing && !application_state_machine_usb_configured()) {
+		application_state_machine_set_typing(false);
+	}
+}
+
+/**
+ * @brief Handle a message of password_state_channel.
+ *
+ * Keeps whether the keyboard is ready and which slots a password gesture would type.
+ *
+ * @param message State of the password keyboard service.
+ */
+void application_state_machine_on_password_state(const struct password_state_message *message)
+{
+	application_context.password_keyboard_ready = message->keyboard_ready;
+	application_context.password_typable_slots = message->typable_slots;
+}
+
+/**
+ * @brief Handle a message of password_event_channel: the typing user mode ends.
+ *
+ * @param message Outcome of a password gesture.
+ */
+void application_state_machine_on_password_event(const struct password_event_message *message)
+{
+	if (message->type == PASSWORD_EVENT_TYPE_TYPED) {
+		LOG_INF("Password of slot %u typed", message->slot);
+	} else {
+		LOG_WRN("Password of slot %u not typed (%d)", message->slot, message->result);
+	}
+
+	if (application_context.typing) {
+		application_state_machine_set_typing(false);
+	}
 }
 
 /**

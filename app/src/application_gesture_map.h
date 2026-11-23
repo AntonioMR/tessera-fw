@@ -20,7 +20,8 @@
  * | Double press          | -                     | Deep sleep            |
  * | Long press            | BLE advertising       | BLE advertising       |
  * | Extra-long press      | Bootloader            | -                     |
- * | Password gesture      | Type password 1       | -                     |
+ * | Password gesture      | Type slot 0           | -                     |
+ * | Second password       | Type slot 1           | -                     |
  * | Short then long press | BLE scanning          | -                     |
  * | Multiple press        | Reject                | Reject                |
  *
@@ -30,13 +31,16 @@
  * |-----------------------|-----------------------|-----------------------|
  * | Short press           | Confirm               | Confirm               |
  * | Extra-long press      | -                     | Deep sleep            |
- * | Password gesture      | Type password 2       | -                     |
+ * | Password gesture      | Type slot 2           | -                     |
+ * | Second password       | Type slot 3           | -                     |
  * | Multiple press        | Reject                | Reject                |
  *
  * Rules over the tables:
  * - Confirm and reject act only while a confirmation is pending. Meanwhile every other gesture is
  *   ignored, except the extra-long press, which keeps its action.
  * - While a password is being typed, every gesture is ignored.
+ * - The application refuses a password action whose slot the password keyboard service would
+ *   not type: the map does not look at the slots.
  * - In Error, only the bootloader and deep sleep act. In the other states that are not Run, no
  *   gesture acts.
  */

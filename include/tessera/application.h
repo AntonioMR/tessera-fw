@@ -94,6 +94,12 @@ struct application_state_message {
 	uint32_t quarantined_modules;
 	/** The image upload window is open: the transports accept image uploads. */
 	bool upload_window_open;
+	/**
+	 * Typing user mode: a password gesture was accepted and its password is being typed.
+	 * Ends with the outcome of the password keyboard service, when the USB device is no
+	 * longer configured, or outside Run on USB power. The gestures are ignored meanwhile.
+	 */
+	bool typing;
 };
 
 /** Action of a button gesture, from the gesture map of the application. */
@@ -112,11 +118,32 @@ enum application_gesture_action {
 	APPLICATION_GESTURE_ACTION_BOOTLOADER,
 	/** Enter deep sleep (System OFF). */
 	APPLICATION_GESTURE_ACTION_DEEP_SLEEP,
-	/** Type password 1, the password of BOOT. */
-	APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1,
-	/** Type password 2, the password of USER. */
-	APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_2,
+	/** Type the password of slot 0: the password gesture of BOOT. */
+	APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0,
+	/** Type the password of slot 1: the second password gesture of BOOT. */
+	APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_1,
+	/** Type the password of slot 2: the password gesture of USER. */
+	APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_2,
+	/** Type the password of slot 3: the second password gesture of USER. */
+	APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_3,
 };
+
+/**
+ * @brief Tell whether a gesture action types a password.
+ *
+ * @param action Gesture action.
+ */
+#define APPLICATION_GESTURE_ACTION_TYPES_PASSWORD(action)                                          \
+	(((action) >= APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0) &&                          \
+	 ((action) <= APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_3))
+
+/**
+ * @brief Password slot of a gesture action that types a password.
+ *
+ * @param action Gesture action, one of the APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_*.
+ */
+#define APPLICATION_GESTURE_ACTION_PASSWORD_SLOT(action)                                           \
+	((uint8_t)((action) - APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0))
 
 /** Type of an event of application_event_channel. */
 enum application_event_type {
@@ -133,8 +160,8 @@ struct application_event_message {
 	/** Action of the gesture. */
 	enum application_gesture_action action;
 	/**
-	 * Password slot of an accepted APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1 or _2 action,
-	 * chosen by the gesture map. 0 for the other actions.
+	 * Password slot of an action that types a password, as
+	 * APPLICATION_GESTURE_ACTION_PASSWORD_SLOT() gives it. 0 for the other actions.
 	 */
 	uint8_t slot;
 };

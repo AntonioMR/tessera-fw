@@ -68,6 +68,9 @@ static uint8_t password_module_typing_slot;
 /** The application is in Run on USB power. Changed on the module queue only. */
 static bool password_module_typing_usb_powered;
 
+/** Typing user mode of the application, last published. Changed on the module queue only. */
+static bool password_module_typing_application_mode;
+
 /** Reports accepted by the keyboard and not sent yet. */
 static atomic_t password_module_typing_reports_in_flight;
 
@@ -420,17 +423,21 @@ int password_module_typing_init(void)
 }
 
 /**
- * @brief React to the application state: stop the typing outside Run on USB power.
+ * @brief React to the application state: stop the typing outside Run on USB power, or when the
+ * application ends its typing user mode.
  *
  * @param message Application state.
  */
 void password_module_typing_on_application_state(const struct application_state_message *message)
 {
+	const bool mode_ended = password_module_typing_application_mode && !message->typing;
+
 	password_module_typing_usb_powered =
 		(message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_RUN) &&
 		(message->run_substate == APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	password_module_typing_application_mode = message->typing;
 
-	if (!password_module_typing_usb_powered && password_module_typing_active) {
+	if ((!password_module_typing_usb_powered || mode_ended) && password_module_typing_active) {
 		password_module_typing_stop(-ECANCELED);
 	}
 }
@@ -445,8 +452,7 @@ void password_module_typing_on_application_event(const struct application_event_
 	int result;
 
 	if ((message->type != APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED) ||
-	    ((message->action != APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1) &&
-	     (message->action != APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_2))) {
+	    !APPLICATION_GESTURE_ACTION_TYPES_PASSWORD(message->action)) {
 		return;
 	}
 

@@ -31,6 +31,7 @@
 #include <tessera/input_service.h>
 #include <tessera/module_runtime.h>
 #include <tessera/nfc.h>
+#include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/usb_transport.h>
 
@@ -417,6 +418,71 @@ static void test_reset_platform_fakes(void)
  *
  * @return NULL: no suite fixture.
  */
+/**
+ * @brief Publish the state of the USB device and wait until the application handled it.
+ *
+ * @param state State of the USB device.
+ */
+static void test_publish_usb_state(enum usb_transport_state state)
+{
+	const struct usb_transport_state_message message = {.state = state};
+
+	zassert_ok(zbus_chan_pub(&usb_transport_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the state of the password keyboard service and wait until the application
+ * handled it.
+ *
+ * @param keyboard_ready The host configured the keyboard.
+ * @param typable_slots Slots that a password gesture would type.
+ */
+static void test_publish_password_state(bool keyboard_ready, uint8_t typable_slots)
+{
+	const struct password_state_message message = {
+		.healthy = true,
+		.available = true,
+		.keyboard_ready = keyboard_ready,
+		.stored_slots = typable_slots,
+		.typable_slots = typable_slots,
+	};
+
+	zassert_ok(zbus_chan_pub(&password_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the outcome of a password gesture and wait until the application handled it.
+ *
+ * @param slot Slot.
+ * @param result 0 for a password typed.
+ */
+static void test_publish_password_outcome(uint8_t slot, int32_t result)
+{
+	const struct password_event_message message = {
+		.type = (result == 0) ? PASSWORD_EVENT_TYPE_TYPED : PASSWORD_EVENT_TYPE_NOT_TYPED,
+		.slot = slot,
+		.result = result,
+	};
+
+	zassert_ok(zbus_chan_pub(&password_event_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Restart in Run on USB power, with a configured USB device and keyboard, and slots 0 and 1
+ * to type.
+ */
+static void test_restart_ready_to_type(void)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_publish_usb_state(USB_TRANSPORT_STATE_CONFIGURED);
+	test_publish_password_state(true, BIT(0) | BIT(1));
+}
+
 static void *application_setup(void)
 {
 	test_reset_platform_fakes();
@@ -674,7 +740,8 @@ ZTEST(application, test_gesture_whose_action_is_not_available_is_refused)
 		 APPLICATION_GESTURE_ACTION_BLE_ADVERTISING_TOGGLE},
 		{INPUT_SERVICE_GESTURE_SHORT_THEN_LONG_PRESS,
 		 APPLICATION_GESTURE_ACTION_BLE_SCANNING_TOGGLE},
-		{INPUT_SERVICE_GESTURE_PASSWORD, APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_1},
+		/* No keyboard configured by a host, no slot to type. */
+		{INPUT_SERVICE_GESTURE_PASSWORD, APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0},
 	};
 	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
 
@@ -871,4 +938,96 @@ ZTEST(application, test_reboot_request_in_error_reboots)
 	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
 
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_REBOOT, APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+/** @verifies FR-15 */
+ZTEST(application, test_password_gesture_starts_the_typing_mode_until_the_outcome)
+{
+	test_restart_ready_to_type();
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_PASSWORD);
+
+	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
+				 APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0);
+	zassert_equal(recorded_events[0].slot, 0U);
+	zassert_true(test_last_state()->typing);
+
+	/* While typing, gestures are ignored. */
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SECOND_PASSWORD);
+	zassert_equal(recorded_event_count, 1, "%zu application events", recorded_event_count);
+
+	test_publish_password_outcome(0U, 0);
+	zassert_false(test_last_state()->typing);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+/** @verifies FR-15 */
+ZTEST(application, test_second_password_gesture_types_the_second_slot_of_the_button)
+{
+	test_restart_ready_to_type();
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SECOND_PASSWORD);
+
+	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
+				 APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_1);
+	zassert_equal(recorded_events[0].slot, 1U);
+	zassert_true(test_last_state()->typing);
+
+	/* A password not typed ends the mode too. */
+	test_publish_password_outcome(1U, -ETIMEDOUT);
+	zassert_false(test_last_state()->typing);
+}
+
+/** @verifies FR-15 */
+ZTEST(application, test_password_gesture_is_refused_when_nothing_would_be_typed)
+{
+	/* Slot 1 not typable: not stored, or typed only with the trusted phone. */
+	test_restart_ready_to_type();
+	test_publish_password_state(true, BIT(0));
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SECOND_PASSWORD);
+	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_REFUSED,
+				 APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_1);
+	zassert_equal(recorded_events[0].slot, 1U);
+
+	/* Keyboard not configured by the host. */
+	test_restart_ready_to_type();
+	test_publish_password_state(false, BIT(0) | BIT(1));
+	test_publish_gesture(INPUT_SERVICE_GESTURE_PASSWORD);
+	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_REFUSED,
+				 APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0);
+
+	/* Suspended bus. */
+	test_restart_ready_to_type();
+	test_publish_usb_state(USB_TRANSPORT_STATE_SUSPENDED);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_PASSWORD);
+	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_REFUSED,
+				 APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0);
+
+	zassert_false(test_last_state()->typing);
+}
+
+ZTEST(application, test_typing_mode_ends_when_the_usb_device_is_not_configured)
+{
+	test_restart_ready_to_type();
+	test_publish_gesture(INPUT_SERVICE_GESTURE_PASSWORD);
+	zassert_true(test_last_state()->typing);
+
+	test_publish_usb_state(USB_TRANSPORT_STATE_SUSPENDED);
+	zassert_false(test_last_state()->typing);
+
+	/* A resumed bus does not restart it. */
+	test_publish_usb_state(USB_TRANSPORT_STATE_CONFIGURED);
+	zassert_false(test_last_state()->typing);
+}
+
+ZTEST(application, test_typing_mode_ends_on_battery)
+{
+	test_restart_ready_to_type();
+	test_publish_gesture(INPUT_SERVICE_GESTURE_PASSWORD);
+	zassert_true(test_last_state()->typing);
+
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_false(test_last_state()->typing);
 }
