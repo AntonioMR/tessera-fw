@@ -48,8 +48,8 @@ tests:
       pytest_dut_scope: session
       pytest_args:
         - "-m"
-        - "not error_state"
-    # Includes the wait for the other USB/IP scenario: one runs at a time.
+        - "not error_state and not usb_powered"
+    # Includes the wait for the other USB/IP scenarios: one runs at a time.
     timeout: 400
 
   # The application built for another hardware revision: the self-test fails at start-up and the
@@ -75,6 +75,29 @@ tests:
       pytest_args:
         - "-m"
         - "error_state"
+    timeout: 400
+
+  # The application in Run on USB power, with a paired secure element and the shell that presses
+  # BOOT: the password keyboard types a password on the gesture.
+  tessera.application.usbip.password:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - integration
+      - usb
+      - usbip
+    extra_args:
+      - EXTRA_CONF_FILE="debug.conf;usbip.conf;native_sim_shell.conf;usbip_usb_powered.conf"
+    harness: pytest
+    harness_config:
+      pytest_root:
+        - "../tests/usbip"
+      pytest_dut_scope: session
+      pytest_args:
+        - "-m"
+        - "usb_powered"
     timeout: 400
 
   tessera.application.buttons:

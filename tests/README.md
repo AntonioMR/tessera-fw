@@ -94,9 +94,17 @@ badge plugged into a USB port.
   interface.
 - `test_management.py`: SMP commands on the management interface, sent with smpmgr and the plugin
   of the badge command groups (`scripts/smpmgr/tessera_group.py`), as a host tool would.
+- `test_password_keyboard.py`: the passwords that the BOOT gestures type, read as key events from
+  the event device (evdev) that Linux created for the keyboard; the management interface lists
+  the slots, never the passwords. Each test takes the event device for itself (EVIOCGRAB) before
+  the gesture, so no key reaches the console or the desktop session of the host.
 - The scenario `tessera.application.usbip.error` builds the application for another hardware
   revision: the self-test fails and the application enters the Error state. It runs only the
-  tests marked `error_state`, and the first scenario all the others.
+  tests marked `error_state`.
+- The scenario `tessera.application.usbip.password` adds `app/native_sim_shell.conf`, so that the
+  tests press BOOT, and `app/usbip_usb_powered.conf`: the application starts on USB power, and
+  the secure element is paired with test host keys at start-up. It runs only the tests marked
+  `usb_powered`, and the first scenario all the others.
 - Tests marked `reboots_device` end the firmware instance that the session shares, and run last.
 
 They need:
@@ -109,13 +117,15 @@ They need:
   namespace of the container, and the device nodes of the attached device come from the host.
 - Root for `scripts/usbip_device.sh`, which the tests call through `sudo` (the `developer` user
   of the container has it).
+- Root for `test_password_keyboard.py`, which opens the event device of the keyboard
+  (`/dev/input/event*`): run Twister as root, as in CI.
 
 Without them the tests are skipped, with the reason; in CI they fail. A full Twister run includes
 them, and `-e usbip` leaves them out.
 
 ```bash
 west twister -T firmware/app -p native_sim -s tessera.application.usbip \
-  -s tessera.application.usbip.error --outdir twister-out
+  -s tessera.application.usbip.error -s tessera.application.usbip.password --outdir twister-out
 ```
 
 A manual session, for example to try a host tool on the device:
@@ -151,7 +161,7 @@ Limitations:
 
 - One firmware instance with `usbip.conf` per network namespace: it needs `zeth` and port 3240 of
   192.0.2.1. Each test session holds a lock file (`tessera-usbip.lock` in the temporary
-  directory), so the two USB/IP scenarios of a Twister run take turns.
+  directory), so the USB/IP scenarios of a Twister run take turns.
 - A reboot of the firmware (a reset or bootloader request) ends its process, and with it the
   USB/IP connection, without closing it. Linux keeps the device attached, and closing its serial
   port then blocks in the kernel until the device is detached; closing the port takes about 1 s

@@ -13,10 +13,12 @@ binds its own class drivers to it, as for a badge plugged into a USB port.
 The set-up of the host is in tests/README.md. Without it the tests are skipped, except in CI
 (environment variable CI), where they fail.
 
-Two scenarios run these tests: tessera.application.usbip, with the application in Run, and
-tessera.application.usbip.error, built for another hardware revision so that the application
-enters the Error state at start-up (marker error_state). One firmware instance with USB/IP can
-run at a time (it needs the TAP interface and port 3240): each session takes a lock first.
+Three scenarios run these tests: tessera.application.usbip, with the application in Run on
+battery; tessera.application.usbip.error, built for another hardware revision so that the
+application enters the Error state at start-up (marker error_state); and
+tessera.application.usbip.password, with the application in Run on USB power, a paired secure
+element and the shell that presses BOOT (marker usb_powered). One firmware instance with USB/IP
+can run at a time (it needs the TAP interface and port 3240): each session takes a lock first.
 """
 
 import fcntl
@@ -56,6 +58,11 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers", "reboots_device: ends the firmware instance; runs after the other tests"
+    )
+    config.addinivalue_line(
+        "markers",
+        "usb_powered: runs with the application in Run on USB power and a paired secure element "
+        "(own scenario)",
     )
 
 
@@ -208,8 +215,14 @@ def management_port(usb_device) -> str:
     pytest.fail("no serial port for the management interface")
 
 
-def smpmgr(port: str, *arguments: str) -> subprocess.CompletedProcess:
-    """Run smpmgr on the management port, with the plugin of the badge groups."""
+def smpmgr(
+    port: str, *arguments: str, standard_input: str | None = None
+) -> subprocess.CompletedProcess:
+    """Run smpmgr on the management port, with the plugin of the badge groups.
+
+    standard_input is written to its standard input, in UTF-8 whatever the locale: a password
+    goes there, never in the arguments.
+    """
     if shutil.which(SMPMGR) is None:
         unavailable("smpmgr is not installed (development image)")
     command = [
@@ -222,16 +235,25 @@ def smpmgr(port: str, *arguments: str) -> subprocess.CompletedProcess:
         *arguments,
     ]
     return subprocess.run(
-        command, capture_output=True, text=True, timeout=SMPMGR_PROCESS_TIMEOUT, check=False
+        command,
+        input=standard_input,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONUTF8": "1"},
+        timeout=SMPMGR_PROCESS_TIMEOUT,
+        check=False,
     )
 
 
 @pytest.fixture(scope="session")
 def management(management_port):
-    """smpmgr on the management port: management("os", "echo", "hello") runs it."""
+    """smpmgr on the management port: management("os", "echo", "hello") runs it, and
+    management("tessera", "password", "write", "0", "--stdin", standard_input="...") writes to its
+    standard input."""
 
-    def run(*arguments: str) -> subprocess.CompletedProcess:
-        return smpmgr(management_port, *arguments)
+    def run(*arguments: str, standard_input: str | None = None) -> subprocess.CompletedProcess:
+        return smpmgr(management_port, *arguments, standard_input=standard_input)
 
     return run
 
