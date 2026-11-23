@@ -101,6 +101,7 @@ PREDEFINED             = "__subsystem=" \
                          "ZBUS_CHAN_ADD_OBS(_chan, _obs, _prio)=" \
                          "MODULE_RUNTIME_DECLARE(_name)=" \
                          "INPUT_CALLBACK_DEFINE(_dev, _callback, _user_data)=" \
+                         "SYS_INIT(_init_fn, _level, _prio)=" \
                          "DT_INST_FOREACH_STATUS_OKAY(_fn)=" \
                          "ZBUS_CHAN_DECLARE(_name)=extern const struct zbus_channel _name" \
                          "ZBUS_CHAN_DEFINE(_name, _type, _validator, _user_data, _observers, _init_val)=const struct zbus_channel _name" \

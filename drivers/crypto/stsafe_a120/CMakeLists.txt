@@ -16,3 +16,6 @@ zephyr_library_sources_ifdef(CONFIG_TESSERA_STSAFE_A120_EMULATOR
   emulator/stsafe_a120_emulator.c
   emulator/stsafe_a120_emulator_symmetric.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_STSAFE_A120_EMULATOR_TEST_PAIRING
+  emulator/stsafe_a120_emulator_test_pairing.c
+)

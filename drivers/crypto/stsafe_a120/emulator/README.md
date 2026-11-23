@@ -275,6 +275,7 @@ sleep lasts at least one tick (30.5 us) longer than asked.
 | `invalid_frames` | Command frames too short, too long or with a wrong CRC |
 | `valid_c_macs` | Commands with a valid C-MAC |
 | `invalid_c_macs` | Commands with a wrong C-MAC |
+| `read_bytes` | Bytes of the data zones returned by Read commands |
 | `supply_on_with_reset_released` | RESET was high when the supply was switched on |
 | `supply_on_before_discharge` | The supply was switched on before VCC fell to 0.3 V |
 | `supply_off_with_reset_released` | RESET was high when the supply was switched off |
@@ -285,6 +286,16 @@ sleep lasts at least one tick (30.5 us) longer than asked.
 access conditions and change rights, empty host key slot, provisioning control fields and command
 authorization of the SPL05 profile, empty private key slots and a new device key, empty symmetric
 key slots with their control fields, standby disabled, no response, no injected fault.
+
+## Test pairing at start-up
+
+With `CONFIG_TESSERA_STSAFE_A120_EMULATOR_TEST_PAIRING`, the emulator starts paired: before
+`main()` runs, `stsafe_a120_emulator_test_pairing.c` writes fixed test host keys (AES-128) in the
+emulated provisioning data and in the host key slot, with the MAC sequence counter at 0, as the
+pairing of a unit in production does. The native_sim images of the end-to-end tests use it
+(`app/usbip_usb_powered.conf`), so that the services use the data zones without a pairing step.
+The keys are public test values; the option needs the emulated provisioning data too, so no image
+of the badge has it.
 
 ## Deviations from the real device
 

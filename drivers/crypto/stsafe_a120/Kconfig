@@ -126,6 +126,19 @@ config TESSERA_STSAFE_A120_EMULATOR
 	  the symmetric key slots (AES-ECB, AES-CCM, AES-GCM, CMAC, HMAC and
 	  HKDF with PSA).
 
+config TESSERA_STSAFE_A120_EMULATOR_TEST_PAIRING
+	bool "Pair the emulated secure element with test host keys at start-up"
+	depends on TESSERA_STSAFE_A120_EMULATOR
+	depends on TESSERA_PROVISIONING_DATA_EMULATED
+	help
+	  For the native_sim images of the end-to-end tests: at start-up,
+	  before main() runs, write fixed test host keys in the emulated
+	  provisioning data and in the host key slot of the emulator, as the
+	  pairing of a unit in production does. The services then use the
+	  data zones of the secure element. The keys are public test values:
+	  the option needs both emulators, so no image of the badge can have
+	  it.
+
 module = TESSERA_STSAFE_A120
 module-str = STSAFE-A120
 source "subsys/logging/Kconfig.template.log_config"

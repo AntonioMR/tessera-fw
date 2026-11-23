@@ -12,3 +12,14 @@ config TESSERA_POWER
 	help
 	  Power source and charger status. Defines the zbus channels of
 	  the module; it runs on the module runtime.
+
+config TESSERA_POWER_SOURCE_USB_AT_START
+	bool "Start on USB power (native_sim test images)"
+	depends on TESSERA_POWER
+	depends on BOARD_NATIVE_SIM
+	help
+	  power_state_channel starts with the USB power source instead of
+	  the battery, as if VBUS were present, so that the application
+	  enters Run on USB power. For the native_sim test images that need
+	  it: native_sim has no VBUS, and nothing publishes the power source
+	  yet.

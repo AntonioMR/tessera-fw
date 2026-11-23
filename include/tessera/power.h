@@ -28,7 +28,10 @@ extern "C" {
 
 /** Power source of the system. */
 enum power_source {
-	/** Li-Po battery. Also the initial value, until the service reads VBUS. */
+	/**
+	 * Li-Po battery. Also the initial value, until the service reads VBUS, except in the
+	 * native_sim test images built with CONFIG_TESSERA_POWER_SOURCE_USB_AT_START.
+	 */
 	POWER_SOURCE_BATTERY,
 	/** USB (VBUS present). */
 	POWER_SOURCE_USB,
