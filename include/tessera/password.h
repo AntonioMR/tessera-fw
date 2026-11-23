@@ -132,7 +132,8 @@ struct password_slot_status {
 struct password_state_message {
 	/**
 	 * false after a fault: the secure element does not answer, or the password area is not
-	 * valid. The next successful access sets it again.
+	 * valid. The next successful access sets it again. The application shows the fault with
+	 * APPLICATION_ERROR_CODE_PASSWORD.
 	 */
 	bool healthy;
 	/**

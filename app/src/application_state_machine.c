@@ -65,6 +65,8 @@ enum application_service {
 	APPLICATION_SERVICE_NFC,
 	/** Input service. */
 	APPLICATION_SERVICE_INPUT_SERVICE,
+	/** Password keyboard service. */
+	APPLICATION_SERVICE_PASSWORD,
 	/** Number of services. */
 	APPLICATION_SERVICE_COUNT,
 };
@@ -94,6 +96,8 @@ static const struct application_service_description
 		[APPLICATION_SERVICE_NFC] = {"nfc", APPLICATION_ERROR_CODE_NFC, true},
 		[APPLICATION_SERVICE_INPUT_SERVICE] = {"input_service",
 						       APPLICATION_ERROR_CODE_INPUT, false},
+		[APPLICATION_SERVICE_PASSWORD] = {"password", APPLICATION_ERROR_CODE_PASSWORD,
+						  false},
 };
 
 /** Event handled by the run functions of the states. */
@@ -1299,7 +1303,9 @@ void application_state_machine_on_usb_transport_state(
 /**
  * @brief Handle a message of password_state_channel.
  *
- * Keeps whether the keyboard is ready and which slots a password gesture would type.
+ * Keeps whether the keyboard is ready and which slots a password gesture would type. A fault of
+ * the password area gives its error code: the service is not essential, so Run goes on degraded,
+ * and the other services keep using the secure element.
  *
  * @param message State of the password keyboard service.
  */
@@ -1307,6 +1313,8 @@ void application_state_machine_on_password_state(const struct password_state_mes
 {
 	application_context.password_keyboard_ready = message->keyboard_ready;
 	application_context.password_typable_slots = message->typable_slots;
+	application_state_machine_on_service_state(APPLICATION_SERVICE_PASSWORD, message->healthy,
+						   false);
 }
 
 /**

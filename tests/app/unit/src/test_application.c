@@ -66,6 +66,8 @@ MODULE_RUNTIME_DEFINE(ble_transport, 20, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVI
 		      false, NULL);
 MODULE_RUNTIME_DEFINE(nfc, 30, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE, false,
 		      NULL);
+MODULE_RUNTIME_DEFINE(password, 40, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE,
+		      false, NULL);
 
 MODULE_RUNTIME_DECLARE(application);
 
@@ -446,6 +448,22 @@ static void test_publish_password_state(bool keyboard_ready, uint8_t typable_slo
 		.keyboard_ready = keyboard_ready,
 		.stored_slots = typable_slots,
 		.typable_slots = typable_slots,
+	};
+
+	zassert_ok(zbus_chan_pub(&password_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish a fault of the password area, as the password keyboard service does, and wait
+ * until the application handled it.
+ */
+static void test_publish_password_area_fault(void)
+{
+	const struct password_state_message message = {
+		.healthy = false,
+		.available = false,
+		.keyboard_ready = true,
 	};
 
 	zassert_ok(zbus_chan_pub(&password_state_channel, &message, TEST_PUBLISH_TIMEOUT));
@@ -1004,6 +1022,30 @@ ZTEST(application, test_password_gesture_is_refused_when_nothing_would_be_typed)
 				 APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0);
 
 	zassert_false(test_last_state()->typing);
+}
+
+ZTEST(application, test_fault_of_the_password_area_runs_degraded)
+{
+	test_restart_ready_to_type();
+
+	/* Not essential: Run goes on, and the gestures are refused, with nothing typable. */
+	test_publish_password_area_fault();
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_PASSWORD);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_PASSWORD);
+	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_REFUSED,
+				 APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0);
+
+	/* The lowest priority: a fault of another module shows its own code. */
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_OFF, false);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_BLE);
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_ADVERTISING, true);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_PASSWORD);
+
+	/* The next successful access of the service clears the fault. */
+	test_publish_password_state(true, BIT(0));
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
 }
 
 ZTEST(application, test_typing_mode_ends_when_the_usb_device_is_not_configured)

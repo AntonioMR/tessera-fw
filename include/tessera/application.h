@@ -80,6 +80,11 @@ enum application_error_code {
 	APPLICATION_ERROR_CODE_NFC = 5,
 	/** Input service. */
 	APPLICATION_ERROR_CODE_INPUT = 6,
+	/**
+	 * Password keyboard service: the password area of the secure element does not answer or
+	 * is not valid. The secure element stays in use for the other services.
+	 */
+	APPLICATION_ERROR_CODE_PASSWORD = 7,
 };
 
 /** Message of application_state_channel. */

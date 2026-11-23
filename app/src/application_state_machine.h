@@ -115,7 +115,9 @@ void application_state_machine_on_usb_transport_state(
 /**
  * @brief Handle a message of password_state_channel.
  *
- * Keeps whether the keyboard is ready and which slots a password gesture would type.
+ * Keeps whether the keyboard is ready and which slots a password gesture would type. A fault of
+ * the password area gives its error code: the service is not essential, so Run goes on degraded,
+ * and the other services keep using the secure element.
  *
  * @param message State of the password keyboard service.
  */
