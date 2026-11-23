@@ -87,9 +87,13 @@ TYPED_KEYS_WITH_CAPS_LOCK = [
 PASSWORD_ONLY_WITH_THE_PHONE = "Zq7-Wt4"
 PASSWORDS = (PASSWORD, PASSWORD[:-OMITTED], PASSWORD_ONLY_WITH_THE_PHONE)
 
-# Logged by the application.
-PASSWORD_OUTCOME = r"Password of slot {slot} (not )?typed"
-GESTURE_REFUSED = r"Gesture refused: type the password of slot {slot}"
+# Logged by the Input service once a gesture is recognised: its sequence of presses has ended, so
+# the presses of the next test start a new one.
+GESTURE_RECOGNISED = r"input_service: Gesture: {gesture} on BOOT"
+# Logged by the application. The password keyboard service logs the same outcome text first: the
+# module prefix tells them apart, so that no outcome line is left for the next test.
+PASSWORD_OUTCOME = r"application: Password of slot {slot} (not )?typed"
+GESTURE_REFUSED = r"application: Gesture refused: type the password of slot {slot}"
 LOG_TIMEOUT = 10.0  # seconds
 EVENT_DEVICE_TIMEOUT = 10.0
 # The events of a typing have all arrived once none has come for this long.
@@ -306,6 +310,7 @@ def keyboard(usb_device):
 def type_slot_0(dut, keyboard) -> None:
     """Make the gesture of slot 0 and wait for its outcome and for its last key events."""
     password_gesture(dut)
+    wait_for_log(dut, GESTURE_RECOGNISED.format(gesture="password gesture"))
     lines = wait_for_log(dut, PASSWORD_OUTCOME.format(slot=0))
     assert "not typed" not in lines[-1], lines[-1]
     keyboard.wait_until_quiet()
@@ -342,6 +347,7 @@ def test_password_typed_only_with_the_trusted_phone_is_refused_without_it(
     """A slot that leaves out no character types nothing while the trusted phone is not
     connected: the application refuses the gesture."""
     second_password_gesture(dut)
+    wait_for_log(dut, GESTURE_RECOGNISED.format(gesture="second password gesture"))
     wait_for_log(dut, GESTURE_REFUSED.format(slot=1))
     keyboard.wait_until_quiet()
 
