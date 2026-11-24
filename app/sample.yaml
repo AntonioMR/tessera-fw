@@ -78,8 +78,9 @@ tests:
     timeout: 400
 
   # The application in Run on USB power, with a paired secure element and the shell that presses
-  # BOOT: the password keyboard types a password on the gesture.
-  tessera.application.usbip.password:
+  # BOOT: the password keyboard types a password on the gesture, and a short press confirms the
+  # upload window for an image upload.
+  tessera.application.usbip.usb_powered:
     platform_allow:
       - native_sim
     integration_platforms:

@@ -39,7 +39,7 @@ and the same commands.
 | clang, clang-tidy, cppcheck | Ubuntu 24.04 | Analyzers run by CodeChecker |
 | Doxygen | 1.15.0 | API documentation, the version of the Zephyr documentation of NCS v3.4.1 |
 | Graphviz | Ubuntu 24.04 | Diagrams of the API documentation, drawn by Doxygen with `dot` |
-| imgtool | from the NCS sources (`deps/bootloader/mcuboot/scripts/`) | Image signing, used by the build |
+| imgtool | from the NCS sources (`deps/bootloader/mcuboot/scripts/`) | Image signing, used by the build and by the image upload tests (`tests/usbip/`) |
 
 The Python packages of the repository scripts are pinned in `scripts/requirements-*.txt`, the
 other test tools in `.devcontainer/requirements-image.txt` and the static analysis tools in

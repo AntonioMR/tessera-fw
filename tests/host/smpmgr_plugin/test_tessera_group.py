@@ -60,7 +60,8 @@ def test_group_error_is_described_by_its_name(tessera_group):
 
 def test_error_codes_match_the_firmware(tessera_group):
     assert [error.value for error in tessera_group.VCardGroupError] == list(range(8))
-    assert [error.value for error in tessera_group.SystemGroupError] == [0, 1]
+    assert [error.value for error in tessera_group.SystemGroupError] == [0, 1, 2]
+    assert [status.value for status in tessera_group.UploadWindowStatus] == list(range(6))
     assert [error.value for error in tessera_group.PasswordGroupError] == list(range(14))
 
 
@@ -166,3 +167,52 @@ def test_password_commands_are_in_the_plugin(tessera_group):
     names = {command.name for command in tessera_group.password_app.registered_commands}
 
     assert names == {"list", "write", "clear", "clear-all"}
+
+
+@pytest.mark.verifies("FW-15")
+def test_upload_window_request_and_read_are_command_1_of_the_system_group(tessera_group):
+    write = tessera_group.UploadWindowWrite()
+    read = tessera_group.UploadWindowRead()
+
+    assert header(write) == (SMP_OPERATION_WRITE, SMP_VERSION_2, 100, 1)
+    assert payload(write) == {}
+    assert header(read) == (SMP_OPERATION_READ, SMP_VERSION_2, 100, 1)
+    assert payload(read) == {}
+
+
+@pytest.mark.verifies("FW-15")
+def test_upload_window_read_gives_the_window_and_the_request_status(tessera_group):
+    response = tessera_group.UploadWindowReadResponse.loads(
+        response_bytes(1, 100, 1, {"open": True, "request": 2})
+    )
+
+    assert response.open
+    assert response.request == tessera_group.UploadWindowStatus.CONFIRMED
+    assert tessera_group.describe_upload_window(response) == (
+        "Upload window open, last request: confirmed"
+    )
+
+
+def test_upload_window_status_of_a_timed_out_request(tessera_group):
+    response = tessera_group.UploadWindowReadResponse.loads(
+        response_bytes(1, 100, 1, {"open": False, "request": 4})
+    )
+
+    assert tessera_group.describe_upload_window(response) == (
+        "Upload window closed, last request: timed out"
+    )
+
+
+def test_busy_upload_window_request_is_described(tessera_group):
+    payload_bytes = cbor2.dumps({"err": {"group": 100, "rc": 2}})
+    response_header = SMP_HEADER.pack(3 | SMP_VERSION_2, 0, len(payload_bytes), 100, 0, 1)
+
+    response = tessera_group.SystemErrorV2.loads(response_header + payload_bytes)
+
+    assert tessera_group.describe_error(response) == "group 100 error BUSY"
+
+
+def test_upload_window_commands_are_in_the_plugin(tessera_group):
+    names = {command.name for command in tessera_group.upload_window_app.registered_commands}
+
+    assert names == {"open", "status"}

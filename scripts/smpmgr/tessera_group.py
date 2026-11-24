@@ -11,7 +11,7 @@ come with an equals sign and before the command:
 
 Groups and commands of the badge (SMP, the protocol of MCUmgr):
 
-- system, group 100: bootloader (command 0, write).
+- system, group 100: bootloader (command 0, write), upload window (command 1, read and write).
 - vCard, group 101: the vCard of the NFC tag (command 0, read and write).
 - password, group 102: the password slots, never their passwords: slots (command 0, read),
   password (1, write), clear (2, write), clear all (3, write).
@@ -19,6 +19,10 @@ Groups and commands of the badge (SMP, the protocol of MCUmgr):
 The badge receives messages of up to 640 bytes, enough for a whole vCard. Without --line-length
 or --line-buffers, smpmgr sends at most two lines of 128 bytes, about 170 bytes of message, so
 these commands then send up to six lines, as many as the badge buffers.
+
+Image uploads use the image group of smpmgr itself, while the upload window is open: open it with
+`tessera upload-window open` and a short press on a button of the badge, then run
+`smpmgr --line-buffers 6 image upload FILE`. A completed upload closes the window.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import sys
+import time
 from enum import IntEnum, unique
 from pathlib import Path
 from typing import Annotated, cast
@@ -42,6 +47,7 @@ SYSTEM_GROUP = 100
 VCARD_GROUP = 101
 PASSWORD_GROUP = 102
 BOOTLOADER_COMMAND = 0
+UPLOAD_WINDOW_COMMAND = 1
 VCARD_COMMAND = 0
 PASSWORD_SLOTS_COMMAND = 0
 PASSWORD_COMMAND = 1
@@ -57,6 +63,12 @@ PASSWORD_SIZE_MAX = 128
 """Largest password in UTF-8, in bytes (64 characters of the layouts)."""
 LAYOUTS = {"es-ES": 0, "en-US": 1}
 """Keyboard layouts of the hosts, by name: Spanish (Spain), English (United States)."""
+UPLOAD_WINDOW_WAIT = 40.0
+"""Longest wait for the user to answer an upload window request, in seconds: above the 30 s
+confirmation timeout of the badge."""
+UPLOAD_WINDOW_POLL_INTERVAL = 0.5
+"""Time between two reads of the upload window while the request waits for the user, in
+seconds."""
 
 
 @unique
@@ -66,6 +78,27 @@ class SystemGroupError(IntEnum):
     OK = 0
     UNKNOWN = 1
     """The request could not be handed to the application."""
+    BUSY = 2
+    """Another request waits for a confirmation of the user: try again later."""
+
+
+@unique
+class UploadWindowStatus(IntEnum):
+    """Status of the last upload window request."""
+
+    NONE = 0
+    """No request since the start-up of the badge."""
+    PENDING = 1
+    """The request waits for the user."""
+    CONFIRMED = 2
+    """The user confirmed it: the window opened."""
+    REJECTED = 3
+    """The user rejected it."""
+    TIMED_OUT = 4
+    """The user did not answer in time."""
+    CANCELLED = 5
+    """Cancelled: the badge left normal operation or changed power source, or the host
+    unconfigured the USB device."""
 
 
 @unique
@@ -180,6 +213,39 @@ class BootloaderWriteResponse(smpmessage.WriteResponse):
 
     _GROUP_ID = SYSTEM_GROUP
     _COMMAND_ID = BOOTLOADER_COMMAND
+
+
+class UploadWindowWriteRequest(smpmessage.WriteRequest):
+    """Ask the user to confirm the upload window on a button."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = UPLOAD_WINDOW_COMMAND
+
+
+class UploadWindowWriteResponse(smpmessage.WriteResponse):
+    """The request waits for the user: the response does not wait."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = UPLOAD_WINDOW_COMMAND
+
+
+class UploadWindowReadRequest(smpmessage.ReadRequest):
+    """Read the upload window and the status of the last request."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = UPLOAD_WINDOW_COMMAND
+
+
+class UploadWindowReadResponse(smpmessage.ReadResponse):
+    """The upload window and the status of the last request."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = UPLOAD_WINDOW_COMMAND
+
+    open: bool
+    """The window is open: the badge accepts image uploads."""
+    request: int
+    """Status of the last request, a value of UploadWindowStatus."""
 
 
 class VCardReadRequest(smpmessage.ReadRequest):
@@ -310,6 +376,22 @@ class BootloaderWrite(BootloaderWriteRequest):
     _ErrorV2 = SystemErrorV2
 
 
+class UploadWindowWrite(UploadWindowWriteRequest):
+    """Upload window request, with its responses for smpclient."""
+
+    _Response = UploadWindowWriteResponse
+    _ErrorV1 = SystemErrorV1
+    _ErrorV2 = SystemErrorV2
+
+
+class UploadWindowRead(UploadWindowReadRequest):
+    """Upload window read, with its responses for smpclient."""
+
+    _Response = UploadWindowReadResponse
+    _ErrorV1 = SystemErrorV1
+    _ErrorV2 = SystemErrorV2
+
+
 class VCardRead(VCardReadRequest):
     """vCard read, with its responses for smpclient."""
 
@@ -362,6 +444,11 @@ app = typer.Typer(
     name="tessera",
     help="Command groups of the Tessera badge: system (100), vCard (101) and password (102).",
 )
+upload_window_app = typer.Typer(
+    name="upload-window",
+    help="The upload window (group 100): image uploads only while the user opened it.",
+)
+app.add_typer(upload_window_app)
 vcard_app = typer.Typer(name="vcard", help="The vCard of the NFC tag (group 101).")
 app.add_typer(vcard_app)
 password_app = typer.Typer(
@@ -389,6 +476,13 @@ def describe_error(response: smperror.ErrorV1 | smperror.ErrorV2) -> str:
     return f"SMP error {response.rc.name}"
 
 
+def refuse_on_error(response: smpmessage.Response) -> None:
+    """Exit with status 1 if the response is an error."""
+    if error(response):
+        typer.echo(f"Refused: {describe_error(response)}", err=True)
+        raise typer.Exit(code=1)
+
+
 def send(context: typer.Context, request: smpmessage.Request) -> smpmessage.Response:
     """Send a request to the badge and return its response; exit with status 1 on an error."""
     client = badge_client(context)
@@ -398,9 +492,7 @@ def send(context: typer.Context, request: smpmessage.Request) -> smpmessage.Resp
         return await smp_request(client, request)  # type: ignore[arg-type]
 
     response = asyncio.run(exchange())
-    if error(response):
-        typer.echo(f"Refused: {describe_error(response)}", err=True)
-        raise typer.Exit(code=1)
+    refuse_on_error(response)
     return response
 
 
@@ -409,6 +501,59 @@ def bootloader(context: typer.Context) -> None:
     """Ask the badge to reboot into the bootloader, which it does only with USB power."""
     send(context, BootloaderWrite())
     typer.echo("Bootloader requested")
+
+
+def describe_upload_window(response: UploadWindowReadResponse) -> str:
+    """Text of the upload window and of the status of its last request."""
+    window = "open" if response.open else "closed"
+    try:
+        status = UploadWindowStatus(response.request).name.lower().replace("_", " ")
+    except ValueError:
+        status = str(response.request)
+    return f"Upload window {window}, last request: {status}"
+
+
+@upload_window_app.command("open")
+def upload_window_open(
+    context: typer.Context,
+    wait: Annotated[
+        bool,
+        typer.Option(help="Wait for the answer of the user, and exit with 1 unless confirmed."),
+    ] = True,
+) -> None:
+    """Ask the user to open the upload window: a short press on a button of the badge confirms,
+    a multiple press rejects."""
+    client = badge_client(context)
+
+    async def request_window() -> UploadWindowReadResponse | None:
+        await connect_with_spinner(client)
+        refuse_on_error(await smp_request(client, UploadWindowWrite()))  # type: ignore[arg-type]
+        if not wait:
+            return None
+        typer.echo("Confirm on the badge: a short press on a button (a multiple press rejects)")
+        deadline = time.monotonic() + UPLOAD_WINDOW_WAIT
+        while True:
+            response = await smp_request(client, UploadWindowRead())  # type: ignore[arg-type]
+            refuse_on_error(response)
+            state = cast(UploadWindowReadResponse, response)
+            if state.request != UploadWindowStatus.PENDING or time.monotonic() > deadline:
+                return state
+            await asyncio.sleep(UPLOAD_WINDOW_POLL_INTERVAL)
+
+    state = asyncio.run(request_window())
+    if state is None:
+        typer.echo("Upload window requested")
+        return
+    typer.echo(describe_upload_window(state))
+    if not state.open or state.request != UploadWindowStatus.CONFIRMED:
+        raise typer.Exit(code=1)
+
+
+@upload_window_app.command("status")
+def upload_window_status(context: typer.Context) -> None:
+    """Show whether the upload window is open, and the status of its last request."""
+    response = cast(UploadWindowReadResponse, send(context, UploadWindowRead()))
+    typer.echo(describe_upload_window(response))
 
 
 @vcard_app.command()

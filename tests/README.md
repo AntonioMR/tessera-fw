@@ -101,10 +101,15 @@ badge plugged into a USB port.
 - The scenario `tessera.application.usbip.error` builds the application for another hardware
   revision: the self-test fails and the application enters the Error state. It runs only the
   tests marked `error_state`.
-- The scenario `tessera.application.usbip.password` adds `app/native_sim_shell.conf`, so that the
-  tests press BOOT, and `app/usbip_usb_powered.conf`: the application starts on USB power, and
-  the secure element is paired with test host keys at start-up. It runs only the tests marked
-  `usb_powered`, and the first scenario all the others.
+- `test_upload_window.py`: the upload window of image management. smpmgr requests the window,
+  the test confirms or rejects it with BOOT, then uploads a test image signed with the imgtool of
+  MCUboot (without a key) to the secondary slot of the flash simulator. Uploads are refused while
+  the window is closed, and a completed upload closes it.
+- The scenario `tessera.application.usbip.usb_powered` adds `app/native_sim_shell.conf`, so that
+  the tests press BOOT, and `app/usbip_usb_powered.conf`: the application starts on USB power,
+  the secure element is paired with test host keys at start-up, and the user confirmation and
+  the upload window are short. It runs only the tests marked `usb_powered`, and the first
+  scenario all the others.
 - Tests marked `reboots_device` end the firmware instance that the session shares, and run last.
 
 They need:
@@ -125,7 +130,7 @@ them, and `-e usbip` leaves them out.
 
 ```bash
 west twister -T firmware/app -p native_sim -s tessera.application.usbip \
-  -s tessera.application.usbip.error -s tessera.application.usbip.password --outdir twister-out
+  -s tessera.application.usbip.error -s tessera.application.usbip.usb_powered --outdir twister-out
 ```
 
 A manual session, for example to try a host tool on the device:
@@ -146,6 +151,16 @@ The serial port is the one that Linux created for the management interface (`ls
 /sys/bus/usb/devices/<bus ID>:*/tty`). smpmgr takes `--plugin-path` with an equals sign, before
 the command. With the plugin and without `--line-length` or `--line-buffers`, the badge commands
 send messages of up to six lines, as many as the badge buffers: enough for a whole vCard.
+
+An image upload needs the upload window, confirmed with a short press on BOOT: build with
+`app/native_sim_shell.conf` too, and type `input report 1 11 1` then `input report 1 11 0` on
+the standard input of the firmware while `tessera upload-window open` waits. smpmgr uploads with
+its own image group, which needs `--line-buffers 6`; over USB/IP it takes about 1 s per KB.
+
+```bash
+smpmgr --port /dev/ttyACM0 --plugin-path=firmware/scripts/smpmgr tessera upload-window open
+smpmgr --port /dev/ttyACM0 --line-buffers 6 image upload image.bin
+```
 
 Limitations:
 
@@ -169,6 +184,9 @@ Limitations:
   response, and the reset tests detach the device as soon as smpmgr has ended. In a manual
   session, detach the device before the firmware reboots.
 - The USB host stack and the USB/IP server of Zephyr are experimental.
+- Each SMP request takes about 110 ms plus 0.6 ms per byte over USB/IP, an effect of the TCP
+  connection, not of the firmware: an image upload goes at about 1.2 kB/s. The speed on the badge
+  is measured on hardware.
 - Native simulator offloaded sockets (NSOS) cannot carry USB/IP: a connection blocks the whole
   simulation in a host `recv()`. `usbip.conf` uses the TAP interface instead.
 - A device left attached after a crash: `sudo firmware/scripts/usbip_device.sh detach`. When the

@@ -5,7 +5,7 @@
 """The password keyboard over USB/IP: the passwords that the BOOT gestures type, as Linux reads
 them.
 
-Scenario tessera.application.usbip.password (marker usb_powered): the application runs on USB
+Scenario tessera.application.usbip.usb_powered (marker usb_powered): the application runs on USB
 power with a paired secure element, and the tests press BOOT with the `input report` shell
 command. The keyboard reports reach the HID driver of Linux, and the tests read the key events of
 its event device (evdev). The trusted phone is never connected in this image: the badge types a
@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 import pytest
+from boot_button import password_gesture, second_password_gesture
 
 pytestmark = pytest.mark.usb_powered
 
@@ -51,16 +52,6 @@ KEY_RIGHTALT = 100
 SHIFT_KEYS = {KEY_LEFTSHIFT, KEY_RIGHTSHIFT}
 MODIFIER_KEYS = SHIFT_KEYS | {KEY_RIGHTALT}
 BOOT_KEYBOARD = "03/01/01"  # HID, boot interface, keyboard protocol
-
-# BOOT through the shell: key event type (EV_KEY) and its zephyr,code, INPUT_KEY_0
-# (app/boards/native_sim.overlay).
-BOOT_KEY_CODE = 11
-SHORT_PRESS = 0.1  # seconds
-# Below the sequence gap of the gestures (CONFIG_TESSERA_INPUT_SERVICE_SEQUENCE_GAP_MS, 400 ms).
-GAP = 0.2
-# Above the sequence gap, below the pause of the password gesture
-# (CONFIG_TESSERA_INPUT_SERVICE_PASSWORD_PAUSE_MS, 1500 ms).
-PAUSE = 0.8
 
 # Slot 0: Spanish (Spain), the last 3 characters left out, Enter after the complete password.
 PASSWORD = "Ab1-ñ*xyz"
@@ -113,40 +104,6 @@ def wait_for_log(dut, regex: str) -> list[str]:
         for password in PASSWORDS:
             assert password not in line, "a password in the log"
     return lines
-
-
-def report_boot(dut, pressed: bool) -> None:
-    """Report a change of BOOT to the input subsystem of the firmware."""
-    dut.write(f"input report {EV_KEY} {BOOT_KEY_CODE} {1 if pressed else 0}\n".encode())
-
-
-def press_boot(dut) -> None:
-    """A short press of BOOT."""
-    report_boot(dut, True)
-    time.sleep(SHORT_PRESS)
-    report_boot(dut, False)
-
-
-def double_press_boot(dut) -> None:
-    """Two short presses of BOOT, within the sequence gap."""
-    press_boot(dut)
-    time.sleep(GAP)
-    press_boot(dut)
-
-
-def password_gesture(dut) -> None:
-    """The password gesture of BOOT: a double press, a pause, a press. Types slot 0."""
-    double_press_boot(dut)
-    time.sleep(PAUSE)
-    press_boot(dut)
-
-
-def second_password_gesture(dut) -> None:
-    """The second password gesture of BOOT: a double press, a pause, a double press. Types
-    slot 1."""
-    double_press_boot(dut)
-    time.sleep(PAUSE)
-    double_press_boot(dut)
 
 
 def keyboard_event_device(usb_device) -> Path:

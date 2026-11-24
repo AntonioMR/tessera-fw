@@ -16,7 +16,7 @@ The set-up of the host is in tests/README.md. Without it the tests are skipped, 
 Three scenarios run these tests: tessera.application.usbip, with the application in Run on
 battery; tessera.application.usbip.error, built for another hardware revision so that the
 application enters the Error state at start-up (marker error_state); and
-tessera.application.usbip.password, with the application in Run on USB power, a paired secure
+tessera.application.usbip.usb_powered, with the application in Run on USB power, a paired secure
 element and the shell that presses BOOT (marker usb_powered). One firmware instance with USB/IP
 can run at a time (it needs the TAP interface and port 3240): each session takes a lock first.
 """
@@ -49,6 +49,7 @@ SMPMGR = "smpmgr"
 SMPMGR_PLUGIN_DIRECTORY = REPOSITORY_ROOT / "scripts" / "smpmgr"
 SMPMGR_RESPONSE_TIMEOUT = 5.0  # seconds, for each request
 SMPMGR_PROCESS_TIMEOUT = 60.0
+SMPMGR_ENVIRONMENT = {**os.environ, "PYTHONUTF8": "1"}
 
 
 def pytest_configure(config):
@@ -215,17 +216,11 @@ def management_port(usb_device) -> str:
     pytest.fail("no serial port for the management interface")
 
 
-def smpmgr(
-    port: str, *arguments: str, standard_input: str | None = None
-) -> subprocess.CompletedProcess:
-    """Run smpmgr on the management port, with the plugin of the badge groups.
-
-    standard_input is written to its standard input, in UTF-8 whatever the locale: a password
-    goes there, never in the arguments.
-    """
+def smpmgr_command(port: str, *arguments: str) -> list[str]:
+    """Command line of smpmgr on the management port, with the plugin of the badge groups."""
     if shutil.which(SMPMGR) is None:
         unavailable("smpmgr is not installed (development image)")
-    command = [
+    return [
         SMPMGR,
         "--port",
         port,
@@ -234,13 +229,23 @@ def smpmgr(
         f"--plugin-path={SMPMGR_PLUGIN_DIRECTORY}",
         *arguments,
     ]
+
+
+def smpmgr(
+    port: str, *arguments: str, standard_input: str | None = None
+) -> subprocess.CompletedProcess:
+    """Run smpmgr on the management port, with the plugin of the badge groups.
+
+    standard_input is written to its standard input, in UTF-8 whatever the locale: a password
+    goes there, never in the arguments.
+    """
     return subprocess.run(
-        command,
+        smpmgr_command(port, *arguments),
         input=standard_input,
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env={**os.environ, "PYTHONUTF8": "1"},
+        env=SMPMGR_ENVIRONMENT,
         timeout=SMPMGR_PROCESS_TIMEOUT,
         check=False,
     )
@@ -256,6 +261,32 @@ def management(management_port):
         return smpmgr(management_port, *arguments, standard_input=standard_input)
 
     return run
+
+
+@pytest.fixture
+def management_in_background(management_port):
+    """smpmgr on the management port, started without waiting for it, for a command that waits
+    for the user: management_in_background("tessera", "upload-window", "open") returns the
+    process, ended at the end of the test if it still runs."""
+    processes: list[subprocess.Popen] = []
+
+    def start(*arguments: str) -> subprocess.Popen:
+        process = subprocess.Popen(
+            smpmgr_command(management_port, *arguments),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env=SMPMGR_ENVIRONMENT,
+        )
+        processes.append(process)
+        return process
+
+    yield start
+    for process in processes:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
 
 @pytest.fixture
