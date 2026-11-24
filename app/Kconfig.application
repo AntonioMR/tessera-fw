@@ -45,6 +45,24 @@ config TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S
 	  Time without activity on battery before the device enters System
 	  OFF, in seconds. 0 disables the timeout.
 
+config TESSERA_APPLICATION_CONFIRMATION_TIMEOUT_S
+	int "Wait for a user confirmation"
+	default 30
+	range 1 300
+	help
+	  Time a request waits for the confirm or reject gesture of the
+	  user, in seconds. The default is the longest wait of the
+	  requesters: the pairing timeout of the BLE Security Manager and
+	  the user-presence wait of CTAP.
+
+config TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S
+	int "Upload window"
+	default 300
+	range 1 3600
+	help
+	  Time the image upload window stays open after the user confirms
+	  the request, in seconds, unless an upload completes first.
+
 module = TESSERA_APPLICATION
 module-str = Application
 source "subsys/logging/Kconfig.template.log_config"

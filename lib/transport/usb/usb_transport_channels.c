@@ -26,7 +26,9 @@ BUILD_ASSERT(sizeof(struct usb_transport_state_message) <=
 /** State of the USB device. Published by the USB transport only. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 ZBUS_CHAN_DEFINE(usb_transport_state_channel, struct usb_transport_state_message, NULL, NULL,
-		 ZBUS_OBSERVERS_EMPTY, ZBUS_MSG_INIT(.state = USB_TRANSPORT_STATE_DETACHED));
+		 ZBUS_OBSERVERS_EMPTY,
+		 ZBUS_MSG_INIT(.state = USB_TRANSPORT_STATE_DETACHED,
+			       .confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE));
 
 BUILD_ASSERT(sizeof(struct management_request_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,

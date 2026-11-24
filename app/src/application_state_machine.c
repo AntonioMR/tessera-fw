@@ -185,6 +185,15 @@ struct application_state_machine_context {
 	uint8_t password_typable_slots;
 	/** Typing user mode: a password is being typed. */
 	bool typing;
+	/** Request last announced by each requester, indexed by its requester. */
+	enum application_confirmation_request
+		announced_requests[APPLICATION_CONFIRMATION_REQUESTER_COUNT];
+	/** Requester of the pending confirmation, NONE without one. */
+	enum application_confirmation_requester confirmation_requester;
+	/** Request of the pending confirmation, NONE without one. */
+	enum application_confirmation_request confirmation_request;
+	/** Upload window user mode: the transports accept image uploads. */
+	bool upload_window_open;
 	/** Facts of each service. */
 	struct application_service_facts facts[APPLICATION_SERVICE_COUNT];
 	/** Lifecycle state to publish. */
@@ -211,6 +220,10 @@ static struct application_state_machine_context application_context;
 static struct module_runtime_delayable_work application_inactivity_work;
 /** Quiesce timeout of the transient states. */
 static struct module_runtime_delayable_work application_quiesce_work;
+/** Timeout of the pending confirmation. */
+static struct module_runtime_delayable_work application_confirmation_work;
+/** Timeout of the upload window. */
+static struct module_runtime_delayable_work application_upload_window_work;
 /** States of the state machine, defined after their functions. */
 static const struct smf_state application_states[APPLICATION_STATE_COUNT];
 
@@ -363,20 +376,25 @@ static void application_state_machine_publish(void)
 		.run_substate = application_context.run_substate,
 		.error_code = application_state_machine_error_code(),
 		.quarantined_modules = application_context.startup.quarantined_modules,
-		.upload_window_open = false,
+		.confirmation_requester = application_context.confirmation_requester,
+		.confirmation_request = application_context.confirmation_request,
+		.upload_window_open = application_context.upload_window_open,
 		.typing = application_context.typing,
 	};
 	state_changed = (message.lifecycle_state != previous->lifecycle_state) ||
 			(message.run_substate != previous->run_substate);
 	fault_changed = (message.error_code != previous->error_code) ||
 			(message.quarantined_modules != previous->quarantined_modules);
-	mode_changed = (message.typing != previous->typing);
+	mode_changed = (message.typing != previous->typing) ||
+		       (message.confirmation_requester != previous->confirmation_requester) ||
+		       (message.confirmation_request != previous->confirmation_request) ||
+		       (message.upload_window_open != previous->upload_window_open);
 
 	if (application_context.published && !state_changed && !fault_changed && !mode_changed) {
 		return;
 	}
 
-	if (application_context.published && mode_changed) {
+	if (application_context.published && (message.typing != previous->typing)) {
 		LOG_INF("Typing %s", message.typing ? "started" : "ended");
 	}
 
@@ -409,7 +427,176 @@ static void application_state_machine_publish(void)
 }
 
 /**
+ * @brief Publish an event on application_event_channel.
+ *
+ * @param message Event.
+ */
+static void application_state_machine_publish_event(const struct application_event_message *message)
+{
+	const int result = zbus_chan_pub(&application_event_channel, message,
+					 APPLICATION_STATE_PUBLISH_TIMEOUT);
+
+	if (result < 0) {
+		LOG_ERR("Cannot publish the application event (%d)", result);
+	}
+}
+
+/**
+ * @brief Name of a confirmation request, for the log.
+ *
+ * @param request Confirmation request.
+ *
+ * @return Name.
+ */
+static const char *
+application_state_machine_request_name(enum application_confirmation_request request)
+{
+	switch (request) {
+	case APPLICATION_CONFIRMATION_REQUEST_NONE:
+		return "none";
+	case APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW:
+		return "upload window";
+	default:
+		return "unknown";
+	}
+}
+
+/**
+ * @brief Name of a confirmation outcome, for the log.
+ *
+ * @param outcome Event type of a confirmation outcome.
+ *
+ * @return Name.
+ */
+static const char *application_state_machine_outcome_name(enum application_event_type outcome)
+{
+	switch (outcome) {
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED:
+		return "confirmed";
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED:
+		return "rejected";
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_TIMED_OUT:
+		return "timed out";
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED:
+		return "cancelled";
+	default:
+		return "unknown";
+	}
+}
+
+/**
+ * @brief Open the upload window, or restart its timeout if it is open. Does not publish the
+ * state.
+ */
+static void application_state_machine_open_upload_window(void)
+{
+	application_context.upload_window_open = true;
+	(void)module_runtime_delayable_work_reschedule(
+		&application_upload_window_work,
+		K_SECONDS(CONFIG_TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S));
+	LOG_INF("Upload window open for %d s", CONFIG_TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S);
+}
+
+/**
+ * @brief Close the upload window if it is open. Does not publish the state.
+ *
+ * @param reason Why the window closes, for the log.
+ */
+static void application_state_machine_close_upload_window(const char *reason)
+{
+	if (!application_context.upload_window_open) {
+		return;
+	}
+
+	application_context.upload_window_open = false;
+	(void)module_runtime_delayable_work_cancel(&application_upload_window_work);
+	LOG_INF("Upload window closed: %s", reason);
+}
+
+/**
+ * @brief Clear the pending confirmation and stop its timeout. Does not publish the state.
+ */
+static void application_state_machine_clear_confirmation(void)
+{
+	application_context.confirmation_requester = APPLICATION_CONFIRMATION_REQUESTER_NONE;
+	application_context.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE;
+	(void)module_runtime_delayable_work_cancel(&application_confirmation_work);
+}
+
+/**
+ * @brief Publish the outcome of a confirmation for its requester and apply it.
+ *
+ * A confirmed upload window request opens the upload window: the application owns it. The
+ * outcome comes before the state, as for the gestures. Does not publish the state.
+ *
+ * @param requester Requester of the request.
+ * @param request   Request.
+ * @param outcome   One of the APPLICATION_EVENT_TYPE_CONFIRMATION_* types.
+ * @param action    Gesture action that gave the outcome, APPLICATION_GESTURE_ACTION_NONE for a
+ *                  timeout or a cancellation.
+ */
+static void
+application_state_machine_publish_outcome(enum application_confirmation_requester requester,
+					  enum application_confirmation_request request,
+					  enum application_event_type outcome,
+					  enum application_gesture_action action)
+{
+	const struct application_event_message message = {
+		.type = outcome,
+		.action = action,
+		.confirmation_requester = requester,
+		.confirmation_request = request,
+	};
+
+	LOG_INF("Confirmation %s: %s", application_state_machine_outcome_name(outcome),
+		application_state_machine_request_name(request));
+	application_state_machine_publish_event(&message);
+
+	if ((outcome == APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED) &&
+	    (request == APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW)) {
+		application_state_machine_open_upload_window();
+	}
+}
+
+/**
+ * @brief End the pending confirmation with an outcome. Does not publish the state.
+ *
+ * @param outcome One of the APPLICATION_EVENT_TYPE_CONFIRMATION_* types.
+ * @param action  Gesture action that gave the outcome, APPLICATION_GESTURE_ACTION_NONE for a
+ *                timeout or a cancellation.
+ */
+static void application_state_machine_end_confirmation(enum application_event_type outcome,
+						       enum application_gesture_action action)
+{
+	const enum application_confirmation_requester requester =
+		application_context.confirmation_requester;
+	const enum application_confirmation_request request =
+		application_context.confirmation_request;
+
+	if (requester == APPLICATION_CONFIRMATION_REQUESTER_NONE) {
+		return;
+	}
+
+	application_state_machine_clear_confirmation();
+	application_state_machine_publish_outcome(requester, request, outcome, action);
+}
+
+/**
+ * @brief End the pending confirmation and the upload window, at a change of the lifecycle state
+ * or of the Run substate. Does not publish the state.
+ */
+static void application_state_machine_end_user_modes(void)
+{
+	application_state_machine_end_confirmation(APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
+						   APPLICATION_GESTURE_ACTION_NONE);
+	application_state_machine_close_upload_window("state changed");
+}
+
+/**
  * @brief Set the state to publish and publish it.
+ *
+ * A change of the lifecycle state or of the Run substate (the power source) ends the pending
+ * confirmation and closes the upload window first.
  *
  * @param lifecycle_state Lifecycle state.
  * @param run_substate    Run substate.
@@ -417,6 +604,11 @@ static void application_state_machine_publish(void)
 static void application_state_machine_enter(enum application_lifecycle_state lifecycle_state,
 					    enum application_run_substate run_substate)
 {
+	if ((lifecycle_state != application_context.lifecycle_state) ||
+	    (run_substate != application_context.run_substate)) {
+		application_state_machine_end_user_modes();
+	}
+
 	application_context.lifecycle_state = lifecycle_state;
 	application_context.run_substate = run_substate;
 	application_state_machine_publish();
@@ -936,6 +1128,33 @@ static void application_state_machine_quiesce_expired(struct module_runtime_dela
 }
 
 /**
+ * @brief Confirmation timer: no gesture confirmed or rejected the pending request in time.
+ *
+ * @param work Confirmation work item.
+ */
+static void
+application_state_machine_confirmation_expired(struct module_runtime_delayable_work *work)
+{
+	ARG_UNUSED(work);
+	application_state_machine_end_confirmation(APPLICATION_EVENT_TYPE_CONFIRMATION_TIMED_OUT,
+						   APPLICATION_GESTURE_ACTION_NONE);
+	application_state_machine_publish();
+}
+
+/**
+ * @brief Upload window timer: the window closes.
+ *
+ * @param work Upload window work item.
+ */
+static void
+application_state_machine_upload_window_expired(struct module_runtime_delayable_work *work)
+{
+	ARG_UNUSED(work);
+	application_state_machine_close_upload_window("timeout");
+	application_state_machine_publish();
+}
+
+/**
  * @brief Record the start-up faults: failed and quarantined modules, failed self-test.
  *
  * @param result Result of the start-up sequence.
@@ -983,12 +1202,20 @@ void application_state_machine_start(const struct application_startup_result *re
 
 	(void)module_runtime_delayable_work_cancel(&application_inactivity_work);
 	(void)module_runtime_delayable_work_cancel(&application_quiesce_work);
+	(void)module_runtime_delayable_work_cancel(&application_confirmation_work);
+	(void)module_runtime_delayable_work_cancel(&application_upload_window_work);
 	module_runtime_delayable_work_init(&application_inactivity_work,
 					   MODULE_RUNTIME_GET(application),
 					   application_state_machine_inactivity_expired);
 	module_runtime_delayable_work_init(&application_quiesce_work,
 					   MODULE_RUNTIME_GET(application),
 					   application_state_machine_quiesce_expired);
+	module_runtime_delayable_work_init(&application_confirmation_work,
+					   MODULE_RUNTIME_GET(application),
+					   application_state_machine_confirmation_expired);
+	module_runtime_delayable_work_init(&application_upload_window_work,
+					   MODULE_RUNTIME_GET(application),
+					   application_state_machine_upload_window_expired);
 
 	(void)memset(&application_context, 0, sizeof(application_context));
 	application_context.startup = *result;
@@ -1146,17 +1373,12 @@ application_state_machine_publish_gesture_outcome(enum application_event_type ty
 				? APPLICATION_GESTURE_ACTION_PASSWORD_SLOT(action)
 				: 0U,
 	};
-	int result;
 
 	LOG_INF("Gesture %s: %s",
 		(type == APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED) ? "accepted" : "refused",
 		application_state_machine_action_name(action));
 
-	result = zbus_chan_pub(&application_event_channel, &message,
-			       APPLICATION_STATE_PUBLISH_TIMEOUT);
-	if (result < 0) {
-		LOG_ERR("Cannot publish the gesture outcome (%d)", result);
-	}
+	application_state_machine_publish_event(&message);
 }
 
 /**
@@ -1213,8 +1435,8 @@ static void application_state_machine_type_password(enum application_gesture_act
  * @brief Run the action of a gesture and publish its outcome.
  *
  * The outcome comes first, so that LED shows "gesture accepted" before the state that follows.
- * The actions of the confirmations and the BLE switches are not available yet: their gestures
- * are refused.
+ * Confirm and reject end the pending confirmation: its outcome is the outcome of the gesture. The
+ * actions of the BLE switches are not available yet: their gestures are refused.
  *
  * @param action Action of the gesture.
  */
@@ -1222,6 +1444,16 @@ static void application_state_machine_run_gesture_action(enum application_gestur
 {
 	switch (action) {
 	case APPLICATION_GESTURE_ACTION_NONE:
+		break;
+	case APPLICATION_GESTURE_ACTION_CONFIRM:
+		application_state_machine_end_confirmation(
+			APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED, action);
+		application_state_machine_publish();
+		break;
+	case APPLICATION_GESTURE_ACTION_REJECT:
+		application_state_machine_end_confirmation(
+			APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED, action);
+		application_state_machine_publish();
 		break;
 	case APPLICATION_GESTURE_ACTION_BOOTLOADER:
 		application_state_machine_publish_gesture_outcome(
@@ -1255,10 +1487,6 @@ static void application_state_machine_run_gesture_action(enum application_gestur
  * gives for the buttons of the board, the power source and the lifecycle state.
  *
  * @param message Press phase or gesture of a button.
- *
- * @internal
- * No confirmation is pending yet: the first requester of a confirmation adds it.
- * @endinternal
  */
 void application_state_machine_on_input_service_event(
 	const struct input_service_event_message *message)
@@ -1275,7 +1503,8 @@ void application_state_machine_on_input_service_event(
 		.button_count = input_service_button_count(),
 		.power_source = application_context.power_source,
 		.lifecycle_state = application_context.lifecycle_state,
-		.confirmation_pending = false,
+		.confirmation_pending = (application_context.confirmation_requester !=
+					 APPLICATION_CONFIRMATION_REQUESTER_NONE),
 		.typing = application_context.typing,
 	};
 
@@ -1284,9 +1513,67 @@ void application_state_machine_on_input_service_event(
 }
 
 /**
+ * @brief Handle the request that a requester announces in its state channel.
+ *
+ * Only a change of the announced request counts, so a requester announces
+ * APPLICATION_CONFIRMATION_REQUEST_NONE after each outcome before it asks again. A new request
+ * becomes the pending confirmation when none is pending and the application is in Run; outside
+ * Run it is cancelled at once. While another confirmation is pending it is ignored: the
+ * requester has answered it as busy. A requester that withdraws its pending request ends it
+ * without an outcome.
+ *
+ * @param requester Requester.
+ * @param request   Announced request, APPLICATION_CONFIRMATION_REQUEST_NONE for none.
+ */
+static void
+application_state_machine_on_announced_request(enum application_confirmation_requester requester,
+					       enum application_confirmation_request request)
+{
+	if (request == application_context.announced_requests[requester]) {
+		return;
+	}
+
+	application_context.announced_requests[requester] = request;
+
+	if (application_context.confirmation_requester == requester) {
+		LOG_INF("Confirmation withdrawn: %s",
+			application_state_machine_request_name(
+				application_context.confirmation_request));
+		application_state_machine_clear_confirmation();
+	}
+
+	if (request == APPLICATION_CONFIRMATION_REQUEST_NONE) {
+		application_state_machine_publish();
+		return;
+	}
+
+	if (application_context.confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_NONE) {
+		LOG_WRN("Confirmation busy: %s ignored",
+			application_state_machine_request_name(request));
+		return;
+	}
+
+	if (application_context.lifecycle_state != APPLICATION_LIFECYCLE_STATE_RUN) {
+		application_state_machine_publish_outcome(
+			requester, request, APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
+			APPLICATION_GESTURE_ACTION_NONE);
+		return;
+	}
+
+	application_context.confirmation_requester = requester;
+	application_context.confirmation_request = request;
+	(void)module_runtime_delayable_work_reschedule(
+		&application_confirmation_work,
+		K_SECONDS(CONFIG_TESSERA_APPLICATION_CONFIRMATION_TIMEOUT_S));
+	LOG_INF("Confirmation pending: %s", application_state_machine_request_name(request));
+	application_state_machine_publish();
+}
+
+/**
  * @brief Handle a message of usb_transport_state_channel.
  *
- * The typing user mode ends when the USB device is no longer configured.
+ * The typing user mode ends when the USB device is no longer configured. The request of the
+ * management interface that waits for a confirmation is announced here.
  *
  * @param message State of the USB device.
  */
@@ -1298,6 +1585,9 @@ void application_state_machine_on_usb_transport_state(
 	if (application_context.typing && !application_state_machine_usb_configured()) {
 		application_state_machine_set_typing(false);
 	}
+
+	application_state_machine_on_announced_request(
+		APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT, message->confirmation_request);
 }
 
 /**
@@ -1350,6 +1640,10 @@ void application_state_machine_on_management_request(
 		break;
 	case MANAGEMENT_REQUEST_REBOOT:
 		application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_REBOOT_REQUEST);
+		break;
+	case MANAGEMENT_REQUEST_UPLOAD_COMPLETED:
+		application_state_machine_close_upload_window("upload completed");
+		application_state_machine_publish();
 		break;
 	default:
 		break;

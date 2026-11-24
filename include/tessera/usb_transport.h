@@ -15,6 +15,8 @@
 
 #include <zephyr/zbus/zbus.h>
 
+#include <tessera/application.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -58,6 +60,12 @@ enum usb_transport_state {
 struct usb_transport_state_message {
 	/** State of the USB device. */
 	enum usb_transport_state state;
+	/**
+	 * Request of the management interface that waits for a confirmation of the user,
+	 * APPLICATION_CONFIRMATION_REQUEST_NONE without one. The outcome comes on
+	 * application_event_channel.
+	 */
+	enum application_confirmation_request confirmation_request;
 };
 
 /** Request received on the management interface. */
@@ -66,6 +74,8 @@ enum management_request {
 	MANAGEMENT_REQUEST_ENTER_BOOTLOADER,
 	/** Reboot the application. */
 	MANAGEMENT_REQUEST_REBOOT,
+	/** An image upload is complete: its last chunk is written. Closes the upload window. */
+	MANAGEMENT_REQUEST_UPLOAD_COMPLETED,
 };
 
 /** Message of management_request_channel. */

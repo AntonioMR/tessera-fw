@@ -51,6 +51,12 @@
 #define TEST_BEFORE_INACTIVITY_TIMEOUT                                                             \
 	K_MSEC((CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S * 1000) * 7 / 10)
 
+/* Past the confirmation timeout and the upload window of prj.conf. */
+#define TEST_AFTER_CONFIRMATION_TIMEOUT                                                            \
+	K_MSEC((CONFIG_TESSERA_APPLICATION_CONFIRMATION_TIMEOUT_S * 1000) + 100)
+#define TEST_AFTER_UPLOAD_WINDOW_TIMEOUT                                                           \
+	K_MSEC((CONFIG_TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S * 1000) + 100)
+
 FAKE_VALUE_FUNC(int, application_platform_self_test);
 FAKE_VALUE_FUNC(bool, application_platform_image_is_confirmed);
 FAKE_VALUE_FUNC(int, application_platform_image_confirm);
@@ -499,6 +505,73 @@ static void test_restart_ready_to_type(void)
 	test_restart(&startup);
 	test_publish_usb_state(USB_TRANSPORT_STATE_CONFIGURED);
 	test_publish_password_state(true, BIT(0) | BIT(1));
+}
+
+/**
+ * @brief Announce a request of the management interface that waits for a confirmation, as the
+ * USB transport does, on a configured USB device, and wait until the application handled it.
+ *
+ * @param request Request, APPLICATION_CONFIRMATION_REQUEST_NONE to withdraw it.
+ */
+static void test_announce_usb_request(enum application_confirmation_request request)
+{
+	const struct usb_transport_state_message message = {
+		.state = USB_TRANSPORT_STATE_CONFIGURED,
+		.confirmation_request = request,
+	};
+
+	zassert_ok(zbus_chan_pub(&usb_transport_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Restart in Run on USB power with the upload window request of the USB transport pending.
+ */
+static void test_restart_with_upload_window_request(void)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+}
+
+/**
+ * @brief Check the only application event recorded since the last restart: a confirmation
+ * outcome of the upload window request of the USB transport.
+ *
+ * @param outcome Expected event type.
+ * @param action  Expected gesture action.
+ */
+static void test_assert_upload_window_outcome(enum application_event_type outcome,
+					      enum application_gesture_action action)
+{
+	test_assert_single_event(outcome, action);
+	zassert_equal(recorded_events[0].confirmation_requester,
+		      APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT);
+	zassert_equal(recorded_events[0].confirmation_request,
+		      APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+}
+
+/**
+ * @brief Check that no confirmation is pending in the last recorded state.
+ */
+static void test_assert_no_pending_confirmation(void)
+{
+	zassert_equal(test_last_state()->confirmation_requester,
+		      APPLICATION_CONFIRMATION_REQUESTER_NONE);
+	zassert_equal(test_last_state()->confirmation_request,
+		      APPLICATION_CONFIRMATION_REQUEST_NONE);
+}
+
+/**
+ * @brief Restart with the upload window open: request confirmed by a short press.
+ */
+static void test_restart_with_upload_window_open(void)
+{
+	test_restart_with_upload_window_request();
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	zassert_true(test_last_state()->upload_window_open);
+	recorded_event_count = 0;
 }
 
 static void *application_setup(void)
@@ -1072,4 +1145,197 @@ ZTEST(application, test_typing_mode_ends_on_battery)
 
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
 	zassert_false(test_last_state()->typing);
+}
+
+ZTEST(application, test_announced_request_becomes_the_pending_confirmation)
+{
+	test_restart_with_upload_window_request();
+
+	zassert_equal(test_last_state()->confirmation_requester,
+		      APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT);
+	zassert_equal(test_last_state()->confirmation_request,
+		      APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+	zassert_false(test_last_state()->upload_window_open);
+	zassert_equal(recorded_event_count, 0, "%zu application events", recorded_event_count);
+}
+
+/** @verifies FW-15 */
+ZTEST(application, test_short_press_confirms_the_request_and_opens_the_upload_window)
+{
+	test_restart_with_upload_window_request();
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+
+	test_assert_upload_window_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED,
+					  APPLICATION_GESTURE_ACTION_CONFIRM);
+	test_assert_no_pending_confirmation();
+	zassert_true(test_last_state()->upload_window_open);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+/** @verifies FW-15 */
+ZTEST(application, test_multiple_press_rejects_the_request)
+{
+	test_restart_with_upload_window_request();
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_MULTIPLE_PRESS);
+
+	test_assert_upload_window_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED,
+					  APPLICATION_GESTURE_ACTION_REJECT);
+	test_assert_no_pending_confirmation();
+	zassert_false(test_last_state()->upload_window_open);
+}
+
+/** @verifies FW-15 */
+ZTEST(application, test_unanswered_request_times_out)
+{
+	test_restart_with_upload_window_request();
+
+	test_sleep(TEST_AFTER_CONFIRMATION_TIMEOUT);
+
+	test_assert_upload_window_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_TIMED_OUT,
+					  APPLICATION_GESTURE_ACTION_NONE);
+	test_assert_no_pending_confirmation();
+	zassert_false(test_last_state()->upload_window_open);
+
+	/* A short press after the timeout has nothing to confirm. */
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	zassert_equal(recorded_event_count, 1, "%zu application events", recorded_event_count);
+}
+
+ZTEST(application, test_pending_confirmation_ignores_the_other_gestures)
+{
+	test_restart_ready_to_type();
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_PASSWORD);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_LONG_PRESS);
+
+	zassert_equal(recorded_event_count, 0, "%zu application events", recorded_event_count);
+	zassert_false(test_last_state()->typing);
+	zassert_equal(test_last_state()->confirmation_request,
+		      APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+}
+
+ZTEST(application, test_withdrawn_request_ends_without_an_outcome)
+{
+	test_restart_with_upload_window_request();
+
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+
+	test_assert_no_pending_confirmation();
+	zassert_equal(recorded_event_count, 0, "%zu application events", recorded_event_count);
+
+	/* Nothing left to confirm, and no outcome comes later. */
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	test_sleep(TEST_AFTER_CONFIRMATION_TIMEOUT);
+	zassert_equal(recorded_event_count, 0, "%zu application events", recorded_event_count);
+	zassert_false(test_last_state()->upload_window_open);
+}
+
+ZTEST(application, test_request_is_pending_again_only_after_it_is_withdrawn)
+{
+	test_restart_with_upload_window_request();
+	test_publish_gesture(INPUT_SERVICE_GESTURE_MULTIPLE_PRESS);
+
+	/* Announced again without being withdrawn: not a new request. */
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+	test_assert_no_pending_confirmation();
+
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+	zassert_equal(test_last_state()->confirmation_request,
+		      APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+}
+
+/** @verifies FW-15 */
+ZTEST(application, test_request_outside_run_is_cancelled)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	startup.self_test_result = -EIO;
+	test_restart(&startup);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+
+	test_assert_upload_window_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
+					  APPLICATION_GESTURE_ACTION_NONE);
+	test_assert_no_pending_confirmation();
+	zassert_false(test_last_state()->upload_window_open);
+}
+
+ZTEST(application, test_change_of_power_source_cancels_the_pending_confirmation)
+{
+	test_restart_with_upload_window_request();
+
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+
+	test_assert_upload_window_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
+					  APPLICATION_GESTURE_ACTION_NONE);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	test_assert_no_pending_confirmation();
+}
+
+/** @verifies FW-15 */
+ZTEST(application, test_upload_window_closes_after_its_timeout)
+{
+	test_restart_with_upload_window_open();
+
+	test_sleep(K_MSEC(CONFIG_TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S * 1000 / 2));
+	zassert_true(test_last_state()->upload_window_open);
+
+	test_sleep(TEST_AFTER_UPLOAD_WINDOW_TIMEOUT);
+	zassert_false(test_last_state()->upload_window_open);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+/** @verifies FW-15 */
+ZTEST(application, test_completed_upload_closes_the_upload_window)
+{
+	test_restart_with_upload_window_open();
+
+	test_publish_management_request(MANAGEMENT_REQUEST_UPLOAD_COMPLETED);
+
+	zassert_false(test_last_state()->upload_window_open);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+ZTEST(application, test_change_of_power_source_closes_the_upload_window)
+{
+	test_restart_with_upload_window_open();
+
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+
+	zassert_false(test_last_state()->upload_window_open);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+}
+
+ZTEST(application, test_error_cancels_the_confirmation_and_closes_the_upload_window)
+{
+	test_restart_with_upload_window_open();
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+
+	test_publish_crypto_health(false);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+	test_assert_upload_window_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
+					  APPLICATION_GESTURE_ACTION_NONE);
+	test_assert_no_pending_confirmation();
+	zassert_false(test_last_state()->upload_window_open);
+}
+
+ZTEST(application, test_confirmed_request_restarts_an_open_upload_window)
+{
+	test_restart_with_upload_window_open();
+	test_sleep(K_MSEC(CONFIG_TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S * 1000 * 3 / 4));
+
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+
+	/* Past the first timeout, within the second. */
+	test_sleep(K_MSEC(CONFIG_TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S * 1000 / 2));
+	zassert_true(test_last_state()->upload_window_open);
 }

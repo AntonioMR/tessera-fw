@@ -105,7 +105,8 @@ void application_state_machine_on_input_service_event(
 /**
  * @brief Handle a message of usb_transport_state_channel.
  *
- * The typing user mode ends when the USB device is no longer configured.
+ * The typing user mode ends when the USB device is no longer configured. The request of the
+ * management interface that waits for a confirmation is announced here.
  *
  * @param message State of the USB device.
  */

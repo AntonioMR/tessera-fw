@@ -28,8 +28,9 @@ extern "C" {
  * @brief System lifecycle and user actions.
  *
  * The application module starts the other modules, runs the system lifecycle state machine and
- * turns the button gestures into actions. It broadcasts the lifecycle state to the services on
- * application_state_channel, and the outcomes of the button gestures on application_event_channel.
+ * turns the button gestures into actions. It broadcasts the lifecycle state and the user modes to
+ * the services on application_state_channel, and the outcomes of the button gestures and of the
+ * user confirmations on application_event_channel. It owns the image upload window.
  *
  * The application does not send commands to the services. Each service observes these channels
  * and implements its own reaction to each state and event.
@@ -87,6 +88,30 @@ enum application_error_code {
 	APPLICATION_ERROR_CODE_PASSWORD = 7,
 };
 
+/**
+ * Service that asks for a confirmation of the user on a button.
+ *
+ * A requester announces in its own state channel the request that waits for a confirmation, and
+ * reads the outcome on application_event_channel. It withdraws the request by announcing
+ * APPLICATION_CONFIRMATION_REQUEST_NONE, which it also does after each outcome.
+ */
+enum application_confirmation_requester {
+	/** No requester: no confirmation is pending. */
+	APPLICATION_CONFIRMATION_REQUESTER_NONE,
+	/** USB transport: the management interface. */
+	APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT,
+	/** Number of values. */
+	APPLICATION_CONFIRMATION_REQUESTER_COUNT,
+};
+
+/** Request that waits for a confirmation of the user. */
+enum application_confirmation_request {
+	/** No request. */
+	APPLICATION_CONFIRMATION_REQUEST_NONE,
+	/** Open the image upload window. The application opens it when the user confirms. */
+	APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW,
+};
+
 /** Message of application_state_channel. */
 struct application_state_message {
 	/** Lifecycle state. */
@@ -97,7 +122,21 @@ struct application_state_message {
 	enum application_error_code error_code;
 	/** Quarantined modules, one bit per module_runtime_index(). */
 	uint32_t quarantined_modules;
-	/** The image upload window is open: the transports accept image uploads. */
+	/**
+	 * Requester of the pending confirmation, APPLICATION_CONFIRMATION_REQUESTER_NONE when no
+	 * confirmation is pending. One confirmation is pending at a time: a requester answers a
+	 * second request as busy while this is not NONE.
+	 */
+	enum application_confirmation_requester confirmation_requester;
+	/**
+	 * Request of the pending confirmation, APPLICATION_CONFIRMATION_REQUEST_NONE without one.
+	 */
+	enum application_confirmation_request confirmation_request;
+	/**
+	 * The image upload window is open: the transports accept image uploads. Opened by a
+	 * confirmed upload window request; closed after its timeout, at the end of an upload, or
+	 * when the lifecycle state or the power source changes.
+	 */
 	bool upload_window_open;
 	/**
 	 * Typing user mode: a password gesture was accepted and its password is being typed.
@@ -156,6 +195,23 @@ enum application_event_type {
 	APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
 	/** A gesture had an action that cannot run now. */
 	APPLICATION_EVENT_TYPE_GESTURE_REFUSED,
+	/**
+	 * The user confirmed the pending request with the confirm gesture. Also the outcome of
+	 * that gesture: no GESTURE_ACCEPTED event comes with it.
+	 */
+	APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED,
+	/**
+	 * The user rejected the pending request with the reject gesture. Also the outcome of that
+	 * gesture.
+	 */
+	APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED,
+	/** No gesture confirmed or rejected the pending request within the confirmation timeout. */
+	APPLICATION_EVENT_TYPE_CONFIRMATION_TIMED_OUT,
+	/**
+	 * The application cancelled the request: it arrived outside Run, or the lifecycle state or
+	 * the power source changed while it was pending.
+	 */
+	APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
 };
 
 /** Message of application_event_channel. */
@@ -169,12 +225,18 @@ struct application_event_message {
 	 * APPLICATION_GESTURE_ACTION_PASSWORD_SLOT() gives it. 0 for the other actions.
 	 */
 	uint8_t slot;
+	/**
+	 * Requester of a confirmation outcome, APPLICATION_CONFIRMATION_REQUESTER_NONE otherwise.
+	 */
+	enum application_confirmation_requester confirmation_requester;
+	/** Request of a confirmation outcome, APPLICATION_CONFIRMATION_REQUEST_NONE otherwise. */
+	enum application_confirmation_request confirmation_request;
 };
 
 /** State of the application. Published by the application only. */
 ZBUS_CHAN_DECLARE(application_state_channel);
 
-/** Outcomes of the button gestures. Published by the application only. */
+/** Outcomes of the button gestures and of the confirmations. Published by the application only. */
 ZBUS_CHAN_DECLARE(application_event_channel);
 
 /** @} */
