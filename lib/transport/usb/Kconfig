@@ -137,6 +137,24 @@ config TESSERA_USB_TRANSPORT_MANAGEMENT_PASSWORD
 	  password keyboard service. No command reads a password back. The
 	  list is a CBOR list of maps in the response map: three levels.
 
+config TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+	bool "Image management commands and upload window"
+	default y
+	depends on MCUMGR_GRP_IMG
+	select MCUMGR_GRP_IMG_STATUS_HOOKS
+	help
+	  Image management of MCUmgr (upload to the secondary slot, image
+	  state, erase) under the policy of the badge, and the command of
+	  the system group that requests the upload window: the user
+	  confirms it on a button (FW-15). Uploads and erases are refused
+	  while the window is closed, and a completed upload closes it.
+
+# Image management of MCUmgr finds the running slot from the load offset of the image, which
+# native_sim does not have. native_sim runs from no flash partition, so the offset only has to
+# exist: 0, below every slot.
+config HAS_FLASH_LOAD_OFFSET
+	default y if BOARD_NATIVE_SIM && MCUMGR_GRP_IMG
+
 endif # TESSERA_USB_TRANSPORT_MANAGEMENT
 
 module = TESSERA_USB_TRANSPORT

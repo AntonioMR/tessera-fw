@@ -303,6 +303,10 @@ static void usb_transport_test_decode(const uint8_t *packet, size_t length)
 					     &response->buffer_size),
 		ZCBOR_MAP_DECODE_KEY_DECODER("slots", usb_transport_test_decode_slots, response),
 		ZCBOR_MAP_DECODE_KEY_DECODER("position", zcbor_uint32_decode, &response->position),
+		ZCBOR_MAP_DECODE_KEY_DECODER("open", zcbor_bool_decode, &response->open),
+		ZCBOR_MAP_DECODE_KEY_DECODER("request", zcbor_uint32_decode,
+					     &response->request_status),
+		ZCBOR_MAP_DECODE_KEY_DECODER("off", zcbor_uint32_decode, &response->offset),
 	};
 
 	zassert_true(length >= USB_TRANSPORT_TEST_HEADER_SIZE, "response without header");
@@ -336,6 +340,10 @@ static void usb_transport_test_decode(const uint8_t *packet, size_t length)
 		zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "buf_size");
 	response->has_slots = zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "slots");
 	response->has_position = zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "position");
+	response->has_open = zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "open");
+	response->has_request_status =
+		zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "request");
+	response->has_offset = zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "off");
 }
 
 /**

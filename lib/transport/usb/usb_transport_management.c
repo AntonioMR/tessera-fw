@@ -17,7 +17,8 @@
  *   command that the state does not allow, with MGMT_ERR_EBADSTATE. In Run every command is
  *   allowed; in Init and Error, the commands that recover the device (reset, bootloader); while
  *   the device shuts down, only the commands that change nothing. A command missing from the
- *   policy is refused in every state.
+ *   policy is refused in every state. Image upload and erase also need the upload window of the
+ *   application open (FW-15), and are refused with MGMT_ERR_EACCESSDENIED while it is closed.
  * - The reset command of the OS group does not reboot the device itself: it asks the application
  *   to reboot, which quiesces the services first. The bootloader command of the system group does
  *   the same. The request leaves after a delay, so that the response reaches the host first.
@@ -30,6 +31,9 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+#include <zephyr/mgmt/mcumgr/grp/img_mgmt/img_mgmt.h>
+#endif
 #include <zephyr/mgmt/mcumgr/grp/os_mgmt/os_mgmt.h>
 #include <zephyr/mgmt/mcumgr/mgmt/callbacks.h>
 #include <zephyr/mgmt/mcumgr/mgmt/handlers.h>
@@ -79,13 +83,19 @@ enum usb_transport_management_access {
 	(USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL | USB_TRANSPORT_MANAGEMENT_ALLOWED_RECOVERY |       \
 	 USB_TRANSPORT_MANAGEMENT_ALLOWED_SHUTDOWN)
 
+/** The command also needs the upload window of the application open (FW-15). */
+#define USB_TRANSPORT_MANAGEMENT_NEEDS_UPLOAD_WINDOW BIT(7)
+
 /** Access levels of a command, for its read and write operations. */
 struct usb_transport_management_command_policy {
 	/** Command group. */
 	uint16_t group;
 	/** Command in the group. */
 	uint8_t command;
-	/** Access levels that allow the command: USB_TRANSPORT_MANAGEMENT_ALLOWED_* flags. */
+	/**
+	 * Access levels that allow the command, USB_TRANSPORT_MANAGEMENT_ALLOWED_* flags, and
+	 * USB_TRANSPORT_MANAGEMENT_NEEDS_UPLOAD_WINDOW.
+	 */
 	uint8_t allowed;
 };
 
@@ -108,6 +118,17 @@ static const struct usb_transport_management_command_policy usb_transport_manage
 	{USB_TRANSPORT_MANAGEMENT_GROUP_PASSWORD,
 	 USB_TRANSPORT_MANAGEMENT_PASSWORD_COMMAND_CLEAR_ALL,
 	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL},
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+	{USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM,
+	 USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_UPLOAD_WINDOW,
+	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL},
+	{MGMT_GROUP_ID_IMAGE, IMG_MGMT_ID_STATE, USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL},
+	{MGMT_GROUP_ID_IMAGE, IMG_MGMT_ID_UPLOAD,
+	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL | USB_TRANSPORT_MANAGEMENT_NEEDS_UPLOAD_WINDOW},
+	{MGMT_GROUP_ID_IMAGE, IMG_MGMT_ID_ERASE,
+	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL | USB_TRANSPORT_MANAGEMENT_NEEDS_UPLOAD_WINDOW},
+	{MGMT_GROUP_ID_IMAGE, IMG_MGMT_ID_SLOT_INFO, USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL},
+#endif
 };
 
 /** Publishes the pending request on the queue of the USB transport, after the delay. */
@@ -116,21 +137,23 @@ static struct module_runtime_delayable_work usb_transport_management_request_wor
 /** Request that usb_transport_management_request_work publishes: an enum management_request. */
 static atomic_t usb_transport_management_pending_request;
 
+/** Publishes the immediate request on the queue of the USB transport. */
+static struct module_runtime_work usb_transport_management_immediate_work;
+
+/** Request that usb_transport_management_immediate_work publishes: an enum management_request. */
+static atomic_t usb_transport_management_immediate_request;
+
 /**
- * @brief Access level of the management interface in the current state of the application.
+ * @brief Access level of the management interface in a state of the application.
  *
- * @return Access level. Recovery if the state cannot be read.
+ * @param state State of the application.
+ *
+ * @return Access level.
  */
-static enum usb_transport_management_access usb_transport_management_current_access(void)
+static enum usb_transport_management_access
+usb_transport_management_access(const struct application_state_message *state)
 {
-	struct application_state_message state;
-
-	if (zbus_chan_read(&application_state_channel, &state,
-			   USB_TRANSPORT_MANAGEMENT_CHANNEL_TIMEOUT) != 0) {
-		return USB_TRANSPORT_MANAGEMENT_ACCESS_RECOVERY;
-	}
-
-	switch (state.lifecycle_state) {
+	switch (state->lifecycle_state) {
 	case APPLICATION_LIFECYCLE_STATE_RUN:
 		return USB_TRANSPORT_MANAGEMENT_ACCESS_FULL;
 	case APPLICATION_LIFECYCLE_STATE_INIT:
@@ -142,28 +165,49 @@ static enum usb_transport_management_access usb_transport_management_current_acc
 }
 
 /**
- * @brief Tell whether the policy allows a command in the current state of the application.
+ * @brief Check a command against the policy in the current state of the application.
+ *
+ * A state that cannot be read counts as Init: recovery access, upload window closed.
  *
  * @param group Command group.
  * @param command Command in the group.
  *
- * @retval true  The command is allowed.
- * @retval false The command is refused: the state does not allow it, or it is not in the policy.
+ * @retval MGMT_ERR_EOK           The command is allowed.
+ * @retval MGMT_ERR_EBADSTATE     The state does not allow it, or it is not in the policy.
+ * @retval MGMT_ERR_EACCESSDENIED The command needs the upload window, which is closed.
  */
-static bool usb_transport_management_is_allowed(uint16_t group, uint8_t command)
+static int usb_transport_management_check(uint16_t group, uint8_t command)
 {
-	const uint8_t access = (uint8_t)BIT(usb_transport_management_current_access());
+	struct application_state_message state = {
+		.lifecycle_state = APPLICATION_LIFECYCLE_STATE_INIT,
+	};
+	uint8_t access;
+
+	(void)zbus_chan_read(&application_state_channel, &state,
+			     USB_TRANSPORT_MANAGEMENT_CHANNEL_TIMEOUT);
+	access = (uint8_t)BIT(usb_transport_management_access(&state));
 
 	for (size_t index = 0; index < ARRAY_SIZE(usb_transport_management_policy); index++) {
 		const struct usb_transport_management_command_policy *policy =
 			&usb_transport_management_policy[index];
 
-		if ((policy->group == group) && (policy->command == command)) {
-			return (policy->allowed & access) != 0U;
+		if ((policy->group != group) || (policy->command != command)) {
+			continue;
 		}
+
+		if ((policy->allowed & access) == 0U) {
+			return MGMT_ERR_EBADSTATE;
+		}
+
+		if (((policy->allowed & USB_TRANSPORT_MANAGEMENT_NEEDS_UPLOAD_WINDOW) != 0U) &&
+		    !state.upload_window_open) {
+			return MGMT_ERR_EACCESSDENIED;
+		}
+
+		return MGMT_ERR_EOK;
 	}
 
-	return false;
+	return MGMT_ERR_EBADSTATE;
 }
 
 /**
@@ -171,7 +215,7 @@ static bool usb_transport_management_is_allowed(uint16_t group, uint8_t command)
  *
  * @param event MGMT_EVT_OP_CMD_RECV.
  * @param previous_status Status set by an earlier hook. Unused.
- * @param[out] result MGMT_ERR_EBADSTATE when the command is refused.
+ * @param[out] result MGMT_ERR_EBADSTATE or MGMT_ERR_EACCESSDENIED when the command is refused.
  * @param[out] group Unused: the error is not a group error.
  * @param[out] abort_more Unused.
  * @param data The command: struct mgmt_evt_op_cmd_arg.
@@ -187,6 +231,7 @@ static enum mgmt_cb_return usb_transport_management_on_command(uint32_t event,
 							       size_t data_size)
 {
 	const struct mgmt_evt_op_cmd_arg *command = data;
+	int check;
 
 	ARG_UNUSED(previous_status);
 	ARG_UNUSED(group);
@@ -196,12 +241,19 @@ static enum mgmt_cb_return usb_transport_management_on_command(uint32_t event,
 		return MGMT_CB_OK;
 	}
 
-	if (usb_transport_management_is_allowed(command->group, command->id)) {
+	check = usb_transport_management_check(command->group, command->id);
+	if (check == MGMT_ERR_EOK) {
 		return MGMT_CB_OK;
 	}
 
-	LOG_WRN("Management command %u/%u refused in this state", command->group, command->id);
-	*result = MGMT_ERR_EBADSTATE;
+	if (check == MGMT_ERR_EACCESSDENIED) {
+		LOG_WRN("Management command %u/%u refused: upload window closed", command->group,
+			command->id);
+	} else {
+		LOG_WRN("Management command %u/%u refused in this state", command->group,
+			command->id);
+	}
+	*result = check;
 
 	return MGMT_CB_ERROR_RC;
 }
@@ -250,25 +302,47 @@ static enum mgmt_cb_return usb_transport_management_on_reset(uint32_t event,
 }
 
 /**
- * @brief Publish the pending request for the application. Runs on the queue of the USB transport.
+ * @brief Publish a request for the application.
  *
- * @param work The request work item. Unused: there is one.
+ * @param request Request.
  */
-static void usb_transport_management_on_request_due(struct module_runtime_delayable_work *work)
+static void usb_transport_management_publish_request(enum management_request request)
 {
 	const struct management_request_message message = {
-		.request = (enum management_request)atomic_get(
-			&usb_transport_management_pending_request),
+		.request = request,
 	};
 	int result;
-
-	ARG_UNUSED(work);
 
 	result = zbus_chan_pub(&management_request_channel, &message,
 			       USB_TRANSPORT_MANAGEMENT_CHANNEL_TIMEOUT);
 	if (result != 0) {
 		LOG_ERR("Cannot publish the management request (%d)", result);
 	}
+}
+
+/**
+ * @brief Publish the pending request for the application. Runs on the queue of the USB transport.
+ *
+ * @param work The request work item. Unused: there is one.
+ */
+static void usb_transport_management_on_request_due(struct module_runtime_delayable_work *work)
+{
+	ARG_UNUSED(work);
+	usb_transport_management_publish_request(
+		(enum management_request)atomic_get(&usb_transport_management_pending_request));
+}
+
+/**
+ * @brief Publish the immediate request for the application. Runs on the queue of the USB
+ * transport.
+ *
+ * @param work The immediate work item. Unused: there is one.
+ */
+static void usb_transport_management_on_immediate_request(struct module_runtime_work *work)
+{
+	ARG_UNUSED(work);
+	usb_transport_management_publish_request(
+		(enum management_request)atomic_get(&usb_transport_management_immediate_request));
 }
 
 /**
@@ -297,6 +371,29 @@ int usb_transport_management_request(enum management_request request)
 	return (result < 0) ? result : 0;
 }
 
+/**
+ * @brief Hand a request to the application at once, from the queue of the USB transport.
+ *
+ * For the requests that do not reboot: no response has to leave first. Independent of the
+ * delayed request of usb_transport_management_request().
+ *
+ * @param request Request for the application.
+ *
+ * @retval 0       The request is scheduled.
+ * @retval -ENODEV The USB transport module was not prepared: its queue does not run.
+ * @retval <0      Other error from the work queue.
+ */
+int usb_transport_management_request_now(enum management_request request)
+{
+	int result;
+
+	(void)atomic_set(&usb_transport_management_immediate_request, (atomic_val_t)request);
+
+	result = module_runtime_work_submit(&usb_transport_management_immediate_work);
+
+	return (result < 0) ? result : 0;
+}
+
 /** Hook of MCUmgr before each command. */
 static struct mgmt_callback usb_transport_management_command_callback = {
 	.callback = usb_transport_management_on_command,
@@ -318,6 +415,9 @@ static void usb_transport_management_register(void)
 	module_runtime_delayable_work_init(&usb_transport_management_request_work,
 					   MODULE_RUNTIME_GET(usb_transport),
 					   usb_transport_management_on_request_due);
+	module_runtime_work_init(&usb_transport_management_immediate_work,
+				 MODULE_RUNTIME_GET(usb_transport),
+				 usb_transport_management_on_immediate_request);
 
 	mgmt_callback_register(&usb_transport_management_command_callback);
 	mgmt_callback_register(&usb_transport_management_reset_callback);

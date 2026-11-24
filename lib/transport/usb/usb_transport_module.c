@@ -22,6 +22,9 @@
  *   start-up.
  * - The state published on usb_transport_state_channel follows from three facts: the device is
  *   on the bus, the host configured it, the host suspended the bus.
+ * - The same message announces the request of the management interface that waits for a
+ *   confirmation of the user (the upload window). It is withdrawn when the device leaves the
+ *   configured state.
  */
 
 #include <errno.h>
@@ -37,6 +40,7 @@
 
 /* Also the API of the USB device stack, <zephyr/usb/usbd.h>. */
 #include "usb_transport_device.h"
+#include "usb_transport_management.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(usb_transport, CONFIG_TESSERA_USB_TRANSPORT_LOG_LEVEL);
@@ -98,19 +102,49 @@ static struct usb_transport_state_message usb_transport_module_state = {
 };
 
 /**
+ * @brief Tell whether a state of the USB device is configured by a host.
+ *
+ * @param state State of the USB device.
+ *
+ * @retval true  Configured, with or without a token session.
+ * @retval false Detached, attached or suspended.
+ */
+static bool usb_transport_module_is_configured(enum usb_transport_state state)
+{
+	return (state == USB_TRANSPORT_STATE_CONFIGURED) ||
+	       (state == USB_TRANSPORT_STATE_SESSION_OPEN);
+}
+
+/**
  * @brief Publish the state if it changed.
+ *
+ * When the device leaves the configured state, the management interface loses its host: its
+ * request that waits for a confirmation is withdrawn in the same message.
  *
  * @param state New state.
  */
 static void usb_transport_module_set_state(const struct usb_transport_state_message *state)
 {
+	const bool unconfigured =
+		usb_transport_module_is_configured(usb_transport_module_state.state) &&
+		!usb_transport_module_is_configured(state->state);
 	int result;
 
-	if (state->state == usb_transport_module_state.state) {
+	if ((state->state == usb_transport_module_state.state) &&
+	    (state->confirmation_request == usb_transport_module_state.confirmation_request)) {
 		return;
 	}
 
 	usb_transport_module_state = *state;
+
+	if (unconfigured && (usb_transport_module_state.confirmation_request !=
+			     APPLICATION_CONFIRMATION_REQUEST_NONE)) {
+		usb_transport_module_state.confirmation_request =
+			APPLICATION_CONFIRMATION_REQUEST_NONE;
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+		usb_transport_management_on_unconfigured();
+#endif
+	}
 
 	result = zbus_chan_pub(&usb_transport_state_channel, &usb_transport_module_state,
 			       USB_TRANSPORT_MODULE_CHANNEL_TIMEOUT);
@@ -134,6 +168,20 @@ static void usb_transport_module_update_state(void)
 		state.state = USB_TRANSPORT_STATE_ATTACHED;
 	}
 
+	usb_transport_module_set_state(&state);
+}
+
+/**
+ * @brief Announce a request that waits for a confirmation of the user on
+ * usb_transport_state_channel. Runs on the queue of the USB transport only.
+ *
+ * @param request Request, APPLICATION_CONFIRMATION_REQUEST_NONE to withdraw it.
+ */
+void usb_transport_module_announce_request(enum application_confirmation_request request)
+{
+	struct usb_transport_state_message state = usb_transport_module_state;
+
+	state.confirmation_request = request;
 	usb_transport_module_set_state(&state);
 }
 
@@ -229,18 +277,29 @@ static void usb_transport_module_on_message(const struct zbus_channel *channel, 
 {
 	if (channel == &usb_transport_device_event_channel) {
 		usb_transport_module_on_device_event(message);
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+	} else if (channel == &application_event_channel) {
+		usb_transport_management_on_application_event(message);
+#endif
 	} else {
 		LOG_WRN("Message of an unexpected channel");
 	}
 }
 
-/** Listener of the events of the USB device stack, on the queue of the module. */
+/**
+ * Listener of the events of the USB device stack, and of the confirmation outcomes of the
+ * application, on the queue of the module.
+ */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 MODULE_RUNTIME_LISTENER_DEFINE(usb_transport, usb_transport_listener,
 			       usb_transport_module_on_message);
 
 ZBUS_CHAN_ADD_OBS(usb_transport_device_event_channel, usb_transport_listener,
 		  USB_TRANSPORT_MODULE_OBSERVER_PRIORITY);
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+ZBUS_CHAN_ADD_OBS(application_event_channel, usb_transport_listener,
+		  USB_TRANSPORT_MODULE_OBSERVER_PRIORITY);
+#endif
 
 /**
  * @brief Tell whether a message of the USB device stack is an event of the device.

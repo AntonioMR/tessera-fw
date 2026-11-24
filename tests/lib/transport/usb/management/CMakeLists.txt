@@ -16,6 +16,9 @@ target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../.
 target_sources(app PRIVATE
   src/management_test.c
   src/test_management.c
+  src/test_management_image.c
   src/test_management_password.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )
+# The header of image management includes the image header of MCUboot.
+target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)

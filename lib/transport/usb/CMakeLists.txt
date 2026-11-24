@@ -20,3 +20,10 @@ zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_VCARD
 zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_PASSWORD
   usb_transport_management_password.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+  usb_transport_management_image.c
+)
+# The header of image management includes the image header of MCUboot.
+if(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE)
+  zephyr_library_link_libraries(MCUBOOT_BOOTUTIL)
+endif()

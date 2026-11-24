@@ -38,6 +38,14 @@
 #define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_BOOTLOADER 0U
 
 /**
+ * System group: the image upload window. Write: empty map, asks the user to confirm the window
+ * on a button; the response does not wait for the user. Read: response {"open": bool, "request":
+ * uint}, the window and the status of the last request (enum
+ * usb_transport_management_upload_window_status).
+ */
+#define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_UPLOAD_WINDOW 1U
+
+/**
  * vCard group: the vCard of the NFC tag. Read: response {"vcard": bytes}. Write: request
  * {"vcard": bytes}, empty bytes to erase it.
  */
@@ -68,6 +76,27 @@ enum usb_transport_management_system_error {
 	USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_OK = 0,
 	/** The request could not be handed to the application. */
 	USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_UNKNOWN = 1,
+	/** Another request waits for a confirmation of the user: try again later. */
+	USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_BUSY = 2,
+};
+
+/** Status of the last upload window request, in the read response of the upload window command. */
+enum usb_transport_management_upload_window_status {
+	/** No request since the start-up. */
+	USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_NONE = 0,
+	/** The request waits for the user. */
+	USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_PENDING = 1,
+	/** The user confirmed it: the window opened. */
+	USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_CONFIRMED = 2,
+	/** The user rejected it. */
+	USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_REJECTED = 3,
+	/** The user did not answer within the confirmation timeout of the application. */
+	USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_TIMED_OUT = 4,
+	/**
+	 * Cancelled: the application left Run or changed power source, or the USB device left the
+	 * configured state.
+	 */
+	USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_CANCELLED = 5,
 };
 
 /** Errors of the vCard group. */
@@ -136,5 +165,62 @@ enum usb_transport_management_password_error {
  * @retval <0      Other error from the work queue.
  */
 int usb_transport_management_request(enum management_request request);
+
+/**
+ * @brief Hand a request to the application at once, from the queue of the USB transport.
+ *
+ * For the requests that do not reboot: no response has to leave first. Independent of the
+ * delayed request of usb_transport_management_request().
+ *
+ * @param request Request for the application.
+ *
+ * @retval 0       The request is scheduled.
+ * @retval -ENODEV The USB transport module was not prepared: its queue does not run.
+ * @retval <0      Other error from the work queue.
+ */
+int usb_transport_management_request_now(enum management_request request);
+
+/**
+ * @brief Upload window command (write): ask the user to confirm the upload window.
+ *
+ * Runs on the work queue of MCUmgr. The request is announced on usb_transport_state_channel from
+ * the queue of the USB transport.
+ *
+ * @retval 0       The request is announced.
+ * @retval -EBUSY  A confirmation is pending: this request, or one of another requester.
+ * @retval -ENODEV The USB transport module was not prepared: its queue does not run.
+ * @retval <0      Other error from the work queue.
+ */
+int usb_transport_management_upload_window_request(void);
+
+/**
+ * @brief Status of the last upload window request.
+ *
+ * @return Status.
+ */
+enum usb_transport_management_upload_window_status
+usb_transport_management_upload_window_status(void);
+
+/**
+ * @brief Handle an event of the application on the queue of the USB transport: the outcome of
+ * the upload window request ends it.
+ *
+ * @param message Event of application_event_channel.
+ */
+void usb_transport_management_on_application_event(const struct application_event_message *message);
+
+/**
+ * @brief Handle the end of the configured state of the USB device, on the queue of the USB
+ * transport: a pending upload window request is cancelled.
+ */
+void usb_transport_management_on_unconfigured(void);
+
+/**
+ * @brief Announce a request that waits for a confirmation of the user on
+ * usb_transport_state_channel. Runs on the queue of the USB transport only.
+ *
+ * @param request Request, APPLICATION_CONFIRMATION_REQUEST_NONE to withdraw it.
+ */
+void usb_transport_module_announce_request(enum application_confirmation_request request);
 
 #endif /* TESSERA_USB_TRANSPORT_MANAGEMENT_H_ */

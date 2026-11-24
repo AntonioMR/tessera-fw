@@ -116,6 +116,18 @@ struct usb_transport_test_response {
 	bool has_position;
 	/** Position of the refused character. */
 	uint32_t position;
+	/** The response tells whether the upload window is open ("open"). */
+	bool has_open;
+	/** The upload window is open. */
+	bool open;
+	/** The response has the status of the upload window request ("request"). */
+	bool has_request_status;
+	/** Status of the upload window request. */
+	uint32_t request_status;
+	/** The response has the offset of an image upload ("off"). */
+	bool has_offset;
+	/** Offset of an image upload: the bytes received. */
+	uint32_t offset;
 };
 
 /** Length of the small vCard of the tests, without its string terminator. */
