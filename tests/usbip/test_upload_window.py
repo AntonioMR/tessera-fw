@@ -16,6 +16,7 @@ the payload and the SHA-256 of the image. Over USB/IP an upload takes about 1 s 
 """
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -57,6 +58,14 @@ CONFIRMATION_TIMEOUT_LOG_TIMEOUT = 20.0
 # smpmgr ends a refused upload with the generic SMP error of the response, by its number:
 # MGMT_ERR_EACCESSDENIED.
 UPLOAD_REFUSED_ERROR = "rc=11"
+# smpmgr prints its tracebacks and objects with colours where the environment asks for them, as
+# in CI: the escape sequences split the text, so the checks compare the text without them.
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def plain_text(*outputs: str) -> str:
+    """The outputs of smpmgr, joined, without colour escape sequences."""
+    return ANSI_ESCAPE.sub("", "".join(outputs))
 
 
 def assert_success(result) -> None:
@@ -72,7 +81,7 @@ def wait_for_log(dut, regex: str, timeout: float = LOG_TIMEOUT) -> None:
 def finish(process: subprocess.Popen) -> tuple[int, str]:
     """Wait for a background smpmgr; return its status and its whole output."""
     stdout, stderr = process.communicate(timeout=SMPMGR_WAIT_TIMEOUT)
-    return process.returncode, stdout + stderr
+    return process.returncode, plain_text(stdout, stderr)
 
 
 @pytest.fixture(scope="module")
@@ -120,7 +129,7 @@ def test_upload_is_refused_while_the_window_is_closed(management, dut, test_imag
     result = upload(management, test_image)
 
     assert result.returncode != 0, f"upload accepted: {result.stdout}"
-    assert UPLOAD_REFUSED_ERROR in result.stdout + result.stderr
+    assert UPLOAD_REFUSED_ERROR in plain_text(result.stdout, result.stderr)
     wait_for_log(dut, UPLOAD_REFUSED)
 
 
@@ -144,7 +153,7 @@ def test_confirmed_window_takes_an_upload_that_closes_it(
 
     state = management("image", "state-read")
     assert_success(state)
-    assert f"version='{IMAGE_VERSION_SHOWN}'" in state.stdout
+    assert f"version='{IMAGE_VERSION_SHOWN}'" in plain_text(state.stdout)
     result = management("tessera", "upload-window", "status")
     assert_success(result)
     assert "Upload window closed, last request: confirmed" in result.stdout
