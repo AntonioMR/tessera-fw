@@ -23,6 +23,7 @@
  * - Management interface: the CDC ACM class instance of the badge, served by the SMP server of
  *   MCUmgr (chosen zephyr,uart-mcumgr, instead of uart0, the default of native_sim).
  * - Password keyboard: the HID boot keyboard of the badge, as on tessera/nrf52840.
+ * - Security key: the FIDO HID interface of the badge, as on tessera/nrf52840.
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
@@ -56,6 +57,16 @@
 				protocol-code = "keyboard";
 				in-report-size = <8>;
 				in-polling-period-us = <10000>;
+			};
+
+			security_key_hid: security-key-hid {
+				compatible = "zephyr,hid-device";
+				label = "Tessera Security Key";
+				protocol-code = "none";
+				in-report-size = <64>;
+				in-polling-period-us = <5000>;
+				out-report-size = <64>;
+				out-polling-period-us = <5000>;
 			};
 		};
 	};

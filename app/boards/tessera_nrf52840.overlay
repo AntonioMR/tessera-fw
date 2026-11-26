@@ -12,6 +12,9 @@
  * - Password keyboard: a HID boot keyboard, so that BIOS and UEFI firmware can use it too, served
  *   by the password keyboard service. One interrupt IN endpoint, polled every 10 ms for the 8-byte
  *   input report; the host sets the LEDs (Caps Lock) with Set_Report on the control endpoint.
+ * - Security key: the FIDO HID interface of CTAP 2.1, served by the security key service. One
+ *   interrupt IN and one interrupt OUT endpoint for the 64-byte CTAPHID packets, polled every
+ *   5 ms. No boot protocol: the host finds it by the FIDO usage page of its report descriptor.
  */
 
 / {
@@ -32,5 +35,15 @@
 		protocol-code = "keyboard";
 		in-report-size = <8>;
 		in-polling-period-us = <10000>;
+	};
+
+	security_key_hid: security-key-hid {
+		compatible = "zephyr,hid-device";
+		label = "Tessera Security Key";
+		protocol-code = "none";
+		in-report-size = <64>;
+		in-polling-period-us = <5000>;
+		out-report-size = <64>;
+		out-polling-period-us = <5000>;
 	};
 };

@@ -4,6 +4,14 @@
 
 zephyr_library_named(tessera_security_key)
 zephyr_library_sources(
+  security_key_cbor.c
   security_key_channels.c
+  security_key_ctap.c
   security_key_ctaphid.c
+)
+zephyr_library_sources_ifdef(CONFIG_TESSERA_SECURITY_KEY_MODULE
+  security_key_module.c
+)
+zephyr_library_sources_ifdef(CONFIG_TESSERA_SECURITY_KEY_HID
+  security_key_hid.c
 )

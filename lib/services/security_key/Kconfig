@@ -12,4 +12,96 @@ config TESSERA_SECURITY_KEY
 	help
 	  FIDO2 security key: CTAP 2.1 over the FIDO HID interface of the USB
 	  device, with the user presence confirmed on a button. Builds the
-	  zbus channels of the service and the CTAPHID framing.
+	  zbus channels of the service, the CTAPHID framing and the CTAP
+	  commands, and with the USB HID class the module itself.
+
+if TESSERA_SECURITY_KEY
+
+config TESSERA_SECURITY_KEY_MODULE
+	bool "Security key module"
+	default y if USBD_HID_SUPPORT
+	help
+	  Work queue of the security key service, which answers the CTAP
+	  requests of the FIDO HID interface and asks the application for the
+	  user presence. It observes the channels of the application.
+
+if TESSERA_SECURITY_KEY_MODULE
+
+config TESSERA_SECURITY_KEY_HID
+	bool "USB HID interface of the security key"
+	default y
+	depends on USBD_HID_SUPPORT
+	depends on $(dt_nodelabel_enabled,security_key_hid)
+	help
+	  The FIDO HID interface of the security key: the HID class instance
+	  with the node label security_key_hid, with 64-byte input and output
+	  reports. Without it, the image provides the HID functions of the
+	  service itself, as the integration tests of the service do with a
+	  fake interface.
+
+config TESSERA_SECURITY_KEY_MESSAGE_SIZE_MAX
+	int "Longest CTAP message"
+	default 1024
+	range 1024 7609
+	help
+	  Longest request and longest response, in bytes, without the framing
+	  of CTAPHID. The service announces it to the host in GetInfo
+	  (maxMsgSize): the host splits its requests to fit. CTAP 2.1 asks
+	  for 1024 at least. The service keeps one request and one response
+	  in RAM.
+
+config TESSERA_SECURITY_KEY_PACKET_TIMEOUT_MS
+	int "Longest wait between two packets of a request"
+	default 1000
+	range 100 10000
+	help
+	  A request whose next continuation packet does not come within this
+	  time, in milliseconds, is dropped and answered with ERR_MSG_TIMEOUT.
+
+config TESSERA_SECURITY_KEY_KEEPALIVE_INTERVAL_MS
+	int "Interval of the keepalive messages"
+	default 100
+	range 10 1000
+	help
+	  While a request waits for the user presence, the service sends a
+	  KEEPALIVE message at this interval, in milliseconds, so that the
+	  host keeps waiting and can tell the user to touch the badge.
+
+config TESSERA_SECURITY_KEY_REPORT_TIMEOUT_MS
+	int "Longest wait for a report to be sent"
+	default 1000
+	range 100 60000
+	help
+	  When a report is not sent within this time, in milliseconds, for
+	  example while the host suspends the bus, the service drops the
+	  request and what it was sending.
+
+config TESSERA_SECURITY_KEY_RECEIVE_QUEUE_LENGTH
+	int "Reports received and not handled yet"
+	default 20
+	range 4 130
+	help
+	  Output reports of the host kept until the queue of the service
+	  handles them. The host may send every packet of a request at once:
+	  a request of 1024 bytes takes 18 reports. A report that does not
+	  fit is lost, and its request times out.
+
+config TESSERA_SECURITY_KEY_QUEUE_PRIORITY
+	int "Priority of the security key queue"
+	default 7
+	help
+	  Priority of the work queue of the security key service.
+
+config TESSERA_SECURITY_KEY_QUEUE_STACK_SIZE
+	int "Stack size of the security key queue"
+	default 2048
+	help
+	  Stack size of the work queue of the security key service, in bytes.
+
+module = TESSERA_SECURITY_KEY
+module-str = Security key
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_SECURITY_KEY_MODULE
+
+endif # TESSERA_SECURITY_KEY
