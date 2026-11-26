@@ -41,9 +41,6 @@ enum security_key_ctap_info_key {
 	SECURITY_KEY_CTAP_INFO_ALGORITHMS = 0x0A,
 };
 
-/** COSE algorithm ES256: ECDSA with SHA-256 on P-256 (RFC 9053). */
-#define SECURITY_KEY_CTAP_ALGORITHM_ES256 (-7)
-
 /**
  * AAGUID of the Tessera badge, a random version 4 UUID drawn once for the model:
  * 3449f60f-17e0-4d2c-81f0-f5beff1b221f. It names the model, the same on every badge, never a unit.

@@ -1,0 +1,335 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup security_key
+ * @brief Security key service: the results of authenticatorMakeCredential and
+ * authenticatorGetAssertion.
+ *
+ * See security_key_ctap_response.h.
+ *
+ * Reference: WebAuthn level 2, sections 6.1 (authenticator data), 6.5.1 (attested credential
+ * data), 8.2 (packed attestation, self attestation); CTAP 2.1, sections 6.1.2 and 6.2.2
+ * (responses); RFC 9053, section 7.1.1 (COSE key of type EC2); RFC 3279, section 2.2.3 (the DER
+ * form of an ECDSA signature).
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/util.h>
+
+#include "security_key_cbor.h"
+#include "security_key_ctap.h"
+#include "security_key_ctap_response.h"
+
+/** First byte of an uncompressed public key. */
+#define SECURITY_KEY_CTAP_RESPONSE_UNCOMPRESSED 0x04U
+
+/** COSE key parameter kty (key type). */
+#define SECURITY_KEY_CTAP_COSE_KEY_TYPE 1
+
+/** COSE key parameter alg. */
+#define SECURITY_KEY_CTAP_COSE_ALGORITHM 3
+
+/** COSE key parameter crv of an EC2 key. */
+#define SECURITY_KEY_CTAP_COSE_CURVE (-1)
+
+/** COSE key parameter x of an EC2 key. */
+#define SECURITY_KEY_CTAP_COSE_X (-2)
+
+/** COSE key parameter y of an EC2 key. */
+#define SECURITY_KEY_CTAP_COSE_Y (-3)
+
+/** COSE key type EC2: elliptic curve with x and y coordinates. */
+#define SECURITY_KEY_CTAP_COSE_KEY_TYPE_EC2 2
+
+/** COSE curve P-256. */
+#define SECURITY_KEY_CTAP_COSE_CURVE_P256 1
+
+/** DER tag of a sequence. */
+#define SECURITY_KEY_CTAP_DER_SEQUENCE 0x30U
+
+/** DER tag of an integer. */
+#define SECURITY_KEY_CTAP_DER_INTEGER 0x02U
+
+/** Key of the attestation statement format in the attestation object. */
+#define SECURITY_KEY_CTAP_RESULT_FORMAT 1U
+
+/** Key of the authenticator data in both results. */
+#define SECURITY_KEY_CTAP_RESULT_AUTHENTICATOR_DATA 2U
+
+/** Key of the attestation statement, or of the signature of an assertion. */
+#define SECURITY_KEY_CTAP_RESULT_STATEMENT 3U
+
+/** Key of the credential descriptor of an assertion. */
+#define SECURITY_KEY_CTAP_RESULT_CREDENTIAL 1U
+
+/**
+ * @brief Write the public key of a credential as a COSE key.
+ *
+ * {1: 2 (EC2), 3: -7 (ES256), -1: 1 (P-256), -2: x, -3: y}, in canonical order.
+ *
+ * @param public_key Public key: 0x04, X, Y.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the COSE key.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The COSE key does not fit.
+ */
+static int security_key_ctap_write_cose_key(const uint8_t *public_key, uint8_t *buffer, size_t size,
+					    size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, 5U);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE_EC2);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_ALGORITHM);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_ALGORITHM_ES256);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_CURVE);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_CURVE_P256);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_X);
+	security_key_cbor_put_bytes(&writer, &public_key[1], SECURITY_KEY_CTAP_COORDINATE_SIZE);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_Y);
+	security_key_cbor_put_bytes(&writer, &public_key[1U + SECURITY_KEY_CTAP_COORDINATE_SIZE],
+				    SECURITY_KEY_CTAP_COORDINATE_SIZE);
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the authenticator data.
+ *
+ * The flags AT and ED are set by this function from the credential and the extension outputs.
+ *
+ * @param relying_party_id_hash rpIdHash, SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE bytes.
+ * @param flags SECURITY_KEY_CTAP_FLAG_USER_PRESENT and SECURITY_KEY_CTAP_FLAG_USER_VERIFIED.
+ * @param counter Signature counter.
+ * @param credential Attested credential data, or NULL.
+ * @param extensions Extension outputs, an encoded CBOR map, or NULL.
+ * @param extensions_size Size of the extension outputs.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the authenticator data.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL A public key that is not uncompressed.
+ * @retval -ENOMEM The authenticator data does not fit.
+ */
+int security_key_ctap_write_authenticator_data(
+	const uint8_t *relying_party_id_hash, uint8_t flags, uint32_t counter,
+	const struct security_key_ctap_attested_credential *credential, const uint8_t *extensions,
+	size_t extensions_size, uint8_t *buffer, size_t size, size_t *length)
+{
+	size_t offset = SECURITY_KEY_CTAP_AUTHENTICATOR_DATA_SIZE_MIN;
+	uint8_t all_flags = flags;
+
+	if (credential != NULL) {
+		all_flags |= SECURITY_KEY_CTAP_FLAG_ATTESTED_CREDENTIAL;
+		if (credential->public_key[0] != SECURITY_KEY_CTAP_RESPONSE_UNCOMPRESSED) {
+			return -EINVAL;
+		}
+	}
+	if (extensions != NULL) {
+		all_flags |= SECURITY_KEY_CTAP_FLAG_EXTENSIONS;
+	}
+	if (size < SECURITY_KEY_CTAP_AUTHENTICATOR_DATA_SIZE_MIN) {
+		return -ENOMEM;
+	}
+
+	(void)memcpy(buffer, relying_party_id_hash, SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE);
+	buffer[SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE] = all_flags;
+	sys_put_be32(counter, &buffer[SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE + 1U]);
+
+	if (credential != NULL) {
+		size_t key_length = 0U;
+
+		if ((size - offset) < (SECURITY_KEY_CTAP_AAGUID_SIZE + 2U + credential->id_size)) {
+			return -ENOMEM;
+		}
+		(void)memcpy(&buffer[offset], security_key_ctap_aaguid(),
+			     SECURITY_KEY_CTAP_AAGUID_SIZE);
+		offset += SECURITY_KEY_CTAP_AAGUID_SIZE;
+		sys_put_be16((uint16_t)credential->id_size, &buffer[offset]);
+		offset += 2U;
+		(void)memcpy(&buffer[offset], credential->id, credential->id_size);
+		offset += credential->id_size;
+		if (security_key_ctap_write_cose_key(credential->public_key, &buffer[offset],
+						     size - offset, &key_length) != 0) {
+			return -ENOMEM;
+		}
+		offset += key_length;
+	}
+
+	if (extensions != NULL) {
+		if ((size - offset) < extensions_size) {
+			return -ENOMEM;
+		}
+		(void)memcpy(&buffer[offset], extensions, extensions_size);
+		offset += extensions_size;
+	}
+
+	*length = offset;
+
+	return 0;
+}
+
+/**
+ * @brief Write one integer of a DER signature: without its leading zero bytes, with one zero byte
+ * before a first byte of 0x80 or more.
+ *
+ * @param value Integer, SECURITY_KEY_CTAP_COORDINATE_SIZE bytes, big endian.
+ * @param[out] der Where the DER integer goes: at most 35 bytes.
+ *
+ * @return Length of the DER integer.
+ */
+static size_t security_key_ctap_der_integer(const uint8_t *value, uint8_t *der)
+{
+	size_t first = 0U;
+	size_t size;
+	size_t offset = 2U;
+
+	while ((first < (SECURITY_KEY_CTAP_COORDINATE_SIZE - 1U)) && (value[first] == 0U)) {
+		first++;
+	}
+	size = SECURITY_KEY_CTAP_COORDINATE_SIZE - first;
+
+	der[0] = SECURITY_KEY_CTAP_DER_INTEGER;
+	if ((value[first] & 0x80U) != 0U) {
+		der[offset] = 0U;
+		offset++;
+	}
+	(void)memcpy(&der[offset], &value[first], size);
+	der[1] = (uint8_t)((offset - 2U) + size);
+
+	return offset + size;
+}
+
+/**
+ * @brief Convert a raw ECDSA signature to the DER form of WebAuthn.
+ *
+ * ECDSA-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER } (RFC 3279, section 2.2.3): each integer
+ * without its leading zero bytes, with one zero byte before a first byte of 0x80 or more.
+ *
+ * @param raw Raw signature, SECURITY_KEY_CTAP_SIGNATURE_RAW_SIZE bytes: r then s.
+ * @param[out] der DER signature, at most SECURITY_KEY_CTAP_SIGNATURE_DER_SIZE_MAX bytes.
+ * @param size Size of the DER buffer.
+ * @param[out] length Length of the DER signature.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The DER signature does not fit.
+ */
+int security_key_ctap_signature_to_der(const uint8_t *raw, uint8_t *der, size_t size,
+				       size_t *length)
+{
+	uint8_t encoded[SECURITY_KEY_CTAP_SIGNATURE_DER_SIZE_MAX];
+	size_t offset = 2U;
+
+	offset += security_key_ctap_der_integer(raw, &encoded[offset]);
+	offset += security_key_ctap_der_integer(&raw[SECURITY_KEY_CTAP_COORDINATE_SIZE],
+						&encoded[offset]);
+	encoded[0] = SECURITY_KEY_CTAP_DER_SEQUENCE;
+	encoded[1] = (uint8_t)(offset - 2U);
+
+	if (offset > size) {
+		return -ENOMEM;
+	}
+	(void)memcpy(der, encoded, offset);
+	*length = offset;
+
+	return 0;
+}
+
+/**
+ * @brief Write the result of authenticatorMakeCredential, without the status byte: the
+ * attestation object with the packed self attestation.
+ *
+ * {1: "packed", 2: authenticator data, 3: {"alg": ES256, "sig": signature}}.
+ *
+ * @param authenticator_data Authenticator data.
+ * @param authenticator_data_size Size of the authenticator data.
+ * @param signature DER signature of the authenticator data and the client data hash.
+ * @param signature_size Size of the signature.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_make_credential_result(const uint8_t *authenticator_data,
+						   size_t authenticator_data_size,
+						   const uint8_t *signature, size_t signature_size,
+						   uint8_t *buffer, size_t size, size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, 3U);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_FORMAT);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "packed");
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_AUTHENTICATOR_DATA);
+	security_key_cbor_put_bytes(&writer, authenticator_data, authenticator_data_size);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_STATEMENT);
+	security_key_cbor_start_map(&writer, 2U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "alg");
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_ALGORITHM_ES256);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "sig");
+	security_key_cbor_put_bytes(&writer, signature, signature_size);
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the result of authenticatorGetAssertion, without the status byte.
+ *
+ * {1: {"id": credential ID, "type": "public-key"}, 2: authenticator data, 3: signature}.
+ *
+ * @param credential_id Credential ID.
+ * @param credential_id_size Size of the credential ID.
+ * @param authenticator_data Authenticator data.
+ * @param authenticator_data_size Size of the authenticator data.
+ * @param signature DER signature of the authenticator data and the client data hash.
+ * @param signature_size Size of the signature.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_get_assertion_result(const uint8_t *credential_id,
+						 size_t credential_id_size,
+						 const uint8_t *authenticator_data,
+						 size_t authenticator_data_size,
+						 const uint8_t *signature, size_t signature_size,
+						 uint8_t *buffer, size_t size, size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, 3U);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_CREDENTIAL);
+	security_key_cbor_start_map(&writer, 2U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
+	security_key_cbor_put_bytes(&writer, credential_id, credential_id_size);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "type");
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "public-key");
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_AUTHENTICATOR_DATA);
+	security_key_cbor_put_bytes(&writer, authenticator_data, authenticator_data_size);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_STATEMENT);
+	security_key_cbor_put_bytes(&writer, signature, signature_size);
+
+	return security_key_cbor_finish(&writer, length);
+}

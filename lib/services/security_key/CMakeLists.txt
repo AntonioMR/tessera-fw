@@ -7,6 +7,8 @@ zephyr_library_sources(
   security_key_cbor.c
   security_key_channels.c
   security_key_ctap.c
+  security_key_ctap_request.c
+  security_key_ctap_response.c
   security_key_ctaphid.c
 )
 zephyr_library_sources_ifdef(CONFIG_TESSERA_SECURITY_KEY_MODULE

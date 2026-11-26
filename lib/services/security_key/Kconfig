@@ -8,6 +8,7 @@ config TESSERA_SECURITY_KEY
 	bool "Security key service"
 	depends on MULTITHREADING
 	select ZBUS
+	select ZCBOR
 	select TESSERA_MODULE_RUNTIME
 	help
 	  FIDO2 security key: CTAP 2.1 over the FIDO HID interface of the USB

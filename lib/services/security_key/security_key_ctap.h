@@ -30,6 +30,9 @@
 /** Size of the AAGUID of the authenticator. */
 #define SECURITY_KEY_CTAP_AAGUID_SIZE 16U
 
+/** COSE algorithm ES256: ECDSA with SHA-256 on P-256 (RFC 9053). */
+#define SECURITY_KEY_CTAP_ALGORITHM_ES256 (-7)
+
 /** Commands of CTAP 2.1 (section 6), in the first byte of a request. */
 enum security_key_ctap_command {
 	/** authenticatorMakeCredential: registration. */
@@ -64,12 +67,34 @@ enum security_key_ctap_status {
 	SECURITY_KEY_CTAP_STATUS_INVALID_LENGTH = 0x03,
 	/** The authenticator is busy: the host retries after a short delay. */
 	SECURITY_KEY_CTAP_STATUS_CHANNEL_BUSY = 0x06,
+	/** A parameter or a member of the wrong CBOR type. */
+	SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE = 0x11,
+	/** The parameters are not well-formed CBOR. */
+	SECURITY_KEY_CTAP_STATUS_INVALID_CBOR = 0x12,
+	/** A required parameter or member is absent. */
+	SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER = 0x14,
+	/** A limit of the authenticator is exceeded, such as the length of a credential list. */
+	SECURITY_KEY_CTAP_STATUS_LIMIT_EXCEEDED = 0x15,
+	/** A credential of the exclude list is on the authenticator. */
+	SECURITY_KEY_CTAP_STATUS_CREDENTIAL_EXCLUDED = 0x19,
+	/** No algorithm of the request is supported. */
+	SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_ALGORITHM = 0x26,
 	/** The user denied the request. */
 	SECURITY_KEY_CTAP_STATUS_OPERATION_DENIED = 0x27,
+	/** An option that the authenticator does not support. */
+	SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_OPTION = 0x2B,
+	/** An option that is not valid for the request. */
+	SECURITY_KEY_CTAP_STATUS_INVALID_OPTION = 0x2C,
 	/** The host cancelled the request. */
 	SECURITY_KEY_CTAP_STATUS_KEEPALIVE_CANCEL = 0x2D,
+	/** No credential of the request is on the authenticator. */
+	SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS = 0x2E,
 	/** The user did not act in time. */
 	SECURITY_KEY_CTAP_STATUS_USER_ACTION_TIMEOUT = 0x2F,
+	/** The request is not allowed now. */
+	SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED = 0x30,
+	/** The request needs a PIN, and no PIN is set. */
+	SECURITY_KEY_CTAP_STATUS_PIN_NOT_SET = 0x35,
 	/** Other error. */
 	SECURITY_KEY_CTAP_STATUS_OTHER = 0x7F,
 };
