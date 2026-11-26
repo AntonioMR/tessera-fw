@@ -126,7 +126,7 @@ static bool security_key_ctap_request_text_is(const struct zcbor_string *text, c
 static enum security_key_ctap_status
 security_key_ctap_request_bytes(zcbor_state_t *state, struct security_key_ctap_bytes *bytes)
 {
-	struct zcbor_string string;
+	struct zcbor_string string = {0};
 
 	if (!zcbor_bstr_decode(state, &string)) {
 		return security_key_ctap_request_error(state);
@@ -148,7 +148,7 @@ security_key_ctap_request_bytes(zcbor_state_t *state, struct security_key_ctap_b
 static enum security_key_ctap_status
 security_key_ctap_request_text(zcbor_state_t *state, struct security_key_ctap_bytes *bytes)
 {
-	struct zcbor_string string;
+	struct zcbor_string string = {0};
 
 	if (!zcbor_tstr_decode(state, &string)) {
 		return security_key_ctap_request_error(state);
@@ -171,7 +171,7 @@ security_key_ctap_request_text(zcbor_state_t *state, struct security_key_ctap_by
 static enum security_key_ctap_status
 security_key_ctap_request_client_data_hash(zcbor_state_t *state, const uint8_t **hash)
 {
-	struct security_key_ctap_bytes bytes;
+	struct security_key_ctap_bytes bytes = {0};
 	const enum security_key_ctap_status status = security_key_ctap_request_bytes(state, &bytes);
 
 	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
@@ -227,7 +227,7 @@ static enum security_key_ctap_status security_key_ctap_request_text_map(
 	}
 
 	while (!zcbor_array_at_end(state)) {
-		struct zcbor_string key;
+		struct zcbor_string key = {0};
 		enum security_key_ctap_status status;
 
 		if (!zcbor_tstr_decode(state, &key)) {
@@ -314,7 +314,7 @@ security_key_ctap_request_entry_member(zcbor_state_t *state, const struct zcbor_
 	struct security_key_ctap_request_entry *const entry = context;
 
 	if (SECURITY_KEY_CTAP_REQUEST_TEXT_IS(key, "type")) {
-		struct zcbor_string type;
+		struct zcbor_string type = {0};
 
 		if (!zcbor_tstr_decode(state, &type)) {
 			return security_key_ctap_request_error(state);
