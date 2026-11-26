@@ -69,6 +69,7 @@
 
 #include "api/stse_data_storage.h"
 #include "api/stse_device_management.h"
+#include "api/stse_random.h"
 #include "core/stse_device.h"
 #include "core/stse_frame.h"
 #include "core/stse_generic_typedef.h"
@@ -592,6 +593,37 @@ static int stsafe_a120_api_echo(const struct device *dev, const uint8_t *message
 				      stse_device_echo(&data->handler, (uint8_t *)message,
 						       echoed_message, (uint16_t)length),
 				      "Echo");
+
+	stsafe_a120_release(dev);
+
+	return result;
+}
+
+/**
+ * @brief Driver API: generate random bytes with the random number generator of the device.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param[out] random Random bytes.
+ * @param size Number of bytes.
+ *
+ * @return See stsafe_a120_generate_random().
+ */
+static int stsafe_a120_api_generate_random(const struct device *dev, uint8_t *random, size_t size)
+{
+	struct stsafe_a120_data *data = dev->data;
+	int result;
+
+	if ((random == NULL) || (size == 0U) || (size > STSAFE_A120_RANDOM_SIZE_MAX)) {
+		return -EINVAL;
+	}
+
+	result = stsafe_a120_acquire(dev);
+	if (result < 0) {
+		return result;
+	}
+
+	result = stsafe_a120_complete(
+		data, stse_generate_random(&data->handler, random, (uint16_t)size), "Random");
 
 	stsafe_a120_release(dev);
 
@@ -1432,6 +1464,7 @@ static DEVICE_API(stsafe_a120, stsafe_a120_api) = {
 	.compute_mac = stsafe_a120_api_compute_mac,
 	.verify_mac = stsafe_a120_api_verify_mac,
 	.derive_key = stsafe_a120_api_derive_key,
+	.generate_random = stsafe_a120_api_generate_random,
 };
 
 /**

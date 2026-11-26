@@ -96,6 +96,25 @@ ZTEST(stsafe_a120_prototype, test_serial_number_is_read)
 }
 
 /** @verifies SW-09 */
+ZTEST(stsafe_a120_prototype, test_random_bytes_are_generated)
+{
+	/* The generator answers, and its time for the 32 bytes of the master secret of FIDO. */
+	uint8_t first[32] = {0};
+	uint8_t second[32] = {0};
+	static const uint8_t zeros[32];
+	int64_t start;
+
+	start = k_uptime_get();
+	zassert_ok(stsafe_a120_generate_random(stsafe_a120_prototype_device, first, sizeof(first)));
+	TC_PRINT("Generate Random of 32 bytes: %lld ms\n", k_uptime_get() - start);
+	zassert_ok(
+		stsafe_a120_generate_random(stsafe_a120_prototype_device, second, sizeof(second)));
+
+	zassert_true(memcmp(first, zeros, sizeof(first)) != 0, "no random bytes");
+	zassert_true(memcmp(first, second, sizeof(first)) != 0, "the same bytes twice");
+}
+
+/** @verifies SW-09 */
 ZTEST(stsafe_a120_prototype, test_serial_number_is_that_of_the_device_certificate)
 {
 	uint8_t start[STSAFE_A120_PROTOTYPE_CERTIFICATE_START] = {0};

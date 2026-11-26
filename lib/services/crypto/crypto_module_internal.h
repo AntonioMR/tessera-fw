@@ -97,6 +97,8 @@ enum crypto_module_operation {
 	CRYPTO_MODULE_OPERATION_READ_DATA_ZONE,
 	/** Update a data zone: tessera_crypto_update_data_zone(). */
 	CRYPTO_MODULE_OPERATION_UPDATE_DATA_ZONE,
+	/** Generate random bytes: tessera_crypto_generate_secure_element_random(). */
+	CRYPTO_MODULE_OPERATION_GENERATE_RANDOM,
 };
 
 /** The request slot and the data of its request. */

@@ -233,6 +233,9 @@ typedef struct tessera_crypto_mac_operation {
 /** Most bytes derived in all from a secret of the secure element: the longest response. */
 #define TESSERA_CRYPTO_DERIVATION_OUTPUT_SIZE_MAX 751U
 
+/** Most bytes of tessera_crypto_generate_secure_element_random(): one command of the device. */
+#define TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX 255U
+
 /**
  * Key derivation operation. As psa_key_derivation_operation_t. The fields are private to the
  * service.
@@ -776,6 +779,23 @@ psa_status_t tessera_crypto_check_secure_element_pairing(void);
  * @retval other                    Status common to every operation (see @ref crypto_interface).
  */
 psa_status_t tessera_crypto_configure_secure_element(void);
+
+/**
+ * @brief Generate random bytes with the random number generator of the secure element.
+ *
+ * The generator of the STSAFE-A120, not the one of the PSA engine
+ * (tessera_crypto_generate_random()): a second source, to mix with the first one into a secret that
+ * does not depend on one generator alone. One command of the secure element, which needs no
+ * pairing. The bytes cross the I2C bus in plaintext.
+ *
+ * @param[out] output Random bytes.
+ * @param output_size Number of bytes, 1 to TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX.
+ *
+ * @retval PSA_SUCCESS                Generated.
+ * @retval PSA_ERROR_INVALID_ARGUMENT No output, or a size out of range.
+ * @retval other                      Status common to every operation (see @ref crypto_interface).
+ */
+psa_status_t tessera_crypto_generate_secure_element_random(uint8_t *output, size_t output_size);
 
 /*
  * Multi-part operations, on local keys. Each function is that of PSA of the same name, with the

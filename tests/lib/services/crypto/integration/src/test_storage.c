@@ -313,6 +313,30 @@ ZTEST(crypto_storage, test_trusted_key_verifies_the_signatures_of_a_peer)
 		      PSA_ERROR_INVALID_HANDLE);
 }
 
+/** @verifies SW-09 */
+ZTEST(crypto_storage, test_random_bytes_of_the_secure_element_need_no_pairing)
+{
+	static uint8_t first[TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX];
+	static uint8_t second[TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX];
+	static const uint8_t zeros[TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX];
+
+	/* The unit of the suite is not paired before each test. */
+	zassert_equal(tessera_crypto_generate_secure_element_random(first, sizeof(first)),
+		      PSA_SUCCESS);
+	zassert_equal(tessera_crypto_generate_secure_element_random(second, 32U), PSA_SUCCESS);
+
+	zassert_true(memcmp(first, zeros, sizeof(first)) != 0, "no random bytes");
+	zassert_true(memcmp(first, second, 32U) != 0, "the same bytes twice");
+
+	zassert_equal(tessera_crypto_generate_secure_element_random(NULL, 1U),
+		      PSA_ERROR_INVALID_ARGUMENT);
+	zassert_equal(tessera_crypto_generate_secure_element_random(first, 0U),
+		      PSA_ERROR_INVALID_ARGUMENT);
+	zassert_equal(tessera_crypto_generate_secure_element_random(
+			      first, TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX + 1U),
+		      PSA_ERROR_INVALID_ARGUMENT);
+}
+
 /** @verifies FR-05, SW-09 */
 ZTEST(crypto_storage, test_trusted_keys_and_data_zones_need_a_paired_unit)
 {

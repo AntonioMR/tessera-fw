@@ -119,6 +119,38 @@ ZTEST(stsafe_a120_driver, test_echo_returns_the_message)
 	zassert_equal(stsafe_a120_emulator_violations(stsafe_a120_test_emulator), 0);
 }
 
+/** @verifies SW-09 */
+ZTEST(stsafe_a120_driver, test_random_bytes_take_one_command)
+{
+	static uint8_t first[STSAFE_A120_RANDOM_SIZE_MAX];
+	static uint8_t second[STSAFE_A120_RANDOM_SIZE_MAX];
+	static const uint8_t zeros[STSAFE_A120_RANDOM_SIZE_MAX];
+	unsigned int commands;
+
+	test_identify();
+	commands = test_commands();
+
+	zassert_ok(stsafe_a120_generate_random(stsafe_a120_test_device, first, sizeof(first)));
+	zassert_equal(test_commands() - commands, 1U, "one Generate Random command");
+	zassert_ok(stsafe_a120_generate_random(stsafe_a120_test_device, second, sizeof(second)));
+
+	zassert_true(memcmp(first, zeros, sizeof(first)) != 0, "no random bytes");
+	zassert_true(memcmp(first, second, sizeof(first)) != 0, "the same bytes twice");
+	zassert_equal(stsafe_a120_emulator_violations(stsafe_a120_test_emulator), 0);
+}
+
+ZTEST(stsafe_a120_driver, test_random_bytes_take_1_to_255_bytes)
+{
+	uint8_t random[STSAFE_A120_RANDOM_SIZE_MAX + 1U] = {0};
+
+	zassert_ok(stsafe_a120_generate_random(stsafe_a120_test_device, random, 1U));
+	zassert_equal(stsafe_a120_generate_random(stsafe_a120_test_device, random, 0U), -EINVAL);
+	zassert_equal(stsafe_a120_generate_random(stsafe_a120_test_device, random,
+						  STSAFE_A120_RANDOM_SIZE_MAX + 1U),
+		      -EINVAL);
+	zassert_equal(stsafe_a120_generate_random(stsafe_a120_test_device, NULL, 1U), -EINVAL);
+}
+
 ZTEST(stsafe_a120_driver, test_echo_takes_1_to_750_bytes)
 {
 	for (size_t index = 0; index < sizeof(test_message); index++) {

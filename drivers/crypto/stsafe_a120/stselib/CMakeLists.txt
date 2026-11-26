@@ -46,6 +46,7 @@ zephyr_library_sources(
   ${STSELIB_DIR}/core/stse_generic_typedef.c
   ${STSELIB_DIR}/api/stse_device_management.c
   ${STSELIB_DIR}/api/stse_data_storage.c
+  ${STSELIB_DIR}/api/stse_random.c
   ${STSELIB_DIR}/services/stsafea/stsafea_aes.c
   ${STSELIB_DIR}/services/stsafea/stsafea_asymmetric_key_slots.c
   ${STSELIB_DIR}/services/stsafea/stsafea_commands.c
@@ -59,6 +60,7 @@ zephyr_library_sources(
   ${STSELIB_DIR}/services/stsafea/stsafea_mac.c
   ${STSELIB_DIR}/services/stsafea/stsafea_password.c
   ${STSELIB_DIR}/services/stsafea/stsafea_put_query.c
+  ${STSELIB_DIR}/services/stsafea/stsafea_random.c
   ${STSELIB_DIR}/services/stsafea/stsafea_reset.c
   ${STSELIB_DIR}/services/stsafea/stsafea_sessions.c
   ${STSELIB_DIR}/services/stsafea/stsafea_symmetric_key_slots.c

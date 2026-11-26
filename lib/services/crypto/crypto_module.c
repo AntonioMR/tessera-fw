@@ -743,6 +743,10 @@ static psa_status_t crypto_module_execute(struct crypto_module_request *request)
 			stsafe_a120_check_pairing(crypto_module_device)));
 	case CRYPTO_MODULE_OPERATION_CONFIGURE:
 		return crypto_module_run_configure();
+	case CRYPTO_MODULE_OPERATION_GENERATE_RANDOM:
+		return crypto_status_from_error(
+			crypto_module_device_result(stsafe_a120_generate_random(
+				crypto_module_device, request->data, request->length)));
 	case CRYPTO_MODULE_OPERATION_GENERATE_KEY:
 		return crypto_module_run_generate_key(request);
 	case CRYPTO_MODULE_OPERATION_GET_KEY:
@@ -1372,6 +1376,60 @@ psa_status_t tessera_crypto_check_secure_element_pairing(void)
 {
 	return crypto_module_call(CRYPTO_MODULE_OPERATION_CHECK_PAIRING, 0,
 				  crypto_module_deadline());
+}
+
+BUILD_ASSERT(TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX == STSAFE_A120_RANDOM_SIZE_MAX,
+	     "One Generate Random command of the driver");
+BUILD_ASSERT(TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX <= CRYPTO_MODULE_DATA_SIZE_MAX,
+	     "The random bytes fit in the request");
+
+/**
+ * @brief Generate random bytes with the random number generator of the secure element.
+ *
+ * The generator of the STSAFE-A120, not the one of the PSA engine
+ * (tessera_crypto_generate_random()): a second source, to mix with the first one into a secret that
+ * does not depend on one generator alone. One command of the secure element, which needs no
+ * pairing. The bytes cross the I2C bus in plaintext.
+ *
+ * @param[out] output Random bytes.
+ * @param output_size Number of bytes, 1 to TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX.
+ *
+ * @retval PSA_SUCCESS                Generated.
+ * @retval PSA_ERROR_INVALID_ARGUMENT No output, or a size out of range.
+ * @retval other                      Status common to every operation (see @ref crypto_interface).
+ *
+ * @internal
+ * The bytes are erased from the request once copied: they may become part of a secret. A caller
+ * that gives up before the end leaves them in the request until the next one overwrites it.
+ * @endinternal
+ */
+psa_status_t tessera_crypto_generate_secure_element_random(uint8_t *output, size_t output_size)
+{
+	const k_timepoint_t end = crypto_module_deadline();
+	psa_status_t status;
+
+	if ((output == NULL) || (output_size == 0U) ||
+	    (output_size > TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX)) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	status = crypto_module_take(end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	crypto_module_request.length = output_size;
+	status = crypto_module_run(CRYPTO_MODULE_OPERATION_GENERATE_RANDOM, end);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	if ((psa_status_t)crypto_module_request.request.result == PSA_SUCCESS) {
+		memcpy(output, crypto_module_request.data, output_size);
+	}
+	memset(crypto_module_request.data, 0, output_size);
+
+	return crypto_module_finish();
 }
 
 /**

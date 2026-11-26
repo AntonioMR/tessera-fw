@@ -69,6 +69,9 @@ extern "C" {
 /** Size of the serial number of the device, in bytes. */
 #define STSAFE_A120_SERIAL_NUMBER_SIZE 11U
 
+/** Most random bytes of one stsafe_a120_generate_random(): one Generate Random command. */
+#define STSAFE_A120_RANDOM_SIZE_MAX 255U
+
 /** Data zone that holds the device certificate. */
 #define STSAFE_A120_CERTIFICATE_ZONE 0U
 
@@ -358,6 +361,8 @@ typedef int (*stsafe_a120_verify_mac_t)(const struct device *dev, uint8_t slot,
 typedef int (*stsafe_a120_derive_key_t)(const struct device *dev, uint8_t slot, const uint8_t *salt,
 					size_t salt_length, const uint8_t *info, size_t info_length,
 					uint8_t *output, size_t output_length);
+typedef int (*stsafe_a120_generate_random_t)(const struct device *dev, uint8_t *random,
+					     size_t size);
 
 __subsystem struct stsafe_a120_driver_api {
 	stsafe_a120_echo_t echo;
@@ -382,6 +387,7 @@ __subsystem struct stsafe_a120_driver_api {
 	stsafe_a120_compute_mac_t compute_mac;
 	stsafe_a120_verify_mac_t verify_mac;
 	stsafe_a120_derive_key_t derive_key;
+	stsafe_a120_generate_random_t generate_random;
 };
 
 /** @endcond */
@@ -918,6 +924,26 @@ static inline int stsafe_a120_derive_key(const struct device *dev, uint8_t slot,
 	return DEVICE_API_GET(stsafe_a120, dev)
 		->derive_key(dev, slot, salt, salt_length, info, info_length, output,
 			     output_length);
+}
+
+/**
+ * @brief Generate random bytes with the random number generator of the device.
+ *
+ * One Generate Random command. Its access condition is free in the SPL05 profile: no host session
+ * is needed, and the bytes cross the I2C bus in plaintext.
+ *
+ * @param dev STSAFE-A120 device.
+ * @param[out] random Random bytes.
+ * @param size Number of bytes, 1 to STSAFE_A120_RANDOM_SIZE_MAX.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Size out of range.
+ * @retval <0      Error common to every call (see the top of this file).
+ */
+static inline int stsafe_a120_generate_random(const struct device *dev, uint8_t *random,
+					      size_t size)
+{
+	return DEVICE_API_GET(stsafe_a120, dev)->generate_random(dev, random, size);
 }
 
 /** @} */
