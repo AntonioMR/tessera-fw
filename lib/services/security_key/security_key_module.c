@@ -109,9 +109,18 @@ MODULE_RUNTIME_DEFINE(security_key, SECURITY_KEY_MODULE_ORDER,
 		      CONFIG_TESSERA_SECURITY_KEY_QUEUE_STACK_SIZE, false,
 		      security_key_module_init);
 
-/** Output reports received from the host, waiting for the module queue. */
-K_MSGQ_DEFINE(security_key_module_received_reports, SECURITY_KEY_CTAPHID_REPORT_SIZE,
-	      CONFIG_TESSERA_SECURITY_KEY_RECEIVE_QUEUE_LENGTH, sizeof(uint32_t));
+/**
+ * Output reports received from the host, waiting for the module queue. Initialised by the init of
+ * the module, before the interface is registered: K_MSGQ_DEFINE() would define a reserved
+ * identifier in this file (rule 21.2).
+ */
+static struct k_msgq security_key_module_received_reports;
+
+/** Buffer of security_key_module_received_reports. */
+static uint8_t
+	security_key_module_received_buffer[CONFIG_TESSERA_SECURITY_KEY_RECEIVE_QUEUE_LENGTH *
+					    SECURITY_KEY_CTAPHID_REPORT_SIZE]
+	__aligned(sizeof(uint32_t));
 
 /** The request being reassembled or run. */
 static uint8_t security_key_module_request[CONFIG_TESSERA_SECURITY_KEY_MESSAGE_SIZE_MAX];
@@ -796,6 +805,9 @@ static int security_key_module_init(void)
 					   MODULE_RUNTIME_GET(security_key),
 					   security_key_module_on_report_timeout);
 
+	k_msgq_init(&security_key_module_received_reports,
+		    (char *)security_key_module_received_buffer, SECURITY_KEY_CTAPHID_REPORT_SIZE,
+		    CONFIG_TESSERA_SECURITY_KEY_RECEIVE_QUEUE_LENGTH);
 	security_key_ctaphid_receiver_init(
 		&security_key_module_receiver, security_key_module_request,
 		sizeof(security_key_module_request), CONFIG_TESSERA_SECURITY_KEY_PACKET_TIMEOUT_MS);
