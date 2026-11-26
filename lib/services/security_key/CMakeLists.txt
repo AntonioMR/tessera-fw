@@ -5,4 +5,5 @@
 zephyr_library_named(tessera_security_key)
 zephyr_library_sources(
   security_key_channels.c
+  security_key_ctaphid.c
 )
