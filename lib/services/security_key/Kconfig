@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Security key service. FIDO2 security key: CTAP 2.1 over USB HID.
+
+config TESSERA_SECURITY_KEY
+	bool "Security key service"
+	depends on MULTITHREADING
+	select ZBUS
+	help
+	  FIDO2 security key: CTAP 2.1 over the FIDO HID interface of the USB
+	  device, with the user presence confirmed on a button. Builds the
+	  zbus channels of the service.

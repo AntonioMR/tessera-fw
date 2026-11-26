@@ -151,6 +151,9 @@ void usb_transport_management_on_application_event(const struct application_even
 	case APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED:
 		status = USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_CANCELLED;
 		break;
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY:
+		status = USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_BUSY;
+		break;
 	default:
 		return;
 	}

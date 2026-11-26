@@ -456,6 +456,8 @@ application_state_machine_request_name(enum application_confirmation_request req
 		return "none";
 	case APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW:
 		return "upload window";
+	case APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE:
+		return "user presence";
 	default:
 		return "unknown";
 	}
@@ -479,6 +481,8 @@ static const char *application_state_machine_outcome_name(enum application_event
 		return "timed out";
 	case APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED:
 		return "cancelled";
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY:
+		return "busy";
 	default:
 		return "unknown";
 	}
@@ -1518,9 +1522,10 @@ void application_state_machine_on_input_service_event(
  * Only a change of the announced request counts, so a requester announces
  * APPLICATION_CONFIRMATION_REQUEST_NONE after each outcome before it asks again. A new request
  * becomes the pending confirmation when none is pending and the application is in Run; outside
- * Run it is cancelled at once. While another confirmation is pending it is ignored: the
- * requester has answered it as busy. A requester that withdraws its pending request ends it
- * without an outcome.
+ * Run it is cancelled at once. While the request of another requester is pending it is answered
+ * as busy: requesters check the pending confirmation before they announce, so only a request
+ * announced in the meantime arrives here. A requester that withdraws its pending request ends it
+ * without an outcome, and a requester that announces another request withdraws the previous one.
  *
  * @param requester Requester.
  * @param request   Announced request, APPLICATION_CONFIRMATION_REQUEST_NONE for none.
@@ -1548,8 +1553,9 @@ application_state_machine_on_announced_request(enum application_confirmation_req
 	}
 
 	if (application_context.confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_NONE) {
-		LOG_WRN("Confirmation busy: %s ignored",
-			application_state_machine_request_name(request));
+		application_state_machine_publish_outcome(requester, request,
+							  APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY,
+							  APPLICATION_GESTURE_ACTION_NONE);
 		return;
 	}
 
@@ -1588,6 +1594,19 @@ void application_state_machine_on_usb_transport_state(
 
 	application_state_machine_on_announced_request(
 		APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT, message->confirmation_request);
+}
+
+/**
+ * @brief Handle a message of security_key_state_channel: the user presence request of the
+ * security key is announced here.
+ *
+ * @param message State of the security key service.
+ */
+void application_state_machine_on_security_key_state(
+	const struct security_key_state_message *message)
+{
+	application_state_machine_on_announced_request(
+		APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY, message->confirmation_request);
 }
 
 /**

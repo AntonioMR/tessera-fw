@@ -30,6 +30,7 @@
 #include <tessera/nfc.h>
 #include <tessera/password.h>
 #include <tessera/power.h>
+#include <tessera/security_key.h>
 #include <tessera/usb_transport.h>
 
 /** Result of the start-up sequence of Init. */
@@ -130,6 +131,15 @@ void application_state_machine_on_password_state(const struct password_state_mes
  * @param message Outcome of a password gesture.
  */
 void application_state_machine_on_password_event(const struct password_event_message *message);
+
+/**
+ * @brief Handle a message of security_key_state_channel: the user presence request of the
+ * security key is announced here.
+ *
+ * @param message State of the security key service.
+ */
+void application_state_machine_on_security_key_state(
+	const struct security_key_state_message *message);
 
 /**
  * @brief Handle a message of management_request_channel.

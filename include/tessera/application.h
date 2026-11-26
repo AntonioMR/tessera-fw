@@ -93,13 +93,15 @@ enum application_error_code {
  *
  * A requester announces in its own state channel the request that waits for a confirmation, and
  * reads the outcome on application_event_channel. It withdraws the request by announcing
- * APPLICATION_CONFIRMATION_REQUEST_NONE, which it also does after each outcome.
+ * APPLICATION_CONFIRMATION_REQUEST_NONE, which it also does after each outcome, busy included.
  */
 enum application_confirmation_requester {
 	/** No requester: no confirmation is pending. */
 	APPLICATION_CONFIRMATION_REQUESTER_NONE,
 	/** USB transport: the management interface. */
 	APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT,
+	/** Security key: the FIDO2 authenticator. */
+	APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
 	/** Number of values. */
 	APPLICATION_CONFIRMATION_REQUESTER_COUNT,
 };
@@ -110,6 +112,8 @@ enum application_confirmation_request {
 	APPLICATION_CONFIRMATION_REQUEST_NONE,
 	/** Open the image upload window. The application opens it when the user confirms. */
 	APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW,
+	/** User presence for a registration or an authentication of the security key. */
+	APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE,
 };
 
 /** Message of application_state_channel. */
@@ -125,7 +129,8 @@ struct application_state_message {
 	/**
 	 * Requester of the pending confirmation, APPLICATION_CONFIRMATION_REQUESTER_NONE when no
 	 * confirmation is pending. One confirmation is pending at a time: a requester answers a
-	 * second request as busy while this is not NONE.
+	 * second request as busy while this is not NONE, and the application answers a request
+	 * announced meanwhile with APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY.
 	 */
 	enum application_confirmation_requester confirmation_requester;
 	/**
@@ -212,6 +217,11 @@ enum application_event_type {
 	 * the power source changed while it was pending.
 	 */
 	APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
+	/**
+	 * The request arrived while the request of another requester was pending: it was not
+	 * started. Its requester withdraws it, and may ask again later.
+	 */
+	APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY,
 };
 
 /** Message of application_event_channel. */

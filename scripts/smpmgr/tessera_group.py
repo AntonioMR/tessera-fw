@@ -99,6 +99,9 @@ class UploadWindowStatus(IntEnum):
     CANCELLED = 5
     """Cancelled: the badge left normal operation or changed power source, or the host
     unconfigured the USB device."""
+    BUSY = 6
+    """Not started: a request of another function, made at the same time, was already waiting
+    for the user. Try again later."""
 
 
 @unique

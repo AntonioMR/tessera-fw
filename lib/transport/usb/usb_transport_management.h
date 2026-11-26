@@ -97,6 +97,11 @@ enum usb_transport_management_upload_window_status {
 	 * configured state.
 	 */
 	USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_CANCELLED = 5,
+	/**
+	 * Not started: a request of another service, announced at the same time, was already
+	 * waiting for the user.
+	 */
+	USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_BUSY = 6,
 };
 
 /** Errors of the vCard group. */

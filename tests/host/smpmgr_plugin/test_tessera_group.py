@@ -61,7 +61,7 @@ def test_group_error_is_described_by_its_name(tessera_group):
 def test_error_codes_match_the_firmware(tessera_group):
     assert [error.value for error in tessera_group.VCardGroupError] == list(range(8))
     assert [error.value for error in tessera_group.SystemGroupError] == [0, 1, 2]
-    assert [status.value for status in tessera_group.UploadWindowStatus] == list(range(6))
+    assert [status.value for status in tessera_group.UploadWindowStatus] == list(range(7))
     assert [error.value for error in tessera_group.PasswordGroupError] == list(range(14))
 
 
@@ -200,6 +200,16 @@ def test_upload_window_status_of_a_timed_out_request(tessera_group):
 
     assert tessera_group.describe_upload_window(response) == (
         "Upload window closed, last request: timed out"
+    )
+
+
+def test_upload_window_status_of_a_request_made_while_another_was_pending(tessera_group):
+    response = tessera_group.UploadWindowReadResponse.loads(
+        response_bytes(1, 100, 1, {"open": False, "request": 6})
+    )
+
+    assert tessera_group.describe_upload_window(response) == (
+        "Upload window closed, last request: busy"
     )
 
 

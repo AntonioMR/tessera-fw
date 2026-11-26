@@ -228,6 +228,8 @@ ZTEST(usb_transport_management_image, test_outcome_of_the_application_ends_the_r
 		 USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_TIMED_OUT, false},
 		{APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
 		 USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_CANCELLED, false},
+		{APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY,
+		 USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_BUSY, false},
 	};
 
 	for (size_t index = 0; index < ARRAY_SIZE(cases); index++) {
@@ -251,12 +253,19 @@ ZTEST(usb_transport_management_image, test_outcome_of_another_request_is_ignored
 		.type = APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
 		.action = APPLICATION_GESTURE_ACTION_DEEP_SLEEP,
 	};
+	/* The outcome of the security key: same event type, another requester. */
+	const struct application_event_message other_requester = {
+		.type = APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY,
+		.confirmation_requester = APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+		.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE,
+	};
 
 	usb_transport_test_request_upload_window();
 	zassert_true(usb_transport_test_wait_for_announcement(
 		APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW));
 
 	zassert_ok(zbus_chan_pub(&application_event_channel, &gesture, K_MSEC(100)));
+	zassert_ok(zbus_chan_pub(&application_event_channel, &other_requester, K_MSEC(100)));
 	k_sleep(K_MSEC(100));
 
 	zassert_true(usb_transport_test_wait_for_announcement(

@@ -33,6 +33,7 @@
 #include <tessera/nfc.h>
 #include <tessera/password.h>
 #include <tessera/power.h>
+#include <tessera/security_key.h>
 #include <tessera/usb_transport.h>
 
 #include "application_platform.h"
@@ -522,6 +523,55 @@ static void test_announce_usb_request(enum application_confirmation_request requ
 
 	zassert_ok(zbus_chan_pub(&usb_transport_state_channel, &message, TEST_PUBLISH_TIMEOUT));
 	test_application_drain();
+}
+
+/**
+ * @brief Announce a request of the security key that waits for a confirmation, as the security
+ * key service does, and wait until the application handled it.
+ *
+ * @param request Request, APPLICATION_CONFIRMATION_REQUEST_NONE to withdraw it.
+ */
+static void test_announce_security_key_request(enum application_confirmation_request request)
+{
+	const struct security_key_state_message message = {
+		.confirmation_request = request,
+	};
+
+	zassert_ok(zbus_chan_pub(&security_key_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Check the confirmation outcome recorded at an index since the last restart.
+ *
+ * @param index     Index of the recorded event.
+ * @param outcome   Expected event type.
+ * @param requester Expected requester.
+ * @param request   Expected request.
+ */
+static void test_assert_outcome(size_t index, enum application_event_type outcome,
+				enum application_confirmation_requester requester,
+				enum application_confirmation_request request)
+{
+	zassert_true(index < recorded_event_count, "%zu application events", recorded_event_count);
+	zassert_equal(recorded_events[index].type, outcome, "event type %d, expected %d",
+		      recorded_events[index].type, outcome);
+	zassert_equal(recorded_events[index].confirmation_requester, requester);
+	zassert_equal(recorded_events[index].confirmation_request, request);
+}
+
+/**
+ * @brief Check the requester and the request of the pending confirmation in the last recorded
+ * state.
+ *
+ * @param requester Expected requester.
+ * @param request   Expected request.
+ */
+static void test_assert_pending_confirmation(enum application_confirmation_requester requester,
+					     enum application_confirmation_request request)
+{
+	zassert_equal(test_last_state()->confirmation_requester, requester);
+	zassert_equal(test_last_state()->confirmation_request, request);
 }
 
 /**
@@ -1338,4 +1388,104 @@ ZTEST(application, test_confirmed_request_restarts_an_open_upload_window)
 	/* Past the first timeout, within the second. */
 	test_sleep(K_MSEC(CONFIG_TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S * 1000 / 2));
 	zassert_true(test_last_state()->upload_window_open);
+}
+
+/** @verifies FR-14 */
+ZTEST(application, test_short_press_confirms_the_user_presence_of_the_security_key)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_announce_security_key_request(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	test_assert_pending_confirmation(APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+					 APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+
+	zassert_equal(recorded_event_count, 1, "%zu application events", recorded_event_count);
+	test_assert_outcome(0, APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED,
+			    APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+			    APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	zassert_equal(recorded_events[0].action, APPLICATION_GESTURE_ACTION_CONFIRM);
+	test_assert_no_pending_confirmation();
+	/* The upload window belongs to the upload window request only. */
+	zassert_false(test_last_state()->upload_window_open);
+}
+
+/** @verifies FR-14 */
+ZTEST(application, test_multiple_press_rejects_the_user_presence_of_the_security_key)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_announce_security_key_request(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_MULTIPLE_PRESS);
+
+	zassert_equal(recorded_event_count, 1, "%zu application events", recorded_event_count);
+	test_assert_outcome(0, APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED,
+			    APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+			    APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	test_assert_no_pending_confirmation();
+}
+
+ZTEST(application, test_request_announced_while_another_is_pending_is_busy)
+{
+	test_restart_with_upload_window_request();
+
+	test_announce_security_key_request(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+
+	/* Answered at once, and the pending request stays. */
+	zassert_equal(recorded_event_count, 1, "%zu application events", recorded_event_count);
+	test_assert_outcome(0, APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY,
+			    APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+			    APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	zassert_equal(recorded_events[0].action, APPLICATION_GESTURE_ACTION_NONE);
+	test_assert_pending_confirmation(APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT,
+					 APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+
+	/* The busy request is withdrawn without another outcome. */
+	test_announce_security_key_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+	zassert_equal(recorded_event_count, 1, "%zu application events", recorded_event_count);
+	test_assert_pending_confirmation(APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT,
+					 APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+
+	/* The short press confirms the pending request, not the busy one. */
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	zassert_equal(recorded_event_count, 2, "%zu application events", recorded_event_count);
+	test_assert_outcome(1, APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED,
+			    APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT,
+			    APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+	zassert_true(test_last_state()->upload_window_open);
+
+	/* Once nothing is pending, the security key asks again. */
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+	test_announce_security_key_request(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	test_assert_pending_confirmation(APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+					 APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+}
+
+ZTEST(application, test_upload_window_request_during_the_user_presence_is_busy)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_announce_security_key_request(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+
+	zassert_equal(recorded_event_count, 1, "%zu application events", recorded_event_count);
+	test_assert_outcome(0, APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY,
+			    APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT,
+			    APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW);
+	test_assert_pending_confirmation(APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+					 APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	zassert_false(test_last_state()->upload_window_open);
+
+	/* The pending request still times out for its own requester. */
+	test_sleep(TEST_AFTER_CONFIRMATION_TIMEOUT);
+	zassert_equal(recorded_event_count, 2, "%zu application events", recorded_event_count);
+	test_assert_outcome(1, APPLICATION_EVENT_TYPE_CONFIRMATION_TIMED_OUT,
+			    APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+			    APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
 }
