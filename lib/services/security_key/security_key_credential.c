@@ -111,10 +111,10 @@ static int security_key_credential_error(psa_status_t status)
 }
 
 /**
- * @brief Derive bytes with HKDF-SHA-256 on the PSA engine, from a secret given as bytes.
+ * @brief Derive bytes with HKDF-SHA-256 on the PSA engine, from key material given as bytes.
  *
- * @param secret Secret.
- * @param secret_size Size of the secret.
+ * @param key_material Input key material: the secret of HKDF.
+ * @param key_material_size Size of the input key material.
  * @param salt Salt. May be NULL if salt_size is 0.
  * @param salt_size Size of the salt.
  * @param information Information.
@@ -124,10 +124,11 @@ static int security_key_credential_error(psa_status_t status)
  *
  * @return 0, or an error of security_key_credential_error().
  */
-static int security_key_credential_derive_bytes(const uint8_t *secret, size_t secret_size,
-						const uint8_t *salt, size_t salt_size,
-						const uint8_t *information, size_t information_size,
-						uint8_t *output, size_t output_size)
+static int security_key_credential_derive_bytes(const uint8_t *key_material,
+						size_t key_material_size, const uint8_t *salt,
+						size_t salt_size, const uint8_t *information,
+						size_t information_size, uint8_t *output,
+						size_t output_size)
 {
 	tessera_crypto_key_derivation_operation_t operation =
 		TESSERA_CRYPTO_KEY_DERIVATION_OPERATION_INIT;
@@ -139,8 +140,9 @@ static int security_key_credential_derive_bytes(const uint8_t *secret, size_t se
 			&operation, PSA_KEY_DERIVATION_INPUT_SALT, salt, salt_size);
 	}
 	if (status == PSA_SUCCESS) {
-		status = tessera_crypto_key_derivation_input_bytes(
-			&operation, PSA_KEY_DERIVATION_INPUT_SECRET, secret, secret_size);
+		status = tessera_crypto_key_derivation_input_bytes(&operation,
+								   PSA_KEY_DERIVATION_INPUT_SECRET,
+								   key_material, key_material_size);
 	}
 	if (status == PSA_SUCCESS) {
 		status = tessera_crypto_key_derivation_input_bytes(
@@ -171,8 +173,8 @@ static int security_key_credential_ensure_secret(void)
 	const psa_key_id_t slot =
 		TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(SECURITY_KEY_CREDENTIAL_SECRET_SLOT);
 	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-	uint8_t sources[2U * SECURITY_KEY_CREDENTIAL_SECRET_SIZE];
-	uint8_t secret[SECURITY_KEY_CREDENTIAL_SECRET_SIZE];
+	uint8_t random_bytes[2U * SECURITY_KEY_CREDENTIAL_SECRET_SIZE];
+	uint8_t master_secret[SECURITY_KEY_CREDENTIAL_SECRET_SIZE];
 	psa_key_id_t key = PSA_KEY_ID_NULL;
 	psa_status_t status;
 	int result;
@@ -188,23 +190,23 @@ static int security_key_credential_ensure_secret(void)
 		return security_key_credential_error(status);
 	}
 
-	status = tessera_crypto_generate_secure_element_random(sources,
+	status = tessera_crypto_generate_secure_element_random(random_bytes,
 							       SECURITY_KEY_CREDENTIAL_SECRET_SIZE);
 	if (status == PSA_SUCCESS) {
 		status = tessera_crypto_generate_random(
-			&sources[SECURITY_KEY_CREDENTIAL_SECRET_SIZE],
+			&random_bytes[SECURITY_KEY_CREDENTIAL_SECRET_SIZE],
 			SECURITY_KEY_CREDENTIAL_SECRET_SIZE);
 	}
 	result = security_key_credential_error(status);
 	if (result == 0) {
 		result = security_key_credential_derive_bytes(
-			sources, sizeof(sources), NULL, 0U,
+			random_bytes, sizeof(random_bytes), NULL, 0U,
 			security_key_credential_secret_information,
 			SECURITY_KEY_CREDENTIAL_TEXT_SIZE(
 				security_key_credential_secret_information),
-			secret, sizeof(secret));
+			master_secret, sizeof(master_secret));
 	}
-	security_key_credential_erase(sources, sizeof(sources));
+	security_key_credential_erase(random_bytes, sizeof(random_bytes));
 
 	if (result == 0) {
 		attributes = psa_key_attributes_init();
@@ -214,10 +216,10 @@ static int security_key_credential_ensure_secret(void)
 		psa_set_key_bits(&attributes, 8U * SECURITY_KEY_CREDENTIAL_SECRET_SIZE);
 		psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DERIVE);
 		psa_set_key_algorithm(&attributes, PSA_ALG_HKDF(PSA_ALG_SHA_256));
-		result = security_key_credential_error(
-			tessera_crypto_import_key(&attributes, secret, sizeof(secret), &key));
+		result = security_key_credential_error(tessera_crypto_import_key(
+			&attributes, master_secret, sizeof(master_secret), &key));
 	}
-	security_key_credential_erase(secret, sizeof(secret));
+	security_key_credential_erase(master_secret, sizeof(master_secret));
 
 	return result;
 }
