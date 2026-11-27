@@ -134,7 +134,7 @@ void application_state_machine_on_password_event(const struct password_event_mes
 
 /**
  * @brief Handle a message of security_key_state_channel: the user presence request of the
- * security key is announced here.
+ * security key is announced here, and a fault of its credentials gives its error code.
  *
  * @param message State of the security key service.
  */

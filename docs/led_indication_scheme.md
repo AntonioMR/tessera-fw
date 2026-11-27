@@ -50,6 +50,7 @@ N identifies the highest-priority faulty module:
 | 5 | NFC content |
 | 6 | Input |
 | 7 | Password keyboard (password area of the secure element) |
+| 8 | Security key (credentials: the secure element or the cryptography) |
 
 A fault in the LED module itself cannot be shown on LED-2. It is reported over USB only.
 

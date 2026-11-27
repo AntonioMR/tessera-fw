@@ -86,6 +86,11 @@ enum application_error_code {
 	 * is not valid. The secure element stays in use for the other services.
 	 */
 	APPLICATION_ERROR_CODE_PASSWORD = 7,
+	/**
+	 * Security key service: the secure element or the cryptography fails for a credential.
+	 * The secure element stays in use for the other services.
+	 */
+	APPLICATION_ERROR_CODE_SECURITY_KEY = 8,
 };
 
 /**

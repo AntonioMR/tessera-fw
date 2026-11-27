@@ -75,6 +75,8 @@ MODULE_RUNTIME_DEFINE(nfc, 30, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_S
 		      NULL);
 MODULE_RUNTIME_DEFINE(password, 40, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE,
 		      false, NULL);
+MODULE_RUNTIME_DEFINE(security_key, 50, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE,
+		      false, NULL);
 
 MODULE_RUNTIME_DECLARE(application);
 
@@ -534,6 +536,7 @@ static void test_announce_usb_request(enum application_confirmation_request requ
 static void test_announce_security_key_request(enum application_confirmation_request request)
 {
 	const struct security_key_state_message message = {
+		.healthy = true,
 		.confirmation_request = request,
 	};
 
@@ -1169,6 +1172,35 @@ ZTEST(application, test_fault_of_the_password_area_runs_degraded)
 	test_publish_password_state(true, BIT(0));
 	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+ZTEST(application, test_fault_of_the_security_key_runs_degraded)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+	struct security_key_state_message message = {
+		.healthy = false,
+		.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE,
+	};
+
+	test_restart(&startup);
+
+	/* Not essential: Run goes on with its error code. */
+	zassert_ok(zbus_chan_pub(&security_key_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_SECURITY_KEY);
+
+	/* The lowest priority: a fault of the password area shows its own code. */
+	test_publish_password_area_fault();
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_PASSWORD);
+	test_publish_password_state(true, BIT(0));
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_SECURITY_KEY);
+
+	/* The next successful credential clears the fault. */
+	message.healthy = true;
+	zassert_ok(zbus_chan_pub(&security_key_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
 }
 
 ZTEST(application, test_typing_mode_ends_when_the_usb_device_is_not_configured)

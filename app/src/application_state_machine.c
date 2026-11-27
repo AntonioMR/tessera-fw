@@ -67,6 +67,8 @@ enum application_service {
 	APPLICATION_SERVICE_INPUT_SERVICE,
 	/** Password keyboard service. */
 	APPLICATION_SERVICE_PASSWORD,
+	/** Security key service. */
+	APPLICATION_SERVICE_SECURITY_KEY,
 	/** Number of services. */
 	APPLICATION_SERVICE_COUNT,
 };
@@ -98,6 +100,8 @@ static const struct application_service_description
 						       APPLICATION_ERROR_CODE_INPUT, false},
 		[APPLICATION_SERVICE_PASSWORD] = {"password", APPLICATION_ERROR_CODE_PASSWORD,
 						  false},
+		[APPLICATION_SERVICE_SECURITY_KEY] = {"security_key",
+						      APPLICATION_ERROR_CODE_SECURITY_KEY, false},
 };
 
 /** Event handled by the run functions of the states. */
@@ -1598,7 +1602,7 @@ void application_state_machine_on_usb_transport_state(
 
 /**
  * @brief Handle a message of security_key_state_channel: the user presence request of the
- * security key is announced here.
+ * security key is announced here, and a fault of its credentials gives its error code.
  *
  * @param message State of the security key service.
  */
@@ -1607,6 +1611,8 @@ void application_state_machine_on_security_key_state(
 {
 	application_state_machine_on_announced_request(
 		APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY, message->confirmation_request);
+	application_state_machine_on_service_state(APPLICATION_SERVICE_SECURITY_KEY,
+						   message->healthy, false);
 }
 
 /**
