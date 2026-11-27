@@ -26,4 +26,5 @@ BUILD_ASSERT(sizeof(struct security_key_state_message) <=
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 ZBUS_CHAN_DEFINE(security_key_state_channel, struct security_key_state_message, NULL, NULL,
 		 ZBUS_OBSERVERS_EMPTY,
-		 ZBUS_MSG_INIT(.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE));
+		 ZBUS_MSG_INIT(.healthy = true,
+			       .confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE));

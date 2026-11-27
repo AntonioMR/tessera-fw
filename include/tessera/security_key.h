@@ -13,6 +13,8 @@
 #ifndef TESSERA_SECURITY_KEY_H_
 #define TESSERA_SECURITY_KEY_H_
 
+#include <stdbool.h>
+
 #include <zephyr/zbus/zbus.h>
 
 #include <tessera/application.h>
@@ -31,11 +33,21 @@ extern "C" {
  * button: the service announces the request on security_key_state_channel, and the application
  * publishes the outcome on application_event_channel (requester
  * APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY).
+ *
+ * The credentials are not discoverable: each one is rebuilt from its credential ID with a master
+ * secret of the secure element, so the unit must be paired with its secure element and configured
+ * for its symmetric key slots.
  * @{
  */
 
 /** Message of security_key_state_channel. */
 struct security_key_state_message {
+	/**
+	 * false after a fault: the secure element or the cryptography failed for a credential. The
+	 * next command that uses the secure element with success sets it again. A unit that cannot
+	 * hold credentials (not paired, not configured) is not faulty.
+	 */
+	bool healthy;
 	/**
 	 * Request that waits for a confirmation of the user:
 	 * APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE while a CTAP command waits for the user

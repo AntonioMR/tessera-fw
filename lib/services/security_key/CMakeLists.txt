@@ -12,6 +12,7 @@ zephyr_library_sources(
   security_key_ctaphid.c
 )
 zephyr_library_sources_ifdef(CONFIG_TESSERA_SECURITY_KEY_MODULE
+  security_key_credential.c
   security_key_module.c
 )
 zephyr_library_sources_ifdef(CONFIG_TESSERA_SECURITY_KEY_HID

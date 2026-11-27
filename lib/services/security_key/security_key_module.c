@@ -180,6 +180,7 @@ static uint32_t security_key_module_last_channel;
 
 /** State published on security_key_state_channel. Changed on the module queue only. */
 static struct security_key_state_message security_key_module_state = {
+	.healthy = true,
 	.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE,
 };
 
@@ -202,25 +203,62 @@ static struct module_runtime_delayable_work security_key_module_keepalive_work;
 static struct module_runtime_delayable_work security_key_module_report_timeout_work;
 
 /**
- * @brief Announce the request that waits for the user, if it changed.
+ * @brief Publish the state if it changed.
  *
- * @param request Request, APPLICATION_CONFIRMATION_REQUEST_NONE to withdraw it.
+ * @param state New state.
  */
-static void security_key_module_announce(enum application_confirmation_request request)
+static void security_key_module_set_state(const struct security_key_state_message *state)
 {
 	int result;
 
-	if (security_key_module_state.confirmation_request == request) {
+	if ((state->healthy == security_key_module_state.healthy) &&
+	    (state->confirmation_request == security_key_module_state.confirmation_request)) {
 		return;
 	}
 
-	security_key_module_state.confirmation_request = request;
+	security_key_module_state = *state;
 
 	result = zbus_chan_pub(&security_key_state_channel, &security_key_module_state,
 			       SECURITY_KEY_MODULE_CHANNEL_TIMEOUT);
 	if (result != 0) {
 		LOG_ERR("Cannot publish the state (%d)", result);
 	}
+}
+
+/**
+ * @brief Announce the request that waits for the user, if it changed.
+ *
+ * @param request Request, APPLICATION_CONFIRMATION_REQUEST_NONE to withdraw it.
+ */
+static void security_key_module_announce(enum application_confirmation_request request)
+{
+	struct security_key_state_message state = security_key_module_state;
+
+	state.confirmation_request = request;
+	security_key_module_set_state(&state);
+}
+
+/**
+ * @brief Apply the health of the secure element that the last step of a command saw.
+ */
+static void security_key_module_apply_health(void)
+{
+	struct security_key_state_message state = security_key_module_state;
+
+	switch (security_key_module_ctap.health) {
+	case SECURITY_KEY_CTAP_HEALTH_HEALTHY:
+		state.healthy = true;
+		break;
+	case SECURITY_KEY_CTAP_HEALTH_FAULTY:
+		LOG_WRN("Credential operation failed");
+		state.healthy = false;
+		break;
+	case SECURITY_KEY_CTAP_HEALTH_UNCHANGED:
+	default:
+		return;
+	}
+
+	security_key_module_set_state(&state);
 }
 
 /**
@@ -374,6 +412,7 @@ static void security_key_module_finish_presence(enum security_key_ctap_presence 
 	security_key_ctap_continue(&security_key_module_ctap, presence,
 				   security_key_module_response_buffer,
 				   sizeof(security_key_module_response_buffer), &length);
+	security_key_module_apply_health();
 	security_key_module_respond(security_key_module_waiting_channel,
 				    SECURITY_KEY_CTAPHID_COMMAND_CBOR,
 				    security_key_module_response_buffer, length);
@@ -416,6 +455,7 @@ static void security_key_module_ask_presence(uint32_t channel)
  */
 static void security_key_module_run_request(const struct security_key_ctaphid_result *result)
 {
+	enum security_key_ctap_step step;
 	size_t length = 0U;
 
 	switch (result->command) {
@@ -425,10 +465,12 @@ static void security_key_module_run_request(const struct security_key_ctaphid_re
 					    security_key_module_request, result->length);
 		return;
 	case SECURITY_KEY_CTAPHID_COMMAND_CBOR:
-		if (security_key_ctap_start(&security_key_module_ctap, security_key_module_request,
-					    result->length, security_key_module_response_buffer,
-					    sizeof(security_key_module_response_buffer),
-					    &length) == SECURITY_KEY_CTAP_STEP_USER_PRESENCE) {
+		step = security_key_ctap_start(
+			&security_key_module_ctap, security_key_module_request, result->length,
+			security_key_module_response_buffer,
+			sizeof(security_key_module_response_buffer), &length);
+		security_key_module_apply_health();
+		if (step == SECURITY_KEY_CTAP_STEP_USER_PRESENCE) {
 			security_key_module_ask_presence(result->channel);
 			return;
 		}

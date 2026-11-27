@@ -21,10 +21,23 @@ if TESSERA_SECURITY_KEY
 config TESSERA_SECURITY_KEY_MODULE
 	bool "Security key module"
 	default y if USBD_HID_SUPPORT
+	depends on TESSERA_CRYPTO_MODULE
+	select PSA_WANT_ALG_ECDSA
+	select PSA_WANT_ALG_HKDF
+	select PSA_WANT_ALG_HMAC
+	select PSA_WANT_ALG_SHA_256
+	select PSA_WANT_KEY_TYPE_DERIVE
+	select PSA_WANT_KEY_TYPE_HMAC
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_DERIVE
+	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+	select PSA_WANT_ECC_SECP_R1_256
 	help
 	  Work queue of the security key service, which answers the CTAP
 	  requests of the FIDO HID interface and asks the application for the
-	  user presence. It observes the channels of the application.
+	  user presence. It observes the channels of the application. The
+	  credentials use the crypto service: the master secret in the secure
+	  element, and the local algorithms selected here (HKDF, HMAC and ECDSA
+	  with SHA-256 on P-256).
 
 if TESSERA_SECURITY_KEY_MODULE
 
@@ -95,9 +108,11 @@ config TESSERA_SECURITY_KEY_QUEUE_PRIORITY
 
 config TESSERA_SECURITY_KEY_QUEUE_STACK_SIZE
 	int "Stack size of the security key queue"
-	default 2048
+	default 4096
 	help
 	  Stack size of the work queue of the security key service, in bytes.
+	  The local cryptography of the credentials (key derivation, HMAC and
+	  ECDSA on the PSA engine) runs on it.
 
 module = TESSERA_SECURITY_KEY
 module-str = Security key

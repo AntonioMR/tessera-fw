@@ -25,7 +25,7 @@
 #include <zcbor_common.h>
 #include <zcbor_decode.h>
 
-#include "security_key_ctap.h"
+#include "security_key_ctap_codes.h"
 #include "security_key_ctap_request.h"
 
 /**

@@ -12,8 +12,10 @@ target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/services/security_key
 )
 target_sources(app PRIVATE
+  src/fake_credential.c
   src/test_cbor.c
   src/test_ctap.c
+  src/test_ctap_commands.c
   src/test_ctap_request.c
   src/test_ctap_response.c
   src/test_ctaphid.c

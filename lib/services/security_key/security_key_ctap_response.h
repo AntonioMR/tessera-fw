@@ -32,7 +32,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "security_key_ctap_request.h"
+#include "security_key_ctap_codes.h"
 
 /** Size of rpIdHash. */
 #define SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE 32U

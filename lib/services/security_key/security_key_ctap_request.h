@@ -27,7 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "security_key_ctap.h"
+#include "security_key_ctap_codes.h"
 
 /** Size of a client data hash: SHA-256. */
 #define SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE 32U

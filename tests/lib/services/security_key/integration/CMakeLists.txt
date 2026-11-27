@@ -10,12 +10,16 @@ project(tessera_test_security_key_integration)
 # The channels of the application, which the service reads and observes.
 set(APPLICATION_SOURCE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../app/src)
 
-# Module-internal headers of the security key service.
+# Module-internal headers of the security key service, and driver-internal header of the
+# STSAFE-A120, for its test hook that forgets the device.
 target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/services/security_key
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../drivers/crypto/stsafe_a120
 )
 target_sources(app PRIVATE
   src/fake_security_key_hid.c
+  src/security_key_test.c
+  src/test_credentials.c
   src/test_module.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )

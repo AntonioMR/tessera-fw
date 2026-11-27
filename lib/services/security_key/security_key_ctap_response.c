@@ -28,7 +28,7 @@
 #include <zephyr/sys/util.h>
 
 #include "security_key_cbor.h"
-#include "security_key_ctap.h"
+#include "security_key_ctap_codes.h"
 #include "security_key_ctap_response.h"
 
 /** First byte of an uncompressed public key. */
