@@ -21,5 +21,6 @@ target_sources(app PRIVATE
   src/security_key_test.c
   src/test_credentials.c
   src/test_module.c
+  src/test_pin.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )

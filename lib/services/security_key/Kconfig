@@ -22,13 +22,17 @@ config TESSERA_SECURITY_KEY_MODULE
 	bool "Security key module"
 	default y if USBD_HID_SUPPORT
 	depends on TESSERA_CRYPTO_MODULE
+	select PSA_WANT_ALG_CBC_NO_PADDING
+	select PSA_WANT_ALG_ECDH
 	select PSA_WANT_ALG_ECDSA
 	select PSA_WANT_ALG_HKDF
 	select PSA_WANT_ALG_HMAC
 	select PSA_WANT_ALG_SHA_256
+	select PSA_WANT_KEY_TYPE_AES
 	select PSA_WANT_KEY_TYPE_DERIVE
 	select PSA_WANT_KEY_TYPE_HMAC
 	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_DERIVE
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
 	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
 	select PSA_WANT_ECC_SECP_R1_256
 	help
@@ -36,8 +40,9 @@ config TESSERA_SECURITY_KEY_MODULE
 	  requests of the FIDO HID interface and asks the application for the
 	  user presence. It observes the channels of the application. The
 	  credentials use the crypto service: the master secret in the secure
-	  element, and the local algorithms selected here (HKDF, HMAC and ECDSA
-	  with SHA-256 on P-256).
+	  element, and the local algorithms selected here: HKDF, HMAC and ECDSA
+	  with SHA-256 on P-256 for the credentials, ECDH on P-256 and
+	  AES-256-CBC for the PIN/UV auth protocols.
 
 if TESSERA_SECURITY_KEY_MODULE
 

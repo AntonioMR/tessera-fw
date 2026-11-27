@@ -29,6 +29,7 @@
 #include <tessera/crypto_interface.h>
 
 #include "security_key_credential.h"
+#include "security_key_crypto_error.h"
 #include "security_key_ctap_response.h"
 
 /** Information of the mixing of the two random sources into the master secret. */
@@ -86,31 +87,6 @@ static void security_key_credential_erase(void *buffer, size_t size)
 }
 
 /**
- * @brief Convert a status of the crypto interface to an error number.
- *
- * @param status Status.
- *
- * @retval 0           PSA_SUCCESS.
- * @retval -EPERM      The unit is not paired, or the secure element is not configured.
- * @retval -ESHUTDOWN  The crypto service is stopped.
- * @retval -EIO        Any other status: the secure element or the PSA engine fails.
- */
-static int security_key_credential_error(psa_status_t status)
-{
-	switch (status) {
-	case PSA_SUCCESS:
-		return 0;
-	case PSA_ERROR_NOT_PERMITTED:
-	case PSA_ERROR_DOES_NOT_EXIST:
-		return -EPERM;
-	case PSA_ERROR_BAD_STATE:
-		return -ESHUTDOWN;
-	default:
-		return -EIO;
-	}
-}
-
-/**
  * @brief Derive bytes with HKDF-SHA-256 on the PSA engine, from key material given as bytes.
  *
  * @param key_material Input key material: the secret of HKDF.
@@ -122,7 +98,7 @@ static int security_key_credential_error(psa_status_t status)
  * @param[out] output Derived bytes.
  * @param output_size Number of bytes.
  *
- * @return 0, or an error of security_key_credential_error().
+ * @return 0, or an error of security_key_crypto_error().
  */
 static int security_key_credential_derive_bytes(const uint8_t *key_material,
 						size_t key_material_size, const uint8_t *salt,
@@ -154,7 +130,7 @@ static int security_key_credential_derive_bytes(const uint8_t *key_material,
 	}
 	(void)tessera_crypto_key_derivation_abort(&operation);
 
-	return security_key_credential_error(status);
+	return security_key_crypto_error(status);
 }
 
 /**
@@ -187,7 +163,7 @@ static int security_key_credential_ensure_secret(void)
 			       : -EBADMSG;
 	}
 	if (status != PSA_ERROR_INVALID_HANDLE) {
-		return security_key_credential_error(status);
+		return security_key_crypto_error(status);
 	}
 
 	status = tessera_crypto_generate_secure_element_random(random_bytes,
@@ -197,7 +173,7 @@ static int security_key_credential_ensure_secret(void)
 			&random_bytes[SECURITY_KEY_CREDENTIAL_SECRET_SIZE],
 			SECURITY_KEY_CREDENTIAL_SECRET_SIZE);
 	}
-	result = security_key_credential_error(status);
+	result = security_key_crypto_error(status);
 	if (result == 0) {
 		result = security_key_credential_derive_bytes(
 			random_bytes, sizeof(random_bytes), NULL, 0U,
@@ -216,7 +192,7 @@ static int security_key_credential_ensure_secret(void)
 		psa_set_key_bits(&attributes, 8U * SECURITY_KEY_CREDENTIAL_SECRET_SIZE);
 		psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DERIVE);
 		psa_set_key_algorithm(&attributes, PSA_ALG_HKDF(PSA_ALG_SHA_256));
-		result = security_key_credential_error(tessera_crypto_import_key(
+		result = security_key_crypto_error(tessera_crypto_import_key(
 			&attributes, master_secret, sizeof(master_secret), &key));
 	}
 	security_key_credential_erase(master_secret, sizeof(master_secret));
@@ -229,7 +205,7 @@ static int security_key_credential_ensure_secret(void)
  *
  * @param relying_party Relying party, its rpIdHash set.
  *
- * @return 0, or an error of security_key_credential_error().
+ * @return 0, or an error of security_key_crypto_error().
  */
 static int
 security_key_credential_derive_seed(struct security_key_credential_relying_party *relying_party)
@@ -264,7 +240,7 @@ security_key_credential_derive_seed(struct security_key_credential_relying_party
 	}
 	(void)tessera_crypto_key_derivation_abort(&operation);
 
-	return security_key_credential_error(status);
+	return security_key_crypto_error(status);
 }
 
 /**
@@ -288,7 +264,7 @@ int security_key_credential_open(const uint8_t *identifier, size_t size,
 
 	security_key_credential_close(relying_party);
 
-	result = security_key_credential_error(tessera_crypto_hash_compute(
+	result = security_key_crypto_error(tessera_crypto_hash_compute(
 		PSA_ALG_SHA_256, identifier, size, relying_party->id_hash,
 		sizeof(relying_party->id_hash), &length));
 	if (result == 0) {
@@ -332,7 +308,7 @@ void security_key_credential_close(struct security_key_credential_relying_party 
  * @param id Credential ID: its version, flags and nonce.
  * @param[out] tag Tag, SECURITY_KEY_CREDENTIAL_TAG_SIZE bytes.
  *
- * @return 0, or an error of security_key_credential_error().
+ * @return 0, or an error of security_key_crypto_error().
  */
 static int
 security_key_credential_tag(const struct security_key_credential_relying_party *relying_party,
@@ -362,7 +338,7 @@ security_key_credential_tag(const struct security_key_credential_relying_party *
 	}
 	security_key_credential_erase(mac, sizeof(mac));
 
-	return security_key_credential_error(status);
+	return security_key_crypto_error(status);
 }
 
 /**
@@ -406,7 +382,7 @@ bool security_key_credential_is_known(
  * @param nonce Nonce of the credential.
  * @param[out] key Key pair: ECDSA with SHA-256 on P-256.
  *
- * @return 0, or an error of security_key_credential_error().
+ * @return 0, or an error of security_key_crypto_error().
  */
 static int
 security_key_credential_key(const struct security_key_credential_relying_party *relying_party,
@@ -459,7 +435,7 @@ security_key_credential_key(const struct security_key_credential_relying_party *
 		(void)tessera_crypto_destroy_key(seed);
 	}
 
-	return security_key_credential_error(status);
+	return security_key_crypto_error(status);
 }
 
 /**
@@ -483,7 +459,7 @@ int security_key_credential_create(
 
 	id[0] = SECURITY_KEY_CREDENTIAL_ID_VERSION;
 	id[SECURITY_KEY_CREDENTIAL_ID_FLAGS] = flags;
-	result = security_key_credential_error(tessera_crypto_generate_random(
+	result = security_key_crypto_error(tessera_crypto_generate_random(
 		&id[SECURITY_KEY_CREDENTIAL_ID_NONCE], SECURITY_KEY_CREDENTIAL_NONCE_SIZE));
 	if (result == 0) {
 		result = security_key_credential_tag(relying_party, id,
@@ -494,7 +470,7 @@ int security_key_credential_create(
 						     &id[SECURITY_KEY_CREDENTIAL_ID_NONCE], &key);
 	}
 	if (result == 0) {
-		result = security_key_credential_error(tessera_crypto_export_public_key(
+		result = security_key_crypto_error(tessera_crypto_export_public_key(
 			key, public_key, SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE, &length));
 		(void)tessera_crypto_destroy_key(key);
 	}
@@ -533,14 +509,14 @@ int security_key_credential_sign(const struct security_key_credential_relying_pa
 		return -EINVAL;
 	}
 
-	result = security_key_credential_error(tessera_crypto_hash_compute(
+	result = security_key_crypto_error(tessera_crypto_hash_compute(
 		PSA_ALG_SHA_256, message, message_size, digest, sizeof(digest), &length));
 	if (result == 0) {
 		result = security_key_credential_key(relying_party,
 						     &id[SECURITY_KEY_CREDENTIAL_ID_NONCE], &key);
 	}
 	if (result == 0) {
-		result = security_key_credential_error(
+		result = security_key_crypto_error(
 			tessera_crypto_sign_hash(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256), digest,
 						 sizeof(digest), raw, sizeof(raw), &length));
 		(void)tessera_crypto_destroy_key(key);
