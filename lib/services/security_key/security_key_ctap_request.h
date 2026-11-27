@@ -7,10 +7,11 @@
 /**
  * @file
  * @ingroup security_key
- * @brief Security key service, internal: the parameters of authenticatorMakeCredential and
- * authenticatorGetAssertion.
+ * @brief Security key service, internal: the parameters of authenticatorMakeCredential,
+ * authenticatorGetAssertion and authenticatorClientPIN.
  *
- * The decoders read the CBOR parameters of a request (CTAP 2.1, sections 6.1 and 6.2) with zcbor,
+ * The decoders read the CBOR parameters of a request (CTAP 2.1, sections 6.1, 6.2 and 6.5.5) with
+ * zcbor,
  * which accepts definite and indefinite lengths. They check the types and the presence of the
  * required parameters, not their meaning: the command decides what a parameter or an option
  * means. Unknown parameters, unknown members of a map and credential types other than
@@ -127,6 +128,36 @@ struct security_key_ctap_get_assertion {
 	struct security_key_ctap_pin_auth pin_auth;
 };
 
+/** Parameters of authenticatorClientPIN. */
+struct security_key_ctap_client_pin {
+	/** pinUvAuthProtocol: present. */
+	bool protocol_present;
+	/** pinUvAuthProtocol. */
+	uint32_t protocol;
+	/** subCommand: present. */
+	bool subcommand_present;
+	/** subCommand, enum security_key_ctap_client_pin_subcommand or another value. */
+	uint32_t subcommand;
+	/** keyAgreement: present, a COSE key of P-256. */
+	bool key_agreement_present;
+	/** keyAgreement: the public key of the platform, 0x04, X, Y. */
+	uint8_t key_agreement[SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE];
+	/** pinUvAuthParam: present, possibly with no byte. */
+	bool parameter_present;
+	/** pinUvAuthParam. */
+	struct security_key_ctap_bytes parameter;
+	/** newPinEnc: the new PIN, padded and encrypted. NULL data when absent. */
+	struct security_key_ctap_bytes new_pin_encrypted;
+	/** pinHashEnc: the hash of the current PIN, encrypted. NULL data when absent. */
+	struct security_key_ctap_bytes pin_hash_encrypted;
+	/** permissions: present. */
+	bool permissions_present;
+	/** permissions: the SECURITY_KEY_CTAP_PERMISSION_* bits asked for the token. */
+	uint32_t permissions;
+	/** rpId: the relying party that the token is bound to, a text. NULL data when absent. */
+	struct security_key_ctap_bytes relying_party_id;
+};
+
 /**
  * @brief Decode the parameters of authenticatorMakeCredential.
  *
@@ -159,5 +190,29 @@ security_key_ctap_decode_make_credential(const uint8_t *parameters, size_t size,
 enum security_key_ctap_status
 security_key_ctap_decode_get_assertion(const uint8_t *parameters, size_t size,
 				       struct security_key_ctap_get_assertion *request);
+
+/**
+ * @brief Decode the parameters of authenticatorClientPIN.
+ *
+ * Only subCommand is required here: the subcommand decides which other parameters it needs. The
+ * keyAgreement map needs kty EC2, crv P-256, and x and y of SECURITY_KEY_CTAP_COORDINATE_SIZE
+ * bytes; its other members, alg among them, are skipped. Whether the point is on the curve is
+ * checked by the key agreement.
+ *
+ * @param parameters CBOR parameters: the request without its command byte.
+ * @param size Size of the parameters.
+ * @param[out] request Decoded parameters, pointing into the parameters but for keyAgreement.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                   Decoded.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_CBOR         Not well-formed CBOR, or truncated.
+ * @retval SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE A parameter or a member of the wrong type.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER    No subCommand, or a keyAgreement without
+ *                                                       kty, crv, x or y.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER    A keyAgreement of another key type or
+ *                                                       curve, or a coordinate of another size.
+ */
+enum security_key_ctap_status
+security_key_ctap_decode_client_pin(const uint8_t *parameters, size_t size,
+				    struct security_key_ctap_client_pin *request);
 
 #endif /* TESSERA_SECURITY_KEY_CTAP_REQUEST_H_ */

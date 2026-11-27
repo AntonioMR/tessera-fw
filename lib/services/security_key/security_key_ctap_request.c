@@ -7,14 +7,15 @@
 /**
  * @file
  * @ingroup security_key
- * @brief Security key service: the parameters of authenticatorMakeCredential and
- * authenticatorGetAssertion.
+ * @brief Security key service: the parameters of authenticatorMakeCredential,
+ * authenticatorGetAssertion and authenticatorClientPIN.
  *
  * See security_key_ctap_request.h.
  *
  * Reference: CTAP 2.1, sections 6.1 (authenticatorMakeCredential), 6.2
- * (authenticatorGetAssertion) and 8.2 (status codes); WebAuthn level 2, section 5.8 (the
- * dictionaries of the relying party, the user, the credential parameters and descriptors).
+ * (authenticatorGetAssertion), 6.5.5 (authenticatorClientPIN) and 8.2 (status codes); WebAuthn
+ * level 2, section 5.8 (the dictionaries of the relying party, the user, the credential parameters
+ * and descriptors); RFC 9053, section 7.1.1 (COSE key of type EC2).
  */
 
 #include <stdbool.h>
@@ -74,6 +75,26 @@ enum security_key_ctap_get_assertion_key {
 	SECURITY_KEY_CTAP_GET_ASSERTION_PIN_AUTH_PARAMETER = 0x06,
 	/** pinUvAuthProtocol. */
 	SECURITY_KEY_CTAP_GET_ASSERTION_PIN_AUTH_PROTOCOL = 0x07,
+};
+
+/** Keys of the parameters of authenticatorClientPIN. */
+enum security_key_ctap_client_pin_key {
+	/** pinUvAuthProtocol. */
+	SECURITY_KEY_CTAP_CLIENT_PIN_PROTOCOL = 0x01,
+	/** subCommand. */
+	SECURITY_KEY_CTAP_CLIENT_PIN_SUBCOMMAND = 0x02,
+	/** keyAgreement: the COSE key of the platform. */
+	SECURITY_KEY_CTAP_CLIENT_PIN_KEY_AGREEMENT = 0x03,
+	/** pinUvAuthParam. */
+	SECURITY_KEY_CTAP_CLIENT_PIN_PARAMETER = 0x04,
+	/** newPinEnc. */
+	SECURITY_KEY_CTAP_CLIENT_PIN_NEW_PIN_ENCRYPTED = 0x05,
+	/** pinHashEnc. */
+	SECURITY_KEY_CTAP_CLIENT_PIN_PIN_HASH_ENCRYPTED = 0x06,
+	/** permissions. */
+	SECURITY_KEY_CTAP_CLIENT_PIN_PERMISSIONS = 0x09,
+	/** rpId. */
+	SECURITY_KEY_CTAP_CLIENT_PIN_RELYING_PARTY_ID = 0x0A,
 };
 
 /**
@@ -592,6 +613,159 @@ security_key_ctap_request_get_assertion_parameter(zcbor_state_t *state, uint32_t
 	}
 }
 
+/** What the keyAgreement COSE key holds. */
+struct security_key_ctap_request_cose_key {
+	/** kty is present. */
+	bool key_type_present;
+	/** kty. */
+	int64_t key_type;
+	/** crv is present. */
+	bool curve_present;
+	/** crv. */
+	int64_t curve;
+	/** x. NULL data when absent. */
+	struct security_key_ctap_bytes x;
+	/** y. NULL data when absent. */
+	struct security_key_ctap_bytes y;
+};
+
+/**
+ * @brief Decode one member of a COSE key: kty, crv, x and y, the others skipped.
+ *
+ * @param state Decoding state.
+ * @param label Label of the member.
+ * @param key The COSE key.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK or the status of the failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_cose_key_member(zcbor_state_t *state, int64_t label,
+					  struct security_key_ctap_request_cose_key *key)
+{
+	switch (label) {
+	case SECURITY_KEY_CTAP_COSE_KEY_TYPE:
+		if (!zcbor_int64_decode(state, &key->key_type)) {
+			return security_key_ctap_request_error(state);
+		}
+		key->key_type_present = true;
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	case SECURITY_KEY_CTAP_COSE_CURVE:
+		if (!zcbor_int64_decode(state, &key->curve)) {
+			return security_key_ctap_request_error(state);
+		}
+		key->curve_present = true;
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	case SECURITY_KEY_CTAP_COSE_X:
+		return security_key_ctap_request_bytes(state, &key->x);
+	case SECURITY_KEY_CTAP_COSE_Y:
+		return security_key_ctap_request_bytes(state, &key->y);
+	default:
+		return security_key_ctap_request_skip(state);
+	}
+}
+
+/**
+ * @brief Decode the keyAgreement COSE key into an uncompressed P-256 public key.
+ *
+ * @param state Decoding state.
+ * @param[out] public_key Public key, SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE bytes: 0x04, X, Y.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER,
+ *         SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER, or the status of the failure.
+ */
+static enum security_key_ctap_status security_key_ctap_request_cose_key(zcbor_state_t *state,
+									uint8_t *public_key)
+{
+	struct security_key_ctap_request_cose_key key = {0};
+
+	if (!zcbor_map_start_decode(state)) {
+		return security_key_ctap_request_error(state);
+	}
+
+	while (!zcbor_array_at_end(state)) {
+		int64_t label;
+		enum security_key_ctap_status status;
+
+		if (!zcbor_int64_decode(state, &label)) {
+			return security_key_ctap_request_error(state);
+		}
+		status = security_key_ctap_request_cose_key_member(state, label, &key);
+		if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+			return status;
+		}
+	}
+
+	if (!zcbor_map_end_decode(state)) {
+		return security_key_ctap_request_error(state);
+	}
+	if (!key.key_type_present || !key.curve_present || (key.x.data == NULL) ||
+	    (key.y.data == NULL)) {
+		return SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+	}
+	if ((key.key_type != SECURITY_KEY_CTAP_COSE_KEY_TYPE_EC2) ||
+	    (key.curve != SECURITY_KEY_CTAP_COSE_CURVE_P256) ||
+	    (key.x.size != SECURITY_KEY_CTAP_COORDINATE_SIZE) ||
+	    (key.y.size != SECURITY_KEY_CTAP_COORDINATE_SIZE)) {
+		return SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER;
+	}
+
+	public_key[0] = SECURITY_KEY_CTAP_PUBLIC_KEY_UNCOMPRESSED;
+	(void)memcpy(&public_key[1], key.x.data, SECURITY_KEY_CTAP_COORDINATE_SIZE);
+	(void)memcpy(&public_key[1U + SECURITY_KEY_CTAP_COORDINATE_SIZE], key.y.data,
+		     SECURITY_KEY_CTAP_COORDINATE_SIZE);
+
+	return SECURITY_KEY_CTAP_STATUS_OK;
+}
+
+/**
+ * @brief Decode one parameter of authenticatorClientPIN.
+ *
+ * @param state Decoding state.
+ * @param key Key of the parameter.
+ * @param request Parameters.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK or the status of the failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_client_pin_parameter(zcbor_state_t *state, uint32_t key,
+					       struct security_key_ctap_client_pin *request)
+{
+	switch (key) {
+	case SECURITY_KEY_CTAP_CLIENT_PIN_PROTOCOL:
+		if (!zcbor_uint32_decode(state, &request->protocol)) {
+			return security_key_ctap_request_error(state);
+		}
+		request->protocol_present = true;
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	case SECURITY_KEY_CTAP_CLIENT_PIN_SUBCOMMAND:
+		if (!zcbor_uint32_decode(state, &request->subcommand)) {
+			return security_key_ctap_request_error(state);
+		}
+		request->subcommand_present = true;
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	case SECURITY_KEY_CTAP_CLIENT_PIN_KEY_AGREEMENT:
+		request->key_agreement_present = true;
+		return security_key_ctap_request_cose_key(state, request->key_agreement);
+	case SECURITY_KEY_CTAP_CLIENT_PIN_PARAMETER:
+		request->parameter_present = true;
+		return security_key_ctap_request_bytes(state, &request->parameter);
+	case SECURITY_KEY_CTAP_CLIENT_PIN_NEW_PIN_ENCRYPTED:
+		return security_key_ctap_request_bytes(state, &request->new_pin_encrypted);
+	case SECURITY_KEY_CTAP_CLIENT_PIN_PIN_HASH_ENCRYPTED:
+		return security_key_ctap_request_bytes(state, &request->pin_hash_encrypted);
+	case SECURITY_KEY_CTAP_CLIENT_PIN_PERMISSIONS:
+		if (!zcbor_uint32_decode(state, &request->permissions)) {
+			return security_key_ctap_request_error(state);
+		}
+		request->permissions_present = true;
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	case SECURITY_KEY_CTAP_CLIENT_PIN_RELYING_PARTY_ID:
+		return security_key_ctap_request_text(state, &request->relying_party_id);
+	default:
+		return security_key_ctap_request_skip(state);
+	}
+}
+
 /**
  * @brief Decode a parameters map with unsigned integer keys, giving each parameter to a function.
  *
@@ -671,6 +845,22 @@ security_key_ctap_request_get_assertion_entry(zcbor_state_t *state, uint32_t key
 }
 
 /**
+ * @brief Decode one parameter of authenticatorClientPIN, with the signature of
+ * security_key_ctap_request_parameters().
+ *
+ * @param state Decoding state.
+ * @param key Key of the parameter.
+ * @param request struct security_key_ctap_client_pin.
+ *
+ * @return As security_key_ctap_request_client_pin_parameter().
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_client_pin_entry(zcbor_state_t *state, uint32_t key, void *request)
+{
+	return security_key_ctap_request_client_pin_parameter(state, key, request);
+}
+
+/**
  * @brief Decode the parameters of authenticatorMakeCredential.
  *
  * @param parameters CBOR parameters: the request without its command byte.
@@ -739,4 +929,42 @@ security_key_ctap_decode_get_assertion(const uint8_t *parameters, size_t size,
 	}
 
 	return SECURITY_KEY_CTAP_STATUS_OK;
+}
+
+/**
+ * @brief Decode the parameters of authenticatorClientPIN.
+ *
+ * Only subCommand is required here: the subcommand decides which other parameters it needs. The
+ * keyAgreement map needs kty EC2, crv P-256, and x and y of SECURITY_KEY_CTAP_COORDINATE_SIZE
+ * bytes; its other members, alg among them, are skipped. Whether the point is on the curve is
+ * checked by the key agreement.
+ *
+ * @param parameters CBOR parameters: the request without its command byte.
+ * @param size Size of the parameters.
+ * @param[out] request Decoded parameters, pointing into the parameters but for keyAgreement.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                   Decoded.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_CBOR         Not well-formed CBOR, or truncated.
+ * @retval SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE A parameter or a member of the wrong type.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER    No subCommand, or a keyAgreement without
+ *                                                       kty, crv, x or y.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER    A keyAgreement of another key type or
+ *                                                       curve, or a coordinate of another size.
+ */
+enum security_key_ctap_status
+security_key_ctap_decode_client_pin(const uint8_t *parameters, size_t size,
+				    struct security_key_ctap_client_pin *request)
+{
+	enum security_key_ctap_status status;
+
+	(void)memset(request, 0, sizeof(*request));
+
+	status = security_key_ctap_request_parameters(
+		parameters, size, security_key_ctap_request_client_pin_entry, request);
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
+	}
+
+	return request->subcommand_present ? SECURITY_KEY_CTAP_STATUS_OK
+					   : SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
 }

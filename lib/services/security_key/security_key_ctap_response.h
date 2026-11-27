@@ -7,12 +7,12 @@
 /**
  * @file
  * @ingroup security_key
- * @brief Security key service, internal: the results of authenticatorMakeCredential and
- * authenticatorGetAssertion.
+ * @brief Security key service, internal: the results of authenticatorMakeCredential,
+ * authenticatorGetAssertion and authenticatorClientPIN.
  *
  * Pure code: it writes the authenticator data, the public key of a credential as a COSE key, an
- * ECDSA signature in the DER form of WebAuthn, and the CBOR results of the two commands, from
- * values computed elsewhere. The results are canonical CBOR (security_key_cbor.h).
+ * ECDSA signature in the DER form of WebAuthn, and the CBOR results of the commands, from values
+ * computed elsewhere. The results are canonical CBOR (security_key_cbor.h).
  *
  * Authenticator data (WebAuthn level 2, section 6.1):
  *
@@ -29,6 +29,7 @@
 #ifndef TESSERA_SECURITY_KEY_CTAP_RESPONSE_H_
 #define TESSERA_SECURITY_KEY_CTAP_RESPONSE_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -51,12 +52,6 @@
 
 /** Flag of the authenticator data: extension outputs follow. */
 #define SECURITY_KEY_CTAP_FLAG_EXTENSIONS 0x80U
-
-/** Size of a P-256 coordinate. */
-#define SECURITY_KEY_CTAP_COORDINATE_SIZE 32U
-
-/** Size of an uncompressed P-256 public key: 0x04, X, Y (the PSA export format). */
-#define SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE (1U + (2U * SECURITY_KEY_CTAP_COORDINATE_SIZE))
 
 /** Size of a raw P-256 ECDSA signature: r then s (the PSA format). */
 #define SECURITY_KEY_CTAP_SIGNATURE_RAW_SIZE (2U * SECURITY_KEY_CTAP_COORDINATE_SIZE)
@@ -161,5 +156,58 @@ int security_key_ctap_write_get_assertion_result(const uint8_t *credential_id,
 						 size_t authenticator_data_size,
 						 const uint8_t *signature, size_t signature_size,
 						 uint8_t *buffer, size_t size, size_t *length);
+
+/**
+ * @brief Write the result of the ClientPIN subcommand getKeyAgreement, without the status byte.
+ *
+ * {1: the COSE key of the authenticator, of algorithm ECDH-ES+HKDF-256}.
+ *
+ * @param public_key Public key of the key agreement, SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE bytes:
+ *        0x04, X, Y.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_key_agreement_result(const uint8_t *public_key, uint8_t *buffer,
+						 size_t size, size_t *length);
+
+/**
+ * @brief Write the result of the ClientPIN subcommand getPINRetries, without the status byte.
+ *
+ * {3: retries, 4: powerCycleState}.
+ *
+ * @param retries PIN retries left.
+ * @param power_cycle_needed No PIN is checked before the authenticator is power-cycled.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_pin_retries_result(uint8_t retries, bool power_cycle_needed,
+					       uint8_t *buffer, size_t size, size_t *length);
+
+/**
+ * @brief Write the result of the ClientPIN subcommands that give a pinUvAuthToken, without the
+ * status byte.
+ *
+ * {2: the token, encrypted with the shared secret}.
+ *
+ * @param encrypted_token Encrypted token.
+ * @param encrypted_token_size Size of the encrypted token.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_pin_token_result(const uint8_t *encrypted_token,
+					     size_t encrypted_token_size, uint8_t *buffer,
+					     size_t size, size_t *length);
 
 #endif /* TESSERA_SECURITY_KEY_CTAP_RESPONSE_H_ */

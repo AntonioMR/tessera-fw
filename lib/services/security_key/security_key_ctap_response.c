@@ -7,13 +7,13 @@
 /**
  * @file
  * @ingroup security_key
- * @brief Security key service: the results of authenticatorMakeCredential and
- * authenticatorGetAssertion.
+ * @brief Security key service: the results of authenticatorMakeCredential,
+ * authenticatorGetAssertion and authenticatorClientPIN.
  *
  * See security_key_ctap_response.h.
  *
  * Reference: WebAuthn level 2, sections 6.1 (authenticator data), 6.5.1 (attested credential
- * data), 8.2 (packed attestation, self attestation); CTAP 2.1, sections 6.1.2 and 6.2.2
+ * data), 8.2 (packed attestation, self attestation); CTAP 2.1, sections 6.1.2, 6.2.2 and 6.5.5
  * (responses); RFC 9053, section 7.1.1 (COSE key of type EC2); RFC 3279, section 2.2.3 (the DER
  * form of an ECDSA signature).
  */
@@ -30,30 +30,6 @@
 #include "security_key_cbor.h"
 #include "security_key_ctap_codes.h"
 #include "security_key_ctap_response.h"
-
-/** First byte of an uncompressed public key. */
-#define SECURITY_KEY_CTAP_RESPONSE_UNCOMPRESSED 0x04U
-
-/** COSE key parameter kty (key type). */
-#define SECURITY_KEY_CTAP_COSE_KEY_TYPE 1
-
-/** COSE key parameter alg. */
-#define SECURITY_KEY_CTAP_COSE_ALGORITHM 3
-
-/** COSE key parameter crv of an EC2 key. */
-#define SECURITY_KEY_CTAP_COSE_CURVE (-1)
-
-/** COSE key parameter x of an EC2 key. */
-#define SECURITY_KEY_CTAP_COSE_X (-2)
-
-/** COSE key parameter y of an EC2 key. */
-#define SECURITY_KEY_CTAP_COSE_Y (-3)
-
-/** COSE key type EC2: elliptic curve with x and y coordinates. */
-#define SECURITY_KEY_CTAP_COSE_KEY_TYPE_EC2 2
-
-/** COSE curve P-256. */
-#define SECURITY_KEY_CTAP_COSE_CURVE_P256 1
 
 /** DER tag of a sequence. */
 #define SECURITY_KEY_CTAP_DER_SEQUENCE 0x30U
@@ -73,10 +49,46 @@
 /** Key of the credential descriptor of an assertion. */
 #define SECURITY_KEY_CTAP_RESULT_CREDENTIAL 1U
 
+/** Key of the COSE key of the authenticator in a ClientPIN result. */
+#define SECURITY_KEY_CTAP_RESULT_KEY_AGREEMENT 1U
+
+/** Key of the encrypted pinUvAuthToken in a ClientPIN result. */
+#define SECURITY_KEY_CTAP_RESULT_PIN_TOKEN 2U
+
+/** Key of the PIN retries left in a ClientPIN result. */
+#define SECURITY_KEY_CTAP_RESULT_PIN_RETRIES 3U
+
+/** Key of powerCycleState in a ClientPIN result. */
+#define SECURITY_KEY_CTAP_RESULT_POWER_CYCLE_STATE 4U
+
 /**
- * @brief Write the public key of a credential as a COSE key.
+ * @brief Write a P-256 public key as a COSE key.
  *
- * {1: 2 (EC2), 3: -7 (ES256), -1: 1 (P-256), -2: x, -3: y}, in canonical order.
+ * {1: 2 (EC2), 3: algorithm, -1: 1 (P-256), -2: x, -3: y}, in canonical order.
+ *
+ * @param writer Writer.
+ * @param public_key Public key: 0x04, X, Y.
+ * @param algorithm COSE algorithm of the key.
+ */
+static void security_key_ctap_put_cose_key(struct security_key_cbor_writer *writer,
+					   const uint8_t *public_key, int64_t algorithm)
+{
+	security_key_cbor_start_map(writer, 5U);
+	security_key_cbor_put_integer(writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE);
+	security_key_cbor_put_integer(writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE_EC2);
+	security_key_cbor_put_integer(writer, SECURITY_KEY_CTAP_COSE_ALGORITHM);
+	security_key_cbor_put_integer(writer, algorithm);
+	security_key_cbor_put_integer(writer, SECURITY_KEY_CTAP_COSE_CURVE);
+	security_key_cbor_put_integer(writer, SECURITY_KEY_CTAP_COSE_CURVE_P256);
+	security_key_cbor_put_integer(writer, SECURITY_KEY_CTAP_COSE_X);
+	security_key_cbor_put_bytes(writer, &public_key[1], SECURITY_KEY_CTAP_COORDINATE_SIZE);
+	security_key_cbor_put_integer(writer, SECURITY_KEY_CTAP_COSE_Y);
+	security_key_cbor_put_bytes(writer, &public_key[1U + SECURITY_KEY_CTAP_COORDINATE_SIZE],
+				    SECURITY_KEY_CTAP_COORDINATE_SIZE);
+}
+
+/**
+ * @brief Write the public key of a credential as a COSE key of ES256.
  *
  * @param public_key Public key: 0x04, X, Y.
  * @param[out] buffer Buffer.
@@ -92,18 +104,7 @@ static int security_key_ctap_write_cose_key(const uint8_t *public_key, uint8_t *
 	struct security_key_cbor_writer writer;
 
 	security_key_cbor_writer_init(&writer, buffer, size);
-	security_key_cbor_start_map(&writer, 5U);
-	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE);
-	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE_EC2);
-	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_ALGORITHM);
-	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_ALGORITHM_ES256);
-	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_CURVE);
-	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_CURVE_P256);
-	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_X);
-	security_key_cbor_put_bytes(&writer, &public_key[1], SECURITY_KEY_CTAP_COORDINATE_SIZE);
-	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_Y);
-	security_key_cbor_put_bytes(&writer, &public_key[1U + SECURITY_KEY_CTAP_COORDINATE_SIZE],
-				    SECURITY_KEY_CTAP_COORDINATE_SIZE);
+	security_key_ctap_put_cose_key(&writer, public_key, SECURITY_KEY_CTAP_ALGORITHM_ES256);
 
 	return security_key_cbor_finish(&writer, length);
 }
@@ -137,7 +138,7 @@ int security_key_ctap_write_authenticator_data(
 
 	if (credential != NULL) {
 		all_flags |= SECURITY_KEY_CTAP_FLAG_ATTESTED_CREDENTIAL;
-		if (credential->public_key[0] != SECURITY_KEY_CTAP_RESPONSE_UNCOMPRESSED) {
+		if (credential->public_key[0] != SECURITY_KEY_CTAP_PUBLIC_KEY_UNCOMPRESSED) {
 			return -EINVAL;
 		}
 	}
@@ -330,6 +331,92 @@ int security_key_ctap_write_get_assertion_result(const uint8_t *credential_id,
 	security_key_cbor_put_bytes(&writer, authenticator_data, authenticator_data_size);
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_STATEMENT);
 	security_key_cbor_put_bytes(&writer, signature, signature_size);
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the result of the ClientPIN subcommand getKeyAgreement, without the status byte.
+ *
+ * {1: the COSE key of the authenticator, of algorithm ECDH-ES+HKDF-256}.
+ *
+ * @param public_key Public key of the key agreement, SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE bytes:
+ *        0x04, X, Y.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_key_agreement_result(const uint8_t *public_key, uint8_t *buffer,
+						 size_t size, size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, 1U);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_KEY_AGREEMENT);
+	security_key_ctap_put_cose_key(&writer, public_key,
+				       SECURITY_KEY_CTAP_ALGORITHM_ECDH_ES_HKDF_256);
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the result of the ClientPIN subcommand getPINRetries, without the status byte.
+ *
+ * {3: retries, 4: powerCycleState}.
+ *
+ * @param retries PIN retries left.
+ * @param power_cycle_needed No PIN is checked before the authenticator is power-cycled.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_pin_retries_result(uint8_t retries, bool power_cycle_needed,
+					       uint8_t *buffer, size_t size, size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, 2U);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_PIN_RETRIES);
+	security_key_cbor_put_unsigned(&writer, retries);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_POWER_CYCLE_STATE);
+	security_key_cbor_put_bool(&writer, power_cycle_needed);
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the result of the ClientPIN subcommands that give a pinUvAuthToken, without the
+ * status byte.
+ *
+ * {2: the token, encrypted with the shared secret}.
+ *
+ * @param encrypted_token Encrypted token.
+ * @param encrypted_token_size Size of the encrypted token.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_pin_token_result(const uint8_t *encrypted_token,
+					     size_t encrypted_token_size, uint8_t *buffer,
+					     size_t size, size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, 1U);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_PIN_TOKEN);
+	security_key_cbor_put_bytes(&writer, encrypted_token, encrypted_token_size);
 
 	return security_key_cbor_finish(&writer, length);
 }

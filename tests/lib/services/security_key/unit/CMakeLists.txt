@@ -15,6 +15,7 @@ target_sources(app PRIVATE
   src/fake_credential.c
   src/test_cbor.c
   src/test_ctap.c
+  src/test_ctap_client_pin.c
   src/test_ctap_commands.c
   src/test_ctap_request.c
   src/test_ctap_response.c
