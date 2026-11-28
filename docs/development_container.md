@@ -34,6 +34,7 @@ and the same commands.
 | usbip | user-space tool | Attaching the `native_sim` USB device |
 | iproute2, kmod | Ubuntu 24.04 | The TAP interface of the USB/IP tests; loading `vhci-hcd` in CI |
 | smpmgr | 0.19.1 | MCUmgr SMP client for the management interface; the badge command groups are a plugin, `scripts/smpmgr/` |
+| fido2-tools, python-fido2 | 1.14 / 2.2.1 | FIDO2 clients for the security key tests over USB/IP: the command-line tools of libfido2, and the Python client |
 | pre-commit | 4.6.2 | Commit hooks of the coding standard |
 | CodeChecker | 6.29.1 | Static analysis driver (Zephyr SCA variant `codechecker`) |
 | clang, clang-tidy, cppcheck | Ubuntu 24.04 | Analyzers run by CodeChecker |
@@ -148,7 +149,7 @@ The image has three Python environments. Do not install packages into any of the
 | Environment | Contains | Used by |
 |-------------|----------|---------|
 | Toolchain Python (on the `PATH` as `python3`) | NCS and Zephyr requirements, gcovr | west, Twister, the CMake build |
-| Test tools, `/opt/venvs/test` | Robot Framework, Renode test requirements, `scripts/requirements-*.txt`, pyscard, smpmgr, pre-commit | The repository scripts, the system tests and the commit hooks |
+| Test tools, `/opt/venvs/test` | Robot Framework, Renode test requirements, `scripts/requirements-*.txt`, pyscard, smpmgr, python-fido2, pre-commit | The repository scripts, the system tests and the commit hooks |
 | Static analysis, `/opt/venvs/static-analysis` | CodeChecker (`.devcontainer/requirements-static-analysis.txt`) | The static analysis of the firmware build |
 
 The toolchain Python is left exactly as NCS ships it: Renode and smpmgr pin versions that

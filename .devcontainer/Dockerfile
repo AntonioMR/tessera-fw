@@ -19,7 +19,7 @@
 FROM ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.1@sha256:45b97cad97a9967c52d77d1d1a0f7dd8fe027edd17c05c3eda2eeadc23729418
 
 ARG NCS_VERSION=v3.4.1
-ARG IMAGE_REVISION=5
+ARG IMAGE_REVISION=6
 ARG RENODE_VERSION=1.17.0
 ARG RENODE_SHA256=4ba7c68b59e2447f188ef4b4b112fcccd2802582c460beedceb63b84e5605a5f
 ARG DOXYGEN_VERSION=1.15.0
@@ -37,6 +37,8 @@ SHELL ["/usr/bin/env", "-u", "BASH_ENV", "/bin/bash", "-c"]
 # - g++-multilib: native_sim C++ builds (the base image only has gcc-multilib)
 # - make: native_sim builds its native simulator runner with make (not in the toolchain bundle)
 # - pcscd, libccid, pcsc-tools: host smart-card stack for the USB/IP CCID tests
+# - fido2-tools: the command-line FIDO2 client of libfido2 (fido2-token, fido2-cred,
+#   fido2-assert), for the USB/IP security key tests
 # - python3-venv, python3-dev: system Python for the test tools virtual environment
 # - swig, libpcsclite-dev: build dependencies of pyscard, which has no Linux wheel
 # - linux-tools-generic: usbip user-space tool
@@ -50,6 +52,7 @@ RUN apt-get update \
         g++-multilib \
         make \
         pcscd libccid pcsc-tools \
+        fido2-tools \
         python3-venv python3-dev \
         swig libpcsclite-dev \
         linux-tools-generic \
