@@ -8,10 +8,11 @@
  * @file
  * @ingroup security_key
  * @brief Security key service, internal: the parameters of authenticatorMakeCredential,
- * authenticatorGetAssertion, authenticatorClientPIN and authenticatorConfig.
+ * authenticatorGetAssertion, authenticatorClientPIN, authenticatorCredentialManagement and
+ * authenticatorConfig.
  *
- * The decoders read the CBOR parameters of a request (CTAP 2.1, sections 6.1, 6.2, 6.5.5 and 6.11)
- * with zcbor,
+ * The decoders read the CBOR parameters of a request (CTAP 2.1, sections 6.1, 6.2, 6.5.5, 6.8 and
+ * 6.11) with zcbor,
  * which accepts definite and indefinite lengths. They check the types and the presence of the
  * required parameters, not their meaning: the command decides what a parameter or an option
  * means. Unknown parameters, unknown members of a map and credential types other than
@@ -88,14 +89,24 @@ struct security_key_ctap_credential_list {
 	size_t count;
 };
 
+/** A user: user.id, user.name and user.displayName (WebAuthn level 2, section 5.4.3). */
+struct security_key_ctap_user {
+	/** id: the user handle, at most SECURITY_KEY_CTAP_USER_ID_SIZE_MAX bytes. */
+	struct security_key_ctap_bytes id;
+	/** name, a text. NULL data when absent. */
+	struct security_key_ctap_bytes name;
+	/** displayName, a text. NULL data when absent. */
+	struct security_key_ctap_bytes display_name;
+};
+
 /** Parameters of authenticatorMakeCredential. */
 struct security_key_ctap_make_credential {
 	/** clientDataHash, SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE bytes. */
 	const uint8_t *client_data_hash;
 	/** rp.id: the relying party identifier, a text. */
 	struct security_key_ctap_bytes relying_party_id;
-	/** user.id: the user handle, at most SECURITY_KEY_CTAP_USER_ID_SIZE_MAX bytes. */
-	struct security_key_ctap_bytes user_id;
+	/** user: id, name and displayName. */
+	struct security_key_ctap_user user;
 	/** pubKeyCredParams is present. */
 	bool credential_parameters_present;
 	/** pubKeyCredParams holds ES256 for type "public-key". */
@@ -167,6 +178,27 @@ struct security_key_ctap_config {
 	/** subCommandParams: the bytes of the map, as the tag covers them. NULL data when absent.
 	 */
 	struct security_key_ctap_bytes subcommand_parameters;
+	/** pinUvAuthParam and pinUvAuthProtocol. */
+	struct security_key_ctap_pin_auth pin_auth;
+};
+
+/** Parameters of authenticatorCredentialManagement. */
+struct security_key_ctap_credential_management {
+	/** subCommand: present. */
+	bool subcommand_present;
+	/** subCommand, enum security_key_ctap_credential_management_subcommand or another value. */
+	uint32_t subcommand;
+	/** subCommandParams: the bytes of the map, as the tag covers them. NULL data when absent.
+	 */
+	struct security_key_ctap_bytes subcommand_parameters;
+	/** rpIDHash of subCommandParams, of 32 bytes, or NULL. */
+	const uint8_t *relying_party_id_hash;
+	/** credentialID of subCommandParams: the ID of a descriptor. NULL data when absent. */
+	struct security_key_ctap_bytes credential_id;
+	/** user of subCommandParams: present. */
+	bool user_present;
+	/** user of subCommandParams. */
+	struct security_key_ctap_user user;
 	/** pinUvAuthParam and pinUvAuthProtocol. */
 	struct security_key_ctap_pin_auth pin_auth;
 };
@@ -245,5 +277,27 @@ security_key_ctap_decode_client_pin(const uint8_t *parameters, size_t size,
 enum security_key_ctap_status
 security_key_ctap_decode_config(const uint8_t *parameters, size_t size,
 				struct security_key_ctap_config *request);
+
+/**
+ * @brief Decode the parameters of authenticatorCredentialManagement.
+ *
+ * Only subCommand is required here: the subcommand decides which members of subCommandParams it
+ * needs. subCommandParams is kept as it is, and its members are decoded.
+ *
+ * @param parameters CBOR parameters: the request without its command byte.
+ * @param size Size of the parameters.
+ * @param[out] request Decoded parameters, pointing into the parameters.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                   Decoded.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_CBOR         Not well-formed CBOR, or truncated.
+ * @retval SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE A parameter or a member of the wrong type.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER    No subCommand, or a credential descriptor
+ *                                                       or a user without its required members.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_LENGTH       An rpIDHash of another size, or a user
+ *                                                       handle longer than allowed.
+ */
+enum security_key_ctap_status security_key_ctap_decode_credential_management(
+	const uint8_t *parameters, size_t size,
+	struct security_key_ctap_credential_management *request);
 
 #endif /* TESSERA_SECURITY_KEY_CTAP_REQUEST_H_ */

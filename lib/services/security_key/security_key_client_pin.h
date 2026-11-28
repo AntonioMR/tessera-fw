@@ -80,6 +80,7 @@
 #define SECURITY_KEY_CLIENT_PIN_SUPPORTED_PERMISSIONS                                              \
 	(SECURITY_KEY_CTAP_PERMISSION_MAKE_CREDENTIAL |                                            \
 	 SECURITY_KEY_CTAP_PERMISSION_GET_ASSERTION |                                              \
+	 SECURITY_KEY_CTAP_PERMISSION_CREDENTIAL_MANAGEMENT |                                      \
 	 SECURITY_KEY_CTAP_PERMISSION_AUTHENTICATOR_CONFIG)
 
 /**
@@ -155,6 +156,37 @@ security_key_client_pin_verify(const struct security_key_ctap_pin_auth *pin_auth
 enum security_key_ctap_status
 security_key_client_pin_configure(const uint8_t *parameters, size_t size,
 				  enum security_key_ctap_health *health);
+
+/**
+ * @brief Verify the pinUvAuthParam of authenticatorCredentialManagement with the token.
+ *
+ * @param pin_auth pinUvAuthParam and pinUvAuthProtocol.
+ * @param message Message that the tag covers: the subcommand, then subCommandParams.
+ * @param size Size of the message.
+ * @param relying_party_id_hash rpIdHash of the credentials of the subcommand: a token bound to
+ *        another relying party is refused. NULL for a subcommand of every relying party: a token
+ *        bound to any is refused.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                Verified.
+ * @retval SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED     No pinUvAuthParam.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER No pinUvAuthProtocol.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER A protocol that is not supported.
+ * @retval SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID  No usable token, a wrong tag, no cm
+ *                                                    permission, or another relying party.
+ */
+enum security_key_ctap_status
+security_key_client_pin_verify_management(const struct security_key_ctap_pin_auth *pin_auth,
+					  const uint8_t *message, size_t size,
+					  const uint8_t *relying_party_id_hash);
+
+/**
+ * @brief Tell whether the token can still verify a request: an enumeration started with it ends
+ * with it.
+ *
+ * @retval true  Given, and within its timers.
+ * @retval false None, or its time is over.
+ */
+bool security_key_client_pin_token_alive(void);
 
 /**
  * @brief Spend the token: a registration or an authentication had the user presence.

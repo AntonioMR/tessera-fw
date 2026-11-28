@@ -58,6 +58,22 @@
 /** Version of the format of the credential IDs. */
 #define SECURITY_KEY_CREDENTIAL_ID_VERSION 1U
 
+/** Offset of the flags in a credential ID. */
+#define SECURITY_KEY_CREDENTIAL_ID_FLAGS 1U
+
+/** Offset of the nonce in a credential ID. */
+#define SECURITY_KEY_CREDENTIAL_ID_NONCE 2U
+
+/** Offset of the tag in a credential ID. */
+#define SECURITY_KEY_CREDENTIAL_ID_TAG                                                             \
+	(SECURITY_KEY_CREDENTIAL_ID_NONCE + SECURITY_KEY_CREDENTIAL_NONCE_SIZE)
+
+/**
+ * Flag of a credential ID: a discoverable credential, known only while its record is in the FIDO
+ * area (security_key_resident.h). The tag covers the flag.
+ */
+#define SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE 0x01U
+
 /** Size of a credential ID: version, flags, nonce and tag. */
 #define SECURITY_KEY_CREDENTIAL_ID_SIZE                                                            \
 	(2U + SECURITY_KEY_CREDENTIAL_NONCE_SIZE + SECURITY_KEY_CREDENTIAL_TAG_SIZE)
@@ -89,6 +105,18 @@ struct security_key_credential_relying_party {
  */
 int security_key_credential_open(const uint8_t *identifier, size_t size,
 				 struct security_key_credential_relying_party *relying_party);
+
+/**
+ * @brief Open a relying party from its rpIdHash: make the master secret if the secure element has
+ * none, derive the seed and the MAC key.
+ *
+ * @param id_hash rpIdHash, SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE bytes.
+ * @param[out] relying_party The relying party, closed on an error.
+ *
+ * @return As security_key_credential_open().
+ */
+int security_key_credential_open_hash(const uint8_t *id_hash,
+				      struct security_key_credential_relying_party *relying_party);
 
 /**
  * @brief Erase the secrets of a relying party.
@@ -127,6 +155,31 @@ bool security_key_credential_is_known(
 int security_key_credential_create(
 	const struct security_key_credential_relying_party *relying_party, uint8_t flags,
 	uint8_t *id, uint8_t *public_key);
+
+/**
+ * @brief Read the public key of a credential.
+ *
+ * @param relying_party Opened relying party.
+ * @param id Credential ID, known to the relying party (security_key_credential_is_known()).
+ * @param[out] public_key Public key, SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE bytes: 0x04, X, Y.
+ *
+ * @retval 0       Read.
+ * @retval -EINVAL An unknown credential ID.
+ * @retval -EIO    The key derivation fails.
+ */
+int security_key_credential_public_key(
+	const struct security_key_credential_relying_party *relying_party, const uint8_t *id,
+	uint8_t *public_key);
+
+/**
+ * @brief Destroy the master secret: every credential made so far stops being known. The next
+ * relying party opened makes a new one.
+ *
+ * @retval 0       Destroyed, or none.
+ * @retval -EPERM  The unit cannot hold credentials.
+ * @retval -EIO    The secure element fails.
+ */
+int security_key_credential_destroy_master_secret(void);
 
 /**
  * @brief Sign a message with the key of a credential: ECDSA with SHA-256, in the DER form.

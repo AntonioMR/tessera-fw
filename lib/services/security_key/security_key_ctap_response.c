@@ -8,12 +8,12 @@
  * @file
  * @ingroup security_key
  * @brief Security key service: the results of authenticatorMakeCredential,
- * authenticatorGetAssertion and authenticatorClientPIN.
+ * authenticatorGetAssertion, authenticatorClientPIN and authenticatorCredentialManagement.
  *
  * See security_key_ctap_response.h.
  *
  * Reference: WebAuthn level 2, sections 6.1 (authenticator data), 6.5.1 (attested credential
- * data), 8.2 (packed attestation, self attestation); CTAP 2.1, sections 6.1.2, 6.2.2 and 6.5.5
+ * data), 8.2 (packed attestation, self attestation); CTAP 2.1, sections 6.1.2, 6.2.2, 6.5.5 and 6.8
  * (responses); RFC 9053, section 7.1.1 (COSE key of type EC2); RFC 3279, section 2.2.3 (the DER
  * form of an ECDSA signature).
  */
@@ -48,6 +48,34 @@
 
 /** Key of the credential descriptor of an assertion. */
 #define SECURITY_KEY_CTAP_RESULT_CREDENTIAL 1U
+
+/** Key of the user of a discoverable credential in the result of an assertion. */
+#define SECURITY_KEY_CTAP_RESULT_USER 4U
+
+/** Key of numberOfCredentials in the result of an assertion. */
+#define SECURITY_KEY_CTAP_RESULT_NUMBER_OF_CREDENTIALS 5U
+
+/** Keys of the results of authenticatorCredentialManagement (CTAP 2.1, section 6.8). */
+enum security_key_ctap_management_result_key {
+	/** existingResidentCredentialsCount. */
+	SECURITY_KEY_CTAP_MANAGEMENT_EXISTING = 0x01,
+	/** maxPossibleRemainingResidentCredentialsCount. */
+	SECURITY_KEY_CTAP_MANAGEMENT_REMAINING = 0x02,
+	/** rp. */
+	SECURITY_KEY_CTAP_MANAGEMENT_RELYING_PARTY = 0x03,
+	/** rpIDHash. */
+	SECURITY_KEY_CTAP_MANAGEMENT_RELYING_PARTY_ID_HASH = 0x04,
+	/** totalRPs. */
+	SECURITY_KEY_CTAP_MANAGEMENT_TOTAL_RELYING_PARTIES = 0x05,
+	/** user. */
+	SECURITY_KEY_CTAP_MANAGEMENT_USER = 0x06,
+	/** credentialID. */
+	SECURITY_KEY_CTAP_MANAGEMENT_CREDENTIAL_ID = 0x07,
+	/** publicKey. */
+	SECURITY_KEY_CTAP_MANAGEMENT_PUBLIC_KEY = 0x08,
+	/** totalCredentials. */
+	SECURITY_KEY_CTAP_MANAGEMENT_TOTAL_CREDENTIALS = 0x09,
+};
 
 /** Key of the COSE key of the authenticator in a ClientPIN result. */
 #define SECURITY_KEY_CTAP_RESULT_KEY_AGREEMENT 1U
@@ -293,16 +321,55 @@ int security_key_ctap_write_make_credential_result(const uint8_t *authenticator_
 }
 
 /**
- * @brief Write the result of authenticatorGetAssertion, without the status byte.
+ * @brief Write a credential descriptor: {"id": credential ID, "type": "public-key"}.
  *
- * {1: {"id": credential ID, "type": "public-key"}, 2: authenticator data, 3: signature}.
- *
+ * @param writer Writer.
  * @param credential_id Credential ID.
  * @param credential_id_size Size of the credential ID.
- * @param authenticator_data Authenticator data.
- * @param authenticator_data_size Size of the authenticator data.
- * @param signature DER signature of the authenticator data and the client data hash.
- * @param signature_size Size of the signature.
+ */
+static void security_key_ctap_put_descriptor(struct security_key_cbor_writer *writer,
+					     const uint8_t *credential_id,
+					     size_t credential_id_size)
+{
+	security_key_cbor_start_map(writer, 2U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(writer, "id");
+	security_key_cbor_put_bytes(writer, credential_id, credential_id_size);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(writer, "type");
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(writer, "public-key");
+}
+
+/**
+ * @brief Write a user: {"id": ..., "name": ..., "displayName": ...}, the names when given.
+ *
+ * @param writer Writer.
+ * @param user The user.
+ */
+static void security_key_ctap_put_user(struct security_key_cbor_writer *writer,
+				       const struct security_key_ctap_user_entity *user)
+{
+	security_key_cbor_start_map(writer, 1U + ((user->name != NULL) ? 1U : 0U) +
+						    ((user->display_name != NULL) ? 1U : 0U));
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(writer, "id");
+	security_key_cbor_put_bytes(writer, user->id, user->id_size);
+	if (user->name != NULL) {
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(writer, "name");
+		security_key_cbor_put_text(writer, (const char *)user->name, user->name_size);
+	}
+	if (user->display_name != NULL) {
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(writer, "displayName");
+		security_key_cbor_put_text(writer, (const char *)user->display_name,
+					   user->display_name_size);
+	}
+}
+
+/**
+ * @brief Write the result of authenticatorGetAssertion or authenticatorGetNextAssertion, without
+ * the status byte.
+ *
+ * {1: {"id": credential ID, "type": "public-key"}, 2: authenticator data, 3: signature, 4: user,
+ * 5: numberOfCredentials}, the last two when given.
+ *
+ * @param assertion The assertion.
  * @param[out] buffer Buffer.
  * @param size Size of the buffer.
  * @param[out] length Length of the result.
@@ -310,27 +377,33 @@ int security_key_ctap_write_make_credential_result(const uint8_t *authenticator_
  * @retval 0       Success.
  * @retval -ENOMEM The result does not fit.
  */
-int security_key_ctap_write_get_assertion_result(const uint8_t *credential_id,
-						 size_t credential_id_size,
-						 const uint8_t *authenticator_data,
-						 size_t authenticator_data_size,
-						 const uint8_t *signature, size_t signature_size,
-						 uint8_t *buffer, size_t size, size_t *length)
+int security_key_ctap_write_get_assertion_result(
+	const struct security_key_ctap_assertion *assertion, uint8_t *buffer, size_t size,
+	size_t *length)
 {
 	struct security_key_cbor_writer writer;
 
 	security_key_cbor_writer_init(&writer, buffer, size);
-	security_key_cbor_start_map(&writer, 3U);
+	security_key_cbor_start_map(&writer,
+				    3U + ((assertion->user != NULL) ? 1U : 0U) +
+					    ((assertion->number_of_credentials != 0U) ? 1U : 0U));
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_CREDENTIAL);
-	security_key_cbor_start_map(&writer, 2U);
-	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
-	security_key_cbor_put_bytes(&writer, credential_id, credential_id_size);
-	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "type");
-	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "public-key");
+	security_key_ctap_put_descriptor(&writer, assertion->credential_id,
+					 assertion->credential_id_size);
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_AUTHENTICATOR_DATA);
-	security_key_cbor_put_bytes(&writer, authenticator_data, authenticator_data_size);
+	security_key_cbor_put_bytes(&writer, assertion->authenticator_data,
+				    assertion->authenticator_data_size);
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_STATEMENT);
-	security_key_cbor_put_bytes(&writer, signature, signature_size);
+	security_key_cbor_put_bytes(&writer, assertion->signature, assertion->signature_size);
+	if (assertion->user != NULL) {
+		security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_USER);
+		security_key_ctap_put_user(&writer, assertion->user);
+	}
+	if (assertion->number_of_credentials != 0U) {
+		security_key_cbor_put_unsigned(&writer,
+					       SECURITY_KEY_CTAP_RESULT_NUMBER_OF_CREDENTIALS);
+		security_key_cbor_put_unsigned(&writer, assertion->number_of_credentials);
+	}
 
 	return security_key_cbor_finish(&writer, length);
 }
@@ -417,6 +490,121 @@ int security_key_ctap_write_pin_token_result(const uint8_t *encrypted_token,
 	security_key_cbor_start_map(&writer, 1U);
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_RESULT_PIN_TOKEN);
 	security_key_cbor_put_bytes(&writer, encrypted_token, encrypted_token_size);
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the result of getCredsMetadata, without the status byte.
+ *
+ * {1: existingResidentCredentialsCount, 2: maxPossibleRemainingResidentCredentialsCount}.
+ *
+ * @param existing Discoverable credentials on the authenticator.
+ * @param remaining Free records.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_credentials_metadata(size_t existing, size_t remaining, uint8_t *buffer,
+						 size_t size, size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, 2U);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_EXISTING);
+	security_key_cbor_put_unsigned(&writer, existing);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_REMAINING);
+	security_key_cbor_put_unsigned(&writer, remaining);
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the result of enumerateRPsBegin or enumerateRPsGetNextRP, without the status byte.
+ *
+ * {3: {"id": rp.id}, 4: rpIDHash, 5: totalRPs}, totalRPs when given.
+ *
+ * @param relying_party_id rp.id as kept, truncated.
+ * @param relying_party_id_size Size of rp.id.
+ * @param relying_party_id_hash rpIDHash.
+ * @param total totalRPs, 0 to leave it out.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_managed_relying_party(const uint8_t *relying_party_id,
+						  size_t relying_party_id_size,
+						  const uint8_t *relying_party_id_hash,
+						  size_t total, uint8_t *buffer, size_t size,
+						  size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, (total != 0U) ? 3U : 2U);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_RELYING_PARTY);
+	security_key_cbor_start_map(&writer, 1U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
+	security_key_cbor_put_text(&writer, (const char *)relying_party_id, relying_party_id_size);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_RELYING_PARTY_ID_HASH);
+	security_key_cbor_put_bytes(&writer, relying_party_id_hash,
+				    SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE);
+	if (total != 0U) {
+		security_key_cbor_put_unsigned(&writer,
+					       SECURITY_KEY_CTAP_MANAGEMENT_TOTAL_RELYING_PARTIES);
+		security_key_cbor_put_unsigned(&writer, total);
+	}
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the result of enumerateCredentialsBegin or enumerateCredentialsGetNextCredential,
+ * without the status byte.
+ *
+ * {6: user, 7: {"id": credential ID, "type": "public-key"}, 8: COSE key, 9: totalCredentials},
+ * totalCredentials when given.
+ *
+ * @param user User of the credential.
+ * @param credential_id Credential ID.
+ * @param credential_id_size Size of the credential ID.
+ * @param public_key Public key: 0x04, X, Y.
+ * @param total totalCredentials, 0 to leave it out.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_managed_credential(const struct security_key_ctap_user_entity *user,
+					       const uint8_t *credential_id,
+					       size_t credential_id_size, const uint8_t *public_key,
+					       size_t total, uint8_t *buffer, size_t size,
+					       size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, (total != 0U) ? 4U : 3U);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_USER);
+	security_key_ctap_put_user(&writer, user);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_CREDENTIAL_ID);
+	security_key_ctap_put_descriptor(&writer, credential_id, credential_id_size);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_PUBLIC_KEY);
+	security_key_ctap_put_cose_key(&writer, public_key, SECURITY_KEY_CTAP_ALGORITHM_ES256);
+	if (total != 0U) {
+		security_key_cbor_put_unsigned(&writer,
+					       SECURITY_KEY_CTAP_MANAGEMENT_TOTAL_CREDENTIALS);
+		security_key_cbor_put_unsigned(&writer, total);
+	}
 
 	return security_key_cbor_finish(&writer, length);
 }

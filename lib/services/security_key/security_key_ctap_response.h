@@ -8,7 +8,7 @@
  * @file
  * @ingroup security_key
  * @brief Security key service, internal: the results of authenticatorMakeCredential,
- * authenticatorGetAssertion and authenticatorClientPIN.
+ * authenticatorGetAssertion, authenticatorClientPIN and authenticatorCredentialManagement.
  *
  * Pure code: it writes the authenticator data, the public key of a credential as a COSE key, an
  * ECDSA signature in the DER form of WebAuthn, and the CBOR results of the commands, from values
@@ -34,9 +34,6 @@
 #include <stdint.h>
 
 #include "security_key_ctap_codes.h"
-
-/** Size of rpIdHash. */
-#define SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE 32U
 
 /** Size of the authenticator data without attested credential data nor extensions. */
 #define SECURITY_KEY_CTAP_AUTHENTICATOR_DATA_SIZE_MIN 37U
@@ -132,17 +129,50 @@ int security_key_ctap_write_make_credential_result(const uint8_t *authenticator_
 						   const uint8_t *signature, size_t signature_size,
 						   uint8_t *buffer, size_t size, size_t *length);
 
+/** The user of a discoverable credential, as a result gives it. */
+struct security_key_ctap_user_entity {
+	/** user.id. */
+	const uint8_t *id;
+	/** Size of user.id. */
+	size_t id_size;
+	/** user.name; NULL to leave it out. */
+	const uint8_t *name;
+	/** Size of user.name. */
+	size_t name_size;
+	/** user.displayName; NULL to leave it out. */
+	const uint8_t *display_name;
+	/** Size of user.displayName. */
+	size_t display_name_size;
+};
+
+/** An assertion: what the result of authenticatorGetAssertion holds. */
+struct security_key_ctap_assertion {
+	/** Credential ID. */
+	const uint8_t *credential_id;
+	/** Size of the credential ID. */
+	size_t credential_id_size;
+	/** Authenticator data. */
+	const uint8_t *authenticator_data;
+	/** Size of the authenticator data. */
+	size_t authenticator_data_size;
+	/** DER signature of the authenticator data and the client data hash. */
+	const uint8_t *signature;
+	/** Size of the signature. */
+	size_t signature_size;
+	/** User of a discoverable credential, or NULL. */
+	const struct security_key_ctap_user_entity *user;
+	/** numberOfCredentials, 0 to leave it out. */
+	size_t number_of_credentials;
+};
+
 /**
- * @brief Write the result of authenticatorGetAssertion, without the status byte.
+ * @brief Write the result of authenticatorGetAssertion or authenticatorGetNextAssertion, without
+ * the status byte.
  *
- * {1: {"id": credential ID, "type": "public-key"}, 2: authenticator data, 3: signature}.
+ * {1: {"id": credential ID, "type": "public-key"}, 2: authenticator data, 3: signature, 4: user,
+ * 5: numberOfCredentials}, the last two when given.
  *
- * @param credential_id Credential ID.
- * @param credential_id_size Size of the credential ID.
- * @param authenticator_data Authenticator data.
- * @param authenticator_data_size Size of the authenticator data.
- * @param signature DER signature of the authenticator data and the client data hash.
- * @param signature_size Size of the signature.
+ * @param assertion The assertion.
  * @param[out] buffer Buffer.
  * @param size Size of the buffer.
  * @param[out] length Length of the result.
@@ -150,12 +180,73 @@ int security_key_ctap_write_make_credential_result(const uint8_t *authenticator_
  * @retval 0       Success.
  * @retval -ENOMEM The result does not fit.
  */
-int security_key_ctap_write_get_assertion_result(const uint8_t *credential_id,
-						 size_t credential_id_size,
-						 const uint8_t *authenticator_data,
-						 size_t authenticator_data_size,
-						 const uint8_t *signature, size_t signature_size,
-						 uint8_t *buffer, size_t size, size_t *length);
+int security_key_ctap_write_get_assertion_result(
+	const struct security_key_ctap_assertion *assertion, uint8_t *buffer, size_t size,
+	size_t *length);
+
+/**
+ * @brief Write the result of getCredsMetadata, without the status byte.
+ *
+ * {1: existingResidentCredentialsCount, 2: maxPossibleRemainingResidentCredentialsCount}.
+ *
+ * @param existing Discoverable credentials on the authenticator.
+ * @param remaining Free records.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_credentials_metadata(size_t existing, size_t remaining, uint8_t *buffer,
+						 size_t size, size_t *length);
+
+/**
+ * @brief Write the result of enumerateRPsBegin or enumerateRPsGetNextRP, without the status byte.
+ *
+ * {3: {"id": rp.id}, 4: rpIDHash, 5: totalRPs}, totalRPs when given.
+ *
+ * @param relying_party_id rp.id as kept, truncated.
+ * @param relying_party_id_size Size of rp.id.
+ * @param relying_party_id_hash rpIDHash.
+ * @param total totalRPs, 0 to leave it out.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_managed_relying_party(const uint8_t *relying_party_id,
+						  size_t relying_party_id_size,
+						  const uint8_t *relying_party_id_hash,
+						  size_t total, uint8_t *buffer, size_t size,
+						  size_t *length);
+
+/**
+ * @brief Write the result of enumerateCredentialsBegin or enumerateCredentialsGetNextCredential,
+ * without the status byte.
+ *
+ * {6: user, 7: {"id": credential ID, "type": "public-key"}, 8: COSE key, 9: totalCredentials},
+ * totalCredentials when given.
+ *
+ * @param user User of the credential.
+ * @param credential_id Credential ID.
+ * @param credential_id_size Size of the credential ID.
+ * @param public_key Public key: 0x04, X, Y.
+ * @param total totalCredentials, 0 to leave it out.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the result.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The result does not fit.
+ */
+int security_key_ctap_write_managed_credential(const struct security_key_ctap_user_entity *user,
+					       const uint8_t *credential_id,
+					       size_t credential_id_size, const uint8_t *public_key,
+					       size_t total, uint8_t *buffer, size_t size,
+					       size_t *length);
 
 /**
  * @brief Write the result of the ClientPIN subcommand getKeyAgreement, without the status byte.

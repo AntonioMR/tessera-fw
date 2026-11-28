@@ -8,13 +8,14 @@
  * @file
  * @ingroup security_key
  * @brief Security key service: the parameters of authenticatorMakeCredential,
- * authenticatorGetAssertion, authenticatorClientPIN and authenticatorConfig.
+ * authenticatorGetAssertion, authenticatorClientPIN, authenticatorCredentialManagement and
+ * authenticatorConfig.
  *
  * See security_key_ctap_request.h.
  *
  * Reference: CTAP 2.1, sections 6.1 (authenticatorMakeCredential), 6.2
- * (authenticatorGetAssertion), 6.5.5 (authenticatorClientPIN), 6.11 (authenticatorConfig) and 8.2
- * (status codes); WebAuthn
+ * (authenticatorGetAssertion), 6.5.5 (authenticatorClientPIN), 6.8
+ * (authenticatorCredentialManagement), 6.11 (authenticatorConfig) and 8.2 (status codes); WebAuthn
  * level 2, section 5.8 (the dictionaries of the relying party, the user, the credential parameters
  * and descriptors); RFC 9053, section 7.1.1 (COSE key of type EC2).
  */
@@ -312,11 +313,11 @@ security_key_ctap_request_relying_party_member(zcbor_state_t *state, const struc
 }
 
 /**
- * @brief Decode a member of the user map: "id", the others skipped.
+ * @brief Decode a member of the user map: "id", "name" and "displayName", the others skipped.
  *
  * @param state Decoding state.
  * @param key Key of the member.
- * @param context The user handle.
+ * @param context The user, struct security_key_ctap_user.
  *
  * @return SECURITY_KEY_CTAP_STATUS_OK or the status of the failure.
  */
@@ -324,11 +325,46 @@ static enum security_key_ctap_status
 security_key_ctap_request_user_member(zcbor_state_t *state, const struct zcbor_string *key,
 				      void *context)
 {
+	struct security_key_ctap_user *const user = context;
+
 	if (SECURITY_KEY_CTAP_REQUEST_TEXT_IS(key, "id")) {
-		return security_key_ctap_request_bytes(state, context);
+		return security_key_ctap_request_bytes(state, &user->id);
+	}
+	if (SECURITY_KEY_CTAP_REQUEST_TEXT_IS(key, "name")) {
+		return security_key_ctap_request_text(state, &user->name);
+	}
+	if (SECURITY_KEY_CTAP_REQUEST_TEXT_IS(key, "displayName")) {
+		return security_key_ctap_request_text(state, &user->display_name);
 	}
 
 	return security_key_ctap_request_skip(state);
+}
+
+/**
+ * @brief Decode a user map: "id" is required, of at most SECURITY_KEY_CTAP_USER_ID_SIZE_MAX bytes.
+ *
+ * @param state Decoding state.
+ * @param[out] user The user.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, MISSING_PARAMETER without "id", INVALID_LENGTH for a
+ *         longer "id", or the status of the failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_user(zcbor_state_t *state, struct security_key_ctap_user *user)
+{
+	const enum security_key_ctap_status status = security_key_ctap_request_text_map(
+		state, security_key_ctap_request_user_member, user);
+
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
+	}
+	if (user->id.data == NULL) {
+		return SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+	}
+
+	return (user->id.size > SECURITY_KEY_CTAP_USER_ID_SIZE_MAX)
+		       ? SECURITY_KEY_CTAP_STATUS_INVALID_LENGTH
+		       : SECURITY_KEY_CTAP_STATUS_OK;
 }
 
 /**
@@ -567,8 +603,7 @@ static enum security_key_ctap_status security_key_ctap_request_make_credential_p
 			state, security_key_ctap_request_relying_party_member,
 			&request->relying_party_id);
 	case SECURITY_KEY_CTAP_MAKE_CREDENTIAL_USER:
-		return security_key_ctap_request_text_map(
-			state, security_key_ctap_request_user_member, &request->user_id);
+		return security_key_ctap_request_user(state, &request->user);
 	case SECURITY_KEY_CTAP_MAKE_CREDENTIAL_PARAMETERS:
 		request->credential_parameters_present = true;
 		return security_key_ctap_request_credential_parameters(state, &request->es256);
@@ -779,6 +814,77 @@ security_key_ctap_request_client_pin_parameter(zcbor_state_t *state, uint32_t ke
 	}
 }
 
+/** Keys of subCommandParams of authenticatorCredentialManagement. */
+enum security_key_ctap_credential_management_key {
+	/** rpIDHash. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_RELYING_PARTY_ID_HASH = 0x01,
+	/** credentialID: a credential descriptor. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_CREDENTIAL_ID = 0x02,
+	/** user. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_USER = 0x03,
+};
+
+/**
+ * @brief Decode a credential descriptor: "type" and "id" are required.
+ *
+ * @param state Decoding state.
+ * @param[out] id The ID of the descriptor.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, MISSING_PARAMETER, or the status of the failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_descriptor(zcbor_state_t *state, struct security_key_ctap_bytes *id)
+{
+	struct security_key_ctap_request_entry entry = {0};
+	const enum security_key_ctap_status status = security_key_ctap_request_text_map(
+		state, security_key_ctap_request_entry_member, &entry);
+
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
+	}
+	if (!entry.type_present || (entry.id.data == NULL)) {
+		return SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+	}
+	*id = entry.id;
+
+	return SECURITY_KEY_CTAP_STATUS_OK;
+}
+
+/**
+ * @brief Decode one member of subCommandParams of authenticatorCredentialManagement.
+ *
+ * @param state Decoding state.
+ * @param key Key of the member.
+ * @param request Parameters.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK or the status of the failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_management_member(zcbor_state_t *state, uint32_t key,
+					    struct security_key_ctap_credential_management *request)
+{
+	struct security_key_ctap_bytes hash = {0};
+	enum security_key_ctap_status status;
+
+	switch (key) {
+	case SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_RELYING_PARTY_ID_HASH:
+		status = security_key_ctap_request_bytes(state, &hash);
+		if ((status == SECURITY_KEY_CTAP_STATUS_OK) &&
+		    (hash.size != SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE)) {
+			status = SECURITY_KEY_CTAP_STATUS_INVALID_LENGTH;
+		}
+		request->relying_party_id_hash = hash.data;
+		return status;
+	case SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_CREDENTIAL_ID:
+		return security_key_ctap_request_descriptor(state, &request->credential_id);
+	case SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_USER:
+		request->user_present = true;
+		return security_key_ctap_request_user(state, &request->user);
+	default:
+		return security_key_ctap_request_skip(state);
+	}
+}
+
 /**
  * @brief Decode one parameter of authenticatorConfig.
  *
@@ -921,6 +1027,22 @@ security_key_ctap_request_config_entry(zcbor_state_t *state, uint32_t key, void 
 }
 
 /**
+ * @brief Decode one member of subCommandParams of authenticatorCredentialManagement, with the
+ * signature of security_key_ctap_request_parameters().
+ *
+ * @param state Decoding state.
+ * @param key Key of the member.
+ * @param request struct security_key_ctap_credential_management.
+ *
+ * @return As security_key_ctap_request_management_member().
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_management_entry(zcbor_state_t *state, uint32_t key, void *request)
+{
+	return security_key_ctap_request_management_member(state, key, request);
+}
+
+/**
  * @brief Decode the parameters of authenticatorMakeCredential.
  *
  * @param parameters CBOR parameters: the request without its command byte.
@@ -951,11 +1073,8 @@ security_key_ctap_decode_make_credential(const uint8_t *parameters, size_t size,
 	}
 
 	if ((request->client_data_hash == NULL) || (request->relying_party_id.data == NULL) ||
-	    (request->user_id.data == NULL) || !request->credential_parameters_present) {
+	    (request->user.id.data == NULL) || !request->credential_parameters_present) {
 		return SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
-	}
-	if (request->user_id.size > SECURITY_KEY_CTAP_USER_ID_SIZE_MAX) {
-		return SECURITY_KEY_CTAP_STATUS_INVALID_LENGTH;
 	}
 
 	return SECURITY_KEY_CTAP_STATUS_OK;
@@ -1059,4 +1178,50 @@ security_key_ctap_decode_config(const uint8_t *parameters, size_t size,
 
 	return request->subcommand_present ? SECURITY_KEY_CTAP_STATUS_OK
 					   : SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+}
+
+/**
+ * @brief Decode the parameters of authenticatorCredentialManagement.
+ *
+ * Only subCommand is required here: the subcommand decides which members of subCommandParams it
+ * needs. subCommandParams is kept as it is, and its members are decoded.
+ *
+ * @param parameters CBOR parameters: the request without its command byte.
+ * @param size Size of the parameters.
+ * @param[out] request Decoded parameters, pointing into the parameters.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                   Decoded.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_CBOR         Not well-formed CBOR, or truncated.
+ * @retval SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE A parameter or a member of the wrong type.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER    No subCommand, or a credential descriptor
+ *                                                       or a user without its required members.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_LENGTH       An rpIDHash of another size, or a user
+ *                                                       handle longer than allowed.
+ */
+enum security_key_ctap_status security_key_ctap_decode_credential_management(
+	const uint8_t *parameters, size_t size,
+	struct security_key_ctap_credential_management *request)
+{
+	/* The same keys as authenticatorConfig: subCommand, subCommandParams, protocol, tag. */
+	struct security_key_ctap_config outer;
+	enum security_key_ctap_status status;
+
+	(void)memset(request, 0, sizeof(*request));
+
+	status = security_key_ctap_decode_config(parameters, size, &outer);
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
+	}
+	request->subcommand_present = outer.subcommand_present;
+	request->subcommand = outer.subcommand;
+	request->subcommand_parameters = outer.subcommand_parameters;
+	request->pin_auth = outer.pin_auth;
+
+	if (outer.subcommand_parameters.data == NULL) {
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	}
+
+	return security_key_ctap_request_parameters(
+		outer.subcommand_parameters.data, outer.subcommand_parameters.size,
+		security_key_ctap_request_management_entry, request);
 }

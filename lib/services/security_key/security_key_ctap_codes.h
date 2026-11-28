@@ -20,6 +20,9 @@
 /** Size of the AAGUID of the authenticator. */
 #define SECURITY_KEY_CTAP_AAGUID_SIZE 16U
 
+/** Size of rpIdHash: SHA-256 of the relying party identifier. */
+#define SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE 32U
+
 /** Size of a P-256 coordinate. */
 #define SECURITY_KEY_CTAP_COORDINATE_SIZE 32U
 
@@ -100,6 +103,24 @@ enum security_key_ctap_client_pin_subcommand {
 	SECURITY_KEY_CTAP_CLIENT_PIN_GET_TOKEN_USING_PIN = 0x09,
 };
 
+/** Subcommands of authenticatorCredentialManagement (CTAP 2.1, section 6.8). */
+enum security_key_ctap_credential_management_subcommand {
+	/** getCredsMetadata: the count of discoverable credentials, and of the free records. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_GET_METADATA = 0x01,
+	/** enumerateRPsBegin: the first relying party. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_RPS_BEGIN = 0x02,
+	/** enumerateRPsGetNextRP: the next relying party. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_RPS_NEXT = 0x03,
+	/** enumerateCredentialsBegin: the first credential of a relying party. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_BEGIN = 0x04,
+	/** enumerateCredentialsGetNextCredential: the next credential. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_NEXT = 0x05,
+	/** deleteCredential. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_DELETE_CREDENTIAL = 0x06,
+	/** updateUserInformation: the user names of a credential. */
+	SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_UPDATE_USER = 0x07,
+};
+
 /** Subcommands of authenticatorConfig (CTAP 2.1, section 6.11). */
 enum security_key_ctap_config_subcommand {
 	/** enableEnterpriseAttestation: not supported. */
@@ -160,6 +181,8 @@ enum security_key_ctap_status {
 	SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_ALGORITHM = 0x26,
 	/** The user denied the request. */
 	SECURITY_KEY_CTAP_STATUS_OPERATION_DENIED = 0x27,
+	/** No room for a new discoverable credential. */
+	SECURITY_KEY_CTAP_STATUS_KEY_STORE_FULL = 0x28,
 	/** An option that the authenticator does not support. */
 	SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_OPTION = 0x2B,
 	/** An option that is not valid for the request. */

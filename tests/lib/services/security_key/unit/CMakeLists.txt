@@ -14,11 +14,14 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/fake_client_pin.c
   src/fake_credential.c
+  src/fake_store.c
   src/test_cbor.c
+  src/test_credential_management.c
   src/test_ctap.c
   src/test_ctap_client_pin.c
   src/test_ctap_commands.c
   src/test_ctap_request.c
   src/test_ctap_response.c
   src/test_ctaphid.c
+  src/test_resident.c
 )

@@ -27,6 +27,10 @@
  * An area of zeros, as the secure element comes from the factory, is a valid area: no PIN, no
  * flag. The count of wrong PINs, rather than the retries left, keeps zero as the right default.
  *
+ * After the state come SECURITY_KEY_STORE_RECORD_COUNT records of SECURITY_KEY_STORE_RECORD_SIZE
+ * bytes, one per discoverable credential (security_key_resident.h), each read and written whole,
+ * in one atomic update. A record of zeros is free.
+ *
  * Errors: -EPERM when the unit is not paired, -ESHUTDOWN when the crypto service is stopped, -EIO
  * when the secure element fails, -EBADMSG when the area holds another format or a damaged state.
  */
@@ -35,6 +39,7 @@
 #define TESSERA_SECURITY_KEY_STORE_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /** Data zone of the crypto service that holds the FIDO area. */
@@ -66,6 +71,16 @@
 
 /** Size of the PIN hash. */
 #define SECURITY_KEY_STORE_PIN_HASH_SIZE 16U
+
+/** Size of the record of a discoverable credential. */
+#define SECURITY_KEY_STORE_RECORD_SIZE 300U
+
+/** Records of discoverable credentials in the FIDO area. */
+#define SECURITY_KEY_STORE_RECORD_COUNT 10U
+
+/** Offset of the first record in the data zone: after the state. */
+#define SECURITY_KEY_STORE_RECORDS_OFFSET                                                          \
+	(SECURITY_KEY_STORE_AREA_OFFSET + SECURITY_KEY_STORE_STATE_SIZE)
 
 /** Wrong PINs that block the PIN: retries of a PIN just set. */
 #define SECURITY_KEY_STORE_PIN_ATTEMPTS 8U
@@ -119,6 +134,35 @@ int security_key_store_read(struct security_key_store_state *state);
  * @return 0, or an error of the top of this file other than -EBADMSG.
  */
 int security_key_store_write(const struct security_key_store_state *state);
+
+/**
+ * @brief Read a record from the secure element.
+ *
+ * @param index Index of the record, below SECURITY_KEY_STORE_RECORD_COUNT.
+ * @param[out] bytes Bytes, SECURITY_KEY_STORE_RECORD_SIZE.
+ *
+ * @return 0, or an error of the top of this file other than -EBADMSG.
+ */
+int security_key_store_read_record(size_t index, uint8_t *bytes);
+
+/**
+ * @brief Write a record to the secure element, in one atomic update.
+ *
+ * @param index Index of the record, below SECURITY_KEY_STORE_RECORD_COUNT.
+ * @param bytes Bytes, SECURITY_KEY_STORE_RECORD_SIZE.
+ *
+ * @return 0, or an error of the top of this file other than -EBADMSG.
+ */
+int security_key_store_write_record(size_t index, const uint8_t *bytes);
+
+/**
+ * @brief Erase the FIDO area: zeros, the records first and the state last.
+ *
+ * A failure may leave the records erased and the state kept: no credential, the same PIN.
+ *
+ * @return 0, or an error of the top of this file other than -EBADMSG.
+ */
+int security_key_store_erase(void);
 
 /**
  * @brief Retries left before the PIN is blocked.

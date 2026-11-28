@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Integration tests of the security key service: authenticatorClientPIN over the FIDO HID
- * interface, with the PIN in the FIDO area of the emulated STSAFE-A120, and the pinUvAuthToken in
- * registrations and authentications. The tests play the
+ * interface, with the PIN in the FIDO area of the emulated STSAFE-A120, the pinUvAuthToken in
+ * registrations and authentications, the discoverable credentials, their management, and
+ * authenticatorReset. The tests play the
  * platform: its key agreement key is a PSA key, and its side of the PIN/UV auth protocols uses the
  * functions of the service, checked against reference vectors in test_pin.c.
  */
@@ -1688,4 +1689,542 @@ ZTEST(security_key_client_pin, test_always_uv_without_pin_needs_a_pin_to_go_back
 	settings.pin_set = true;
 	settings.always_uv = false;
 	test_assert_info(&settings);
+}
+
+/* Offset of the X coordinate of the public key in the response of a registration. */
+#define TEST_REGISTRATION_PUBLIC_KEY_X                                                             \
+	(TEST_REGISTRATION_ID + SECURITY_KEY_CREDENTIAL_ID_SIZE + 10U)
+
+/* What a request of credential management holds in subCommandParams. */
+struct test_management {
+	/* rpIDHash: SHA-256 of this relying party, or NULL. */
+	const char *relying_party;
+	/* credentialID, or NULL. */
+	const uint8_t *credential_id;
+	/* user.id, a byte, with user.name; 0 for no user. */
+	uint8_t user;
+	/* user.name of the user. */
+	const char *user_name;
+};
+
+/**
+ * @brief Tell whether the last message received holds some bytes.
+ *
+ * @param bytes Bytes.
+ * @param size Number of bytes.
+ *
+ * @retval true  Found.
+ * @retval false Not found.
+ */
+static bool test_received_holds(const uint8_t *bytes, size_t size)
+{
+	for (size_t offset = 0U; (offset + size) <= security_key_test_received.length; offset++) {
+		if (memcmp(&security_key_test_received.data[offset], bytes, size) == 0) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * @brief Tell whether the last assertion gave numberOfCredentials: its last key.
+ *
+ * @param number Expected count.
+ *
+ * @retval true  numberOfCredentials is the last member, of this value.
+ * @retval false It is not.
+ */
+static bool test_assertion_counts(uint8_t number)
+{
+	const size_t length = security_key_test_received.length;
+
+	return (length > 2U) && (security_key_test_received.data[length - 2U] == 0x05U) &&
+	       (security_key_test_received.data[length - 1U] == number);
+}
+
+/**
+ * @brief Register a discoverable credential: user.id one byte, user.name "user", displayName
+ * "User".
+ *
+ * @param relying_party Relying party identifier.
+ * @param user user.id.
+ * @param user_verification How the request carries the user verification.
+ */
+static void test_send_discoverable_registration(const char *relying_party, uint8_t user,
+						enum test_user_verification user_verification)
+{
+	struct security_key_cbor_writer writer;
+	size_t length = 0U;
+
+	test_request_buffer[0] = SECURITY_KEY_CTAP_COMMAND_MAKE_CREDENTIAL;
+	security_key_cbor_writer_init(&writer, &test_request_buffer[1],
+				      sizeof(test_request_buffer) - 1U);
+	security_key_cbor_start_map(&writer, 5U + test_user_verification_count(user_verification));
+	security_key_cbor_put_unsigned(&writer, 1U);
+	security_key_cbor_put_bytes(&writer, test_client_data_hash, sizeof(test_client_data_hash));
+	security_key_cbor_put_unsigned(&writer, 2U);
+	security_key_cbor_start_map(&writer, 1U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
+	security_key_cbor_put_text(&writer, relying_party, strlen(relying_party));
+	security_key_cbor_put_unsigned(&writer, 3U);
+	security_key_cbor_start_map(&writer, 3U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
+	security_key_cbor_put_bytes(&writer, &user, 1U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "name");
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "user");
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "displayName");
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "User");
+	security_key_cbor_put_unsigned(&writer, 4U);
+	security_key_cbor_start_array(&writer, 1U);
+	security_key_cbor_start_map(&writer, 2U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "alg");
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_ALGORITHM_ES256);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "type");
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "public-key");
+	security_key_cbor_put_unsigned(&writer, 7U);
+	security_key_cbor_start_map(&writer, 1U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "rk");
+	security_key_cbor_put_bool(&writer, true);
+	test_put_user_verification(&writer, user_verification, 8U);
+	zassert_ok(security_key_cbor_finish(&writer, &length));
+
+	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, test_request_buffer,
+			       1U + length);
+}
+
+/**
+ * @brief Register a discoverable credential, after the user presence.
+ *
+ * @param relying_party Relying party identifier.
+ * @param user user.id.
+ * @param user_verification How the request carries the user verification.
+ * @param[out] id Credential ID, or NULL.
+ * @param[out] public_key_x X coordinate of its public key, or NULL.
+ */
+static void test_register_discoverable(const char *relying_party, uint8_t user,
+				       enum test_user_verification user_verification, uint8_t *id,
+				       uint8_t *public_key_x)
+{
+	test_send_discoverable_registration(relying_party, user, user_verification);
+	zassert_equal(test_answer(true), SECURITY_KEY_CTAP_STATUS_OK, "user %u", user);
+	zassert_equal(security_key_test_received.data[TEST_REGISTRATION_ID + 1U],
+		      SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE);
+	if (id != NULL) {
+		(void)memcpy(id, &security_key_test_received.data[TEST_REGISTRATION_ID],
+			     SECURITY_KEY_CREDENTIAL_ID_SIZE);
+	}
+	if (public_key_x != NULL) {
+		(void)memcpy(public_key_x,
+			     &security_key_test_received.data[TEST_REGISTRATION_PUBLIC_KEY_X],
+			     SECURITY_KEY_CTAP_COORDINATE_SIZE);
+	}
+}
+
+/**
+ * @brief Send authenticatorGetAssertion without an allow list.
+ *
+ * @param relying_party Relying party identifier.
+ * @param user_presence Ask for the user presence: the "up" option otherwise false.
+ * @param user_verification How the request carries the user verification.
+ */
+static void test_send_discoverable_assertion(const char *relying_party, bool user_presence,
+					     enum test_user_verification user_verification)
+{
+	struct security_key_cbor_writer writer;
+	size_t length = 0U;
+
+	test_request_buffer[0] = SECURITY_KEY_CTAP_COMMAND_GET_ASSERTION;
+	security_key_cbor_writer_init(&writer, &test_request_buffer[1],
+				      sizeof(test_request_buffer) - 1U);
+	security_key_cbor_start_map(&writer,
+				    2U + (user_presence ? 0U : 1U) +
+					    test_user_verification_count(user_verification));
+	security_key_cbor_put_unsigned(&writer, 1U);
+	security_key_cbor_put_text(&writer, relying_party, strlen(relying_party));
+	security_key_cbor_put_unsigned(&writer, 2U);
+	security_key_cbor_put_bytes(&writer, test_client_data_hash, sizeof(test_client_data_hash));
+	if (!user_presence) {
+		security_key_cbor_put_unsigned(&writer, 5U);
+		security_key_cbor_start_map(&writer, 1U);
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "up");
+		security_key_cbor_put_bool(&writer, false);
+	}
+	test_put_user_verification(&writer, user_verification, 6U);
+	zassert_ok(security_key_cbor_finish(&writer, &length));
+
+	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, test_request_buffer,
+			       1U + length);
+}
+
+/**
+ * @brief Send a command without parameters and receive its response.
+ *
+ * @param command Command.
+ * @param user_presence Confirm the user presence that the service asks for.
+ *
+ * @return Status of the response.
+ */
+static enum security_key_ctap_status test_command(uint8_t command, bool user_presence)
+{
+	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, &command, 1U);
+
+	return test_answer(user_presence);
+}
+
+/**
+ * @brief Send authenticatorCredentialManagement with the last token.
+ *
+ * @param subcommand subCommand.
+ * @param management subCommandParams, or NULL.
+ * @param user_verification How the request carries the token: the tag covers the subcommand,
+ *        then subCommandParams.
+ *
+ * @return Status of the response.
+ */
+static enum security_key_ctap_status test_manage(uint32_t subcommand,
+						 const struct test_management *management,
+						 enum test_user_verification user_verification)
+{
+	uint8_t message[1U + 200U];
+	uint8_t hash[SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE];
+	uint8_t tag[SECURITY_KEY_PIN_PROTOCOL_TWO_TAG_SIZE] = {0};
+	struct security_key_cbor_writer writer;
+	size_t tag_length = 0U;
+	size_t start = 0U;
+	size_t message_size = 1U;
+	size_t length = 0U;
+
+	test_request_buffer[0] = SECURITY_KEY_CTAP_COMMAND_CREDENTIAL_MANAGEMENT;
+	security_key_cbor_writer_init(&writer, &test_request_buffer[1],
+				      sizeof(test_request_buffer) - 1U);
+	security_key_cbor_start_map(&writer,
+				    1U + ((management != NULL) ? 1U : 0U) +
+					    ((user_verification == TEST_WITH_TOKEN) ? 2U : 0U));
+	security_key_cbor_put_unsigned(&writer, TEST_CONFIG_KEY_SUBCOMMAND);
+	security_key_cbor_put_unsigned(&writer, subcommand);
+	message[0] = (uint8_t)subcommand;
+	if (management != NULL) {
+		security_key_cbor_put_unsigned(&writer, TEST_CONFIG_KEY_PARAMETERS);
+		start = writer.length;
+		security_key_cbor_start_map(
+			&writer, ((management->relying_party != NULL) ? 1U : 0U) +
+					 ((management->credential_id != NULL) ? 1U : 0U) +
+					 ((management->user != 0U) ? 1U : 0U));
+		if (management->relying_party != NULL) {
+			zassert_equal(psa_hash_compute(PSA_ALG_SHA_256,
+						       (const uint8_t *)management->relying_party,
+						       strlen(management->relying_party), hash,
+						       sizeof(hash), &length),
+				      PSA_SUCCESS);
+			security_key_cbor_put_unsigned(&writer, 1U);
+			security_key_cbor_put_bytes(&writer, hash, sizeof(hash));
+		}
+		if (management->credential_id != NULL) {
+			security_key_cbor_put_unsigned(&writer, 2U);
+			security_key_cbor_start_map(&writer, 2U);
+			SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
+			security_key_cbor_put_bytes(&writer, management->credential_id,
+						    SECURITY_KEY_CREDENTIAL_ID_SIZE);
+			SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "type");
+			SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "public-key");
+		}
+		if (management->user != 0U) {
+			security_key_cbor_put_unsigned(&writer, 3U);
+			security_key_cbor_start_map(&writer, 2U);
+			SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
+			security_key_cbor_put_bytes(&writer, &management->user, 1U);
+			SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "name");
+			security_key_cbor_put_text(&writer, management->user_name,
+						   strlen(management->user_name));
+		}
+		zassert_true((writer.length - start) < (sizeof(message) - 1U));
+		(void)memcpy(&message[1], &test_request_buffer[1U + start], writer.length - start);
+		message_size += writer.length - start;
+	}
+	if (user_verification == TEST_WITH_TOKEN) {
+		zassert_ok(security_key_pin_protocol_authenticate(test_platform.protocol,
+								  test_platform.token, message,
+								  message_size, tag, &tag_length));
+		security_key_cbor_put_unsigned(&writer, TEST_CONFIG_KEY_PROTOCOL);
+		security_key_cbor_put_unsigned(&writer, test_platform.protocol);
+		security_key_cbor_put_unsigned(&writer, TEST_CONFIG_KEY_PARAMETER);
+		security_key_cbor_put_bytes(&writer, tag, tag_length);
+	}
+	zassert_ok(security_key_cbor_finish(&writer, &length));
+
+	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, test_request_buffer,
+			       1U + length);
+
+	return test_answer(false);
+}
+
+/**
+ * @brief Before each test: as for ClientPIN, no PIN, and a client data hash.
+ *
+ * @param fixture Unused.
+ */
+static void residents_before(void *fixture)
+{
+	client_pin_before(fixture);
+	for (size_t index = 0U; index < sizeof(test_client_data_hash); index++) {
+		test_client_data_hash[index] = (uint8_t)(0x60U + index);
+	}
+}
+
+ZTEST_SUITE(security_key_residents, NULL, client_pin_setup, residents_before, NULL, NULL);
+
+/** @verifies FR-14 */
+ZTEST(security_key_residents, test_discoverable_credentials_sign_without_an_allow_list)
+{
+	static const uint8_t first_user[] = {0xa1, 0x62, 'i', 'd', 0x41, 0x0a};
+	static const uint8_t second_user[] = {0xa1, 0x62, 'i', 'd', 0x41, 0x0b};
+	uint8_t first[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	uint8_t second[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	test_register_discoverable(TEST_RELYING_PARTY, 0x0aU, TEST_WITHOUT_TOKEN, first, NULL);
+
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, true, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(true), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds(first, sizeof(first)));
+	zassert_true(test_received_holds(first_user, sizeof(first_user)), "user.id alone");
+	zassert_false(test_assertion_counts(1U));
+
+	/* Two accounts: the latest first, then the next one. */
+	test_register_discoverable(TEST_RELYING_PARTY, 0x0bU, TEST_WITHOUT_TOKEN, second, NULL);
+	test_register_discoverable(TEST_OTHER_RELYING_PARTY, 0x0cU, TEST_WITHOUT_TOKEN, NULL, NULL);
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, true, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(true), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds(second, sizeof(second)));
+	zassert_true(test_received_holds(second_user, sizeof(second_user)));
+	zassert_true(test_assertion_counts(2U));
+
+	zassert_equal(test_command(SECURITY_KEY_CTAP_COMMAND_GET_NEXT_ASSERTION, false),
+		      SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds(first, sizeof(first)));
+	zassert_equal(test_command(SECURITY_KEY_CTAP_COMMAND_GET_NEXT_ASSERTION, false),
+		      SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+
+	test_send_discoverable_assertion("unknown.example", true, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_residents, test_same_user_is_replaced_and_ten_fit)
+{
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_false(test_assertion_counts(2U), "one credential of the user");
+
+	for (uint8_t user = 0x02U; user <= SECURITY_KEY_STORE_RECORD_COUNT; user++) {
+		test_register_discoverable(TEST_RELYING_PARTY, user, TEST_WITHOUT_TOKEN, NULL,
+					   NULL);
+	}
+	test_send_discoverable_registration(TEST_RELYING_PARTY, 0x7fU, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_KEY_STORE_FULL);
+
+	/* The FIDO area keeps them across a power cycle. */
+	test_power_cycle();
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_assertion_counts(SECURITY_KEY_STORE_RECORD_COUNT));
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_residents, test_pin_needs_a_token_and_shows_the_names)
+{
+	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+
+	test_send_discoverable_registration(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_MAKE_CREDENTIAL, TEST_RELYING_PARTY);
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITH_TOKEN, NULL, NULL);
+	zassert_equal(security_key_test_received.data[TEST_REGISTRATION_FLAGS],
+		      SECURITY_KEY_CTAP_FLAG_USER_PRESENT | SECURITY_KEY_CTAP_FLAG_USER_VERIFIED |
+			      SECURITY_KEY_CTAP_FLAG_ATTESTED_CREDENTIAL);
+
+	/* Without the user verification, user.id alone; with it, the names too. */
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_false(test_received_holds((const uint8_t *)"User", 4U));
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_GET_ASSERTION, TEST_RELYING_PARTY);
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITH_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds((const uint8_t *)"User", 4U));
+	zassert_true(test_received_holds((const uint8_t *)"displayName", 11U));
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_residents, test_credentials_are_listed_with_a_management_token)
+{
+	static const char long_party[] = "a-long-relying-party-identifier.example.com";
+	static const uint8_t metadata[] = {0xa2, 0x01, 0x03, 0x02, 0x07};
+	static const uint8_t ellipsis[] = {0xe2, 0x80, 0xa6};
+	const struct test_management parties = {.relying_party = TEST_RELYING_PARTY};
+	uint8_t first_x[SECURITY_KEY_CTAP_COORDINATE_SIZE];
+	uint8_t second_x[SECURITY_KEY_CTAP_COORDINATE_SIZE];
+
+	test_register_discoverable(long_party, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, first_x);
+	test_register_discoverable(TEST_RELYING_PARTY, 0x02U, TEST_WITHOUT_TOKEN, NULL, second_x);
+	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_CREDENTIAL_MANAGEMENT, NULL);
+
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_GET_METADATA, NULL,
+				  TEST_WITH_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(security_key_test_received.length, 1U + sizeof(metadata));
+	zassert_mem_equal(&security_key_test_received.data[1], metadata, sizeof(metadata));
+
+	/* The relying parties, the latest first; the long identifier truncated. */
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_RPS_BEGIN, NULL,
+				  TEST_WITH_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds((const uint8_t *)TEST_RELYING_PARTY,
+					 strlen(TEST_RELYING_PARTY)));
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_RPS_NEXT, NULL,
+				  TEST_WITHOUT_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds(ellipsis, sizeof(ellipsis)));
+	zassert_true(test_received_holds((const uint8_t *)".example.com", 12U));
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_RPS_NEXT, NULL,
+				  TEST_WITHOUT_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+
+	/* The credentials of a relying party, with the public keys of their registration. */
+	zassert_equal(
+		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_BEGIN,
+			    &parties, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds(second_x, sizeof(second_x)));
+	zassert_equal(
+		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_NEXT,
+			    NULL, TEST_WITHOUT_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds(first_x, sizeof(first_x)));
+	zassert_equal(
+		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_NEXT,
+			    NULL, TEST_WITHOUT_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_residents, test_deleted_credential_stops_signing)
+{
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	uint8_t other[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	const struct test_management deletion = {.credential_id = id};
+	const struct test_management renaming = {
+		.credential_id = other, .user = 0x02U, .user_name = "renamed"};
+
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, id, NULL);
+	test_register_discoverable(TEST_RELYING_PARTY, 0x02U, TEST_WITHOUT_TOKEN, other, NULL);
+	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_CREDENTIAL_MANAGEMENT, NULL);
+
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_DELETE_CREDENTIAL,
+				  &deletion, TEST_WITH_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_DELETE_CREDENTIAL,
+				  &deletion, TEST_WITH_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+
+	/* Not in the discoverable credentials, and not from an allow list either. */
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_false(test_assertion_counts(2U));
+	zassert_false(test_received_holds(id, sizeof(id)));
+	test_send_get_assertion(TEST_RELYING_PARTY, id, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+
+	/* The other one is renamed. */
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_UPDATE_USER, &renaming,
+				  TEST_WITH_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_OK);
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_GET_ASSERTION, TEST_RELYING_PARTY);
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITH_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds((const uint8_t *)"renamed", 7U));
+}
+
+ZTEST(security_key_residents, test_management_token_bound_to_a_relying_party)
+{
+	const struct test_management parties = {.relying_party = TEST_RELYING_PARTY};
+	const struct test_management others = {.relying_party = TEST_OTHER_RELYING_PARTY};
+
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+	test_register_discoverable(TEST_OTHER_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_GET_METADATA, NULL,
+				  TEST_WITHOUT_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_CREDENTIAL_MANAGEMENT, TEST_RELYING_PARTY);
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_GET_METADATA, NULL,
+				  TEST_WITH_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID);
+	zassert_equal(
+		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_BEGIN,
+			    &others, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID);
+	zassert_equal(
+		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_BEGIN,
+			    &parties, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+
+	/* A token of the other permissions. */
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_GET_ASSERTION, NULL);
+	zassert_equal(test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_GET_METADATA, NULL,
+				  TEST_WITH_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_residents, test_reset_erases_the_credentials_and_the_pin)
+{
+	struct security_key_ctap_settings settings = {0};
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+	(void)test_register(TEST_RELYING_PARTY, TEST_WITHOUT_TOKEN, id);
+	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+
+	test_power_cycle();
+	zassert_equal(test_command(SECURITY_KEY_CTAP_COMMAND_RESET, true),
+		      SECURITY_KEY_CTAP_STATUS_OK);
+
+	test_assert_info(&settings);
+	zassert_equal(test_retries(NULL), SECURITY_KEY_STORE_PIN_ATTEMPTS);
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+	/* A new master secret: the credential of before is not of this badge any more. */
+	test_send_get_assertion(TEST_RELYING_PARTY, id, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+	(void)test_register(TEST_RELYING_PARTY, TEST_WITHOUT_TOKEN, id);
+}
+
+ZTEST(security_key_residents, test_reset_needs_its_window_and_the_user)
+{
+	static const uint8_t reset[] = {SECURITY_KEY_CTAP_COMMAND_RESET};
+
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+
+	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, reset,
+			       sizeof(reset));
+	security_key_test_wait_for_announcement(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	security_key_test_publish_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED);
+	zassert_ok(security_key_test_receive(K_SECONDS(2)));
+	security_key_test_assert_cbor_status(test_channel,
+					     SECURITY_KEY_CTAP_STATUS_OPERATION_DENIED);
+
+	k_sleep(K_MSEC(SECURITY_KEY_CTAP_RESET_WINDOW_MS + 1000));
+	zassert_equal(test_command(SECURITY_KEY_CTAP_COMMAND_RESET, false),
+		      SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK, "nothing erased");
 }

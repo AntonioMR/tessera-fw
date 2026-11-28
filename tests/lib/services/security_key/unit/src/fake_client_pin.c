@@ -30,6 +30,8 @@ void fake_client_pin_reset(void)
 	fake_client_pin.verify_status = SECURITY_KEY_CTAP_STATUS_OK;
 	fake_client_pin.configure_status = SECURITY_KEY_CTAP_STATUS_OK;
 	fake_client_pin.configure_health = SECURITY_KEY_CTAP_HEALTH_UNCHANGED;
+	fake_client_pin.management_status = SECURITY_KEY_CTAP_STATUS_OK;
+	fake_client_pin.token_alive = true;
 }
 
 enum security_key_ctap_status security_key_client_pin_run(const uint8_t *parameters, size_t size,
@@ -104,4 +106,25 @@ security_key_client_pin_configure(const uint8_t *parameters, size_t size,
 	*health = fake_client_pin.configure_health;
 
 	return fake_client_pin.configure_status;
+}
+
+enum security_key_ctap_status
+security_key_client_pin_verify_management(const struct security_key_ctap_pin_auth *pin_auth,
+					  const uint8_t *message, size_t size,
+					  const uint8_t *relying_party_id_hash)
+{
+	ARG_UNUSED(pin_auth);
+
+	fake_client_pin.management_count++;
+	fake_client_pin.management_size = size;
+	(void)memcpy(fake_client_pin.management_message, message,
+		     MIN(size, sizeof(fake_client_pin.management_message)));
+	fake_client_pin.management_relying_party_id_hash = relying_party_id_hash;
+
+	return fake_client_pin.management_status;
+}
+
+bool security_key_client_pin_token_alive(void)
+{
+	return fake_client_pin.token_alive;
 }

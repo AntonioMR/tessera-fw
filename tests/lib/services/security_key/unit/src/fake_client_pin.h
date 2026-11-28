@@ -72,6 +72,18 @@ struct fake_client_pin {
 	const uint8_t *configure_parameters;
 	/** Size of the parameters given to the last call. */
 	size_t configure_size;
+	/** Status of security_key_client_pin_verify_management(). */
+	enum security_key_ctap_status management_status;
+	/** Calls of security_key_client_pin_verify_management(). */
+	unsigned int management_count;
+	/** Message given to the last call. */
+	uint8_t management_message[16];
+	/** Size of the message given to the last call. */
+	size_t management_size;
+	/** rpIdHash given to the last call, or NULL. */
+	const uint8_t *management_relying_party_id_hash;
+	/** Answer of security_key_client_pin_token_alive(). */
+	bool token_alive;
 };
 
 /** The fake. */

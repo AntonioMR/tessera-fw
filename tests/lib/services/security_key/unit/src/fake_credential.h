@@ -15,9 +15,10 @@
 
 #include "security_key_credential.h"
 #include "security_key_ctap_response.h"
+#include "security_key_store.h"
 
-/** Most credential IDs that the fake knows. */
-#define FAKE_CREDENTIAL_KNOWN_MAX 2U
+/** Most credential IDs that the fake knows: a full FIDO area, and two more. */
+#define FAKE_CREDENTIAL_KNOWN_MAX (SECURITY_KEY_STORE_RECORD_COUNT + 2U)
 
 /** Behaviour and record of the fake. */
 struct fake_credential {
@@ -39,6 +40,16 @@ struct fake_credential {
 	size_t signed_length;
 	/** Last credential ID that signed. */
 	uint8_t signed_id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	/** Flags given to the last security_key_credential_create(), kept in the ID it makes. */
+	uint8_t created_flags;
+	/** rpIdHash given to the last security_key_credential_open_hash(). */
+	uint8_t opened_hash[SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE];
+	/** Result of security_key_credential_public_key(). */
+	int public_key_result;
+	/** Result of security_key_credential_destroy_master_secret(). */
+	int destroy_result;
+	/** Calls of security_key_credential_destroy_master_secret(). */
+	unsigned int destroy_count;
 };
 
 /** The fake. */

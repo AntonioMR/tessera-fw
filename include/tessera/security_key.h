@@ -34,9 +34,12 @@ extern "C" {
  * publishes the outcome on application_event_channel (requester
  * APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY).
  *
- * The credentials are not discoverable: each one is rebuilt from its credential ID with a master
- * secret of the secure element, so the unit must be paired with its secure element and configured
- * for its symmetric key slots.
+ * Each credential is rebuilt from its credential ID with a master secret of the secure element,
+ * so the unit must be paired with its secure element and configured for its symmetric key slots.
+ * A discoverable credential also keeps a record in the FIDO area of the secure element, with its
+ * relying party and its user, for the authentications without an allow list and for the
+ * credential management; the PIN and the settings are kept there too. authenticatorReset erases
+ * them all, and the master secret with them.
  * @{
  */
 

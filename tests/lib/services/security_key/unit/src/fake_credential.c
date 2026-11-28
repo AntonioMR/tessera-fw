@@ -92,12 +92,13 @@ int security_key_credential_create(
 	uint8_t *id, uint8_t *public_key)
 {
 	zassert_true(relying_party->open, "relying party not open");
-	zassert_equal(flags, 0U);
 
+	fake_credential.created_flags = flags;
 	if (fake_credential.create_result != 0) {
 		return fake_credential.create_result;
 	}
 	(void)memcpy(id, fake_credential_created_id, sizeof(fake_credential_created_id));
+	id[SECURITY_KEY_CREDENTIAL_ID_FLAGS] = flags;
 	public_key[0] = 0x04U;
 	(void)memset(&public_key[1], 0x5a, SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE - 1U);
 
@@ -122,4 +123,43 @@ int security_key_credential_sign(const struct security_key_credential_relying_pa
 	(void)memcpy(fake_credential.signed_id, id, SECURITY_KEY_CREDENTIAL_ID_SIZE);
 
 	return 0;
+}
+
+int security_key_credential_open_hash(const uint8_t *id_hash,
+				      struct security_key_credential_relying_party *relying_party)
+{
+	(void)memset(relying_party, 0, sizeof(*relying_party));
+	fake_credential.open_count++;
+	(void)memcpy(fake_credential.opened_hash, id_hash, sizeof(fake_credential.opened_hash));
+	if (fake_credential.open_result != 0) {
+		return fake_credential.open_result;
+	}
+	(void)memcpy(relying_party->id_hash, id_hash, sizeof(relying_party->id_hash));
+	relying_party->open = true;
+	fake_credential.open_depth++;
+
+	return 0;
+}
+
+int security_key_credential_public_key(
+	const struct security_key_credential_relying_party *relying_party, const uint8_t *id,
+	uint8_t *public_key)
+{
+	ARG_UNUSED(id);
+	zassert_true(relying_party->open, "relying party not open");
+
+	if (fake_credential.public_key_result != 0) {
+		return fake_credential.public_key_result;
+	}
+	public_key[0] = 0x04U;
+	(void)memset(&public_key[1], 0x6b, SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE - 1U);
+
+	return 0;
+}
+
+int security_key_credential_destroy_master_secret(void)
+{
+	fake_credential.destroy_count++;
+
+	return fake_credential.destroy_result;
 }

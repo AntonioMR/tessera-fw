@@ -428,3 +428,35 @@ ZTEST(security_key_pin, test_state_needs_a_paired_unit)
 	zassert_equal(security_key_store_read(&read), -EPERM);
 	zassert_equal(security_key_store_write(&state), -EPERM);
 }
+
+ZTEST(security_key_pin, test_records_and_their_erase_are_kept_by_the_secure_element)
+{
+	const struct security_key_store_state state = {.pin_set = true, .pin_failures = 2U};
+	struct security_key_store_state read_state;
+	uint8_t record[SECURITY_KEY_STORE_RECORD_SIZE];
+	uint8_t read[SECURITY_KEY_STORE_RECORD_SIZE];
+	static const uint8_t zeros[SECURITY_KEY_STORE_RECORD_SIZE];
+	const size_t last = SECURITY_KEY_STORE_RECORD_COUNT - 1U;
+
+	(void)memset(record, 0x5a, sizeof(record));
+	zassert_ok(security_key_store_write(&state));
+	zassert_ok(security_key_store_write_record(0U, record));
+	zassert_ok(security_key_store_write_record(last, record));
+	zassert_ok(security_key_store_read_record(last, read));
+	zassert_mem_equal(read, record, sizeof(record));
+	zassert_ok(security_key_store_read_record(1U, read));
+	zassert_mem_equal(read, zeros, sizeof(zeros), "a record never written is free");
+
+	zassert_ok(security_key_store_erase());
+	zassert_ok(security_key_store_read_record(0U, read));
+	zassert_mem_equal(read, zeros, sizeof(zeros));
+	zassert_ok(security_key_store_read_record(last, read));
+	zassert_mem_equal(read, zeros, sizeof(zeros));
+	zassert_ok(security_key_store_read(&read_state));
+	zassert_false(read_state.pin_set, "the state is erased too");
+
+	security_key_test_new_secure_element(false, false);
+	zassert_equal(security_key_store_read_record(0U, read), -EPERM);
+	zassert_equal(security_key_store_write_record(0U, record), -EPERM);
+	zassert_equal(security_key_store_erase(), -EPERM);
+}

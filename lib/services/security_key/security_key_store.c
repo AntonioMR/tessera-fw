@@ -54,6 +54,12 @@
 #define SECURITY_KEY_STORE_PIN_RESERVED_SIZE                                                       \
 	(SECURITY_KEY_STORE_STATE_SIZE - SECURITY_KEY_STORE_PIN_RESERVED_OFFSET)
 
+/** Longest write of the crypto service that is atomic: one frame of the secure element. */
+#define SECURITY_KEY_STORE_ATOMIC_SIZE_MAX 743U
+
+/** Bytes erased by each write of security_key_store_erase(). */
+#define SECURITY_KEY_STORE_ERASE_CHUNK_SIZE TESSERA_CRYPTO_DATA_ZONE_ACCESS_SIZE_MAX
+
 /** Flags that the format defines. */
 #define SECURITY_KEY_STORE_FLAGS_KNOWN SECURITY_KEY_STORE_FLAG_ALWAYS_UV
 
@@ -63,6 +69,12 @@ BUILD_ASSERT(SECURITY_KEY_STORE_AREA_OFFSET + SECURITY_KEY_STORE_AREA_SIZE <=
 		     TESSERA_CRYPTO_DATA_ZONE_0_SIZE,
 	     "The FIDO area fits in its data zone");
 BUILD_ASSERT(SECURITY_KEY_STORE_DATA_ZONE == 0U, "The size check above is for data zone 0");
+BUILD_ASSERT(SECURITY_KEY_STORE_STATE_SIZE +
+			     (SECURITY_KEY_STORE_RECORD_COUNT * SECURITY_KEY_STORE_RECORD_SIZE) <=
+		     SECURITY_KEY_STORE_AREA_SIZE,
+	     "The records fit in the FIDO area");
+BUILD_ASSERT(SECURITY_KEY_STORE_RECORD_SIZE <= SECURITY_KEY_STORE_ATOMIC_SIZE_MAX,
+	     "A record is written in one atomic update");
 
 /**
  * @brief Tell whether bytes are all 0.
@@ -208,4 +220,77 @@ int security_key_store_write(const struct security_key_store_state *state)
 uint8_t security_key_store_pin_retries(const struct security_key_store_state *state)
 {
 	return (uint8_t)(SECURITY_KEY_STORE_PIN_ATTEMPTS - state->pin_failures);
+}
+
+/**
+ * @brief Offset of a record in its data zone.
+ *
+ * @param index Index of the record.
+ *
+ * @return Offset.
+ */
+static size_t security_key_store_record_offset(size_t index)
+{
+	return SECURITY_KEY_STORE_RECORDS_OFFSET + (index * SECURITY_KEY_STORE_RECORD_SIZE);
+}
+
+/**
+ * @brief Read a record from the secure element.
+ *
+ * @param index Index of the record, below SECURITY_KEY_STORE_RECORD_COUNT.
+ * @param[out] bytes Bytes, SECURITY_KEY_STORE_RECORD_SIZE.
+ *
+ * @return 0, or an error of the top of this file other than -EBADMSG.
+ */
+int security_key_store_read_record(size_t index, uint8_t *bytes)
+{
+	return security_key_crypto_error(tessera_crypto_read_data_zone(
+		SECURITY_KEY_STORE_DATA_ZONE, security_key_store_record_offset(index), bytes,
+		SECURITY_KEY_STORE_RECORD_SIZE));
+}
+
+/**
+ * @brief Write a record to the secure element, in one atomic update.
+ *
+ * @param index Index of the record, below SECURITY_KEY_STORE_RECORD_COUNT.
+ * @param bytes Bytes, SECURITY_KEY_STORE_RECORD_SIZE.
+ *
+ * @return 0, or an error of the top of this file other than -EBADMSG.
+ */
+int security_key_store_write_record(size_t index, const uint8_t *bytes)
+{
+	return security_key_crypto_error(tessera_crypto_update_data_zone(
+		SECURITY_KEY_STORE_DATA_ZONE, security_key_store_record_offset(index), bytes,
+		SECURITY_KEY_STORE_RECORD_SIZE));
+}
+
+/**
+ * @brief Erase the FIDO area: zeros, the records first and the state last.
+ *
+ * A failure may leave the records erased and the state kept: no credential, the same PIN.
+ *
+ * @return 0, or an error of the top of this file other than -EBADMSG.
+ */
+int security_key_store_erase(void)
+{
+	static const uint8_t zeros[SECURITY_KEY_STORE_ERASE_CHUNK_SIZE];
+	size_t end = SECURITY_KEY_STORE_AREA_SIZE;
+	int result = 0;
+
+	/* The records and the rest of the area, from its end, then the state alone. */
+	while ((result == 0) && (end > SECURITY_KEY_STORE_STATE_SIZE)) {
+		const size_t size = MIN(end - SECURITY_KEY_STORE_STATE_SIZE, sizeof(zeros));
+
+		end -= size;
+		result = security_key_crypto_error(tessera_crypto_update_data_zone(
+			SECURITY_KEY_STORE_DATA_ZONE, SECURITY_KEY_STORE_AREA_OFFSET + end, zeros,
+			size));
+	}
+	if (result == 0) {
+		result = security_key_crypto_error(tessera_crypto_update_data_zone(
+			SECURITY_KEY_STORE_DATA_ZONE, SECURITY_KEY_STORE_AREA_OFFSET, zeros,
+			SECURITY_KEY_STORE_STATE_SIZE));
+	}
+
+	return result;
 }

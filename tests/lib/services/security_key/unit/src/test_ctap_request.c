@@ -245,8 +245,8 @@ ZTEST(security_key_ctap_request, test_make_credential_parameters_are_decoded)
 
 	zassert_equal_ptr(request.client_data_hash, &test_make_credential[4]);
 	test_assert_text(&request.relying_party_id, "example.com");
-	zassert_equal(request.user_id.size, sizeof(user_id));
-	zassert_mem_equal(request.user_id.data, user_id, sizeof(user_id));
+	zassert_equal(request.user.id.size, sizeof(user_id));
+	zassert_mem_equal(request.user.id.data, user_id, sizeof(user_id));
 	zassert_true(request.credential_parameters_present);
 	zassert_true(request.es256, "ES256 is the second entry");
 	/* The descriptor of type "other" is skipped. */

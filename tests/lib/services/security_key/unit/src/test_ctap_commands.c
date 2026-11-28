@@ -13,10 +13,14 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
 #include "fake_client_pin.h"
+#include "fake_store.h"
+#include "security_key_resident.h"
+#include "security_key_store.h"
 #include "fake_credential.h"
 #include "security_key_cbor.h"
 #include "security_key_credential.h"
@@ -50,6 +54,8 @@ struct test_request {
 	bool user_verification;
 	/* Write enterpriseAttestation. */
 	bool enterprise_attestation;
+	/* Write user.name "user" and user.displayName "User". */
+	bool user_names;
 	/* Write pinUvAuthParam. */
 	bool pin_auth;
 	/* Write pinUvAuthParam empty: the probe of a platform. */
@@ -176,9 +182,15 @@ static void test_write_make_credential(const struct test_request *request)
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "example.com");
 	security_key_cbor_put_unsigned(&writer, 3U);
-	security_key_cbor_start_map(&writer, 1U);
+	security_key_cbor_start_map(&writer, request->user_names ? 3U : 1U);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
 	security_key_cbor_put_bytes(&writer, user, sizeof(user));
+	if (request->user_names) {
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "name");
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "user");
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "displayName");
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "User");
+	}
 	security_key_cbor_put_unsigned(&writer, 4U);
 	security_key_cbor_start_array(&writer, 1U);
 	security_key_cbor_start_map(&writer, 2U);
@@ -280,6 +292,65 @@ static struct test_request test_valid(void)
 }
 
 /**
+ * @brief rpIdHash that the fake credentials give to "example.com": the identifier repeated.
+ *
+ * @param[out] hash rpIdHash.
+ */
+static void test_relying_party_hash(uint8_t *hash)
+{
+	static const char identifier[] = "example.com";
+
+	for (size_t index = 0U; index < SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE; index++) {
+		hash[index] = (uint8_t)identifier[index % (sizeof(identifier) - 1U)];
+	}
+}
+
+/**
+ * @brief Save a discoverable credential of "example.com", known to the fake credentials.
+ *
+ * @param user Byte of its user.id; its ID is the created ID with this byte last and the
+ *        discoverable flag.
+ * @param[out] id Its ID.
+ */
+static void test_save_resident(uint8_t user, uint8_t *id)
+{
+	struct security_key_resident resident = {0};
+	const struct security_key_ctap_bytes name = {.data = (const uint8_t *)"user", .size = 4U};
+
+	(void)memcpy(resident.id, fake_credential_created_id, sizeof(resident.id));
+	resident.id[SECURITY_KEY_CREDENTIAL_ID_FLAGS] = SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE;
+	resident.id[sizeof(resident.id) - 1U] = user;
+	test_relying_party_hash(resident.relying_party_id_hash);
+	resident.user_id[0] = user;
+	resident.user_id_size = 1U;
+	security_key_resident_set_names(&resident, &name, &name);
+	zassert_ok(security_key_resident_save(&resident));
+	fake_credential_know(resident.id);
+	(void)memcpy(id, resident.id, sizeof(resident.id));
+}
+
+/**
+ * @brief Tell whether the response holds a text.
+ *
+ * @param text Text.
+ *
+ * @retval true  Found.
+ * @retval false Not found.
+ */
+static bool test_response_holds(const char *text)
+{
+	const size_t size = strlen(text);
+
+	for (size_t offset = 0U; (offset + size) <= test_response_length; offset++) {
+		if (memcmp(&test_response[offset], text, size) == 0) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
  * @brief Before each test: a new context and fake credentials that succeed.
  *
  * @param fixture Unused.
@@ -291,6 +362,7 @@ static void commands_before(void *fixture)
 	security_key_ctap_init(&test_context, sizeof(test_response));
 	fake_credential_reset();
 	fake_client_pin_reset();
+	fake_store_reset();
 	test_response_length = 0U;
 }
 
@@ -344,8 +416,6 @@ ZTEST(security_key_ctap_commands, test_make_credential_refuses_what_the_badge_la
 		enum security_key_ctap_status status;
 	} cases[] = {
 		{{.es256 = false}, SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_ALGORITHM},
-		{{.es256 = true, .resident_key = true},
-		 SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_OPTION},
 		{{.es256 = true, .user_presence_false = true},
 		 SECURITY_KEY_CTAP_STATUS_INVALID_OPTION},
 		{{.es256 = true, .user_verification = true},
@@ -463,11 +533,10 @@ ZTEST(security_key_ctap_commands, test_get_assertion_without_a_known_credential_
 {
 	struct test_request request = test_valid();
 
-	/* No allow list: no discoverable credential on the badge, nothing opened. */
+	/* No allow list and no discoverable credential: refused without the user. */
 	test_write_get_assertion(&request);
 	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
 	test_assert_status(SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
-	zassert_equal(fake_credential.open_count, 0U);
 
 	/* An allow list of unknown credentials: refused without the user. */
 	request.ids[0] = fake_credential_created_id;
@@ -782,4 +851,300 @@ ZTEST(security_key_ctap_commands, test_config_is_answered_with_a_status)
 	zassert_equal(fake_client_pin.configure_size, sizeof(request) - 1U);
 	test_assert_status(SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
 	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_HEALTHY);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_discoverable_registration_saves_its_record)
+{
+	struct test_request request = test_valid();
+	struct security_key_resident resident;
+	uint8_t hash[SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE];
+
+	request.resident_key = true;
+	request.user_names = true;
+
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(fake_credential.created_flags, SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE);
+
+	zassert_ok(security_key_resident_read(0U, &resident));
+	zassert_equal(resident.id[SECURITY_KEY_CREDENTIAL_ID_FLAGS],
+		      SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE);
+	test_relying_party_hash(hash);
+	zassert_mem_equal(resident.relying_party_id_hash, hash, sizeof(hash));
+	zassert_equal(resident.user_id_size, 1U);
+	zassert_equal(resident.user_id[0], 0x01U);
+	zassert_mem_equal(resident.relying_party_id, "example.com", strlen("example.com"));
+	zassert_mem_equal(resident.user_name, "user", 4U);
+	zassert_mem_equal(resident.user_display_name, "User", 4U);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_full_area_refuses_a_discoverable_credential)
+{
+	struct test_request request = test_valid();
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	request.resident_key = true;
+	for (size_t index = 0U; index < (SECURITY_KEY_STORE_RECORD_COUNT - 1U); index++) {
+		test_save_resident((uint8_t)(0x10U + index), id);
+	}
+
+	/* Room at the start, none after the user presence. */
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_save_resident(0x20U, id);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_KEY_STORE_FULL);
+
+	/* No room at the start: refused without the user. */
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_KEY_STORE_FULL);
+
+	fake_store.read_result = -EIO;
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
+	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_FAULTY);
+}
+
+ZTEST(security_key_ctap_commands, test_discoverable_registration_with_a_pin_needs_a_token)
+{
+	struct test_request request = test_valid();
+
+	request.resident_key = true;
+	fake_client_pin.settings.pin_set = true;
+
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+
+	request.pin_auth = true;
+	request.pin_protocol = true;
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_discoverable_assertions_come_one_by_one)
+{
+	static const uint8_t next[] = {SECURITY_KEY_CTAP_COMMAND_GET_NEXT_ASSERTION};
+	struct test_request request = test_valid();
+	uint8_t older[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	uint8_t latest[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	test_save_resident(0x01U, older);
+	test_save_resident(0x02U, latest);
+
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_mem_equal(fake_credential.signed_id, latest, sizeof(latest));
+	/* numberOfCredentials 2 last; the user without its names: not verified. */
+	zassert_equal(test_response[test_response_length - 2U], 0x05U);
+	zassert_equal(test_response[test_response_length - 1U], 0x02U);
+	zassert_false(test_response_holds("name"));
+	zassert_equal(fake_client_pin.spend_count, 1U);
+
+	zassert_equal(security_key_ctap_start(&test_context, next, sizeof(next), test_response,
+					      sizeof(test_response), &test_response_length),
+		      SECURITY_KEY_CTAP_STEP_RESPOND);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_mem_equal(fake_credential.signed_id, older, sizeof(older));
+	zassert_not_equal(test_response[test_response_length - 2U], 0x05U, "no count");
+	zassert_equal(test_response[TEST_ASSERTION_FLAGS], SECURITY_KEY_CTAP_FLAG_USER_PRESENT,
+		      "the flags of the first");
+
+	zassert_equal(security_key_ctap_start(&test_context, next, sizeof(next), test_response,
+					      sizeof(test_response), &test_response_length),
+		      SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+
+	/* With a token: the names of the users. */
+	request.pin_auth = true;
+	request.pin_protocol = true;
+	request.user_presence_false = true;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_response_holds("name"));
+	zassert_true(test_response_holds("displayName"));
+	zassert_equal(fake_client_pin.spend_count, 1U, "no user presence, no spending");
+}
+
+ZTEST(security_key_ctap_commands, test_series_of_assertions_ends)
+{
+	static const uint8_t next[] = {SECURITY_KEY_CTAP_COMMAND_GET_NEXT_ASSERTION};
+	static const uint8_t next_with_parameters[] = {SECURITY_KEY_CTAP_COMMAND_GET_NEXT_ASSERTION,
+						       0xa0};
+	static const uint8_t get_info[] = {SECURITY_KEY_CTAP_COMMAND_GET_INFO};
+	struct test_request request = test_valid();
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	test_save_resident(0x01U, id);
+	test_save_resident(0x02U, id);
+	request.user_presence_false = true;
+
+	/* Another command. */
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	(void)security_key_ctap_start(&test_context, get_info, sizeof(get_info), test_response,
+				      sizeof(test_response), &test_response_length);
+	(void)security_key_ctap_start(&test_context, next, sizeof(next), test_response,
+				      sizeof(test_response), &test_response_length);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+
+	/* Its time. */
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	k_sleep(K_MSEC(SECURITY_KEY_CTAP_STATEFUL_TIMEOUT_MS + 1000));
+	(void)security_key_ctap_start(&test_context, next, sizeof(next), test_response,
+				      sizeof(test_response), &test_response_length);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+
+	/* Parameters. */
+	(void)security_key_ctap_start(&test_context, next_with_parameters,
+				      sizeof(next_with_parameters), test_response,
+				      sizeof(test_response), &test_response_length);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_INVALID_LENGTH);
+
+	/* A user presence refused. */
+	request.user_presence_false = false;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_REJECTED);
+	(void)security_key_ctap_start(&test_context, next, sizeof(next), test_response,
+				      sizeof(test_response), &test_response_length);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+}
+
+ZTEST(security_key_ctap_commands, test_discoverable_assertion_follows_the_area)
+{
+	struct test_request request = test_valid();
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	test_save_resident(0x01U, id);
+
+	/* One credential: no numberOfCredentials. */
+	request.user_presence_false = true;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_not_equal(test_response[test_response_length - 2U], 0x05U);
+	request.user_presence_false = false;
+
+	/* Deleted between the list and the user presence. */
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	zassert_ok(security_key_resident_delete(0U));
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+
+	/* The area cannot be read. */
+	fake_store.read_result = -EIO;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
+	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_FAULTY);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_discoverable_id_counts_only_with_its_record)
+{
+	struct test_request request = test_valid();
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	test_save_resident(0x01U, id);
+	request.ids[0] = id;
+	request.id_count = 1U;
+	request.user_presence_false = true;
+
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+
+	/* Deleted: unknown in an allow list, not excluding. */
+	zassert_ok(security_key_resident_delete(0U));
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+
+	request.user_presence_false = false;
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK, "a new credential");
+
+	/* The area cannot be read. */
+	fake_store.read_result = -EIO;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_reset_erases_everything_after_the_user)
+{
+	static const uint8_t reset[] = {SECURITY_KEY_CTAP_COMMAND_RESET};
+
+	security_key_ctap_configured(&test_context);
+
+	zassert_equal(security_key_ctap_start(&test_context, reset, sizeof(reset), test_response,
+					      sizeof(test_response), &test_response_length),
+		      SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	zassert_equal(fake_store.erase_count, 0U, "nothing before the user");
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(fake_credential.destroy_count, 1U);
+	zassert_equal(fake_store.erase_count, 1U);
+	zassert_equal(fake_client_pin.power_cycle_count, 1U);
+	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_HEALTHY);
+}
+
+ZTEST(security_key_ctap_commands, test_reset_is_refused_outside_its_window_or_on_a_fault)
+{
+	static const uint8_t reset[] = {SECURITY_KEY_CTAP_COMMAND_RESET};
+	static const uint8_t reset_with_parameters[] = {SECURITY_KEY_CTAP_COMMAND_RESET, 0xa0};
+
+	security_key_ctap_configured(&test_context);
+	k_sleep(K_MSEC(SECURITY_KEY_CTAP_RESET_WINDOW_MS + 500));
+	zassert_equal(security_key_ctap_start(&test_context, reset, sizeof(reset), test_response,
+					      sizeof(test_response), &test_response_length),
+		      SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+
+	security_key_ctap_configured(&test_context);
+	zassert_equal(security_key_ctap_start(&test_context, reset_with_parameters,
+					      sizeof(reset_with_parameters), test_response,
+					      sizeof(test_response), &test_response_length),
+		      SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_INVALID_LENGTH);
+
+	zassert_equal(security_key_ctap_start(&test_context, reset, sizeof(reset), test_response,
+					      sizeof(test_response), &test_response_length),
+		      SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_REJECTED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OPERATION_DENIED);
+	zassert_equal(fake_credential.destroy_count, 0U);
+
+	fake_credential.destroy_result = -EIO;
+	(void)security_key_ctap_start(&test_context, reset, sizeof(reset), test_response,
+				      sizeof(test_response), &test_response_length);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
+	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_FAULTY);
+	zassert_equal(fake_store.erase_count, 0U, "the area is kept when the secret is not erased");
+
+	fake_credential.destroy_result = 0;
+	fake_store.erase_result = -EPERM;
+	(void)security_key_ctap_start(&test_context, reset, sizeof(reset), test_response,
+				      sizeof(test_response), &test_response_length);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
+	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_UNCHANGED);
 }

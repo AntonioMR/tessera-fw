@@ -26,7 +26,8 @@
  *   host that the badge waits for the user. CANCEL of the host, INIT on the channel, or the end of
  *   the interface withdraw the request.
  * - **Power cycle.** The end of a configuration of the interface is a power cycle for ClientPIN:
- *   a new key agreement key, and no token.
+ *   a new key agreement key, and no token. A new configuration opens the window of
+ *   authenticatorReset.
  */
 
 #include <errno.h>
@@ -707,6 +708,7 @@ static void security_key_module_on_ready(struct module_runtime_work *work)
 
 	if (ready && !security_key_module_interface_ready) {
 		security_key_module_interface_ready = true;
+		security_key_ctap_configured(&security_key_module_ctap);
 		LOG_INF("FIDO interface ready");
 		security_key_module_send_next();
 	}

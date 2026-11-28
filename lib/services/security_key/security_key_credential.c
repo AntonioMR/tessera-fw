@@ -47,16 +47,6 @@ static const uint8_t security_key_credential_mac_information[] = "Tessera FIDO2 
 /** Size of a text above without its terminating NUL. */
 #define SECURITY_KEY_CREDENTIAL_TEXT_SIZE(text) (sizeof(text) - 1U)
 
-/** Offset of the flags in a credential ID. */
-#define SECURITY_KEY_CREDENTIAL_ID_FLAGS 1U
-
-/** Offset of the nonce in a credential ID. */
-#define SECURITY_KEY_CREDENTIAL_ID_NONCE 2U
-
-/** Offset of the tag in a credential ID. */
-#define SECURITY_KEY_CREDENTIAL_ID_TAG                                                             \
-	(SECURITY_KEY_CREDENTIAL_ID_NONCE + SECURITY_KEY_CREDENTIAL_NONCE_SIZE)
-
 /** Size of a SHA-256 digest. */
 #define SECURITY_KEY_CREDENTIAL_DIGEST_SIZE 32U
 
@@ -259,17 +249,36 @@ security_key_credential_derive_seed(struct security_key_credential_relying_party
 int security_key_credential_open(const uint8_t *identifier, size_t size,
 				 struct security_key_credential_relying_party *relying_party)
 {
+	uint8_t id_hash[SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE];
 	size_t length = 0U;
 	int result;
 
 	security_key_credential_close(relying_party);
 
 	result = security_key_crypto_error(tessera_crypto_hash_compute(
-		PSA_ALG_SHA_256, identifier, size, relying_party->id_hash,
-		sizeof(relying_party->id_hash), &length));
-	if (result == 0) {
-		result = security_key_credential_ensure_secret();
-	}
+		PSA_ALG_SHA_256, identifier, size, id_hash, sizeof(id_hash), &length));
+
+	return (result == 0) ? security_key_credential_open_hash(id_hash, relying_party) : result;
+}
+
+/**
+ * @brief Open a relying party from its rpIdHash: make the master secret if the secure element has
+ * none, derive the seed and the MAC key.
+ *
+ * @param id_hash rpIdHash, SECURITY_KEY_CTAP_RELYING_PARTY_ID_HASH_SIZE bytes.
+ * @param[out] relying_party The relying party, closed on an error.
+ *
+ * @return As security_key_credential_open().
+ */
+int security_key_credential_open_hash(const uint8_t *id_hash,
+				      struct security_key_credential_relying_party *relying_party)
+{
+	int result;
+
+	security_key_credential_close(relying_party);
+	(void)memcpy(relying_party->id_hash, id_hash, sizeof(relying_party->id_hash));
+
+	result = security_key_credential_ensure_secret();
 	if (result == 0) {
 		result = security_key_credential_derive_seed(relying_party);
 	}
@@ -527,4 +536,54 @@ int security_key_credential_sign(const struct security_key_credential_relying_pa
 	}
 
 	return result;
+}
+
+/**
+ * @brief Read the public key of a credential.
+ *
+ * @param relying_party Opened relying party.
+ * @param id Credential ID, known to the relying party (security_key_credential_is_known()).
+ * @param[out] public_key Public key, SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE bytes: 0x04, X, Y.
+ *
+ * @retval 0       Read.
+ * @retval -EINVAL An unknown credential ID.
+ * @retval -EIO    The key derivation fails.
+ */
+int security_key_credential_public_key(
+	const struct security_key_credential_relying_party *relying_party, const uint8_t *id,
+	uint8_t *public_key)
+{
+	psa_key_id_t key = PSA_KEY_ID_NULL;
+	size_t length = 0U;
+	int result;
+
+	if (!security_key_credential_is_known(relying_party, id, SECURITY_KEY_CREDENTIAL_ID_SIZE)) {
+		return -EINVAL;
+	}
+
+	result = security_key_credential_key(relying_party, &id[SECURITY_KEY_CREDENTIAL_ID_NONCE],
+					     &key);
+	if (result == 0) {
+		result = security_key_crypto_error(tessera_crypto_export_public_key(
+			key, public_key, SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE, &length));
+		(void)tessera_crypto_destroy_key(key);
+	}
+
+	return result;
+}
+
+/**
+ * @brief Destroy the master secret: every credential made so far stops being known. The next
+ * relying party opened makes a new one.
+ *
+ * @retval 0       Destroyed, or none.
+ * @retval -EPERM  The unit cannot hold credentials.
+ * @retval -EIO    The secure element fails.
+ */
+int security_key_credential_destroy_master_secret(void)
+{
+	const psa_status_t status = tessera_crypto_destroy_key(
+		TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(SECURITY_KEY_CREDENTIAL_SECRET_SLOT));
+
+	return (status == PSA_ERROR_INVALID_HANDLE) ? 0 : security_key_crypto_error(status);
 }

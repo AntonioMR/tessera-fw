@@ -318,17 +318,21 @@ ZTEST(security_key_ctap_response, test_get_assertion_result_names_its_credential
 	offset += sizeof(signature_head);
 	(void)memcpy(&expected[offset], test_der_high_bits, sizeof(test_der_high_bits));
 
-	zassert_ok(security_key_ctap_write_get_assertion_result(
-		test_credential_id, sizeof(test_credential_id), authenticator_data,
-		sizeof(authenticator_data), test_der_high_bits, sizeof(test_der_high_bits),
-		test_output, sizeof(test_output), &length));
+	const struct security_key_ctap_assertion assertion = {
+		.credential_id = test_credential_id,
+		.credential_id_size = sizeof(test_credential_id),
+		.authenticator_data = authenticator_data,
+		.authenticator_data_size = sizeof(authenticator_data),
+		.signature = test_der_high_bits,
+		.signature_size = sizeof(test_der_high_bits),
+	};
+
+	zassert_ok(security_key_ctap_write_get_assertion_result(&assertion, test_output,
+								sizeof(test_output), &length));
 
 	zassert_equal(length, sizeof(expected), "length %zu", length);
 	zassert_mem_equal(test_output, expected, length);
-	zassert_equal(security_key_ctap_write_get_assertion_result(
-			      test_credential_id, sizeof(test_credential_id), authenticator_data,
-			      sizeof(authenticator_data), test_der_high_bits,
-			      sizeof(test_der_high_bits), test_output, sizeof(expected) - 1U,
-			      &length),
+	zassert_equal(security_key_ctap_write_get_assertion_result(&assertion, test_output,
+								   sizeof(expected) - 1U, &length),
 		      -ENOMEM);
 }

@@ -13,7 +13,8 @@
  *
  * Reference: CTAP 2.1, sections 6.1.2 and 6.2.2 (the token in a registration and an
  * authentication), 6.5.2 (the pinUvAuthToken and its timers), 6.5.4 (PIN composition), 6.5.5
- * (authenticatorClientPIN), 6.5.5.1 (the power cycle state) and 6.11 (authenticatorConfig).
+ * (authenticatorClientPIN), 6.5.5.1 (the power cycle state), 6.8 (the token in
+ * authenticatorCredentialManagement) and 6.11 (authenticatorConfig).
  */
 
 #include <errno.h>
@@ -1133,6 +1134,65 @@ security_key_client_pin_configure(const uint8_t *parameters, size_t size,
 	}
 
 	return status;
+}
+
+/**
+ * @brief Verify the pinUvAuthParam of authenticatorCredentialManagement with the token.
+ *
+ * @param pin_auth pinUvAuthParam and pinUvAuthProtocol.
+ * @param message Message that the tag covers: the subcommand, then subCommandParams.
+ * @param size Size of the message.
+ * @param relying_party_id_hash rpIdHash of the credentials of the subcommand: a token bound to
+ *        another relying party is refused. NULL for a subcommand of every relying party: a token
+ *        bound to any is refused.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                Verified.
+ * @retval SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED     No pinUvAuthParam.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER No pinUvAuthProtocol.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER A protocol that is not supported.
+ * @retval SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID  No usable token, a wrong tag, no cm
+ *                                                    permission, or another relying party.
+ */
+enum security_key_ctap_status
+security_key_client_pin_verify_management(const struct security_key_ctap_pin_auth *pin_auth,
+					  const uint8_t *message, size_t size,
+					  const uint8_t *relying_party_id_hash)
+{
+	struct security_key_client_pin_token *const token = &security_key_client_pin_state.token;
+	enum security_key_ctap_status status;
+
+	if (!pin_auth->parameter_present) {
+		return SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED;
+	}
+	status = security_key_client_pin_check_auth_protocol(pin_auth);
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		status = security_key_client_pin_check_token(
+			pin_auth, message, size,
+			SECURITY_KEY_CTAP_PERMISSION_CREDENTIAL_MANAGEMENT);
+	}
+	if ((status == SECURITY_KEY_CTAP_STATUS_OK) && token->relying_party_bound &&
+	    ((relying_party_id_hash == NULL) ||
+	     !security_key_client_pin_equal(relying_party_id_hash, token->relying_party_id_hash,
+					    sizeof(token->relying_party_id_hash)))) {
+		status = SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID;
+	}
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		token->used = true;
+	}
+
+	return status;
+}
+
+/**
+ * @brief Tell whether the token can still verify a request: an enumeration started with it ends
+ * with it.
+ *
+ * @retval true  Given, and within its timers.
+ * @retval false None, or its time is over.
+ */
+bool security_key_client_pin_token_alive(void)
+{
+	return security_key_client_pin_token_usable();
 }
 
 /**

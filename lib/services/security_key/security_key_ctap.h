@@ -19,8 +19,9 @@
  * security_key_credential.h, which uses the crypto service.
  *
  * Commands answered: authenticatorGetInfo, authenticatorSelection, authenticatorClientPIN,
- * authenticatorConfig, and authenticatorMakeCredential and authenticatorGetAssertion of
- * non-discoverable credentials, with a pinUvAuthToken or without one.
+ * authenticatorConfig, authenticatorCredentialManagement, authenticatorReset, and
+ * authenticatorMakeCredential, authenticatorGetAssertion and authenticatorGetNextAssertion of
+ * discoverable and non-discoverable credentials, with a pinUvAuthToken or without one.
  */
 
 #ifndef TESSERA_SECURITY_KEY_CTAP_H_
@@ -33,6 +34,7 @@
 #include "security_key_credential.h"
 #include "security_key_ctap_codes.h"
 #include "security_key_ctap_request.h"
+#include "security_key_store.h"
 
 /** Outcome of the user presence asked for by a command. */
 enum security_key_ctap_presence {
@@ -64,6 +66,15 @@ enum security_key_ctap_step {
 /** Longest authenticator data, with the client data hash after it for the signature. */
 #define SECURITY_KEY_CTAP_SIGNED_DATA_SIZE_MAX 384U
 
+/**
+ * Longest time between a stateful command and the next one of its series:
+ * authenticatorGetNextAssertion, and the next relying party or credential of an enumeration.
+ */
+#define SECURITY_KEY_CTAP_STATEFUL_TIMEOUT_MS 30000
+
+/** Time after the configuration of the interface during which authenticatorReset is allowed. */
+#define SECURITY_KEY_CTAP_RESET_WINDOW_MS 10000
+
 /** What waits for the user presence. */
 enum security_key_ctap_pending {
 	/** Nothing. */
@@ -76,11 +87,55 @@ enum security_key_ctap_pending {
 	SECURITY_KEY_CTAP_PENDING_CREDENTIAL_EXCLUDED,
 	/** authenticatorGetAssertion with a credential of the allow list. */
 	SECURITY_KEY_CTAP_PENDING_GET_ASSERTION,
+	/** authenticatorGetAssertion of the discoverable credentials of a relying party. */
+	SECURITY_KEY_CTAP_PENDING_DISCOVERABLE_ASSERTION,
 	/**
 	 * authenticatorMakeCredential or authenticatorGetAssertion with an empty pinUvAuthParam:
 	 * the platform selects an authenticator, and learns whether a PIN is set.
 	 */
 	SECURITY_KEY_CTAP_PENDING_PIN_PROBE,
+	/** authenticatorReset. */
+	SECURITY_KEY_CTAP_PENDING_RESET,
+};
+
+/** The discoverable credentials of an authenticatorGetAssertion, for the next assertions. */
+struct security_key_ctap_assertions {
+	/** Indices of their records in the FIDO area, the latest first. */
+	uint8_t indices[SECURITY_KEY_STORE_RECORD_COUNT];
+	/** Number of credentials: 0 when no series is open. */
+	size_t count;
+	/** Index in indices of the next credential. */
+	size_t next;
+	/** Client data hash of the request, kept: the next request replaces it. */
+	uint8_t client_data_hash[SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE];
+	/** Flags of the first assertion, for the next ones. */
+	uint8_t flags;
+	/** Uptime of the last assertion, in milliseconds. */
+	int64_t last_ms;
+};
+
+/** What an enumeration of authenticatorCredentialManagement lists. */
+enum security_key_ctap_enumeration_kind {
+	/** No enumeration is open. */
+	SECURITY_KEY_CTAP_ENUMERATION_NONE,
+	/** The relying parties: one record of each. */
+	SECURITY_KEY_CTAP_ENUMERATION_RELYING_PARTIES,
+	/** The credentials of a relying party. */
+	SECURITY_KEY_CTAP_ENUMERATION_CREDENTIALS,
+};
+
+/** An enumeration of authenticatorCredentialManagement. */
+struct security_key_ctap_enumeration {
+	/** What it lists. */
+	enum security_key_ctap_enumeration_kind kind;
+	/** Indices of the records. */
+	uint8_t indices[SECURITY_KEY_STORE_RECORD_COUNT];
+	/** Number of records. */
+	size_t count;
+	/** Index in indices of the next record. */
+	size_t next;
+	/** Uptime of the last answer, in milliseconds. */
+	int64_t last_ms;
 };
 
 /** Health of the secure element seen by the last command. */
@@ -122,6 +177,12 @@ struct security_key_ctap_context {
 	bool user_verified;
 	/** A PIN is set: the answer of SECURITY_KEY_CTAP_PENDING_PIN_PROBE. */
 	bool pin_set;
+	/** The discoverable credentials of the last authenticatorGetAssertion. */
+	struct security_key_ctap_assertions assertions;
+	/** The enumeration of authenticatorCredentialManagement. */
+	struct security_key_ctap_enumeration enumeration;
+	/** Uptime when the interface was configured, in milliseconds. */
+	int64_t configured_ms;
 	/** Relying party of the request, opened while a step runs. */
 	struct security_key_credential_relying_party relying_party;
 	/** Authenticator data, then the client data hash: what the credential signs. */
@@ -135,6 +196,14 @@ struct security_key_ctap_context {
  * @param message_size_max Longest request and response, at least 1024.
  */
 void security_key_ctap_init(struct security_key_ctap_context *context, size_t message_size_max);
+
+/**
+ * @brief Note that the interface was configured: the start of the window of authenticatorReset,
+ * and the end of every series of stateful commands.
+ *
+ * @param context Context.
+ */
+void security_key_ctap_configured(struct security_key_ctap_context *context);
 
 /**
  * @brief Start a command.
@@ -171,8 +240,8 @@ void security_key_ctap_continue(struct security_key_ctap_context *context,
  * @brief Write the result of GetInfo: a CBOR map, without the status byte.
  *
  * The keys of each map are in the canonical order of CTAP 2.1: the integers in increasing order,
- * the texts shorter first, then by their bytes ("rk", "up", "plat", "alwaysUv", "authnrCfg",
- * "clientPin", "pinUvAuthToken", "makeCredUvNotRqd"; "alg", "type").
+ * the texts shorter first, then by their bytes ("rk", "up", "plat", "alwaysUv", "credMgmt",
+ * "authnrCfg", "clientPin", "pinUvAuthToken", "makeCredUvNotRqd"; "alg", "type").
  *
  * @param message_size_max Longest request and response.
  * @param settings Settings of the authenticator.
