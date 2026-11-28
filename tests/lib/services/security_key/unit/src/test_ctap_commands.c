@@ -29,6 +29,15 @@
 	(SECURITY_KEY_CTAP_AUTHENTICATOR_DATA_SIZE_MIN + SECURITY_KEY_CTAP_AAGUID_SIZE + 2U +      \
 	 SECURITY_KEY_CREDENTIAL_ID_SIZE + 77U)
 
+/* Offset of the flags in the response of a registration: status, attestation object head. */
+#define TEST_REGISTRATION_FLAGS (1U + 12U + 32U)
+
+/* Offset of the flags in the response of an assertion with a credential ID of 34 bytes. */
+#define TEST_ASSERTION_FLAGS (1U + 8U + SECURITY_KEY_CREDENTIAL_ID_SIZE + 17U + 2U + 32U)
+
+/* Size of the pinUvAuthParam that the tests write. */
+#define TEST_PIN_AUTH_SIZE 16U
+
 /* What a request holds. */
 struct test_request {
 	/* Write ES256 in pubKeyCredParams, else RS256 only. */
@@ -43,6 +52,8 @@ struct test_request {
 	bool enterprise_attestation;
 	/* Write pinUvAuthParam. */
 	bool pin_auth;
+	/* Write pinUvAuthParam empty: the probe of a platform. */
+	bool pin_auth_empty;
 	/* Write pinUvAuthProtocol. */
 	bool pin_protocol;
 	/* Credential IDs of the exclude or allow list. */
@@ -127,11 +138,12 @@ static void test_put_list(struct security_key_cbor_writer *writer,
 static void test_put_pin_auth(struct security_key_cbor_writer *writer,
 			      const struct test_request *request, uint32_t parameter_key)
 {
-	static const uint8_t parameter[16] = {0};
+	static const uint8_t parameter[TEST_PIN_AUTH_SIZE] = {0};
 
 	if (request->pin_auth) {
 		security_key_cbor_put_unsigned(writer, parameter_key);
-		security_key_cbor_put_bytes(writer, parameter, sizeof(parameter));
+		security_key_cbor_put_bytes(writer, parameter,
+					    request->pin_auth_empty ? 0U : sizeof(parameter));
 	}
 	if (request->pin_protocol) {
 		security_key_cbor_put_unsigned(writer, parameter_key + 1U);
@@ -340,9 +352,6 @@ ZTEST(security_key_ctap_commands, test_make_credential_refuses_what_the_badge_la
 		 SECURITY_KEY_CTAP_STATUS_INVALID_OPTION},
 		{{.es256 = true, .enterprise_attestation = true},
 		 SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER},
-		{{.es256 = true, .pin_auth = true}, SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER},
-		{{.es256 = true, .pin_auth = true, .pin_protocol = true},
-		 SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER},
 	};
 
 	for (size_t index = 0U; index < ARRAY_SIZE(cases); index++) {
@@ -472,7 +481,6 @@ ZTEST(security_key_ctap_commands, test_silent_assertion_comes_at_once)
 {
 	struct test_request request = test_valid();
 	/* {1: {"id": h'<34>', "type": "public-key"}, 2: h'<37>'...: the flags after rpIdHash. */
-	const size_t flags = 1U + 8U + SECURITY_KEY_CREDENTIAL_ID_SIZE + 17U + 2U + 32U;
 
 	fake_credential_know(fake_credential_created_id);
 	request.ids[0] = fake_credential_created_id;
@@ -483,7 +491,7 @@ ZTEST(security_key_ctap_commands, test_silent_assertion_comes_at_once)
 	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
 
 	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
-	zassert_equal(test_response[flags], 0U, "no UP flag");
+	zassert_equal(test_response[TEST_ASSERTION_FLAGS], 0U, "no UP flag");
 }
 
 ZTEST(security_key_ctap_commands, test_get_assertion_refuses_its_unsupported_options)
@@ -494,8 +502,6 @@ ZTEST(security_key_ctap_commands, test_get_assertion_refuses_its_unsupported_opt
 	} cases[] = {
 		{{.resident_key = true}, SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_OPTION},
 		{{.user_verification = true}, SECURITY_KEY_CTAP_STATUS_INVALID_OPTION},
-		{{.pin_auth = true, .pin_protocol = true},
-		 SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER},
 	};
 
 	for (size_t index = 0U; index < ARRAY_SIZE(cases); index++) {
@@ -573,4 +579,187 @@ ZTEST(security_key_ctap_commands, test_client_pin_refusal_is_a_status_only)
 	zassert_equal(fake_client_pin.size, 0U);
 	test_assert_status(SECURITY_KEY_CTAP_STATUS_PIN_INVALID);
 	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_FAULTY);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_registration_with_a_token_verifies_the_user)
+{
+	struct test_request request = test_valid();
+
+	request.pin_auth = true;
+	request.pin_protocol = true;
+	fake_client_pin.settings.pin_set = true;
+
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	zassert_equal(fake_client_pin.verify_count, 1U);
+	zassert_true(fake_client_pin.verify_pin_set);
+	zassert_equal(fake_client_pin.verify_permission,
+		      SECURITY_KEY_CTAP_PERMISSION_MAKE_CREDENTIAL);
+	zassert_equal(fake_client_pin.verify_parameter_size, TEST_PIN_AUTH_SIZE);
+	zassert_equal(fake_client_pin.verify_relying_party_size, strlen("example.com"));
+	zassert_equal(fake_client_pin.spend_count, 0U, "spent after the user presence");
+
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(test_response[TEST_REGISTRATION_FLAGS],
+		      SECURITY_KEY_CTAP_FLAG_USER_PRESENT | SECURITY_KEY_CTAP_FLAG_USER_VERIFIED |
+			      SECURITY_KEY_CTAP_FLAG_ATTESTED_CREDENTIAL);
+	zassert_equal(fake_client_pin.spend_count, 1U);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_assertion_with_a_token_verifies_the_user)
+{
+	struct test_request request = test_valid();
+
+	fake_credential_know(fake_credential_created_id);
+	request.ids[0] = fake_credential_created_id;
+	request.id_count = 1U;
+	request.pin_auth = true;
+	request.pin_protocol = true;
+
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	zassert_equal(fake_client_pin.verify_permission,
+		      SECURITY_KEY_CTAP_PERMISSION_GET_ASSERTION);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(test_response[TEST_ASSERTION_FLAGS],
+		      SECURITY_KEY_CTAP_FLAG_USER_PRESENT | SECURITY_KEY_CTAP_FLAG_USER_VERIFIED);
+	zassert_equal(fake_client_pin.spend_count, 1U);
+
+	/* Without the user presence: the UV flag alone, and the token kept. */
+	request.user_presence_false = true;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(test_response[TEST_ASSERTION_FLAGS], SECURITY_KEY_CTAP_FLAG_USER_VERIFIED);
+	zassert_equal(fake_client_pin.spend_count, 1U);
+}
+
+ZTEST(security_key_ctap_commands, test_refused_token_is_answered_at_once)
+{
+	struct test_request request = test_valid();
+
+	request.pin_auth = true;
+	request.pin_protocol = true;
+	request.ids[0] = fake_credential_created_id;
+	request.id_count = 1U;
+	fake_credential_know(fake_credential_created_id);
+	fake_client_pin.verify_status = SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID;
+
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID);
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID);
+
+	zassert_equal(fake_credential.open_count, 0U, "refused before the credentials");
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_always_uv_needs_a_token)
+{
+	struct test_request request = test_valid();
+
+	request.ids[0] = fake_credential_created_id;
+	request.id_count = 1U;
+	fake_credential_know(fake_credential_created_id);
+	fake_client_pin.settings.always_uv = true;
+
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+	zassert_equal(fake_client_pin.verify_count, 0U);
+}
+
+ZTEST(security_key_ctap_commands, test_settings_that_cannot_be_read_refuse_the_request)
+{
+	struct test_request request = test_valid();
+
+	request.ids[0] = fake_credential_created_id;
+	request.id_count = 1U;
+	fake_client_pin.settings_status = SECURITY_KEY_CTAP_STATUS_OTHER;
+	fake_client_pin.settings_health = SECURITY_KEY_CTAP_HEALTH_FAULTY;
+
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
+	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_FAULTY);
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
+
+	/* The probe too. */
+	request.pin_auth = true;
+	request.pin_auth_empty = true;
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_empty_pin_auth_probes_the_pin_after_the_user)
+{
+	struct test_request request = test_valid();
+
+	request.pin_auth = true;
+	request.pin_auth_empty = true;
+
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PIN_NOT_SET);
+
+	fake_client_pin.settings.pin_set = true;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PIN_INVALID);
+
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_REJECTED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_OPERATION_DENIED);
+
+	zassert_equal(fake_client_pin.verify_count, 0U);
+	zassert_equal(fake_client_pin.spend_count, 0U);
+	zassert_equal(fake_credential.open_count, 0U);
+}
+
+ZTEST(security_key_ctap_commands, test_user_presence_spends_the_token)
+{
+	struct test_request request = test_valid();
+
+	/* A registration without a token spends it too; a refused presence does not. */
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_REJECTED);
+	zassert_equal(fake_client_pin.spend_count, 0U);
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	zassert_equal(fake_client_pin.spend_count, 1U);
+	zassert_equal(test_response[TEST_REGISTRATION_FLAGS],
+		      SECURITY_KEY_CTAP_FLAG_USER_PRESENT |
+			      SECURITY_KEY_CTAP_FLAG_ATTESTED_CREDENTIAL);
+
+	fake_credential_know(fake_credential_created_id);
+	request.ids[0] = fake_credential_created_id;
+	request.id_count = 1U;
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_CREDENTIAL_EXCLUDED);
+	zassert_equal(fake_client_pin.spend_count, 2U);
 }

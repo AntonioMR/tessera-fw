@@ -19,8 +19,8 @@
  * security_key_credential.h, which uses the crypto service.
  *
  * Commands answered: authenticatorGetInfo, authenticatorSelection, authenticatorClientPIN, and
- * authenticatorMakeCredential and authenticatorGetAssertion of non-discoverable credentials,
- * without PIN/UV auth.
+ * authenticatorMakeCredential and authenticatorGetAssertion of non-discoverable credentials, with
+ * a pinUvAuthToken or without one.
  */
 
 #ifndef TESSERA_SECURITY_KEY_CTAP_H_
@@ -76,6 +76,11 @@ enum security_key_ctap_pending {
 	SECURITY_KEY_CTAP_PENDING_CREDENTIAL_EXCLUDED,
 	/** authenticatorGetAssertion with a credential of the allow list. */
 	SECURITY_KEY_CTAP_PENDING_GET_ASSERTION,
+	/**
+	 * authenticatorMakeCredential or authenticatorGetAssertion with an empty pinUvAuthParam:
+	 * the platform selects an authenticator, and learns whether a PIN is set.
+	 */
+	SECURITY_KEY_CTAP_PENDING_PIN_PROBE,
 };
 
 /** Health of the secure element seen by the last command. */
@@ -86,6 +91,14 @@ enum security_key_ctap_health {
 	SECURITY_KEY_CTAP_HEALTH_HEALTHY,
 	/** The secure element or the cryptography failed. */
 	SECURITY_KEY_CTAP_HEALTH_FAULTY,
+};
+
+/** The settings of the authenticator, kept in its FIDO area. */
+struct security_key_ctap_settings {
+	/** A PIN is set. */
+	bool pin_set;
+	/** Every registration and authentication needs the user verification. */
+	bool always_uv;
 };
 
 /** The command that waits for the user presence, and what it decoded. */
@@ -105,6 +118,10 @@ struct security_key_ctap_context {
 	} parameters;
 	/** Credential of the allow list chosen by authenticatorGetAssertion. */
 	size_t credential;
+	/** The request verified the user with a pinUvAuthToken: the UV flag. */
+	bool user_verified;
+	/** A PIN is set: the answer of SECURITY_KEY_CTAP_PENDING_PIN_PROBE. */
+	bool pin_set;
 	/** Relying party of the request, opened while a step runs. */
 	struct security_key_credential_relying_party relying_party;
 	/** Authenticator data, then the client data hash: what the credential signs. */
@@ -154,9 +171,11 @@ void security_key_ctap_continue(struct security_key_ctap_context *context,
  * @brief Write the result of GetInfo: a CBOR map, without the status byte.
  *
  * The keys of each map are in the canonical order of CTAP 2.1: the integers in increasing order,
- * the texts shorter first, then by their bytes ("rk", "up", "plat"; "alg", "type").
+ * the texts shorter first, then by their bytes ("rk", "up", "plat", "clientPin",
+ * "pinUvAuthToken", "makeCredUvNotRqd"; "alg", "type").
  *
  * @param message_size_max Longest request and response.
+ * @param settings Settings of the authenticator.
  * @param[out] buffer Buffer.
  * @param size Size of the buffer.
  * @param[out] length Length of the result.
@@ -164,7 +183,8 @@ void security_key_ctap_continue(struct security_key_ctap_context *context,
  * @retval 0       Success.
  * @retval -ENOMEM The result does not fit.
  */
-int security_key_ctap_write_info(size_t message_size_max, uint8_t *buffer, size_t size,
-				 size_t *length);
+int security_key_ctap_write_info(size_t message_size_max,
+				 const struct security_key_ctap_settings *settings, uint8_t *buffer,
+				 size_t size, size_t *length);
 
 #endif /* TESSERA_SECURITY_KEY_CTAP_H_ */

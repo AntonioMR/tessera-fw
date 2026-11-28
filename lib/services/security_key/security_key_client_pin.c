@@ -11,7 +11,8 @@
  *
  * See security_key_client_pin.h.
  *
- * Reference: CTAP 2.1, sections 6.5.2 (the pinUvAuthToken), 6.5.4 (PIN composition), 6.5.5
+ * Reference: CTAP 2.1, sections 6.1.2 and 6.2.2 (the token in a registration and an
+ * authentication), 6.5.2 (the pinUvAuthToken and its timers), 6.5.4 (PIN composition), 6.5.5
  * (authenticatorClientPIN) and 6.5.5.1 (the power cycle state).
  */
 
@@ -20,6 +21,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+
+#include <zephyr/kernel.h>
 
 #include <psa/crypto.h>
 
@@ -67,6 +70,10 @@ struct security_key_client_pin_token {
 	bool relying_party_bound;
 	/** SHA-256 of the identifier of the relying party it is bound to. */
 	uint8_t relying_party_id_hash[SECURITY_KEY_CLIENT_PIN_DIGEST_SIZE];
+	/** Uptime when it was given, in milliseconds. */
+	int64_t issued_ms;
+	/** It verified a request since it was given. */
+	bool used;
 };
 
 /** The state of ClientPIN in RAM, lost at a power cycle. */
@@ -467,6 +474,7 @@ static enum security_key_ctap_status security_key_client_pin_issue_token(
 	}
 
 	token->permissions = permissions;
+	token->issued_ms = k_uptime_get();
 	token->valid = true;
 
 	return SECURITY_KEY_CTAP_STATUS_OK;
@@ -857,6 +865,135 @@ enum security_key_ctap_status security_key_client_pin_run(const uint8_t *paramet
 	}
 
 	return status;
+}
+
+/**
+ * @brief Read the settings of the authenticator from its FIDO area.
+ *
+ * @param[out] settings Settings; no PIN and no flag when they cannot be read.
+ * @param[out] health Health of the secure element.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, or OTHER when the FIDO area cannot be read.
+ */
+enum security_key_ctap_status
+security_key_client_pin_read_settings(struct security_key_ctap_settings *settings,
+				      enum security_key_ctap_health *health)
+{
+	struct security_key_store_state store = {0};
+	const enum security_key_ctap_status status = security_key_client_pin_read(&store, health);
+
+	settings->pin_set = (status == SECURITY_KEY_CTAP_STATUS_OK) && store.pin_set;
+	settings->always_uv = (status == SECURITY_KEY_CTAP_STATUS_OK) && store.always_uv;
+
+	return status;
+}
+
+/**
+ * @brief Tell whether the token can verify a request now, and forget it when its time is over.
+ *
+ * @retval true  Given, and within its timers.
+ * @retval false None, unused for SECURITY_KEY_CLIENT_PIN_TOKEN_INITIAL_USAGE_MS, or older than
+ *               SECURITY_KEY_CLIENT_PIN_TOKEN_LIFETIME_MS.
+ */
+static bool security_key_client_pin_token_usable(void)
+{
+	const struct security_key_client_pin_token *const token =
+		&security_key_client_pin_state.token;
+	const int64_t age_ms = k_uptime_get() - token->issued_ms;
+
+	if (!token->valid) {
+		return false;
+	}
+	if ((age_ms > SECURITY_KEY_CLIENT_PIN_TOKEN_LIFETIME_MS) ||
+	    (!token->used && (age_ms > SECURITY_KEY_CLIENT_PIN_TOKEN_INITIAL_USAGE_MS))) {
+		security_key_client_pin_forget_token();
+		return false;
+	}
+
+	return true;
+}
+
+/**
+ * @brief Verify the pinUvAuthParam of a registration or an authentication with the token.
+ *
+ * The first use binds the token to the relying party of the request.
+ *
+ * @param pin_auth pinUvAuthParam and pinUvAuthProtocol, pinUvAuthParam present and not empty.
+ * @param pin_set A PIN is set.
+ * @param permission SECURITY_KEY_CTAP_PERMISSION_MAKE_CREDENTIAL or ..._GET_ASSERTION.
+ * @param client_data_hash Client data hash, SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE bytes.
+ * @param relying_party_id Relying party identifier of the request.
+ * @param[out] health Health: faulty when the engine fails.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                Verified: the user is verified.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER  No pinUvAuthProtocol.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER  A protocol that is not supported.
+ * @retval SECURITY_KEY_CTAP_STATUS_PIN_NOT_SET        No PIN is set.
+ * @retval SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID   No usable token, a wrong tag, no permission,
+ *                                                     or another relying party.
+ * @retval SECURITY_KEY_CTAP_STATUS_OTHER              The engine fails.
+ */
+enum security_key_ctap_status
+security_key_client_pin_verify(const struct security_key_ctap_pin_auth *pin_auth, bool pin_set,
+			       uint32_t permission, const uint8_t *client_data_hash,
+			       const struct security_key_ctap_bytes *relying_party_id,
+			       enum security_key_ctap_health *health)
+{
+	struct security_key_client_pin_token *const token = &security_key_client_pin_state.token;
+	uint8_t relying_party_id_hash[SECURITY_KEY_CLIENT_PIN_DIGEST_SIZE];
+	size_t digest_length = 0U;
+	int error;
+
+	if (!pin_auth->protocol_present) {
+		return SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+	}
+	if (!security_key_pin_protocol_is_supported(pin_auth->protocol)) {
+		return SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER;
+	}
+	if (!pin_set) {
+		return SECURITY_KEY_CTAP_STATUS_PIN_NOT_SET;
+	}
+	if (!security_key_client_pin_token_usable() ||
+	    !security_key_pin_protocol_verify(pin_auth->protocol, token->value, client_data_hash,
+					      SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE,
+					      pin_auth->parameter.data, pin_auth->parameter.size) ||
+	    ((token->permissions & permission) == 0U)) {
+		return SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID;
+	}
+
+	error = security_key_crypto_error(tessera_crypto_hash_compute(
+		PSA_ALG_SHA_256, relying_party_id->data, relying_party_id->size,
+		relying_party_id_hash, sizeof(relying_party_id_hash), &digest_length));
+	if (error != 0) {
+		return security_key_client_pin_failure(error, health);
+	}
+	if (token->relying_party_bound &&
+	    !security_key_client_pin_equal(relying_party_id_hash, token->relying_party_id_hash,
+					   sizeof(relying_party_id_hash))) {
+		return SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID;
+	}
+
+	if (!token->relying_party_bound) {
+		(void)memcpy(token->relying_party_id_hash, relying_party_id_hash,
+			     sizeof(relying_party_id_hash));
+		token->relying_party_bound = true;
+	}
+	token->used = true;
+
+	return SECURITY_KEY_CTAP_STATUS_OK;
+}
+
+/**
+ * @brief Spend the token: a registration or an authentication had the user presence.
+ *
+ * @internal
+ * CTAP 2.1 clears the permissions of the token but lbw, and its user verified flag: without
+ * large blobs, nothing is left of it.
+ * @endinternal
+ */
+void security_key_client_pin_spend_token(void)
+{
+	security_key_client_pin_forget_token();
 }
 
 /**

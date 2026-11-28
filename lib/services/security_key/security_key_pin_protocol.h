@@ -38,13 +38,14 @@
 
 #include <psa/crypto.h>
 
+#include "security_key_ctap_codes.h"
 #include "security_key_ctap_response.h"
 
 /** PIN/UV auth protocol one: pinUvAuthProtocol 1 of CTAP 2.1. */
-#define SECURITY_KEY_PIN_PROTOCOL_ONE 1U
+#define SECURITY_KEY_PIN_PROTOCOL_ONE SECURITY_KEY_CTAP_PIN_PROTOCOL_ONE
 
 /** PIN/UV auth protocol two: pinUvAuthProtocol 2 of CTAP 2.1. */
-#define SECURITY_KEY_PIN_PROTOCOL_TWO 2U
+#define SECURITY_KEY_PIN_PROTOCOL_TWO SECURITY_KEY_CTAP_PIN_PROTOCOL_TWO
 
 /** Size of an AES and of an HMAC key of a shared secret. */
 #define SECURITY_KEY_PIN_PROTOCOL_KEY_SIZE 32U

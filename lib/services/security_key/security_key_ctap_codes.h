@@ -29,6 +29,12 @@
 /** Size of an uncompressed P-256 public key: 0x04, X, Y (the PSA export format). */
 #define SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE (1U + (2U * SECURITY_KEY_CTAP_COORDINATE_SIZE))
 
+/** PIN/UV auth protocol one: pinUvAuthProtocol 1 of CTAP 2.1. */
+#define SECURITY_KEY_CTAP_PIN_PROTOCOL_ONE 1U
+
+/** PIN/UV auth protocol two: pinUvAuthProtocol 2 of CTAP 2.1, the preferred one. */
+#define SECURITY_KEY_CTAP_PIN_PROTOCOL_TWO 2U
+
 /** COSE algorithm ES256: ECDSA with SHA-256 on P-256 (RFC 9053). */
 #define SECURITY_KEY_CTAP_ALGORITHM_ES256 (-7)
 

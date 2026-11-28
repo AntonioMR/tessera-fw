@@ -116,11 +116,15 @@ ZTEST(security_key_module, test_get_info_is_answered_over_cbor)
 {
 	static const uint8_t request[] = {SECURITY_KEY_CTAP_COMMAND_GET_INFO};
 	static uint8_t expected[SECURITY_KEY_TEST_MESSAGE_SIZE_MAX];
-	const uint32_t channel = security_key_test_allocate_channel();
+	/* A new secure element: no PIN, no flag. */
+	const struct security_key_ctap_settings settings = {0};
+	uint32_t channel;
 	size_t length = 0U;
 
-	zassert_ok(security_key_ctap_write_info(SECURITY_KEY_TEST_MESSAGE_SIZE_MAX, expected,
-						sizeof(expected), &length));
+	security_key_test_new_secure_element(true, true);
+	channel = security_key_test_allocate_channel();
+	zassert_ok(security_key_ctap_write_info(SECURITY_KEY_TEST_MESSAGE_SIZE_MAX, &settings,
+						expected, sizeof(expected), &length));
 
 	security_key_test_send(channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, request,
 			       sizeof(request));

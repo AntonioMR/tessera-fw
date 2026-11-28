@@ -23,6 +23,12 @@
  *   to the platform after a right PIN, with its permissions and, when the platform names one, the
  *   relying party that it is bound to. A new token replaces the previous one; a new PIN or a
  *   power cycle forgets it.
+ * - **Use of the token.** A registration or an authentication carries pinUvAuthParam, the tag of
+ *   its client data hash with the token. The token must have the permission of the command and,
+ *   once bound, the same relying party; the first use binds it to the relying party of the
+ *   request. Unused for SECURITY_KEY_CLIENT_PIN_TOKEN_INITIAL_USAGE_MS after it is given, or
+ *   older than SECURITY_KEY_CLIENT_PIN_TOKEN_LIFETIME_MS, it is forgotten. A user presence of a
+ *   registration or an authentication spends it: the next one needs a new token.
  * - **Key agreement key.** A volatile P-256 key, made at the first getKeyAgreement after a power
  *   cycle. A request that agrees on a secret without one is refused with INVALID_PARAMETER: its
  *   platform read a key of the previous power cycle, and no retry is spent on it.
@@ -34,11 +40,13 @@
 #ifndef TESSERA_SECURITY_KEY_CLIENT_PIN_H_
 #define TESSERA_SECURITY_KEY_CLIENT_PIN_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include "security_key_ctap.h"
 #include "security_key_ctap_codes.h"
+#include "security_key_ctap_request.h"
 
 /** Size of a pinUvAuthToken. */
 #define SECURITY_KEY_CLIENT_PIN_TOKEN_SIZE 32U
@@ -54,6 +62,12 @@
 
 /** Wrong PINs in a row after which no PIN is checked before a power cycle. */
 #define SECURITY_KEY_CLIENT_PIN_CONSECUTIVE_FAILURES_MAX 3U
+
+/** Time to use a new token for the first time: the initial usage time limit of CTAP 2.1. */
+#define SECURITY_KEY_CLIENT_PIN_TOKEN_INITIAL_USAGE_MS 30000
+
+/** Longest life of a token: the maximum usage time period of CTAP 2.1. */
+#define SECURITY_KEY_CLIENT_PIN_TOKEN_LIFETIME_MS 600000
 
 /** Permissions of the token of getPinToken, the subcommand of CTAP 2.0. */
 #define SECURITY_KEY_CLIENT_PIN_DEFAULT_PERMISSIONS                                                \
@@ -84,6 +98,49 @@ enum security_key_ctap_status security_key_client_pin_run(const uint8_t *paramet
 							  uint8_t *result, size_t result_size,
 							  size_t *result_length,
 							  enum security_key_ctap_health *health);
+
+/**
+ * @brief Read the settings of the authenticator from its FIDO area.
+ *
+ * @param[out] settings Settings; no PIN and no flag when they cannot be read.
+ * @param[out] health Health of the secure element.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, or OTHER when the FIDO area cannot be read.
+ */
+enum security_key_ctap_status
+security_key_client_pin_read_settings(struct security_key_ctap_settings *settings,
+				      enum security_key_ctap_health *health);
+
+/**
+ * @brief Verify the pinUvAuthParam of a registration or an authentication with the token.
+ *
+ * The first use binds the token to the relying party of the request.
+ *
+ * @param pin_auth pinUvAuthParam and pinUvAuthProtocol, pinUvAuthParam present and not empty.
+ * @param pin_set A PIN is set.
+ * @param permission SECURITY_KEY_CTAP_PERMISSION_MAKE_CREDENTIAL or ..._GET_ASSERTION.
+ * @param client_data_hash Client data hash, SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE bytes.
+ * @param relying_party_id Relying party identifier of the request.
+ * @param[out] health Health: faulty when the engine fails.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                Verified: the user is verified.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER  No pinUvAuthProtocol.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER  A protocol that is not supported.
+ * @retval SECURITY_KEY_CTAP_STATUS_PIN_NOT_SET        No PIN is set.
+ * @retval SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID   No usable token, a wrong tag, no permission,
+ *                                                     or another relying party.
+ * @retval SECURITY_KEY_CTAP_STATUS_OTHER              The engine fails.
+ */
+enum security_key_ctap_status
+security_key_client_pin_verify(const struct security_key_ctap_pin_auth *pin_auth, bool pin_set,
+			       uint32_t permission, const uint8_t *client_data_hash,
+			       const struct security_key_ctap_bytes *relying_party_id,
+			       enum security_key_ctap_health *health);
+
+/**
+ * @brief Spend the token: a registration or an authentication had the user presence.
+ */
+void security_key_client_pin_spend_token(void);
 
 /**
  * @brief Apply a power cycle: the interface stopped.

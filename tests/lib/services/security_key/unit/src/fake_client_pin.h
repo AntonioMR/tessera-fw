@@ -11,6 +11,7 @@
 #ifndef FAKE_CLIENT_PIN_H_
 #define FAKE_CLIENT_PIN_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -41,13 +42,33 @@ struct fake_client_pin {
 	size_t result_size;
 	/** Calls of security_key_client_pin_power_cycle(). */
 	unsigned int power_cycle_count;
+	/** Status of security_key_client_pin_read_settings(). */
+	enum security_key_ctap_status settings_status;
+	/** Settings that it gives on success. */
+	struct security_key_ctap_settings settings;
+	/** Health that it gives. */
+	enum security_key_ctap_health settings_health;
+	/** Status of security_key_client_pin_verify(). */
+	enum security_key_ctap_status verify_status;
+	/** Calls of security_key_client_pin_verify(). */
+	unsigned int verify_count;
+	/** pin_set given to the last call. */
+	bool verify_pin_set;
+	/** Permission given to the last call. */
+	uint32_t verify_permission;
+	/** Size of the pinUvAuthParam given to the last call. */
+	size_t verify_parameter_size;
+	/** Size of the relying party identifier given to the last call. */
+	size_t verify_relying_party_size;
+	/** Calls of security_key_client_pin_spend_token(). */
+	unsigned int spend_count;
 };
 
 /** The fake. */
 extern struct fake_client_pin fake_client_pin;
 
 /**
- * @brief Reset the fake: OK without a result, health unchanged, no call.
+ * @brief Reset the fake: OK without a result, no PIN, no flag, health unchanged, no call.
  */
 void fake_client_pin_reset(void);
 

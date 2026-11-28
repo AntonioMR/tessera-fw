@@ -13,13 +13,18 @@
  *
  * - **authenticatorMakeCredential.** The parameters are checked first: ES256 among the
  *   algorithms, no discoverable credential, no "up" set to false, no built-in user verification,
- *   no PIN/UV auth, no enterprise attestation. A credential of the exclude list that is on the
- *   badge still waits for the user presence before CREDENTIAL_EXCLUDED, so that a relying party
- *   cannot probe the badge without the user. Otherwise the user presence comes first, then the
- *   new credential, its authenticator data and its packed self attestation.
+ *   no enterprise attestation. A credential of the exclude list that is on the badge still waits
+ *   for the user presence before CREDENTIAL_EXCLUDED, so that a relying party cannot probe the
+ *   badge without the user. Otherwise the user presence comes first, then the new credential, its
+ *   authenticator data and its packed self attestation.
  * - **authenticatorGetAssertion.** The first credential of the allow list that is on the badge
  *   signs; without one, NO_CREDENTIALS at once. With "up" set to false the assertion comes at
  *   once, without the UP flag; otherwise after the user presence.
+ * - **User verification.** A pinUvAuthParam is verified with the pinUvAuthToken
+ *   (security_key_client_pin.h): the UV flag follows. Without one, the request goes on without
+ *   the UV flag, unless alwaysUv is set: PUAT_REQUIRED. An empty pinUvAuthParam asks for the user
+ *   presence, then answers PIN_NOT_SET or PIN_INVALID: the platform selects an authenticator. A
+ *   user presence of a registration or an authentication spends the token.
  * - **authenticatorClientPIN.** Answered by security_key_client_pin.h, at once.
  * - The relying party is opened (seed and MAC key derived) for each step and closed after it, so
  *   that no secret stays in RAM while the badge waits for the user. The signature counter is
@@ -56,12 +61,16 @@ enum security_key_ctap_info_key {
 	SECURITY_KEY_CTAP_INFO_OPTIONS = 0x04,
 	/** Longest message. */
 	SECURITY_KEY_CTAP_INFO_MAX_MESSAGE_SIZE = 0x05,
+	/** PIN/UV auth protocols, the preferred one first. */
+	SECURITY_KEY_CTAP_INFO_PIN_UV_AUTH_PROTOCOLS = 0x06,
 	/** Most credential descriptors of a list. */
 	SECURITY_KEY_CTAP_INFO_MAX_CREDENTIAL_COUNT_IN_LIST = 0x07,
 	/** Transports. */
 	SECURITY_KEY_CTAP_INFO_TRANSPORTS = 0x09,
 	/** Algorithms of the credentials. */
 	SECURITY_KEY_CTAP_INFO_ALGORITHMS = 0x0A,
+	/** Fewest code points of a PIN. */
+	SECURITY_KEY_CTAP_INFO_MIN_PIN_LENGTH = 0x0D,
 };
 
 /** Signature counter of every credential: the badge keeps none. */
@@ -103,9 +112,11 @@ static void security_key_ctap_status_only(enum security_key_ctap_status status, 
  * @brief Write the result of GetInfo: a CBOR map, without the status byte.
  *
  * The keys of each map are in the canonical order of CTAP 2.1: the integers in increasing order,
- * the texts shorter first, then by their bytes ("rk", "up", "plat"; "alg", "type").
+ * the texts shorter first, then by their bytes ("rk", "up", "plat", "clientPin",
+ * "pinUvAuthToken", "makeCredUvNotRqd"; "alg", "type").
  *
  * @param message_size_max Longest request and response.
+ * @param settings Settings of the authenticator.
  * @param[out] buffer Buffer.
  * @param size Size of the buffer.
  * @param[out] length Length of the result.
@@ -113,13 +124,14 @@ static void security_key_ctap_status_only(enum security_key_ctap_status status, 
  * @retval 0       Success.
  * @retval -ENOMEM The result does not fit.
  */
-int security_key_ctap_write_info(size_t message_size_max, uint8_t *buffer, size_t size,
-				 size_t *length)
+int security_key_ctap_write_info(size_t message_size_max,
+				 const struct security_key_ctap_settings *settings, uint8_t *buffer,
+				 size_t size, size_t *length)
 {
 	struct security_key_cbor_writer writer;
 
 	security_key_cbor_writer_init(&writer, buffer, size);
-	security_key_cbor_start_map(&writer, 7U);
+	security_key_cbor_start_map(&writer, 9U);
 
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_INFO_VERSIONS);
 	security_key_cbor_start_array(&writer, 2U);
@@ -131,16 +143,27 @@ int security_key_ctap_write_info(size_t message_size_max, uint8_t *buffer, size_
 				    sizeof(security_key_ctap_aaguid_bytes));
 
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_INFO_OPTIONS);
-	security_key_cbor_start_map(&writer, 3U);
+	security_key_cbor_start_map(&writer, 6U);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "rk");
 	security_key_cbor_put_bool(&writer, false);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "up");
 	security_key_cbor_put_bool(&writer, true);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "plat");
 	security_key_cbor_put_bool(&writer, false);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "clientPin");
+	security_key_cbor_put_bool(&writer, settings->pin_set);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "pinUvAuthToken");
+	security_key_cbor_put_bool(&writer, true);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "makeCredUvNotRqd");
+	security_key_cbor_put_bool(&writer, !settings->always_uv);
 
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_INFO_MAX_MESSAGE_SIZE);
 	security_key_cbor_put_unsigned(&writer, message_size_max);
+
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_INFO_PIN_UV_AUTH_PROTOCOLS);
+	security_key_cbor_start_array(&writer, 2U);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_PIN_PROTOCOL_TWO);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_PIN_PROTOCOL_ONE);
 
 	security_key_cbor_put_unsigned(&writer,
 				       SECURITY_KEY_CTAP_INFO_MAX_CREDENTIAL_COUNT_IN_LIST);
@@ -158,11 +181,17 @@ int security_key_ctap_write_info(size_t message_size_max, uint8_t *buffer, size_
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "type");
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "public-key");
 
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_INFO_MIN_PIN_LENGTH);
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CLIENT_PIN_LENGTH_MIN);
+
 	return security_key_cbor_finish(&writer, length);
 }
 
 /**
  * @brief Answer GetInfo.
+ *
+ * Settings that cannot be read are announced as no PIN and no flag: the unit cannot hold
+ * credentials either.
  *
  * @param context Context.
  * @param parameters_length Length of the parameters: GetInfo has none.
@@ -170,10 +199,11 @@ int security_key_ctap_write_info(size_t message_size_max, uint8_t *buffer, size_
  * @param response_size Size of the response buffer.
  * @param[out] response_length Length of the response.
  */
-static void security_key_ctap_get_info(const struct security_key_ctap_context *context,
+static void security_key_ctap_get_info(struct security_key_ctap_context *context,
 				       size_t parameters_length, uint8_t *response,
 				       size_t response_size, size_t *response_length)
 {
+	struct security_key_ctap_settings settings = {0};
 	size_t length = 0U;
 
 	if (parameters_length != 0U) {
@@ -182,7 +212,8 @@ static void security_key_ctap_get_info(const struct security_key_ctap_context *c
 		return;
 	}
 
-	if (security_key_ctap_write_info(context->message_size_max, &response[1],
+	(void)security_key_client_pin_read_settings(&settings, &context->health);
+	if (security_key_ctap_write_info(context->message_size_max, &settings, &response[1],
 					 response_size - 1U, &length) != 0) {
 		security_key_ctap_status_only(SECURITY_KEY_CTAP_STATUS_OTHER, response,
 					      response_length);
@@ -221,22 +252,94 @@ security_key_ctap_open(struct security_key_ctap_context *context,
 }
 
 /**
- * @brief Check the PIN/UV auth parameters of a request: the badge has no PIN/UV auth protocol yet.
+ * @brief Tell whether a request holds an empty pinUvAuthParam: the probe of a platform that
+ * selects an authenticator.
  *
  * @param pin_auth PIN/UV auth parameters.
  *
- * @return SECURITY_KEY_CTAP_STATUS_OK without pinUvAuthParam; MISSING_PARAMETER with it and
- *         without a protocol; INVALID_PARAMETER with both, no protocol being supported.
+ * @retval true  pinUvAuthParam is present and empty.
+ * @retval false It is absent or holds a tag.
+ */
+static bool security_key_ctap_is_pin_probe(const struct security_key_ctap_pin_auth *pin_auth)
+{
+	return pin_auth->parameter_present && (pin_auth->parameter.size == 0U);
+}
+
+/**
+ * @brief Prepare the answer of the probe, given after the user presence.
+ *
+ * @param context Context.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK when the user presence is to be asked, or OTHER when the
+ *         settings cannot be read.
  */
 static enum security_key_ctap_status
-security_key_ctap_check_pin_auth(const struct security_key_ctap_pin_auth *pin_auth)
+security_key_ctap_start_pin_probe(struct security_key_ctap_context *context)
 {
-	if (!pin_auth->parameter_present) {
-		return SECURITY_KEY_CTAP_STATUS_OK;
+	struct security_key_ctap_settings settings = {0};
+	const enum security_key_ctap_status status =
+		security_key_client_pin_read_settings(&settings, &context->health);
+
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		context->pin_set = settings.pin_set;
+		context->pending = SECURITY_KEY_CTAP_PENDING_PIN_PROBE;
 	}
 
-	return pin_auth->protocol_present ? SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER
-					  : SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+	return status;
+}
+
+/**
+ * @brief Check the user verification of a request: its pinUvAuthParam, or alwaysUv without one.
+ *
+ * @param context Context: user_verified is set.
+ * @param pin_auth PIN/UV auth parameters, without an empty pinUvAuthParam.
+ * @param permission Permission of the command for the token.
+ * @param client_data_hash Client data hash of the request.
+ * @param relying_party_id Relying party identifier of the request.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, PUAT_REQUIRED, or the status of
+ *         security_key_client_pin_verify().
+ */
+static enum security_key_ctap_status
+security_key_ctap_check_user_verification(struct security_key_ctap_context *context,
+					  const struct security_key_ctap_pin_auth *pin_auth,
+					  uint32_t permission, const uint8_t *client_data_hash,
+					  const struct security_key_ctap_bytes *relying_party_id)
+{
+	struct security_key_ctap_settings settings = {0};
+	enum security_key_ctap_status status;
+
+	context->user_verified = false;
+	status = security_key_client_pin_read_settings(&settings, &context->health);
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
+	}
+
+	if (pin_auth->parameter_present) {
+		status = security_key_client_pin_verify(pin_auth, settings.pin_set, permission,
+							client_data_hash, relying_party_id,
+							&context->health);
+		context->user_verified = (status == SECURITY_KEY_CTAP_STATUS_OK);
+		return status;
+	}
+
+	return settings.always_uv ? SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED
+				  : SECURITY_KEY_CTAP_STATUS_OK;
+}
+
+/**
+ * @brief Flags of the authenticator data: the user presence and the user verification.
+ *
+ * @param context Context.
+ * @param user_present The user presence was confirmed.
+ *
+ * @return SECURITY_KEY_CTAP_FLAG_USER_PRESENT and SECURITY_KEY_CTAP_FLAG_USER_VERIFIED, or none.
+ */
+static uint8_t security_key_ctap_flags(const struct security_key_ctap_context *context,
+				       bool user_present)
+{
+	return (uint8_t)((user_present ? SECURITY_KEY_CTAP_FLAG_USER_PRESENT : 0U) |
+			 (context->user_verified ? SECURITY_KEY_CTAP_FLAG_USER_VERIFIED : 0U));
 }
 
 /**
@@ -263,7 +366,7 @@ security_key_ctap_check_make_credential(const struct security_key_ctap_make_cred
 		return SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER;
 	}
 
-	return security_key_ctap_check_pin_auth(&request->pin_auth);
+	return SECURITY_KEY_CTAP_STATUS_OK;
 }
 
 /**
@@ -286,8 +389,17 @@ security_key_ctap_start_make_credential(struct security_key_ctap_context *contex
 	bool excluded = false;
 
 	status = security_key_ctap_decode_make_credential(parameters, size, request);
+	if ((status == SECURITY_KEY_CTAP_STATUS_OK) &&
+	    security_key_ctap_is_pin_probe(&request->pin_auth)) {
+		return security_key_ctap_start_pin_probe(context);
+	}
 	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
 		status = security_key_ctap_check_make_credential(request);
+	}
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		status = security_key_ctap_check_user_verification(
+			context, &request->pin_auth, SECURITY_KEY_CTAP_PERMISSION_MAKE_CREDENTIAL,
+			request->client_data_hash, &request->relying_party_id);
 	}
 	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
 		status = security_key_ctap_open(context, &request->relying_party_id);
@@ -347,7 +459,7 @@ static void security_key_ctap_make_credential(struct security_key_ctap_context *
 						SECURITY_KEY_CTAP_CREDENTIAL_FLAGS, id, public_key);
 	if (result == 0) {
 		result = security_key_ctap_write_authenticator_data(
-			context->relying_party.id_hash, SECURITY_KEY_CTAP_FLAG_USER_PRESENT,
+			context->relying_party.id_hash, security_key_ctap_flags(context, true),
 			SECURITY_KEY_CTAP_SIGNATURE_COUNTER, &credential, NULL, 0U,
 			context->signed_data,
 			sizeof(context->signed_data) - SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE,
@@ -385,7 +497,7 @@ static void security_key_ctap_make_credential(struct security_key_ctap_context *
  * @brief Write the assertion of the chosen credential.
  *
  * @param context Context.
- * @param flags Flags of the authenticator data: SECURITY_KEY_CTAP_FLAG_USER_PRESENT or none.
+ * @param flags Flags of the authenticator data, from security_key_ctap_flags().
  * @param[out] response Response.
  * @param response_size Size of the response buffer.
  * @param[out] response_length Length of the response.
@@ -466,6 +578,13 @@ security_key_ctap_start_get_assertion(struct security_key_ctap_context *context,
 	bool found = false;
 
 	status = security_key_ctap_decode_get_assertion(parameters, size, request);
+	if ((status == SECURITY_KEY_CTAP_STATUS_OK) &&
+	    security_key_ctap_is_pin_probe(&request->pin_auth)) {
+		status = security_key_ctap_start_pin_probe(context);
+		if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+			return SECURITY_KEY_CTAP_STEP_USER_PRESENCE;
+		}
+	}
 	if ((status == SECURITY_KEY_CTAP_STATUS_OK) && request->options.resident_key.present) {
 		status = SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_OPTION;
 	}
@@ -473,7 +592,9 @@ security_key_ctap_start_get_assertion(struct security_key_ctap_context *context,
 		status = SECURITY_KEY_CTAP_STATUS_INVALID_OPTION;
 	}
 	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
-		status = security_key_ctap_check_pin_auth(&request->pin_auth);
+		status = security_key_ctap_check_user_verification(
+			context, &request->pin_auth, SECURITY_KEY_CTAP_PERMISSION_GET_ASSERTION,
+			request->client_data_hash, &request->relying_party_id);
 	}
 	if ((status == SECURITY_KEY_CTAP_STATUS_OK) && (request->allow_list.count == 0U)) {
 		/* No discoverable credential on the badge. */
@@ -502,7 +623,8 @@ security_key_ctap_start_get_assertion(struct security_key_ctap_context *context,
 	}
 
 	if (request->options.user_presence.present && !request->options.user_presence.value) {
-		security_key_ctap_assert(context, 0U, response, response_size, response_length);
+		security_key_ctap_assert(context, security_key_ctap_flags(context, false), response,
+					 response_size, response_length);
 		return SECURITY_KEY_CTAP_STEP_RESPOND;
 	}
 
@@ -671,16 +793,25 @@ void security_key_ctap_continue(struct security_key_ctap_context *context,
 
 	switch (pending) {
 	case SECURITY_KEY_CTAP_PENDING_MAKE_CREDENTIAL:
+		security_key_client_pin_spend_token();
 		security_key_ctap_make_credential(context, response, response_size,
 						  response_length);
 		break;
 	case SECURITY_KEY_CTAP_PENDING_CREDENTIAL_EXCLUDED:
+		security_key_client_pin_spend_token();
 		security_key_ctap_status_only(SECURITY_KEY_CTAP_STATUS_CREDENTIAL_EXCLUDED,
 					      response, response_length);
 		break;
 	case SECURITY_KEY_CTAP_PENDING_GET_ASSERTION:
-		security_key_ctap_assert(context, SECURITY_KEY_CTAP_FLAG_USER_PRESENT, response,
+		security_key_client_pin_spend_token();
+		security_key_ctap_assert(context, security_key_ctap_flags(context, true), response,
 					 response_size, response_length);
+		break;
+	case SECURITY_KEY_CTAP_PENDING_PIN_PROBE:
+		security_key_ctap_status_only(context->pin_set
+						      ? SECURITY_KEY_CTAP_STATUS_PIN_INVALID
+						      : SECURITY_KEY_CTAP_STATUS_PIN_NOT_SET,
+					      response, response_length);
 		break;
 	case SECURITY_KEY_CTAP_PENDING_SELECTION:
 	default:
