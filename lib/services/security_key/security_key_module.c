@@ -25,6 +25,8 @@
  *   application answers on application_event_channel. Meanwhile a KEEPALIVE message tells the
  *   host that the badge waits for the user. CANCEL of the host, INIT on the channel, or the end of
  *   the interface withdraw the request.
+ * - **Power cycle.** The end of a configuration of the interface is a power cycle for ClientPIN:
+ *   a new key agreement key, and no token.
  */
 
 #include <errno.h>
@@ -43,6 +45,7 @@
 #include <tessera/module_runtime.h>
 #include <tessera/security_key.h>
 
+#include "security_key_client_pin.h"
 #include "security_key_ctap.h"
 #include "security_key_ctaphid.h"
 #include "security_key_hid.h"
@@ -698,6 +701,8 @@ static void security_key_module_on_ready(struct module_runtime_work *work)
 		LOG_INF("FIDO interface not ready");
 		k_msgq_purge(&security_key_module_received_reports);
 		security_key_module_drop_all();
+		/* For the PIN, the end of a configuration is a power cycle. */
+		security_key_client_pin_power_cycle();
 	}
 
 	if (ready && !security_key_module_interface_ready) {

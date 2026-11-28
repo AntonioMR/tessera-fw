@@ -19,6 +19,7 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/fake_security_key_hid.c
   src/security_key_test.c
+  src/test_client_pin.c
   src/test_credentials.c
   src/test_module.c
   src/test_pin.c

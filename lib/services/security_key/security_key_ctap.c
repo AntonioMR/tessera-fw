@@ -20,13 +20,14 @@
  * - **authenticatorGetAssertion.** The first credential of the allow list that is on the badge
  *   signs; without one, NO_CREDENTIALS at once. With "up" set to false the assertion comes at
  *   once, without the UP flag; otherwise after the user presence.
+ * - **authenticatorClientPIN.** Answered by security_key_client_pin.h, at once.
  * - The relying party is opened (seed and MAC key derived) for each step and closed after it, so
  *   that no secret stays in RAM while the badge waits for the user. The signature counter is
  *   always 0.
  *
  * Reference: CTAP 2.1, sections 6.1 (authenticatorMakeCredential), 6.2
- * (authenticatorGetAssertion), 6.4 (authenticatorGetInfo), 6.9 (authenticatorSelection) and 8
- * (message encoding and status codes).
+ * (authenticatorGetAssertion), 6.4 (authenticatorGetInfo), 6.5 (authenticatorClientPIN), 6.9
+ * (authenticatorSelection) and 8 (message encoding and status codes).
  */
 
 #include <errno.h>
@@ -38,6 +39,7 @@
 #include <zephyr/sys/util.h>
 
 #include "security_key_cbor.h"
+#include "security_key_client_pin.h"
 #include "security_key_credential.h"
 #include "security_key_ctap.h"
 #include "security_key_ctap_codes.h"
@@ -510,6 +512,29 @@ security_key_ctap_start_get_assertion(struct security_key_ctap_context *context,
 }
 
 /**
+ * @brief Answer authenticatorClientPIN.
+ *
+ * @param context Context.
+ * @param parameters CBOR parameters.
+ * @param size Size of the parameters.
+ * @param[out] response Response.
+ * @param response_size Size of the response buffer.
+ * @param[out] response_length Length of the response.
+ */
+static void security_key_ctap_client_pin(struct security_key_ctap_context *context,
+					 const uint8_t *parameters, size_t size, uint8_t *response,
+					 size_t response_size, size_t *response_length)
+{
+	size_t result_length = 0U;
+	const enum security_key_ctap_status status =
+		security_key_client_pin_run(parameters, size, &response[1], response_size - 1U,
+					    &result_length, &context->health);
+
+	response[0] = (uint8_t)status;
+	*response_length = 1U + result_length;
+}
+
+/**
  * @brief Prepare a context.
  *
  * @param[out] context Context.
@@ -575,6 +600,10 @@ enum security_key_ctap_step security_key_ctap_start(struct security_key_ctap_con
 		return security_key_ctap_start_get_assertion(context, &request[1],
 							     request_length - 1U, response,
 							     response_size, response_length);
+	case SECURITY_KEY_CTAP_COMMAND_CLIENT_PIN:
+		security_key_ctap_client_pin(context, &request[1], request_length - 1U, response,
+					     response_size, response_length);
+		return SECURITY_KEY_CTAP_STEP_RESPOND;
 	case SECURITY_KEY_CTAP_COMMAND_GET_NEXT_ASSERTION:
 		/* Only one credential per assertion: no discoverable credential yet. */
 		security_key_ctap_status_only(SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED, response,

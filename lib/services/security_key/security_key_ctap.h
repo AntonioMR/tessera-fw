@@ -18,8 +18,9 @@
  * No user presence is asked here and nothing is sent. The credentials come from
  * security_key_credential.h, which uses the crypto service.
  *
- * Commands answered: authenticatorGetInfo, authenticatorSelection, authenticatorMakeCredential and
- * authenticatorGetAssertion of non-discoverable credentials, without PIN/UV auth.
+ * Commands answered: authenticatorGetInfo, authenticatorSelection, authenticatorClientPIN, and
+ * authenticatorMakeCredential and authenticatorGetAssertion of non-discoverable credentials,
+ * without PIN/UV auth.
  */
 
 #ifndef TESSERA_SECURITY_KEY_CTAP_H_

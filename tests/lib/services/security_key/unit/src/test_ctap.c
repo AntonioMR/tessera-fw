@@ -129,9 +129,9 @@ ZTEST(security_key_ctap, test_empty_request_is_an_invalid_length)
 
 ZTEST(security_key_ctap, test_commands_not_answered_yet_are_invalid)
 {
-	static const uint8_t commands[] = {
-		SECURITY_KEY_CTAP_COMMAND_CLIENT_PIN, SECURITY_KEY_CTAP_COMMAND_RESET,
-		SECURITY_KEY_CTAP_COMMAND_CREDENTIAL_MANAGEMENT, 0x40, 0xff};
+	static const uint8_t commands[] = {SECURITY_KEY_CTAP_COMMAND_RESET,
+					   SECURITY_KEY_CTAP_COMMAND_CREDENTIAL_MANAGEMENT, 0x40,
+					   0xff};
 
 	for (size_t index = 0U; index < ARRAY_SIZE(commands); index++) {
 		zassert_equal(test_start(&commands[index], 1U), SECURITY_KEY_CTAP_STEP_RESPOND);

@@ -16,6 +16,7 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
+#include "fake_client_pin.h"
 #include "fake_credential.h"
 #include "security_key_cbor.h"
 #include "security_key_credential.h"
@@ -277,6 +278,7 @@ static void commands_before(void *fixture)
 
 	security_key_ctap_init(&test_context, sizeof(test_response));
 	fake_credential_reset();
+	fake_client_pin_reset();
 	test_response_length = 0U;
 }
 
@@ -529,4 +531,46 @@ ZTEST(security_key_ctap_commands, test_malformed_parameters_are_refused)
 			      SECURITY_KEY_CTAP_STEP_RESPOND);
 		test_assert_status(SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE);
 	}
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_client_pin_is_answered_at_once)
+{
+	static const uint8_t request[] = {SECURITY_KEY_CTAP_COMMAND_CLIENT_PIN, 0xa1, 0x02, 0x01};
+	static const uint8_t result[] = {0xa2, 0x03, 0x08, 0x04, 0xf4};
+
+	(void)memcpy(fake_client_pin.result, result, sizeof(result));
+	fake_client_pin.result_length = sizeof(result);
+	fake_client_pin.health = SECURITY_KEY_CTAP_HEALTH_HEALTHY;
+
+	zassert_equal(security_key_ctap_start(&test_context, request, sizeof(request),
+					      test_response, sizeof(test_response),
+					      &test_response_length),
+		      SECURITY_KEY_CTAP_STEP_RESPOND);
+
+	zassert_equal(fake_client_pin.run_count, 1U);
+	zassert_equal_ptr(fake_client_pin.parameters, &request[1]);
+	zassert_equal(fake_client_pin.size, sizeof(request) - 1U);
+	zassert_equal(fake_client_pin.result_size, sizeof(test_response) - 1U);
+	zassert_equal(test_response_length, 1U + sizeof(result));
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_mem_equal(&test_response[1], result, sizeof(result));
+	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_HEALTHY);
+}
+
+ZTEST(security_key_ctap_commands, test_client_pin_refusal_is_a_status_only)
+{
+	static const uint8_t request[] = {SECURITY_KEY_CTAP_COMMAND_CLIENT_PIN};
+
+	fake_client_pin.status = SECURITY_KEY_CTAP_STATUS_PIN_INVALID;
+	fake_client_pin.health = SECURITY_KEY_CTAP_HEALTH_FAULTY;
+
+	zassert_equal(security_key_ctap_start(&test_context, request, sizeof(request),
+					      test_response, sizeof(test_response),
+					      &test_response_length),
+		      SECURITY_KEY_CTAP_STEP_RESPOND);
+
+	zassert_equal(fake_client_pin.size, 0U);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PIN_INVALID);
+	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_FAULTY);
 }
