@@ -3,9 +3,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Unit tests of the security key service: the parameters of authenticatorMakeCredential and
- * authenticatorGetAssertion. The two complete requests were written by cbor2 (Python) with
- * canonical=True; the variants are written with the CBOR writer of the service.
+ * Unit tests of the security key service: the parameters of authenticatorMakeCredential,
+ * authenticatorGetAssertion and authenticatorConfig. The complete requests were written by cbor2
+ * (Python) with canonical=True; the variants are written with the CBOR writer of the service.
  */
 
 #include <stdbool.h>
@@ -67,6 +67,13 @@ static const uint8_t test_get_assertion[] = {
 	0x65, 0x79, 0xa2, 0x62, 0x69, 0x64, 0x4a, 0xdd, 0xdd, 0xdd, 0xdd, 0xdd, 0xdd, 0xdd, 0xdd,
 	0xdd, 0xdd, 0x64, 0x74, 0x79, 0x70, 0x65, 0x6a, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x2d,
 	0x6b, 0x65, 0x79, 0x05, 0xa2, 0x62, 0x75, 0x70, 0xf4, 0x62, 0x75, 0x76, 0xf4,
+};
+
+/* {1: 2, 2: {1: 8}, 3: 2, 4: 16 x 0x11, 99: "x"}: authenticatorConfig. */
+static const uint8_t test_config[] = {
+	0xa5, 0x01, 0x02, 0x02, 0xa1, 0x01, 0x08, 0x03, 0x02, 0x04, 0x50,
+	0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+	0x11, 0x11, 0x11, 0x11, 0x11, 0x18, 0x63, 0x61, 0x78,
 };
 
 /* Members of a MakeCredential request written by test_write_make_credential(). */
@@ -545,4 +552,68 @@ ZTEST(security_key_ctap_request, test_get_assertion_needs_its_relying_party_and_
 	zassert_equal(
 		security_key_ctap_decode_get_assertion(hash_only, sizeof(hash_only), &request),
 		SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_request, test_config_parameters_are_decoded)
+{
+	struct security_key_ctap_config request;
+
+	zassert_equal(security_key_ctap_decode_config(test_config, sizeof(test_config), &request),
+		      SECURITY_KEY_CTAP_STATUS_OK);
+
+	zassert_true(request.subcommand_present);
+	zassert_equal(request.subcommand, SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV);
+	/* subCommandParams as they are: {1: 8}. */
+	zassert_equal(request.subcommand_parameters.size, 3U);
+	zassert_mem_equal(request.subcommand_parameters.data, &test_config[4], 3U);
+	zassert_true(request.pin_auth.protocol_present);
+	zassert_equal(request.pin_auth.protocol, 2U);
+	zassert_true(request.pin_auth.parameter_present);
+	zassert_equal(request.pin_auth.parameter.size, 16U);
+}
+
+ZTEST(security_key_ctap_request, test_config_needs_a_subcommand)
+{
+	static const uint8_t protocol_only[] = {0xa1, 0x03, 0x02};
+	static const uint8_t subcommand_only[] = {0xa1, 0x01, 0x02};
+	struct security_key_ctap_config request;
+
+	zassert_equal(security_key_ctap_decode_config(NULL, 0U, &request),
+		      SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER);
+	zassert_equal(
+		security_key_ctap_decode_config(protocol_only, sizeof(protocol_only), &request),
+		SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER);
+	zassert_equal(
+		security_key_ctap_decode_config(subcommand_only, sizeof(subcommand_only), &request),
+		SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_is_null(request.subcommand_parameters.data);
+	zassert_false(request.pin_auth.parameter_present);
+	zassert_false(request.pin_auth.protocol_present);
+}
+
+ZTEST(security_key_ctap_request, test_config_parameters_check_their_type)
+{
+	static const struct {
+		uint8_t bytes[4];
+		size_t size;
+		enum security_key_ctap_status status;
+	} cases[] = {
+		/* subCommand as a text, subCommandParams as an array, the protocol as a text,
+		 * pinUvAuthParam as a number, then truncated parameters.
+		 */
+		{{0xa1, 0x01, 0x61, 'a'}, 4U, SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE},
+		{{0xa1, 0x02, 0x80}, 3U, SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE},
+		{{0xa1, 0x03, 0x61, 'a'}, 4U, SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE},
+		{{0xa1, 0x04, 0x01}, 3U, SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE},
+		{{0xa1, 0x02, 0xa1}, 3U, SECURITY_KEY_CTAP_STATUS_INVALID_CBOR},
+		{{0xa1, 0x02}, 2U, SECURITY_KEY_CTAP_STATUS_INVALID_CBOR},
+	};
+	struct security_key_ctap_config request;
+
+	for (size_t index = 0U; index < ARRAY_SIZE(cases); index++) {
+		zassert_equal(security_key_ctap_decode_config(cases[index].bytes, cases[index].size,
+							      &request),
+			      cases[index].status, "case %zu", index);
+	}
 }

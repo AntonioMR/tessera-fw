@@ -8,12 +8,13 @@
  * @file
  * @ingroup security_key
  * @brief Security key service: the parameters of authenticatorMakeCredential,
- * authenticatorGetAssertion and authenticatorClientPIN.
+ * authenticatorGetAssertion, authenticatorClientPIN and authenticatorConfig.
  *
  * See security_key_ctap_request.h.
  *
  * Reference: CTAP 2.1, sections 6.1 (authenticatorMakeCredential), 6.2
- * (authenticatorGetAssertion), 6.5.5 (authenticatorClientPIN) and 8.2 (status codes); WebAuthn
+ * (authenticatorGetAssertion), 6.5.5 (authenticatorClientPIN), 6.11 (authenticatorConfig) and 8.2
+ * (status codes); WebAuthn
  * level 2, section 5.8 (the dictionaries of the relying party, the user, the credential parameters
  * and descriptors); RFC 9053, section 7.1.1 (COSE key of type EC2).
  */
@@ -95,6 +96,18 @@ enum security_key_ctap_client_pin_key {
 	SECURITY_KEY_CTAP_CLIENT_PIN_PERMISSIONS = 0x09,
 	/** rpId. */
 	SECURITY_KEY_CTAP_CLIENT_PIN_RELYING_PARTY_ID = 0x0A,
+};
+
+/** Keys of the parameters of authenticatorConfig. */
+enum security_key_ctap_config_key {
+	/** subCommand. */
+	SECURITY_KEY_CTAP_CONFIG_SUBCOMMAND = 0x01,
+	/** subCommandParams. */
+	SECURITY_KEY_CTAP_CONFIG_SUBCOMMAND_PARAMETERS = 0x02,
+	/** pinUvAuthProtocol. */
+	SECURITY_KEY_CTAP_CONFIG_PIN_AUTH_PROTOCOL = 0x03,
+	/** pinUvAuthParam. */
+	SECURITY_KEY_CTAP_CONFIG_PIN_AUTH_PARAMETER = 0x04,
 };
 
 /**
@@ -476,17 +489,17 @@ security_key_ctap_request_option_member(zcbor_state_t *state, const struct zcbor
 }
 
 /**
- * @brief Keep the extensions map as it is, for the extensions that the service answers.
+ * @brief Keep a map as it is: the extensions, for the extensions that the service answers, or the
+ * parameters of a subcommand, for the tag that covers them.
  *
  * @param state Decoding state.
- * @param[out] extensions The bytes of the map.
+ * @param[out] map The bytes of the map.
  *
  * @return SECURITY_KEY_CTAP_STATUS_OK, SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE for another
  *         item than a map, or the status of the failure.
  */
 static enum security_key_ctap_status
-security_key_ctap_request_extensions(zcbor_state_t *state,
-				     struct security_key_ctap_bytes *extensions)
+security_key_ctap_request_raw_map(zcbor_state_t *state, struct security_key_ctap_bytes *map)
 {
 	const uint8_t *const start = state->payload;
 	enum security_key_ctap_status status;
@@ -500,8 +513,8 @@ security_key_ctap_request_extensions(zcbor_state_t *state,
 	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
 		return status;
 	}
-	extensions->data = start;
-	extensions->size = (size_t)(state->payload - start);
+	map->data = start;
+	map->size = (size_t)(state->payload - start);
 
 	return SECURITY_KEY_CTAP_STATUS_OK;
 }
@@ -562,7 +575,7 @@ static enum security_key_ctap_status security_key_ctap_request_make_credential_p
 	case SECURITY_KEY_CTAP_MAKE_CREDENTIAL_EXCLUDE_LIST:
 		return security_key_ctap_request_credential_list(state, &request->exclude_list);
 	case SECURITY_KEY_CTAP_MAKE_CREDENTIAL_EXTENSIONS:
-		return security_key_ctap_request_extensions(state, &request->extensions);
+		return security_key_ctap_request_raw_map(state, &request->extensions);
 	case SECURITY_KEY_CTAP_MAKE_CREDENTIAL_OPTIONS:
 		return security_key_ctap_request_text_map(
 			state, security_key_ctap_request_option_member, &request->options);
@@ -600,7 +613,7 @@ security_key_ctap_request_get_assertion_parameter(zcbor_state_t *state, uint32_t
 	case SECURITY_KEY_CTAP_GET_ASSERTION_ALLOW_LIST:
 		return security_key_ctap_request_credential_list(state, &request->allow_list);
 	case SECURITY_KEY_CTAP_GET_ASSERTION_EXTENSIONS:
-		return security_key_ctap_request_extensions(state, &request->extensions);
+		return security_key_ctap_request_raw_map(state, &request->extensions);
 	case SECURITY_KEY_CTAP_GET_ASSERTION_OPTIONS:
 		return security_key_ctap_request_text_map(
 			state, security_key_ctap_request_option_member, &request->options);
@@ -767,6 +780,37 @@ security_key_ctap_request_client_pin_parameter(zcbor_state_t *state, uint32_t ke
 }
 
 /**
+ * @brief Decode one parameter of authenticatorConfig.
+ *
+ * @param state Decoding state.
+ * @param key Key of the parameter.
+ * @param request Parameters.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK or the status of the failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_config_parameter(zcbor_state_t *state, uint32_t key,
+					   struct security_key_ctap_config *request)
+{
+	switch (key) {
+	case SECURITY_KEY_CTAP_CONFIG_SUBCOMMAND:
+		if (!zcbor_uint32_decode(state, &request->subcommand)) {
+			return security_key_ctap_request_error(state);
+		}
+		request->subcommand_present = true;
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	case SECURITY_KEY_CTAP_CONFIG_SUBCOMMAND_PARAMETERS:
+		return security_key_ctap_request_raw_map(state, &request->subcommand_parameters);
+	case SECURITY_KEY_CTAP_CONFIG_PIN_AUTH_PROTOCOL:
+		return security_key_ctap_request_pin_auth(state, &request->pin_auth, true);
+	case SECURITY_KEY_CTAP_CONFIG_PIN_AUTH_PARAMETER:
+		return security_key_ctap_request_pin_auth(state, &request->pin_auth, false);
+	default:
+		return security_key_ctap_request_skip(state);
+	}
+}
+
+/**
  * @brief Decode a parameters map with unsigned integer keys, giving each parameter to a function.
  *
  * @param parameters CBOR parameters.
@@ -858,6 +902,22 @@ static enum security_key_ctap_status
 security_key_ctap_request_client_pin_entry(zcbor_state_t *state, uint32_t key, void *request)
 {
 	return security_key_ctap_request_client_pin_parameter(state, key, request);
+}
+
+/**
+ * @brief Decode one parameter of authenticatorConfig, with the signature of
+ * security_key_ctap_request_parameters().
+ *
+ * @param state Decoding state.
+ * @param key Key of the parameter.
+ * @param request struct security_key_ctap_config.
+ *
+ * @return As security_key_ctap_request_config_parameter().
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_config_entry(zcbor_state_t *state, uint32_t key, void *request)
+{
+	return security_key_ctap_request_config_parameter(state, key, request);
 }
 
 /**
@@ -961,6 +1021,38 @@ security_key_ctap_decode_client_pin(const uint8_t *parameters, size_t size,
 
 	status = security_key_ctap_request_parameters(
 		parameters, size, security_key_ctap_request_client_pin_entry, request);
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
+	}
+
+	return request->subcommand_present ? SECURITY_KEY_CTAP_STATUS_OK
+					   : SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+}
+
+/**
+ * @brief Decode the parameters of authenticatorConfig.
+ *
+ * Only subCommand is required here. subCommandParams is kept as it is, a map.
+ *
+ * @param parameters CBOR parameters: the request without its command byte.
+ * @param size Size of the parameters.
+ * @param[out] request Decoded parameters, pointing into the parameters.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                   Decoded.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_CBOR         Not well-formed CBOR, or truncated.
+ * @retval SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE A parameter of the wrong type.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER    No subCommand.
+ */
+enum security_key_ctap_status
+security_key_ctap_decode_config(const uint8_t *parameters, size_t size,
+				struct security_key_ctap_config *request)
+{
+	enum security_key_ctap_status status;
+
+	(void)memset(request, 0, sizeof(*request));
+
+	status = security_key_ctap_request_parameters(
+		parameters, size, security_key_ctap_request_config_entry, request);
 	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
 		return status;
 	}

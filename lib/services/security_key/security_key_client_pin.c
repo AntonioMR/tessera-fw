@@ -13,7 +13,7 @@
  *
  * Reference: CTAP 2.1, sections 6.1.2 and 6.2.2 (the token in a registration and an
  * authentication), 6.5.2 (the pinUvAuthToken and its timers), 6.5.4 (PIN composition), 6.5.5
- * (authenticatorClientPIN) and 6.5.5.1 (the power cycle state).
+ * (authenticatorClientPIN), 6.5.5.1 (the power cycle state) and 6.11 (authenticatorConfig).
  */
 
 #include <errno.h>
@@ -51,6 +51,19 @@
 /** Longest encrypted token: the IV of protocol two, then the token. */
 #define SECURITY_KEY_CLIENT_PIN_TOKEN_ENCRYPTED_SIZE_MAX                                           \
 	(SECURITY_KEY_PIN_PROTOCOL_BLOCK_SIZE + SECURITY_KEY_CLIENT_PIN_TOKEN_SIZE)
+
+/** Bytes of 0xff that start the message covered by the tag of authenticatorConfig. */
+#define SECURITY_KEY_CLIENT_PIN_CONFIG_PADDING_SIZE 32U
+
+/** Value of the padding bytes of that message. */
+#define SECURITY_KEY_CLIENT_PIN_CONFIG_PADDING 0xFFU
+
+/** Longest subCommandParams of authenticatorConfig: toggleAlwaysUv takes none. */
+#define SECURITY_KEY_CLIENT_PIN_CONFIG_PARAMETERS_SIZE_MAX 64U
+
+/** Size of that message without subCommandParams: the padding, the command and the subcommand. */
+#define SECURITY_KEY_CLIENT_PIN_CONFIG_MESSAGE_HEAD_SIZE                                           \
+	(SECURITY_KEY_CLIENT_PIN_CONFIG_PADDING_SIZE + 2U)
 
 /** Mask of the two high bits of a UTF-8 byte. */
 #define SECURITY_KEY_CLIENT_PIN_UTF8_HIGH_BITS 0xC0U
@@ -914,6 +927,54 @@ static bool security_key_client_pin_token_usable(void)
 }
 
 /**
+ * @brief Check pinUvAuthProtocol of a request that carries pinUvAuthParam.
+ *
+ * @param pin_auth PIN/UV auth parameters.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, MISSING_PARAMETER without a protocol, or
+ *         INVALID_PARAMETER for a protocol that is not supported.
+ */
+static enum security_key_ctap_status
+security_key_client_pin_check_auth_protocol(const struct security_key_ctap_pin_auth *pin_auth)
+{
+	if (!pin_auth->protocol_present) {
+		return SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+	}
+
+	return security_key_pin_protocol_is_supported(pin_auth->protocol)
+		       ? SECURITY_KEY_CTAP_STATUS_OK
+		       : SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER;
+}
+
+/**
+ * @brief Check pinUvAuthParam with the token: usable, the right tag of the message, and the
+ * permission.
+ *
+ * @param pin_auth PIN/UV auth parameters, with a supported protocol.
+ * @param message Message that the tag covers.
+ * @param size Size of the message.
+ * @param permission SECURITY_KEY_CTAP_PERMISSION_* bit that the request needs.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK or PIN_AUTH_INVALID.
+ */
+static enum security_key_ctap_status
+security_key_client_pin_check_token(const struct security_key_ctap_pin_auth *pin_auth,
+				    const uint8_t *message, size_t size, uint32_t permission)
+{
+	const struct security_key_client_pin_token *const token =
+		&security_key_client_pin_state.token;
+
+	if (!security_key_client_pin_token_usable() ||
+	    !security_key_pin_protocol_verify(pin_auth->protocol, token->value, message, size,
+					      pin_auth->parameter.data, pin_auth->parameter.size) ||
+	    ((token->permissions & permission) == 0U)) {
+		return SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID;
+	}
+
+	return SECURITY_KEY_CTAP_STATUS_OK;
+}
+
+/**
  * @brief Verify the pinUvAuthParam of a registration or an authentication with the token.
  *
  * The first use binds the token to the relying party of the request.
@@ -943,22 +1004,19 @@ security_key_client_pin_verify(const struct security_key_ctap_pin_auth *pin_auth
 	uint8_t relying_party_id_hash[SECURITY_KEY_CLIENT_PIN_DIGEST_SIZE];
 	size_t digest_length = 0U;
 	int error;
+	enum security_key_ctap_status status =
+		security_key_client_pin_check_auth_protocol(pin_auth);
 
-	if (!pin_auth->protocol_present) {
-		return SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+	if ((status == SECURITY_KEY_CTAP_STATUS_OK) && !pin_set) {
+		status = SECURITY_KEY_CTAP_STATUS_PIN_NOT_SET;
 	}
-	if (!security_key_pin_protocol_is_supported(pin_auth->protocol)) {
-		return SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER;
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		status = security_key_client_pin_check_token(
+			pin_auth, client_data_hash, SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE,
+			permission);
 	}
-	if (!pin_set) {
-		return SECURITY_KEY_CTAP_STATUS_PIN_NOT_SET;
-	}
-	if (!security_key_client_pin_token_usable() ||
-	    !security_key_pin_protocol_verify(pin_auth->protocol, token->value, client_data_hash,
-					      SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE,
-					      pin_auth->parameter.data, pin_auth->parameter.size) ||
-	    ((token->permissions & permission) == 0U)) {
-		return SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID;
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
 	}
 
 	error = security_key_crypto_error(tessera_crypto_hash_compute(
@@ -981,6 +1039,100 @@ security_key_client_pin_verify(const struct security_key_ctap_pin_auth *pin_auth
 	token->used = true;
 
 	return SECURITY_KEY_CTAP_STATUS_OK;
+}
+
+/**
+ * @brief Check the user verification of authenticatorConfig: a token with the acfg permission, when
+ * a PIN is set or alwaysUv is.
+ *
+ * @param request Parameters.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, PUAT_REQUIRED without pinUvAuthParam, or the status of the
+ *         protocol and token checks.
+ */
+static enum security_key_ctap_status
+security_key_client_pin_check_config(const struct security_key_ctap_config *request)
+{
+	uint8_t message[SECURITY_KEY_CLIENT_PIN_CONFIG_MESSAGE_HEAD_SIZE +
+			SECURITY_KEY_CLIENT_PIN_CONFIG_PARAMETERS_SIZE_MAX];
+	const size_t size = SECURITY_KEY_CLIENT_PIN_CONFIG_MESSAGE_HEAD_SIZE +
+			    request->subcommand_parameters.size;
+	enum security_key_ctap_status status;
+
+	if (!request->pin_auth.parameter_present) {
+		return SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED;
+	}
+	status = security_key_client_pin_check_auth_protocol(&request->pin_auth);
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
+	}
+
+	/* 32 x 0xff, the command, the subcommand, then subCommandParams. */
+	(void)memset(message, SECURITY_KEY_CLIENT_PIN_CONFIG_PADDING,
+		     SECURITY_KEY_CLIENT_PIN_CONFIG_PADDING_SIZE);
+	message[SECURITY_KEY_CLIENT_PIN_CONFIG_PADDING_SIZE] =
+		(uint8_t)SECURITY_KEY_CTAP_COMMAND_CONFIG;
+	message[SECURITY_KEY_CLIENT_PIN_CONFIG_PADDING_SIZE + 1U] = (uint8_t)request->subcommand;
+	if (request->subcommand_parameters.data != NULL) {
+		(void)memcpy(&message[SECURITY_KEY_CLIENT_PIN_CONFIG_MESSAGE_HEAD_SIZE],
+			     request->subcommand_parameters.data,
+			     request->subcommand_parameters.size);
+	}
+
+	status = security_key_client_pin_check_token(
+		&request->pin_auth, message, size,
+		SECURITY_KEY_CTAP_PERMISSION_AUTHENTICATOR_CONFIG);
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		security_key_client_pin_state.token.used = true;
+	}
+
+	return status;
+}
+
+/**
+ * @brief Answer authenticatorConfig.
+ *
+ * Subcommand answered: toggleAlwaysUv. A token with the acfg permission is needed when a PIN is
+ * set or alwaysUv is; authenticatorConfig does not spend it.
+ *
+ * @param parameters CBOR parameters: the request without its command byte.
+ * @param size Size of the parameters.
+ * @param[out] health Health of the secure element seen by the request.
+ *
+ * @return Status of the response, a status only.
+ */
+enum security_key_ctap_status
+security_key_client_pin_configure(const uint8_t *parameters, size_t size,
+				  enum security_key_ctap_health *health)
+{
+	struct security_key_ctap_config request;
+	struct security_key_store_state store = {0};
+	enum security_key_ctap_status status;
+
+	*health = SECURITY_KEY_CTAP_HEALTH_UNCHANGED;
+
+	status = security_key_ctap_decode_config(parameters, size, &request);
+	if ((status == SECURITY_KEY_CTAP_STATUS_OK) &&
+	    (request.subcommand != SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV)) {
+		status = SECURITY_KEY_CTAP_STATUS_INVALID_SUBCOMMAND;
+	}
+	if ((status == SECURITY_KEY_CTAP_STATUS_OK) &&
+	    (request.subcommand_parameters.size >
+	     SECURITY_KEY_CLIENT_PIN_CONFIG_PARAMETERS_SIZE_MAX)) {
+		status = SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER;
+	}
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		status = security_key_client_pin_read(&store, health);
+	}
+	if ((status == SECURITY_KEY_CTAP_STATUS_OK) && (store.pin_set || store.always_uv)) {
+		status = security_key_client_pin_check_config(&request);
+	}
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		store.always_uv = !store.always_uv;
+		status = security_key_client_pin_write(&store, health);
+	}
+
+	return status;
 }
 
 /**

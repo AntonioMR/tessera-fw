@@ -100,6 +100,18 @@ enum security_key_ctap_client_pin_subcommand {
 	SECURITY_KEY_CTAP_CLIENT_PIN_GET_TOKEN_USING_PIN = 0x09,
 };
 
+/** Subcommands of authenticatorConfig (CTAP 2.1, section 6.11). */
+enum security_key_ctap_config_subcommand {
+	/** enableEnterpriseAttestation: not supported. */
+	SECURITY_KEY_CTAP_CONFIG_ENABLE_ENTERPRISE_ATTESTATION = 0x01,
+	/** toggleAlwaysUv. */
+	SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV = 0x02,
+	/** setMinPINLength: not supported. */
+	SECURITY_KEY_CTAP_CONFIG_SET_MIN_PIN_LENGTH = 0x03,
+	/** vendorPrototype: not supported. */
+	SECURITY_KEY_CTAP_CONFIG_VENDOR_PROTOTYPE = 0xFF,
+};
+
 /** Commands of CTAP 2.1 (section 6), in the first byte of a request. */
 enum security_key_ctap_command {
 	/** authenticatorMakeCredential: registration. */

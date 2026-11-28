@@ -25,14 +25,15 @@
  *   the UV flag, unless alwaysUv is set: PUAT_REQUIRED. An empty pinUvAuthParam asks for the user
  *   presence, then answers PIN_NOT_SET or PIN_INVALID: the platform selects an authenticator. A
  *   user presence of a registration or an authentication spends the token.
- * - **authenticatorClientPIN.** Answered by security_key_client_pin.h, at once.
+ * - **authenticatorClientPIN and authenticatorConfig.** Answered by security_key_client_pin.h, at
+ *   once.
  * - The relying party is opened (seed and MAC key derived) for each step and closed after it, so
  *   that no secret stays in RAM while the badge waits for the user. The signature counter is
  *   always 0.
  *
  * Reference: CTAP 2.1, sections 6.1 (authenticatorMakeCredential), 6.2
  * (authenticatorGetAssertion), 6.4 (authenticatorGetInfo), 6.5 (authenticatorClientPIN), 6.9
- * (authenticatorSelection) and 8 (message encoding and status codes).
+ * (authenticatorSelection), 6.11 (authenticatorConfig) and 8 (message encoding and status codes).
  */
 
 #include <errno.h>
@@ -112,8 +113,8 @@ static void security_key_ctap_status_only(enum security_key_ctap_status status, 
  * @brief Write the result of GetInfo: a CBOR map, without the status byte.
  *
  * The keys of each map are in the canonical order of CTAP 2.1: the integers in increasing order,
- * the texts shorter first, then by their bytes ("rk", "up", "plat", "clientPin",
- * "pinUvAuthToken", "makeCredUvNotRqd"; "alg", "type").
+ * the texts shorter first, then by their bytes ("rk", "up", "plat", "alwaysUv", "authnrCfg",
+ * "clientPin", "pinUvAuthToken", "makeCredUvNotRqd"; "alg", "type").
  *
  * @param message_size_max Longest request and response.
  * @param settings Settings of the authenticator.
@@ -143,13 +144,17 @@ int security_key_ctap_write_info(size_t message_size_max,
 				    sizeof(security_key_ctap_aaguid_bytes));
 
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_INFO_OPTIONS);
-	security_key_cbor_start_map(&writer, 6U);
+	security_key_cbor_start_map(&writer, 8U);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "rk");
 	security_key_cbor_put_bool(&writer, false);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "up");
 	security_key_cbor_put_bool(&writer, true);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "plat");
 	security_key_cbor_put_bool(&writer, false);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "alwaysUv");
+	security_key_cbor_put_bool(&writer, settings->always_uv);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "authnrCfg");
+	security_key_cbor_put_bool(&writer, true);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "clientPin");
 	security_key_cbor_put_bool(&writer, settings->pin_set);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "pinUvAuthToken");
@@ -657,6 +662,24 @@ static void security_key_ctap_client_pin(struct security_key_ctap_context *conte
 }
 
 /**
+ * @brief Answer authenticatorConfig: a status only.
+ *
+ * @param context Context.
+ * @param parameters CBOR parameters.
+ * @param size Size of the parameters.
+ * @param[out] response Response.
+ * @param[out] response_length Length of the response.
+ */
+static void security_key_ctap_config(struct security_key_ctap_context *context,
+				     const uint8_t *parameters, size_t size, uint8_t *response,
+				     size_t *response_length)
+{
+	security_key_ctap_status_only(
+		security_key_client_pin_configure(parameters, size, &context->health), response,
+		response_length);
+}
+
+/**
  * @brief Prepare a context.
  *
  * @param[out] context Context.
@@ -725,6 +748,10 @@ enum security_key_ctap_step security_key_ctap_start(struct security_key_ctap_con
 	case SECURITY_KEY_CTAP_COMMAND_CLIENT_PIN:
 		security_key_ctap_client_pin(context, &request[1], request_length - 1U, response,
 					     response_size, response_length);
+		return SECURITY_KEY_CTAP_STEP_RESPOND;
+	case SECURITY_KEY_CTAP_COMMAND_CONFIG:
+		security_key_ctap_config(context, &request[1], request_length - 1U, response,
+					 response_length);
 		return SECURITY_KEY_CTAP_STEP_RESPOND;
 	case SECURITY_KEY_CTAP_COMMAND_GET_NEXT_ASSERTION:
 		/* Only one credential per assertion: no discoverable credential yet. */

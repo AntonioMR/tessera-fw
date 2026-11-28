@@ -80,6 +80,23 @@
 /* Offset of the flags in the response of an assertion with a credential ID of 34 bytes. */
 #define TEST_ASSERTION_FLAGS (1U + 8U + SECURITY_KEY_CREDENTIAL_ID_SIZE + 17U + 2U + 32U)
 
+/* Keys of the parameters of authenticatorConfig. */
+#define TEST_CONFIG_KEY_SUBCOMMAND 0x01U
+#define TEST_CONFIG_KEY_PARAMETERS 0x02U
+#define TEST_CONFIG_KEY_PROTOCOL   0x03U
+#define TEST_CONFIG_KEY_PARAMETER  0x04U
+
+/* The message that the tag of authenticatorConfig covers: 32 x 0xff, the command, the subcommand.
+ */
+#define TEST_CONFIG_PADDING_SIZE      32U
+#define TEST_CONFIG_MESSAGE_HEAD_SIZE (TEST_CONFIG_PADDING_SIZE + 2U)
+
+/* Longest byte string that test_configure() puts in subCommandParams. */
+#define TEST_CONFIG_PARAMETERS_SIZE_MAX 80U
+
+/* Byte string of the longest subCommandParams accepted: {1: 60 bytes}, 64 bytes in all. */
+#define TEST_CONFIG_PARAMETERS_ACCEPTED 60U
+
 /* Relying parties of the tests. */
 #define TEST_RELYING_PARTY       "example.com"
 #define TEST_OTHER_RELYING_PARTY "other.example"
@@ -1287,6 +1304,78 @@ static void test_assert_info(const struct security_key_ctap_settings *settings)
 }
 
 /**
+ * @brief Send authenticatorConfig and receive its response.
+ *
+ * @param subcommand subCommand.
+ * @param parameters_size Size of the byte string in subCommandParams {1: bytes}; 0 for no
+ *                        subCommandParams.
+ * @param user_verification How the request carries the token: the tag covers 32 bytes of 0xff,
+ *                          the command, the subcommand and subCommandParams.
+ *
+ * @return Status of the response.
+ */
+static enum security_key_ctap_status test_configure(uint32_t subcommand, size_t parameters_size,
+						    enum test_user_verification user_verification)
+{
+	static const uint8_t zeros[TEST_CONFIG_PARAMETERS_SIZE_MAX] = {0};
+	uint8_t message[TEST_CONFIG_MESSAGE_HEAD_SIZE + TEST_CONFIG_PARAMETERS_SIZE_MAX + 4U];
+	uint8_t tag[SECURITY_KEY_PIN_PROTOCOL_TWO_TAG_SIZE] = {0};
+	size_t tag_length = 0U;
+	size_t parameters_start;
+	size_t parameters_length = 0U;
+	size_t length = 0U;
+	struct security_key_cbor_writer writer;
+
+	zassert_true(parameters_size <= sizeof(zeros));
+	test_request_buffer[0] = SECURITY_KEY_CTAP_COMMAND_CONFIG;
+	security_key_cbor_writer_init(&writer, &test_request_buffer[1],
+				      sizeof(test_request_buffer) - 1U);
+	security_key_cbor_start_map(&writer,
+				    1U + ((parameters_size != 0U) ? 1U : 0U) +
+					    test_user_verification_count(user_verification));
+	security_key_cbor_put_unsigned(&writer, TEST_CONFIG_KEY_SUBCOMMAND);
+	security_key_cbor_put_unsigned(&writer, subcommand);
+
+	(void)memset(message, 0xff, TEST_CONFIG_PADDING_SIZE);
+	message[TEST_CONFIG_PADDING_SIZE] = SECURITY_KEY_CTAP_COMMAND_CONFIG;
+	message[TEST_CONFIG_PADDING_SIZE + 1U] = (uint8_t)subcommand;
+	if (parameters_size != 0U) {
+		security_key_cbor_put_unsigned(&writer, TEST_CONFIG_KEY_PARAMETERS);
+		parameters_start = writer.length;
+		security_key_cbor_start_map(&writer, 1U);
+		security_key_cbor_put_unsigned(&writer, 1U);
+		security_key_cbor_put_bytes(&writer, zeros, parameters_size);
+		(void)memcpy(&message[TEST_CONFIG_MESSAGE_HEAD_SIZE],
+			     &test_request_buffer[1U + parameters_start],
+			     writer.length - parameters_start);
+		parameters_length = writer.length - parameters_start;
+	}
+	if (user_verification != TEST_WITHOUT_TOKEN) {
+		if (user_verification != TEST_PROBE) {
+			zassert_ok(security_key_pin_protocol_authenticate(
+				security_key_pin_protocol_is_supported(test_platform.protocol)
+					? test_platform.protocol
+					: SECURITY_KEY_PIN_PROTOCOL_TWO,
+				test_platform.token, message,
+				TEST_CONFIG_MESSAGE_HEAD_SIZE + parameters_length, tag,
+				&tag_length));
+		}
+		if (user_verification != TEST_WITHOUT_PROTOCOL) {
+			security_key_cbor_put_unsigned(&writer, TEST_CONFIG_KEY_PROTOCOL);
+			security_key_cbor_put_unsigned(&writer, test_platform.protocol);
+		}
+		security_key_cbor_put_unsigned(&writer, TEST_CONFIG_KEY_PARAMETER);
+		security_key_cbor_put_bytes(&writer, tag, tag_length);
+	}
+	zassert_ok(security_key_cbor_finish(&writer, &length));
+
+	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, test_request_buffer,
+			       1U + length);
+
+	return test_answer(false);
+}
+
+/**
  * @brief Before each test: as for ClientPIN, a PIN set, and a client data hash.
  *
  * @param fixture Unused.
@@ -1438,16 +1527,16 @@ ZTEST(security_key_user_verification, test_power_cycle_and_new_pin_forget_the_to
 ZTEST(security_key_user_verification, test_get_info_and_requests_follow_the_settings)
 {
 	struct security_key_ctap_settings settings = {.pin_set = true};
-	struct security_key_store_state store;
 	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
 
 	test_assert_info(&settings);
 	(void)test_register(TEST_RELYING_PARTY, TEST_WITHOUT_TOKEN, id);
 
-	/* alwaysUv, written as authenticatorConfig will: a token for every request. */
-	zassert_ok(security_key_store_read(&store));
-	store.always_uv = true;
-	zassert_ok(security_key_store_write(&store));
+	/* alwaysUv: a token for every request. */
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_AUTHENTICATOR_CONFIG, NULL);
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
 	settings.always_uv = true;
 	test_assert_info(&settings);
 
@@ -1480,4 +1569,123 @@ ZTEST(security_key_user_verification, test_empty_pin_auth_tells_whether_a_pin_is
 	/* Without a PIN, a tag is refused at once. */
 	test_send_make_credential(TEST_RELYING_PARTY, TEST_WITH_TOKEN);
 	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_PIN_NOT_SET);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_user_verification, test_always_uv_is_toggled_with_a_config_token)
+{
+	struct security_key_ctap_settings settings = {.pin_set = true, .always_uv = true};
+
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITHOUT_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_AUTHENTICATOR_CONFIG, NULL);
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+	test_assert_info(&settings);
+	test_send_make_credential(TEST_RELYING_PARTY, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+
+	/* The token is not spent: it turns alwaysUv off again, with subCommandParams. */
+	zassert_equal(test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV,
+				     TEST_CONFIG_PARAMETERS_ACCEPTED, TEST_WITH_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_OK);
+	settings.always_uv = false;
+	test_assert_info(&settings);
+}
+
+ZTEST(security_key_user_verification, test_config_use_keeps_the_token_past_its_initial_time)
+{
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_AUTHENTICATOR_CONFIG, NULL);
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+
+	k_sleep(K_MSEC(SECURITY_KEY_CLIENT_PIN_TOKEN_INITIAL_USAGE_MS + 1000));
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+}
+
+ZTEST(security_key_user_verification, test_config_needs_the_permission_and_its_tag)
+{
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_MAKE_CREDENTIAL |
+				   SECURITY_KEY_CTAP_PERMISSION_GET_ASSERTION,
+			   NULL);
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID);
+
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_AUTHENTICATOR_CONFIG, NULL);
+	test_platform.token[SECURITY_KEY_CLIENT_PIN_TOKEN_SIZE - 1U] ^= 0x01U;
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID);
+	zassert_equal(test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U,
+				     TEST_WITHOUT_PROTOCOL),
+		      SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER);
+	test_platform.protocol = SECURITY_KEY_PIN_PROTOCOL_TWO + 1U;
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER);
+
+	/* alwaysUv is still off. */
+	test_send_make_credential(TEST_RELYING_PARTY, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(true), SECURITY_KEY_CTAP_STATUS_OK);
+}
+
+ZTEST(security_key_user_verification, test_other_config_subcommands_are_refused)
+{
+	static const uint32_t subcommands[] = {
+		SECURITY_KEY_CTAP_CONFIG_ENABLE_ENTERPRISE_ATTESTATION,
+		SECURITY_KEY_CTAP_CONFIG_SET_MIN_PIN_LENGTH,
+		SECURITY_KEY_CTAP_CONFIG_VENDOR_PROTOTYPE,
+	};
+	static const uint8_t no_subcommand[] = {SECURITY_KEY_CTAP_COMMAND_CONFIG, 0xa1,
+						TEST_CONFIG_KEY_PROTOCOL,
+						SECURITY_KEY_PIN_PROTOCOL_TWO};
+
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_AUTHENTICATOR_CONFIG, NULL);
+	for (size_t index = 0U; index < ARRAY_SIZE(subcommands); index++) {
+		zassert_equal(test_configure(subcommands[index], 0U, TEST_WITH_TOKEN),
+			      SECURITY_KEY_CTAP_STATUS_INVALID_SUBCOMMAND, "subcommand %u",
+			      subcommands[index]);
+	}
+	/* subCommandParams of 65 bytes. */
+	zassert_equal(test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV,
+				     TEST_CONFIG_PARAMETERS_ACCEPTED + 1U, TEST_WITH_TOKEN),
+		      SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER);
+
+	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, no_subcommand,
+			       sizeof(no_subcommand));
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_client_pin, test_always_uv_without_pin_needs_a_pin_to_go_back)
+{
+	struct security_key_ctap_settings settings = {.always_uv = true};
+
+	/* No PIN: alwaysUv is turned on freely. */
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITHOUT_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+	test_assert_info(&settings);
+	test_send_make_credential(TEST_RELYING_PARTY, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+
+	/* Turning it off needs a token, so a PIN first. */
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITHOUT_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_AUTHENTICATOR_CONFIG, NULL);
+	zassert_equal(
+		test_configure(SECURITY_KEY_CTAP_CONFIG_TOGGLE_ALWAYS_UV, 0U, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+	settings.pin_set = true;
+	settings.always_uv = false;
+	test_assert_info(&settings);
 }

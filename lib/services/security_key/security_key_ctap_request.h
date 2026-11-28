@@ -8,10 +8,10 @@
  * @file
  * @ingroup security_key
  * @brief Security key service, internal: the parameters of authenticatorMakeCredential,
- * authenticatorGetAssertion and authenticatorClientPIN.
+ * authenticatorGetAssertion, authenticatorClientPIN and authenticatorConfig.
  *
- * The decoders read the CBOR parameters of a request (CTAP 2.1, sections 6.1, 6.2 and 6.5.5) with
- * zcbor,
+ * The decoders read the CBOR parameters of a request (CTAP 2.1, sections 6.1, 6.2, 6.5.5 and 6.11)
+ * with zcbor,
  * which accepts definite and indefinite lengths. They check the types and the presence of the
  * required parameters, not their meaning: the command decides what a parameter or an option
  * means. Unknown parameters, unknown members of a map and credential types other than
@@ -158,6 +158,19 @@ struct security_key_ctap_client_pin {
 	struct security_key_ctap_bytes relying_party_id;
 };
 
+/** Parameters of authenticatorConfig. */
+struct security_key_ctap_config {
+	/** subCommand: present. */
+	bool subcommand_present;
+	/** subCommand, enum security_key_ctap_config_subcommand or another value. */
+	uint32_t subcommand;
+	/** subCommandParams: the bytes of the map, as the tag covers them. NULL data when absent.
+	 */
+	struct security_key_ctap_bytes subcommand_parameters;
+	/** pinUvAuthParam and pinUvAuthProtocol. */
+	struct security_key_ctap_pin_auth pin_auth;
+};
+
 /**
  * @brief Decode the parameters of authenticatorMakeCredential.
  *
@@ -214,5 +227,23 @@ security_key_ctap_decode_get_assertion(const uint8_t *parameters, size_t size,
 enum security_key_ctap_status
 security_key_ctap_decode_client_pin(const uint8_t *parameters, size_t size,
 				    struct security_key_ctap_client_pin *request);
+
+/**
+ * @brief Decode the parameters of authenticatorConfig.
+ *
+ * Only subCommand is required here. subCommandParams is kept as it is, a map.
+ *
+ * @param parameters CBOR parameters: the request without its command byte.
+ * @param size Size of the parameters.
+ * @param[out] request Decoded parameters, pointing into the parameters.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                   Decoded.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_CBOR         Not well-formed CBOR, or truncated.
+ * @retval SECURITY_KEY_CTAP_STATUS_CBOR_UNEXPECTED_TYPE A parameter of the wrong type.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER    No subCommand.
+ */
+enum security_key_ctap_status
+security_key_ctap_decode_config(const uint8_t *parameters, size_t size,
+				struct security_key_ctap_config *request);
 
 #endif /* TESSERA_SECURITY_KEY_CTAP_REQUEST_H_ */

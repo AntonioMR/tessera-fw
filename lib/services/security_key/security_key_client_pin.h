@@ -29,6 +29,9 @@
  *   request. Unused for SECURITY_KEY_CLIENT_PIN_TOKEN_INITIAL_USAGE_MS after it is given, or
  *   older than SECURITY_KEY_CLIENT_PIN_TOKEN_LIFETIME_MS, it is forgotten. A user presence of a
  *   registration or an authentication spends it: the next one needs a new token.
+ * - **authenticatorConfig.** toggleAlwaysUv turns alwaysUv on and off in the FIDO area. With a
+ *   PIN or alwaysUv set, it needs a token with the acfg permission, whose tag covers 32 bytes of
+ *   0xff, the command, the subcommand and subCommandParams.
  * - **Key agreement key.** A volatile P-256 key, made at the first getKeyAgreement after a power
  *   cycle. A request that agrees on a secret without one is refused with INVALID_PARAMETER: its
  *   platform read a key of the previous power cycle, and no retry is spent on it.
@@ -136,6 +139,22 @@ security_key_client_pin_verify(const struct security_key_ctap_pin_auth *pin_auth
 			       uint32_t permission, const uint8_t *client_data_hash,
 			       const struct security_key_ctap_bytes *relying_party_id,
 			       enum security_key_ctap_health *health);
+
+/**
+ * @brief Answer authenticatorConfig.
+ *
+ * Subcommand answered: toggleAlwaysUv. A token with the acfg permission is needed when a PIN is
+ * set or alwaysUv is; authenticatorConfig does not spend it.
+ *
+ * @param parameters CBOR parameters: the request without its command byte.
+ * @param size Size of the parameters.
+ * @param[out] health Health of the secure element seen by the request.
+ *
+ * @return Status of the response, a status only.
+ */
+enum security_key_ctap_status
+security_key_client_pin_configure(const uint8_t *parameters, size_t size,
+				  enum security_key_ctap_health *health);
 
 /**
  * @brief Spend the token: a registration or an authentication had the user presence.

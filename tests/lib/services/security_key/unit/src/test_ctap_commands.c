@@ -763,3 +763,23 @@ ZTEST(security_key_ctap_commands, test_user_presence_spends_the_token)
 	test_assert_status(SECURITY_KEY_CTAP_STATUS_CREDENTIAL_EXCLUDED);
 	zassert_equal(fake_client_pin.spend_count, 2U);
 }
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_config_is_answered_with_a_status)
+{
+	static const uint8_t request[] = {SECURITY_KEY_CTAP_COMMAND_CONFIG, 0xa1, 0x01, 0x02};
+
+	fake_client_pin.configure_status = SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED;
+	fake_client_pin.configure_health = SECURITY_KEY_CTAP_HEALTH_HEALTHY;
+
+	zassert_equal(security_key_ctap_start(&test_context, request, sizeof(request),
+					      test_response, sizeof(test_response),
+					      &test_response_length),
+		      SECURITY_KEY_CTAP_STEP_RESPOND);
+
+	zassert_equal(fake_client_pin.configure_count, 1U);
+	zassert_equal_ptr(fake_client_pin.configure_parameters, &request[1]);
+	zassert_equal(fake_client_pin.configure_size, sizeof(request) - 1U);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PUAT_REQUIRED);
+	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_HEALTHY);
+}

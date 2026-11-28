@@ -62,6 +62,16 @@ struct fake_client_pin {
 	size_t verify_relying_party_size;
 	/** Calls of security_key_client_pin_spend_token(). */
 	unsigned int spend_count;
+	/** Status of security_key_client_pin_configure(). */
+	enum security_key_ctap_status configure_status;
+	/** Health that it gives. */
+	enum security_key_ctap_health configure_health;
+	/** Calls of security_key_client_pin_configure(). */
+	unsigned int configure_count;
+	/** Parameters given to the last call. */
+	const uint8_t *configure_parameters;
+	/** Size of the parameters given to the last call. */
+	size_t configure_size;
 };
 
 /** The fake. */

@@ -18,9 +18,9 @@
  * No user presence is asked here and nothing is sent. The credentials come from
  * security_key_credential.h, which uses the crypto service.
  *
- * Commands answered: authenticatorGetInfo, authenticatorSelection, authenticatorClientPIN, and
- * authenticatorMakeCredential and authenticatorGetAssertion of non-discoverable credentials, with
- * a pinUvAuthToken or without one.
+ * Commands answered: authenticatorGetInfo, authenticatorSelection, authenticatorClientPIN,
+ * authenticatorConfig, and authenticatorMakeCredential and authenticatorGetAssertion of
+ * non-discoverable credentials, with a pinUvAuthToken or without one.
  */
 
 #ifndef TESSERA_SECURITY_KEY_CTAP_H_
@@ -171,8 +171,8 @@ void security_key_ctap_continue(struct security_key_ctap_context *context,
  * @brief Write the result of GetInfo: a CBOR map, without the status byte.
  *
  * The keys of each map are in the canonical order of CTAP 2.1: the integers in increasing order,
- * the texts shorter first, then by their bytes ("rk", "up", "plat", "clientPin",
- * "pinUvAuthToken", "makeCredUvNotRqd"; "alg", "type").
+ * the texts shorter first, then by their bytes ("rk", "up", "plat", "alwaysUv", "authnrCfg",
+ * "clientPin", "pinUvAuthToken", "makeCredUvNotRqd"; "alg", "type").
  *
  * @param message_size_max Longest request and response.
  * @param settings Settings of the authenticator.
