@@ -22,7 +22,8 @@ modprobe --version | head -n 1
 echo "smpmgr $(smpmgr --version)"
 test -x /usr/bin/JLinkExe && echo "J-Link installed"
 test-python -c "import robot, smartcard; print('Robot Framework', robot.__version__)"
-test-python -c "import fido2; print('python-fido2', fido2.__version__)"
+# python-fido2 has no __version__: its version comes from the package metadata.
+test-python -c "import fido2, importlib.metadata as m; print('python-fido2', m.version('fido2'))"
 test -x "$(command -v fido2-token)" && echo "libfido2 tools installed"
 pre-commit --version
 # awk reads the whole output: an early exit (head, grep -m) would break the pipe under pipefail.
