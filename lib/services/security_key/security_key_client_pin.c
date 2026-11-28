@@ -1209,6 +1209,25 @@ void security_key_client_pin_spend_token(void)
 }
 
 /**
+ * @brief Agree on a secret with a key agreement key of the platform, for an extension
+ * (hmac-secret): the key agreement key of ClientPIN, of this power cycle.
+ *
+ * @param protocol PIN/UV auth protocol.
+ * @param platform_key Public key of the platform: 0x04, X, Y.
+ * @param[out] secret Shared secret, erased on an error.
+ *
+ * @retval 0       Agreed.
+ * @retval -EINVAL No such protocol, no key agreement key, or a public key not on the curve.
+ * @retval -EIO    The engine fails.
+ */
+int security_key_client_pin_agree_extension(uint32_t protocol, const uint8_t *platform_key,
+					    struct security_key_pin_protocol_secret *secret)
+{
+	return security_key_pin_protocol_agree(&security_key_client_pin_state.key_agreement,
+					       protocol, platform_key, secret);
+}
+
+/**
  * @brief Apply a power cycle: the interface stopped.
  *
  * Destroys the key agreement key, clears the count of wrong PINs in a row and forgets the token.

@@ -5,8 +5,8 @@
  *
  * Integration tests of the security key service: authenticatorClientPIN over the FIDO HID
  * interface, with the PIN in the FIDO area of the emulated STSAFE-A120, the pinUvAuthToken in
- * registrations and authentications, the discoverable credentials, their management, and
- * authenticatorReset. The tests play the
+ * registrations and authentications, the discoverable credentials, their management,
+ * authenticatorReset, and the extensions credProtect and hmac-secret. The tests play the
  * platform: its key agreement key is a PSA key, and its side of the PIN/UV auth protocols uses the
  * functions of the service, checked against reference vectors in test_pin.c.
  */
@@ -2227,4 +2227,416 @@ ZTEST(security_key_residents, test_reset_needs_its_window_and_the_user)
 
 	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
 	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK, "nothing erased");
+}
+
+/* The key of hmac-secret in an extensions map, with its text head. */
+static const uint8_t test_hmac_secret_key[] = {0x6b, 'h', 'm', 'a', 'c', '-',
+					       's',  'e', 'c', 'r', 'e', 't'};
+
+/* An hmac-secret request of the tests. */
+struct test_hmac_request {
+	/* Credential of the allow list, or NULL for the discoverable credentials. */
+	const uint8_t *id;
+	/* Salts: one or two of 32 bytes, or another size. */
+	const uint8_t *salts;
+	/* Size of the salts. */
+	size_t salts_size;
+	/* pinUvAuthProtocol, 0 to leave it out: protocol one then. */
+	uint32_t protocol;
+	/* Spoil saltAuth. */
+	bool wrong_tag;
+	/* Agree on a new secret first: getKeyAgreement. */
+	bool agree;
+	/* The "up" option false. */
+	bool silent;
+	/* How the request carries the user verification. */
+	enum test_user_verification user_verification;
+};
+
+/**
+ * @brief Find the value of a byte string after a key in the last response.
+ *
+ * @param key Key with its text head.
+ * @param key_size Size of the key.
+ * @param[out] value The bytes, in the response.
+ * @param[out] size Size of the bytes.
+ *
+ * @retval true  Found: the key, then a byte string of one length byte.
+ * @retval false Not found.
+ */
+static bool test_find_bytes_after(const uint8_t *key, size_t key_size, const uint8_t **value,
+				  size_t *size)
+{
+	const uint8_t *const data = security_key_test_received.data;
+
+	for (size_t offset = 0U; (offset + key_size + 2U) <= security_key_test_received.length;
+	     offset++) {
+		if ((memcmp(&data[offset], key, key_size) == 0) &&
+		    (data[offset + key_size] == 0x58U)) {
+			*size = data[offset + key_size + 1U];
+			*value = &data[offset + key_size + 2U];
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * @brief Send a registration with extensions.
+ *
+ * @param relying_party Relying party identifier.
+ * @param user user.id, for a discoverable credential; 0 for a non-discoverable one.
+ * @param cred_protect credProtect level, 0 to leave it out.
+ * @param hmac_secret Ask for hmac-secret.
+ * @param user_verification How the request carries the user verification.
+ */
+static void test_send_extended_registration(const char *relying_party, uint8_t user,
+					    uint32_t cred_protect, bool hmac_secret,
+					    enum test_user_verification user_verification)
+{
+	static const uint8_t default_user = 0x75U;
+	struct security_key_cbor_writer writer;
+	size_t length = 0U;
+
+	test_request_buffer[0] = SECURITY_KEY_CTAP_COMMAND_MAKE_CREDENTIAL;
+	security_key_cbor_writer_init(&writer, &test_request_buffer[1],
+				      sizeof(test_request_buffer) - 1U);
+	security_key_cbor_start_map(&writer,
+				    5U + ((user != 0U) ? 1U : 0U) +
+					    test_user_verification_count(user_verification));
+	security_key_cbor_put_unsigned(&writer, 1U);
+	security_key_cbor_put_bytes(&writer, test_client_data_hash, sizeof(test_client_data_hash));
+	security_key_cbor_put_unsigned(&writer, 2U);
+	security_key_cbor_start_map(&writer, 1U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
+	security_key_cbor_put_text(&writer, relying_party, strlen(relying_party));
+	security_key_cbor_put_unsigned(&writer, 3U);
+	security_key_cbor_start_map(&writer, 1U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
+	security_key_cbor_put_bytes(&writer, (user != 0U) ? &user : &default_user, 1U);
+	security_key_cbor_put_unsigned(&writer, 4U);
+	security_key_cbor_start_array(&writer, 1U);
+	security_key_cbor_start_map(&writer, 2U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "alg");
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_ALGORITHM_ES256);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "type");
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "public-key");
+	security_key_cbor_put_unsigned(&writer, 6U);
+	security_key_cbor_start_map(&writer,
+				    ((cred_protect != 0U) ? 1U : 0U) + (hmac_secret ? 1U : 0U));
+	if (cred_protect != 0U) {
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "credProtect");
+		security_key_cbor_put_unsigned(&writer, cred_protect);
+	}
+	if (hmac_secret) {
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "hmac-secret");
+		security_key_cbor_put_bool(&writer, true);
+	}
+	if (user != 0U) {
+		security_key_cbor_put_unsigned(&writer, 7U);
+		security_key_cbor_start_map(&writer, 1U);
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "rk");
+		security_key_cbor_put_bool(&writer, true);
+	}
+	test_put_user_verification(&writer, user_verification, 8U);
+	zassert_ok(security_key_cbor_finish(&writer, &length));
+
+	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, test_request_buffer,
+			       1U + length);
+}
+
+/**
+ * @brief Register a credential with extensions, after the user presence, and keep its ID.
+ *
+ * @param relying_party Relying party identifier.
+ * @param user user.id, for a discoverable credential; 0 for a non-discoverable one.
+ * @param cred_protect credProtect level, 0 to leave it out.
+ * @param hmac_secret Ask for hmac-secret.
+ * @param user_verification How the request carries the user verification.
+ * @param[out] id Credential ID.
+ */
+static void test_register_extended(const char *relying_party, uint8_t user, uint32_t cred_protect,
+				   bool hmac_secret, enum test_user_verification user_verification,
+				   uint8_t *id)
+{
+	test_send_extended_registration(relying_party, user, cred_protect, hmac_secret,
+					user_verification);
+	zassert_equal(test_answer(true), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(security_key_test_received.data[TEST_REGISTRATION_FLAGS] &
+			      SECURITY_KEY_CTAP_FLAG_EXTENSIONS,
+		      SECURITY_KEY_CTAP_FLAG_EXTENSIONS);
+	(void)memcpy(id, &security_key_test_received.data[TEST_REGISTRATION_ID],
+		     SECURITY_KEY_CREDENTIAL_ID_SIZE);
+}
+
+/**
+ * @brief Ask for hmac-secret in an authentication, then decrypt its outputs.
+ *
+ * @param request The request.
+ * @param[out] outputs Decrypted outputs, 64 bytes of room.
+ * @param[out] outputs_length Their length.
+ *
+ * @return Status of the response.
+ */
+static enum security_key_ctap_status test_hmac_secret(const struct test_hmac_request *request,
+						      uint8_t *outputs, size_t *outputs_length)
+{
+	const uint32_t protocol =
+		(request->protocol != 0U) ? request->protocol : SECURITY_KEY_PIN_PROTOCOL_ONE;
+	uint8_t salt_encrypted[SECURITY_KEY_CTAP_HMAC_SECRET_SALT_ENCRYPTED_SIZE_MAX + 16U];
+	uint8_t salt_authentication[SECURITY_KEY_PIN_PROTOCOL_TWO_TAG_SIZE];
+	struct security_key_cbor_writer writer;
+	size_t salt_encrypted_length = 0U;
+	size_t salt_authentication_length = 0U;
+	const uint8_t *encrypted = NULL;
+	size_t encrypted_size = 0U;
+	size_t length = 0U;
+	enum security_key_ctap_status status;
+
+	if (request->agree) {
+		test_agree(protocol);
+	}
+	zassert_ok(security_key_pin_protocol_encrypt(
+		&test_platform.secret, request->salts, request->salts_size, salt_encrypted,
+		sizeof(salt_encrypted), &salt_encrypted_length));
+	zassert_ok(security_key_pin_protocol_authenticate(
+		protocol, test_platform.secret.hmac_key, salt_encrypted, salt_encrypted_length,
+		salt_authentication, &salt_authentication_length));
+	if (request->wrong_tag) {
+		salt_authentication[0] ^= 0x01U;
+	}
+
+	test_request_buffer[0] = SECURITY_KEY_CTAP_COMMAND_GET_ASSERTION;
+	security_key_cbor_writer_init(&writer, &test_request_buffer[1],
+				      sizeof(test_request_buffer) - 1U);
+	security_key_cbor_start_map(
+		&writer, 3U + ((request->id != NULL) ? 1U : 0U) + (request->silent ? 1U : 0U) +
+				 test_user_verification_count(request->user_verification));
+	security_key_cbor_put_unsigned(&writer, 1U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, TEST_RELYING_PARTY);
+	security_key_cbor_put_unsigned(&writer, 2U);
+	security_key_cbor_put_bytes(&writer, test_client_data_hash, sizeof(test_client_data_hash));
+	if (request->id != NULL) {
+		security_key_cbor_put_unsigned(&writer, 3U);
+		security_key_cbor_start_array(&writer, 1U);
+		security_key_cbor_start_map(&writer, 2U);
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "id");
+		security_key_cbor_put_bytes(&writer, request->id, SECURITY_KEY_CREDENTIAL_ID_SIZE);
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "type");
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "public-key");
+	}
+	security_key_cbor_put_unsigned(&writer, 4U);
+	security_key_cbor_start_map(&writer, 1U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "hmac-secret");
+	security_key_cbor_start_map(&writer, (request->protocol != 0U) ? 4U : 3U);
+	security_key_cbor_put_unsigned(&writer, 1U);
+	security_key_cbor_start_map(&writer, 5U);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE_EC2);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_ALGORITHM);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_ALGORITHM_ECDH_ES_HKDF_256);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_CURVE);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_CURVE_P256);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_X);
+	security_key_cbor_put_bytes(&writer, &test_platform.public_key[1],
+				    SECURITY_KEY_CTAP_COORDINATE_SIZE);
+	security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_Y);
+	security_key_cbor_put_bytes(
+		&writer, &test_platform.public_key[1U + SECURITY_KEY_CTAP_COORDINATE_SIZE],
+		SECURITY_KEY_CTAP_COORDINATE_SIZE);
+	security_key_cbor_put_unsigned(&writer, 2U);
+	security_key_cbor_put_bytes(&writer, salt_encrypted, salt_encrypted_length);
+	security_key_cbor_put_unsigned(&writer, 3U);
+	security_key_cbor_put_bytes(&writer, salt_authentication, salt_authentication_length);
+	if (request->protocol != 0U) {
+		security_key_cbor_put_unsigned(&writer, 4U);
+		security_key_cbor_put_unsigned(&writer, request->protocol);
+	}
+	if (request->silent) {
+		security_key_cbor_put_unsigned(&writer, 5U);
+		security_key_cbor_start_map(&writer, 1U);
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "up");
+		security_key_cbor_put_bool(&writer, false);
+	}
+	test_put_user_verification(&writer, request->user_verification, 6U);
+	zassert_ok(security_key_cbor_finish(&writer, &length));
+
+	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, test_request_buffer,
+			       1U + length);
+	status = test_answer(!request->silent);
+	*outputs_length = 0U;
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		zassert_true(test_find_bytes_after(test_hmac_secret_key,
+						   sizeof(test_hmac_secret_key), &encrypted,
+						   &encrypted_size));
+		zassert_ok(security_key_pin_protocol_decrypt(&test_platform.secret, encrypted,
+							     encrypted_size, outputs, 64U,
+							     outputs_length));
+		zassert_equal(*outputs_length, request->salts_size);
+	}
+
+	return status;
+}
+
+ZTEST_SUITE(security_key_extensions, NULL, client_pin_setup, residents_before, NULL, NULL);
+
+/** @verifies FR-14 */
+ZTEST(security_key_extensions, test_hmac_secret_outputs_are_stable_per_credential)
+{
+	static const uint32_t protocols[] = {0U, SECURITY_KEY_PIN_PROTOCOL_ONE,
+					     SECURITY_KEY_PIN_PROTOCOL_TWO};
+	static const uint8_t hmac_secret_true[] = {0x6b, 'h', 'm', 'a', 'c', '-', 's',
+						   'e',  'c', 'r', 'e', 't', 0xf5};
+	uint8_t salts[64];
+	uint8_t swapped[64];
+	uint8_t first[64];
+	uint8_t outputs[64];
+	size_t length = 0U;
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	uint8_t other[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	struct test_hmac_request request = {
+		.id = id, .salts = salts, .salts_size = 32U, .agree = true};
+
+	for (size_t index = 0U; index < sizeof(salts); index++) {
+		salts[index] = (uint8_t)index;
+		swapped[(index + 32U) % 64U] = (uint8_t)index;
+	}
+	test_register_extended(TEST_RELYING_PARTY, 0U, 0U, true, TEST_WITHOUT_TOKEN, id);
+	zassert_true(test_received_holds(hmac_secret_true, sizeof(hmac_secret_true)));
+	test_register_extended(TEST_RELYING_PARTY, 0U, 0U, true, TEST_WITHOUT_TOKEN, other);
+
+	zassert_equal(test_hmac_secret(&request, first, &length), SECURITY_KEY_CTAP_STATUS_OK);
+
+	/* The same salt gives the same output, with every protocol and a new secret. */
+	for (size_t index = 0U; index < ARRAY_SIZE(protocols); index++) {
+		request.protocol = protocols[index];
+		zassert_equal(test_hmac_secret(&request, outputs, &length),
+			      SECURITY_KEY_CTAP_STATUS_OK, "protocol %u", protocols[index]);
+		zassert_mem_equal(outputs, first, 32U, "protocol %u", protocols[index]);
+	}
+
+	/* Two salts: one output each, in their order. */
+	request.salts_size = 64U;
+	zassert_equal(test_hmac_secret(&request, outputs, &length), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_mem_equal(outputs, first, 32U);
+	(void)memcpy(first, outputs, sizeof(first));
+	request.salts = swapped;
+	zassert_equal(test_hmac_secret(&request, outputs, &length), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_mem_equal(outputs, &first[32], 32U);
+	zassert_mem_equal(&outputs[32], first, 32U);
+
+	/* Another credential, other outputs. */
+	request.id = other;
+	request.salts = salts;
+	zassert_equal(test_hmac_secret(&request, outputs, &length), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(memcmp(outputs, first, 32U) != 0);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_extensions, test_hmac_secret_depends_on_the_user_verification)
+{
+	uint8_t salts[32] = {0x5a};
+	uint8_t without[64];
+	uint8_t with[64];
+	size_t length = 0U;
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	struct test_hmac_request request = {
+		.id = id, .salts = salts, .salts_size = sizeof(salts), .agree = true};
+
+	test_register_extended(TEST_RELYING_PARTY, 0x01U, 0U, true, TEST_WITHOUT_TOKEN, id);
+	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+
+	zassert_equal(test_hmac_secret(&request, without, &length), SECURITY_KEY_CTAP_STATUS_OK);
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_GET_ASSERTION, TEST_RELYING_PARTY);
+	request.user_verification = TEST_WITH_TOKEN;
+	request.protocol = SECURITY_KEY_PIN_PROTOCOL_TWO;
+	zassert_equal(test_hmac_secret(&request, with, &length), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(memcmp(without, with, 32U) != 0, "CredRandomWithUV");
+
+	/* The discoverable credential too, without an allow list. */
+	request.id = NULL;
+	request.user_verification = TEST_WITHOUT_TOKEN;
+	zassert_equal(test_hmac_secret(&request, with, &length), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_mem_equal(with, without, 32U);
+}
+
+ZTEST(security_key_extensions, test_hmac_secret_refusals)
+{
+	uint8_t salts[48] = {0x11};
+	uint8_t outputs[64];
+	size_t length = 0U;
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	struct test_hmac_request request = {
+		.id = id, .salts = salts, .salts_size = 32U, .agree = true, .wrong_tag = true};
+
+	test_register_extended(TEST_RELYING_PARTY, 0U, 0U, true, TEST_WITHOUT_TOKEN, id);
+
+	/* After the user presence: a wrong saltAuth, salts of 48 bytes. */
+	zassert_equal(test_hmac_secret(&request, outputs, &length),
+		      SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID);
+	request.wrong_tag = false;
+	request.salts_size = sizeof(salts);
+	zassert_equal(test_hmac_secret(&request, outputs, &length),
+		      SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER);
+
+	/* Without the user presence: refused at once. */
+	request.salts_size = 32U;
+	request.silent = true;
+	zassert_equal(test_hmac_secret(&request, outputs, &length),
+		      SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_OPTION);
+
+	/* A secret of the previous power cycle. */
+	request.silent = false;
+	request.agree = false;
+	test_power_cycle();
+	zassert_equal(test_hmac_secret(&request, outputs, &length),
+		      SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_extensions, test_cred_protect_is_kept_and_enforced)
+{
+	static const uint8_t level_two[] = {0x6b, 'c', 'r', 'e', 'd', 'P', 'r',
+					    'o',  't', 'e', 'c', 't', 0x02};
+	static const uint8_t level_three[] = {0x0a, 0x03};
+	const struct test_management parties = {.relying_party = TEST_RELYING_PARTY};
+	uint8_t required[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	uint8_t with_list[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_MAKE_CREDENTIAL, TEST_RELYING_PARTY);
+	test_register_extended(TEST_RELYING_PARTY, 0x01U, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED,
+			       false, TEST_WITH_TOKEN, required);
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_MAKE_CREDENTIAL, TEST_RELYING_PARTY);
+	test_register_extended(TEST_RELYING_PARTY, 0x02U,
+			       SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL_WITH_ID_LIST, false,
+			       TEST_WITH_TOKEN, with_list);
+	zassert_true(test_received_holds(level_two, sizeof(level_two)));
+
+	/* Without the user verification: not discoverable, the required one not in a list. */
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+	test_send_get_assertion(TEST_RELYING_PARTY, required, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+	test_send_get_assertion(TEST_RELYING_PARTY, with_list, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK);
+
+	/* With it: both. */
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_GET_ASSERTION, TEST_RELYING_PARTY);
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITH_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_assertion_counts(2U));
+
+	/* The management gives the level. */
+	test_get_token_for(SECURITY_KEY_CTAP_PERMISSION_CREDENTIAL_MANAGEMENT, NULL);
+	zassert_equal(
+		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_BEGIN,
+			    &parties, TEST_WITH_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(
+		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_NEXT,
+			    NULL, TEST_WITHOUT_TOKEN),
+		SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_true(test_received_holds(level_three, sizeof(level_three)));
 }

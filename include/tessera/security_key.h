@@ -39,7 +39,9 @@ extern "C" {
  * A discoverable credential also keeps a record in the FIDO area of the secure element, with its
  * relying party and its user, for the authentications without an allow list and for the
  * credential management; the PIN and the settings are kept there too. authenticatorReset erases
- * them all, and the master secret with them.
+ * them all, and the master secret with them. The extensions credProtect and hmac-secret are
+ * answered: the level of credProtect is kept in the credential ID, and the secrets of
+ * hmac-secret are derived from it.
  * @{
  */
 

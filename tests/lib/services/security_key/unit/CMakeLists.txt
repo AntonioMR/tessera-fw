@@ -14,6 +14,7 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/fake_client_pin.c
   src/fake_credential.c
+  src/fake_hmac_secret.c
   src/fake_store.c
   src/test_cbor.c
   src/test_credential_management.c
@@ -23,5 +24,6 @@ target_sources(app PRIVATE
   src/test_ctap_request.c
   src/test_ctap_response.c
   src/test_ctaphid.c
+  src/test_extensions.c
   src/test_resident.c
 )

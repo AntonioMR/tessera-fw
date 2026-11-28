@@ -131,7 +131,9 @@ static enum security_key_ctap_status security_key_credential_management_metadata
 
 	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
 		status = security_key_credential_management_store(
-			context, security_key_resident_list(NULL, indices, &count));
+			context,
+			security_key_resident_list(NULL, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED,
+						   indices, &count));
 	}
 	if ((status == SECURITY_KEY_CTAP_STATUS_OK) &&
 	    (security_key_ctap_write_credentials_metadata(
@@ -218,9 +220,10 @@ security_key_credential_management_next_credential(struct security_key_ctap_cont
 
 	security_key_credential_management_user(&resident, &user);
 
-	return (security_key_ctap_write_managed_credential(&user, resident.id, sizeof(resident.id),
-							   public_key, total, result, result_size,
-							   result_length) == 0)
+	return (security_key_ctap_write_managed_credential(
+			&user, resident.id, sizeof(resident.id), public_key, total,
+			security_key_credential_protection(resident.id), result, result_size,
+			result_length) == 0)
 		       ? SECURITY_KEY_CTAP_STATUS_OK
 		       : SECURITY_KEY_CTAP_STATUS_OTHER;
 }
@@ -252,7 +255,9 @@ static enum security_key_ctap_status security_key_credential_management_relying_
 
 	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
 		status = security_key_credential_management_store(
-			context, security_key_resident_list(NULL, indices, &count));
+			context,
+			security_key_resident_list(NULL, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED,
+						   indices, &count));
 	}
 
 	enumeration->count = 0U;
@@ -318,6 +323,7 @@ static enum security_key_ctap_status security_key_credential_management_credenti
 		status = security_key_credential_management_store(
 			context,
 			security_key_resident_list(request->relying_party_id_hash,
+						   SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED,
 						   enumeration->indices, &enumeration->count));
 	}
 	if ((status == SECURITY_KEY_CTAP_STATUS_OK) && (enumeration->count == 0U)) {

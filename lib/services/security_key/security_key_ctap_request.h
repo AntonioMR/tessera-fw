@@ -99,6 +99,43 @@ struct security_key_ctap_user {
 	struct security_key_ctap_bytes display_name;
 };
 
+/** Longest saltEnc of hmac-secret: the IV of protocol two, then two salts. */
+#define SECURITY_KEY_CTAP_HMAC_SECRET_SALT_ENCRYPTED_SIZE_MAX (16U + 64U)
+
+/** Longest saltAuth of hmac-secret: the tag of protocol two. */
+#define SECURITY_KEY_CTAP_HMAC_SECRET_SALT_AUTHENTICATION_SIZE_MAX 32U
+
+/** Extension inputs of authenticatorMakeCredential that the service answers. */
+struct security_key_ctap_make_credential_extensions {
+	/** credProtect: SECURITY_KEY_CTAP_CRED_PROTECT_* level, 0 when absent or unknown. */
+	uint32_t cred_protect;
+	/** hmac-secret: true. */
+	bool hmac_secret;
+};
+
+/**
+ * The hmac-secret input of authenticatorGetAssertion (CTAP 2.1, section 12.5), copied: the next
+ * assertions of a series use it after the request is gone.
+ */
+struct security_key_ctap_hmac_secret_input {
+	/** The extension is present. */
+	bool present;
+	/** keyAgreement: the public key of the platform, 0x04, X, Y. */
+	uint8_t key_agreement[SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE];
+	/** saltEnc. */
+	uint8_t salt_encrypted[SECURITY_KEY_CTAP_HMAC_SECRET_SALT_ENCRYPTED_SIZE_MAX];
+	/** Size of saltEnc. */
+	size_t salt_encrypted_size;
+	/** saltAuth. */
+	uint8_t salt_authentication[SECURITY_KEY_CTAP_HMAC_SECRET_SALT_AUTHENTICATION_SIZE_MAX];
+	/** Size of saltAuth. */
+	size_t salt_authentication_size;
+	/** pinUvAuthProtocol: present. */
+	bool protocol_present;
+	/** pinUvAuthProtocol. */
+	uint32_t protocol;
+};
+
 /** Parameters of authenticatorMakeCredential. */
 struct security_key_ctap_make_credential {
 	/** clientDataHash, SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE bytes. */
@@ -299,5 +336,40 @@ security_key_ctap_decode_config(const uint8_t *parameters, size_t size,
 enum security_key_ctap_status security_key_ctap_decode_credential_management(
 	const uint8_t *parameters, size_t size,
 	struct security_key_ctap_credential_management *request);
+
+/**
+ * @brief Decode the extension inputs of authenticatorMakeCredential: credProtect and hmac-secret,
+ * the others skipped.
+ *
+ * A credProtect level other than 1 to 3 is ignored.
+ *
+ * @param extensions The extensions map of the request; NULL data when absent.
+ * @param[out] inputs Decoded inputs.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, or the status of the failure.
+ */
+enum security_key_ctap_status security_key_ctap_decode_make_credential_extensions(
+	const struct security_key_ctap_bytes *extensions,
+	struct security_key_ctap_make_credential_extensions *inputs);
+
+/**
+ * @brief Decode the extension inputs of authenticatorGetAssertion: hmac-secret, the others
+ * skipped.
+ *
+ * hmac-secret needs keyAgreement, saltEnc and saltAuth; saltEnc and saltAuth longer than the
+ * protocols give them are refused here, the rest after the user presence.
+ *
+ * @param extensions The extensions map of the request; NULL data when absent.
+ * @param[out] input Decoded and copied input.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                Decoded.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER A member of hmac-secret is absent.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER saltEnc or saltAuth too long, or a
+ *                                                    keyAgreement that is not a P-256 key.
+ * @retval other                                      The status of a CBOR failure.
+ */
+enum security_key_ctap_status security_key_ctap_decode_get_assertion_extensions(
+	const struct security_key_ctap_bytes *extensions,
+	struct security_key_ctap_hmac_secret_input *input);
 
 #endif /* TESSERA_SECURITY_KEY_CTAP_REQUEST_H_ */

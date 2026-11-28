@@ -17,6 +17,8 @@
 #include <zephyr/ztest.h>
 
 #include "fake_store.h"
+#include "security_key_credential.h"
+#include "security_key_ctap_codes.h"
 #include "security_key_ctap_request.h"
 #include "security_key_resident.h"
 #include "security_key_store.h"
@@ -275,20 +277,46 @@ ZTEST(security_key_resident, test_list_gives_the_latest_first)
 	const size_t second = test_save(0x01U, 0x02U);
 
 	(void)memset(relying_party_id_hash, 0x01, sizeof(relying_party_id_hash));
-	zassert_ok(security_key_resident_list(relying_party_id_hash, indices, &count));
+	zassert_ok(security_key_resident_list(
+		relying_party_id_hash, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED, indices, &count));
 	zassert_equal(count, 2U);
 	zassert_equal(indices[0], second);
 	zassert_equal(indices[1], first);
 
-	zassert_ok(security_key_resident_list(NULL, indices, &count));
+	zassert_ok(security_key_resident_list(NULL, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED,
+					      indices, &count));
 	zassert_equal(count, 3U);
 	zassert_equal(indices[0], second);
 	zassert_equal(indices[1], other);
 	zassert_equal(indices[2], first);
 
 	(void)memset(relying_party_id_hash, 0x03, sizeof(relying_party_id_hash));
-	zassert_ok(security_key_resident_list(relying_party_id_hash, indices, &count));
+	zassert_ok(security_key_resident_list(
+		relying_party_id_hash, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED, indices, &count));
 	zassert_equal(count, 0U);
+}
+
+ZTEST(security_key_resident, test_list_leaves_out_the_protected_credentials)
+{
+	struct security_key_resident protected_resident = test_resident(0x01U, 0x02U);
+	uint8_t indices[SECURITY_KEY_STORE_RECORD_COUNT];
+	size_t count = 0U;
+
+	(void)test_save(0x01U, 0x01U);
+	protected_resident.id[SECURITY_KEY_CREDENTIAL_ID_FLAGS] =
+		security_key_credential_protection_flags(SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED);
+	zassert_ok(security_key_resident_save(&protected_resident));
+
+	zassert_ok(security_key_resident_list(NULL, SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL,
+					      indices, &count));
+	zassert_equal(count, 1U);
+	zassert_equal(indices[0], 0U);
+	zassert_ok(security_key_resident_list(
+		NULL, SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL_WITH_ID_LIST, indices, &count));
+	zassert_equal(count, 1U);
+	zassert_ok(security_key_resident_list(NULL, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED,
+					      indices, &count));
+	zassert_equal(count, 2U);
 }
 
 ZTEST(security_key_resident, test_credentials_are_found_updated_and_deleted)
@@ -356,7 +384,9 @@ ZTEST(security_key_resident, test_errors_of_the_area_are_given)
 
 	fake_store.read_result = -EPERM;
 	zassert_equal(security_key_resident_read(0U, &resident), -EPERM);
-	zassert_equal(security_key_resident_list(NULL, indices, &count), -EPERM);
+	zassert_equal(security_key_resident_list(NULL, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED,
+						 indices, &count),
+		      -EPERM);
 	zassert_equal(security_key_resident_check_room(resident.relying_party_id_hash,
 						       resident.user_id, resident.user_id_size),
 		      -EPERM);
@@ -368,6 +398,8 @@ ZTEST(security_key_resident, test_errors_of_the_area_are_given)
 
 	/* A damaged record stops every scan. */
 	fake_store.records[3][TEST_OFFSET_STATE] = 0x7fU;
-	zassert_equal(security_key_resident_list(NULL, indices, &count), -EBADMSG);
+	zassert_equal(security_key_resident_list(NULL, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED,
+						 indices, &count),
+		      -EBADMSG);
 	zassert_equal(count, 0U);
 }

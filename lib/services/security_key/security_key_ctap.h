@@ -21,7 +21,8 @@
  * Commands answered: authenticatorGetInfo, authenticatorSelection, authenticatorClientPIN,
  * authenticatorConfig, authenticatorCredentialManagement, authenticatorReset, and
  * authenticatorMakeCredential, authenticatorGetAssertion and authenticatorGetNextAssertion of
- * discoverable and non-discoverable credentials, with a pinUvAuthToken or without one.
+ * discoverable and non-discoverable credentials, with a pinUvAuthToken or without one, and the
+ * extensions credProtect and hmac-secret.
  */
 
 #ifndef TESSERA_SECURITY_KEY_CTAP_H_
@@ -183,6 +184,10 @@ struct security_key_ctap_context {
 	struct security_key_ctap_enumeration enumeration;
 	/** Uptime when the interface was configured, in milliseconds. */
 	int64_t configured_ms;
+	/** Extension inputs of the last authenticatorMakeCredential. */
+	struct security_key_ctap_make_credential_extensions make_credential_extensions;
+	/** hmac-secret input of the last authenticatorGetAssertion, for its series too. */
+	struct security_key_ctap_hmac_secret_input hmac_secret;
 	/** Relying party of the request, opened while a step runs. */
 	struct security_key_credential_relying_party relying_party;
 	/** Authenticator data, then the client data hash: what the credential signs. */

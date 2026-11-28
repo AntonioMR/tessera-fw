@@ -28,6 +28,12 @@
  *   without the UP flag; otherwise after the user presence.
  * - **Discoverable credential IDs.** An ID with SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE is
  *   known only while its record is in the FIDO area: a deleted credential stops signing.
+ * - **credProtect.** The level asked for at the registration is kept in the flags of the ID. A
+ *   credential of userVerificationRequired needs the user verification, in a list too; one of
+ *   userVerificationOptionalWithCredentialIDList needs it without a list. A credential that does
+ *   not qualify is left out, as absent; numberOfCredentials counts those that qualify.
+ * - **hmac-secret.** Answered for every credential, after the user presence, in each assertion of
+ *   a series: the input is kept with the context.
  * - **authenticatorReset.** Within SECURITY_KEY_CTAP_RESET_WINDOW_MS of the configuration of the
  *   interface, after the user presence: the master secret is destroyed, the FIDO area erased, and
  *   the state of ClientPIN forgotten.
@@ -46,7 +52,7 @@
  * (authenticatorGetAssertion), 6.3 (authenticatorGetNextAssertion), 6.4 (authenticatorGetInfo),
  * 6.5 (authenticatorClientPIN), 6.6 (authenticatorReset), 6.8 (authenticatorCredentialManagement),
  * 6.9 (authenticatorSelection), 6.11 (authenticatorConfig) and 8 (message encoding and status
- * codes).
+ * codes), 12.1 (credProtect) and 12.5 (hmac-secret).
  */
 
 #include <errno.h>
@@ -66,6 +72,7 @@
 #include "security_key_ctap_codes.h"
 #include "security_key_ctap_request.h"
 #include "security_key_ctap_response.h"
+#include "security_key_hmac_secret.h"
 #include "security_key_resident.h"
 #include "security_key_store.h"
 
@@ -73,6 +80,8 @@
 enum security_key_ctap_info_key {
 	/** Versions of CTAP supported. */
 	SECURITY_KEY_CTAP_INFO_VERSIONS = 0x01,
+	/** Extensions supported. */
+	SECURITY_KEY_CTAP_INFO_EXTENSIONS = 0x02,
 	/** AAGUID. */
 	SECURITY_KEY_CTAP_INFO_AAGUID = 0x03,
 	/** Options. */
@@ -97,11 +106,19 @@ enum security_key_ctap_info_key {
 /** Flags of a new credential, kept in its ID. */
 #define SECURITY_KEY_CTAP_CREDENTIAL_FLAGS 0U
 
+/**
+ * Longest extension outputs in the authenticator data: {"hmac-secret": 80 bytes} of an assertion,
+ * 95 bytes, or {"credProtect": 3, "hmac-secret": true} of a registration.
+ */
+#define SECURITY_KEY_CTAP_EXTENSIONS_SIZE_MAX 96U
+
 BUILD_ASSERT(SECURITY_KEY_CTAP_AUTHENTICATOR_DATA_SIZE_MIN + SECURITY_KEY_CTAP_AAGUID_SIZE + 2U +
 			     SECURITY_KEY_CREDENTIAL_ID_SIZE + 77U +
+			     SECURITY_KEY_CTAP_EXTENSIONS_SIZE_MAX +
 			     SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE <=
 		     SECURITY_KEY_CTAP_SIGNED_DATA_SIZE_MAX,
-	     "Authenticator data of a new credential, a COSE key of 77 bytes, and the hash");
+	     "Authenticator data of a new credential, a COSE key of 77 bytes, the extensions, and "
+	     "the hash");
 
 /**
  * AAGUID of the Tessera badge, a random version 4 UUID drawn once for the model:
@@ -149,12 +166,17 @@ int security_key_ctap_write_info(size_t message_size_max,
 	struct security_key_cbor_writer writer;
 
 	security_key_cbor_writer_init(&writer, buffer, size);
-	security_key_cbor_start_map(&writer, 9U);
+	security_key_cbor_start_map(&writer, 10U);
 
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_INFO_VERSIONS);
 	security_key_cbor_start_array(&writer, 2U);
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "FIDO_2_0");
 	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "FIDO_2_1");
+
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_INFO_EXTENSIONS);
+	security_key_cbor_start_array(&writer, 2U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "credProtect");
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "hmac-secret");
 
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_INFO_AAGUID);
 	security_key_cbor_put_bytes(&writer, security_key_ctap_aaguid_bytes,
@@ -317,7 +339,8 @@ security_key_ctap_open_hash(struct security_key_ctap_context *context, const uin
 /**
  * @brief Find the first credential of a list that is on the badge, for the opened relying party.
  *
- * A discoverable credential counts only while its record is in the FIDO area.
+ * A discoverable credential counts only while its record is in the FIDO area, and a credential of
+ * userVerificationRequired only with the user verification.
  *
  * @param context Context, its relying party opened.
  * @param list Credential IDs.
@@ -340,7 +363,9 @@ security_key_ctap_find_listed(struct security_key_ctap_context *context,
 		int result;
 
 		if (!security_key_credential_is_known(&context->relying_party, id->data,
-						      id->size)) {
+						      id->size) ||
+		    (!context->user_verified && (security_key_credential_protection(id->data) ==
+						 SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED))) {
 			continue;
 		}
 		if ((id->data[SECURITY_KEY_CREDENTIAL_ID_FLAGS] &
@@ -509,6 +534,10 @@ security_key_ctap_start_make_credential(struct security_key_ctap_context *contex
 		return security_key_ctap_start_pin_probe(context);
 	}
 	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		status = security_key_ctap_decode_make_credential_extensions(
+			&request->extensions, &context->make_credential_extensions);
+	}
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
 		status = security_key_ctap_check_make_credential(request);
 	}
 	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
@@ -595,6 +624,10 @@ static void security_key_ctap_make_credential(struct security_key_ctap_context *
 	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
 	uint8_t public_key[SECURITY_KEY_CTAP_PUBLIC_KEY_SIZE];
 	uint8_t signature[SECURITY_KEY_CTAP_SIGNATURE_DER_SIZE_MAX];
+	uint8_t extensions[SECURITY_KEY_CTAP_EXTENSIONS_SIZE_MAX];
+	size_t extensions_length = 0U;
+	const struct security_key_ctap_make_credential_extensions *const inputs =
+		&context->make_credential_extensions;
 	const struct security_key_ctap_attested_credential credential = {
 		.id = id,
 		.id_size = sizeof(id),
@@ -612,18 +645,26 @@ static void security_key_ctap_make_credential(struct security_key_ctap_context *
 		return;
 	}
 
-	result = security_key_credential_create(&context->relying_party,
-						request->options.resident_key.value
-							? SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE
-							: SECURITY_KEY_CTAP_CREDENTIAL_FLAGS,
-						id, public_key);
+	result = security_key_credential_create(
+		&context->relying_party,
+		(uint8_t)((request->options.resident_key.value
+				   ? SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE
+				   : SECURITY_KEY_CTAP_CREDENTIAL_FLAGS) |
+			  security_key_credential_protection_flags(inputs->cred_protect)),
+		id, public_key);
+	if (result == 0) {
+		result = security_key_ctap_write_make_credential_extensions(
+			inputs->cred_protect, inputs->hmac_secret, extensions, sizeof(extensions),
+			&extensions_length);
+	}
 	if ((result == 0) && request->options.resident_key.value) {
 		result = security_key_ctap_save_resident(context, request, id);
 	}
 	if (result == 0) {
 		result = security_key_ctap_write_authenticator_data(
 			context->relying_party.id_hash, security_key_ctap_flags(context, true),
-			SECURITY_KEY_CTAP_SIGNATURE_COUNTER, &credential, NULL, 0U,
+			SECURITY_KEY_CTAP_SIGNATURE_COUNTER, &credential,
+			(extensions_length != 0U) ? extensions : NULL, extensions_length,
 			context->signed_data,
 			sizeof(context->signed_data) - SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE,
 			&data_length);
@@ -681,16 +722,39 @@ static void security_key_ctap_write_assertion(struct security_key_ctap_context *
 					      size_t response_size, size_t *response_length)
 {
 	uint8_t signature[SECURITY_KEY_CTAP_SIGNATURE_DER_SIZE_MAX];
+	uint8_t hmac_secret[SECURITY_KEY_HMAC_SECRET_OUTPUT_SIZE_MAX];
+	uint8_t extensions[SECURITY_KEY_CTAP_EXTENSIONS_SIZE_MAX];
+	size_t hmac_secret_length = 0U;
+	size_t extensions_length = 0U;
 	size_t data_length = 0U;
 	size_t signature_length = 0U;
 	size_t result_length = 0U;
-	int result;
+	enum security_key_ctap_status status;
+	int result = 0;
 
-	result = security_key_ctap_write_authenticator_data(
-		context->relying_party.id_hash, flags, SECURITY_KEY_CTAP_SIGNATURE_COUNTER, NULL,
-		NULL, 0U, context->signed_data,
-		sizeof(context->signed_data) - SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE,
-		&data_length);
+	if (context->hmac_secret.present) {
+		status = security_key_hmac_secret_compute(
+			&context->relying_party, id,
+			(flags & SECURITY_KEY_CTAP_FLAG_USER_VERIFIED) != 0U, &context->hmac_secret,
+			hmac_secret, &hmac_secret_length, &context->health);
+		if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+			security_key_credential_close(&context->relying_party);
+			security_key_ctap_status_only(status, response, response_length);
+			return;
+		}
+		result = security_key_ctap_write_get_assertion_extensions(
+			hmac_secret, hmac_secret_length, extensions, sizeof(extensions),
+			&extensions_length);
+	}
+
+	if (result == 0) {
+		result = security_key_ctap_write_authenticator_data(
+			context->relying_party.id_hash, flags, SECURITY_KEY_CTAP_SIGNATURE_COUNTER,
+			NULL, (extensions_length != 0U) ? extensions : NULL, extensions_length,
+			context->signed_data,
+			sizeof(context->signed_data) - SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE,
+			&data_length);
+	}
 	if (result == 0) {
 		(void)memcpy(&context->signed_data[data_length], client_data_hash,
 			     SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE);
@@ -839,8 +903,12 @@ security_key_ctap_start_discoverable(struct security_key_ctap_context *context, 
 	int result = 0;
 
 	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
-		result = security_key_resident_list(context->relying_party.id_hash,
-						    assertions->indices, &assertions->count);
+		/* Without the user verification, the credentials that do not need it only. */
+		result = security_key_resident_list(
+			context->relying_party.id_hash,
+			context->user_verified ? SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED
+					       : SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL,
+			assertions->indices, &assertions->count);
 		security_key_credential_close(&context->relying_party);
 		if (result != 0) {
 			status = security_key_ctap_failure(context, result);
@@ -901,7 +969,15 @@ security_key_ctap_start_get_assertion(struct security_key_ctap_context *context,
 			return SECURITY_KEY_CTAP_STEP_USER_PRESENCE;
 		}
 	}
-	if ((status == SECURITY_KEY_CTAP_STATUS_OK) && request->options.resident_key.present) {
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		status = security_key_ctap_decode_get_assertion_extensions(&request->extensions,
+									   &context->hmac_secret);
+	}
+	if ((status == SECURITY_KEY_CTAP_STATUS_OK) &&
+	    (request->options.resident_key.present ||
+	     (context->hmac_secret.present && request->options.user_presence.present &&
+	      !request->options.user_presence.value))) {
+		/* hmac-secret needs the user presence. */
 		status = SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_OPTION;
 	}
 	if ((status == SECURITY_KEY_CTAP_STATUS_OK) && request->options.user_verification.value) {

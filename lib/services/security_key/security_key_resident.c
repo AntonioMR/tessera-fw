@@ -510,13 +510,15 @@ int security_key_resident_delete(size_t index)
  * @brief List the discoverable credentials of a relying party, or all, the latest first.
  *
  * @param relying_party_id_hash rpIdHash, or NULL for every relying party.
+ * @param protection_max Highest credProtect level listed: a credential of a higher level is left
+ *        out.
  * @param[out] indices Indices of their records, SECURITY_KEY_STORE_RECORD_COUNT of room.
  * @param[out] count Number of credentials.
  *
  * @return 0, or an error of the top of this file.
  */
-int security_key_resident_list(const uint8_t *relying_party_id_hash, uint8_t *indices,
-			       size_t *count)
+int security_key_resident_list(const uint8_t *relying_party_id_hash, uint32_t protection_max,
+			       uint8_t *indices, size_t *count)
 {
 	struct security_key_resident resident;
 	uint32_t sequences[SECURITY_KEY_STORE_RECORD_COUNT];
@@ -533,9 +535,10 @@ int security_key_resident_list(const uint8_t *relying_party_id_hash, uint8_t *in
 			*count = 0U;
 			return result;
 		}
-		if ((relying_party_id_hash != NULL) &&
-		    (memcmp(resident.relying_party_id_hash, relying_party_id_hash,
-			    sizeof(resident.relying_party_id_hash)) != 0)) {
+		if (((relying_party_id_hash != NULL) &&
+		     (memcmp(resident.relying_party_id_hash, relying_party_id_hash,
+			     sizeof(resident.relying_party_id_hash)) != 0)) ||
+		    (security_key_credential_protection(resident.id) > protection_max)) {
 			continue;
 		}
 

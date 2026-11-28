@@ -18,7 +18,9 @@
 #include <zephyr/ztest.h>
 
 #include "fake_client_pin.h"
+#include "fake_hmac_secret.h"
 #include "fake_store.h"
+#include "management_vectors.h"
 #include "security_key_resident.h"
 #include "security_key_store.h"
 #include "fake_credential.h"
@@ -56,6 +58,10 @@ struct test_request {
 	bool enterprise_attestation;
 	/* Write user.name "user" and user.displayName "User". */
 	bool user_names;
+	/* MakeCredential: credProtect level, 0 to leave it out. */
+	uint32_t cred_protect;
+	/* MakeCredential: "hmac-secret": true. GetAssertion: an hmac-secret input. */
+	bool hmac_secret;
 	/* Write pinUvAuthParam. */
 	bool pin_auth;
 	/* Write pinUvAuthParam empty: the probe of a platform. */
@@ -167,9 +173,10 @@ static void test_write_make_credential(const struct test_request *request)
 	static const uint8_t hash[SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE] = {0xc0};
 	static const uint8_t user[] = {0x01};
 	struct security_key_cbor_writer writer;
+	const bool extensions = (request->cred_protect != 0U) || request->hmac_secret;
 	const size_t count = 5U + ((request->id_count != 0U) ? 1U : 0U) +
 			     (request->pin_auth ? 1U : 0U) + (request->pin_protocol ? 1U : 0U) +
-			     (request->enterprise_attestation ? 1U : 0U);
+			     (request->enterprise_attestation ? 1U : 0U) + (extensions ? 1U : 0U);
 
 	test_request_buffer[0] = SECURITY_KEY_CTAP_COMMAND_MAKE_CREDENTIAL;
 	security_key_cbor_writer_init(&writer, &test_request_buffer[1],
@@ -203,6 +210,19 @@ static void test_write_make_credential(const struct test_request *request)
 		security_key_cbor_put_unsigned(&writer, 5U);
 		test_put_list(&writer, request);
 	}
+	if (extensions) {
+		security_key_cbor_put_unsigned(&writer, 6U);
+		security_key_cbor_start_map(&writer, ((request->cred_protect != 0U) ? 1U : 0U) +
+							     (request->hmac_secret ? 1U : 0U));
+		if (request->cred_protect != 0U) {
+			SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "credProtect");
+			security_key_cbor_put_unsigned(&writer, request->cred_protect);
+		}
+		if (request->hmac_secret) {
+			SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "hmac-secret");
+			security_key_cbor_put_bool(&writer, true);
+		}
+	}
 	security_key_cbor_put_unsigned(&writer, 7U);
 	test_put_options(&writer, request);
 	test_put_pin_auth(&writer, request, 8U);
@@ -223,8 +243,10 @@ static void test_write_get_assertion(const struct test_request *request)
 {
 	static const uint8_t hash[SECURITY_KEY_CTAP_CLIENT_DATA_HASH_SIZE] = {0xd0};
 	struct security_key_cbor_writer writer;
+	static const uint8_t bytes[48] = {0x44};
 	const size_t count = 3U + ((request->id_count != 0U) ? 1U : 0U) +
-			     (request->pin_auth ? 1U : 0U) + (request->pin_protocol ? 1U : 0U);
+			     (request->pin_auth ? 1U : 0U) + (request->pin_protocol ? 1U : 0U) +
+			     (request->hmac_secret ? 1U : 0U);
 
 	test_request_buffer[0] = SECURITY_KEY_CTAP_COMMAND_GET_ASSERTION;
 	security_key_cbor_writer_init(&writer, &test_request_buffer[1],
@@ -237,6 +259,26 @@ static void test_write_get_assertion(const struct test_request *request)
 	if (request->id_count != 0U) {
 		security_key_cbor_put_unsigned(&writer, 3U);
 		test_put_list(&writer, request);
+	}
+	if (request->hmac_secret) {
+		security_key_cbor_put_unsigned(&writer, 4U);
+		security_key_cbor_start_map(&writer, 1U);
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "hmac-secret");
+		security_key_cbor_start_map(&writer, 3U);
+		security_key_cbor_put_unsigned(&writer, 1U);
+		security_key_cbor_start_map(&writer, 4U);
+		security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE);
+		security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_KEY_TYPE_EC2);
+		security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_CURVE);
+		security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_CURVE_P256);
+		security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_X);
+		security_key_cbor_put_bytes(&writer, bytes, SECURITY_KEY_CTAP_COORDINATE_SIZE);
+		security_key_cbor_put_integer(&writer, SECURITY_KEY_CTAP_COSE_Y);
+		security_key_cbor_put_bytes(&writer, bytes, SECURITY_KEY_CTAP_COORDINATE_SIZE);
+		security_key_cbor_put_unsigned(&writer, 2U);
+		security_key_cbor_put_bytes(&writer, bytes, sizeof(bytes));
+		security_key_cbor_put_unsigned(&writer, 3U);
+		security_key_cbor_put_bytes(&writer, bytes, SECURITY_KEY_CTAP_COORDINATE_SIZE);
 	}
 	security_key_cbor_put_unsigned(&writer, 5U);
 	test_put_options(&writer, request);
@@ -306,19 +348,23 @@ static void test_relying_party_hash(uint8_t *hash)
 }
 
 /**
- * @brief Save a discoverable credential of "example.com", known to the fake credentials.
+ * @brief Save a discoverable credential of "example.com" of a credProtect level, known to the
+ * fake credentials.
  *
  * @param user Byte of its user.id; its ID is the created ID with this byte last and the
  *        discoverable flag.
+ * @param level credProtect level, 0 for the default.
  * @param[out] id Its ID.
  */
-static void test_save_resident(uint8_t user, uint8_t *id)
+static void test_save_protected_resident(uint8_t user, uint32_t level, uint8_t *id)
 {
 	struct security_key_resident resident = {0};
 	const struct security_key_ctap_bytes name = {.data = (const uint8_t *)"user", .size = 4U};
 
 	(void)memcpy(resident.id, fake_credential_created_id, sizeof(resident.id));
-	resident.id[SECURITY_KEY_CREDENTIAL_ID_FLAGS] = SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE;
+	resident.id[SECURITY_KEY_CREDENTIAL_ID_FLAGS] =
+		SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE |
+		security_key_credential_protection_flags(level);
 	resident.id[sizeof(resident.id) - 1U] = user;
 	test_relying_party_hash(resident.relying_party_id_hash);
 	resident.user_id[0] = user;
@@ -327,6 +373,37 @@ static void test_save_resident(uint8_t user, uint8_t *id)
 	zassert_ok(security_key_resident_save(&resident));
 	fake_credential_know(resident.id);
 	(void)memcpy(id, resident.id, sizeof(resident.id));
+}
+
+/**
+ * @brief Save a discoverable credential of "example.com" of the default credProtect level.
+ *
+ * @param user Byte of its user.id.
+ * @param[out] id Its ID.
+ */
+static void test_save_resident(uint8_t user, uint8_t *id)
+{
+	test_save_protected_resident(user, 0U, id);
+}
+
+/**
+ * @brief Tell whether the response holds some bytes.
+ *
+ * @param bytes Bytes.
+ * @param size Number of bytes.
+ *
+ * @retval true  Found.
+ * @retval false Not found.
+ */
+static bool test_response_contains(const uint8_t *bytes, size_t size)
+{
+	for (size_t offset = 0U; (offset + size) <= test_response_length; offset++) {
+		if (memcmp(&test_response[offset], bytes, size) == 0) {
+			return true;
+		}
+	}
+
+	return false;
 }
 
 /**
@@ -362,6 +439,7 @@ static void commands_before(void *fixture)
 	security_key_ctap_init(&test_context, sizeof(test_response));
 	fake_credential_reset();
 	fake_client_pin_reset();
+	fake_hmac_secret_reset();
 	fake_store_reset();
 	test_response_length = 0U;
 }
@@ -1147,4 +1225,172 @@ ZTEST(security_key_ctap_commands, test_reset_is_refused_outside_its_window_or_on
 	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
 	test_assert_status(SECURITY_KEY_CTAP_STATUS_OTHER);
 	zassert_equal(test_context.health, SECURITY_KEY_CTAP_HEALTH_UNCHANGED);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_registration_keeps_and_answers_its_extensions)
+{
+	struct test_request request = test_valid();
+
+	request.cred_protect = SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED;
+	request.hmac_secret = true;
+
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(
+		fake_credential.created_flags,
+		security_key_credential_protection_flags(SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED));
+	zassert_equal(test_response[TEST_REGISTRATION_FLAGS],
+		      SECURITY_KEY_CTAP_FLAG_USER_PRESENT |
+			      SECURITY_KEY_CTAP_FLAG_ATTESTED_CREDENTIAL |
+			      SECURITY_KEY_CTAP_FLAG_EXTENSIONS);
+	zassert_true(test_response_contains(management_vector_make_credential_extensions,
+					    sizeof(management_vector_make_credential_extensions)));
+
+	/* No extension asked for: no output, no ED flag. */
+	request.cred_protect = 0U;
+	request.hmac_secret = false;
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	zassert_equal(test_response[TEST_REGISTRATION_FLAGS],
+		      SECURITY_KEY_CTAP_FLAG_USER_PRESENT |
+			      SECURITY_KEY_CTAP_FLAG_ATTESTED_CREDENTIAL);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_hmac_secret_is_answered_after_the_user)
+{
+	static const uint8_t output[FAKE_HMAC_SECRET_OUTPUT_SIZE] = {
+		[0 ... FAKE_HMAC_SECRET_OUTPUT_SIZE - 1U] = 0xe5};
+	struct test_request request = test_valid();
+
+	fake_credential_know(fake_credential_created_id);
+	request.ids[0] = fake_credential_created_id;
+	request.id_count = 1U;
+	request.hmac_secret = true;
+
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	zassert_equal(fake_hmac_secret.count, 0U, "after the user presence");
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(fake_hmac_secret.count, 1U);
+	zassert_false(fake_hmac_secret.user_verified);
+	zassert_equal(fake_hmac_secret.salt_encrypted_size, 48U);
+	zassert_equal(test_response[TEST_ASSERTION_FLAGS],
+		      SECURITY_KEY_CTAP_FLAG_USER_PRESENT | SECURITY_KEY_CTAP_FLAG_EXTENSIONS);
+	zassert_true(test_response_contains(output, sizeof(output)));
+
+	/* With a token: CredRandomWithUV. */
+	request.pin_auth = true;
+	request.pin_protocol = true;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	zassert_true(fake_hmac_secret.user_verified);
+
+	/* Its refusal, after the user presence. */
+	fake_hmac_secret.status = SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_PIN_AUTH_INVALID);
+
+	/* hmac-secret needs the user presence. */
+	request.user_presence_false = true;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_UNSUPPORTED_OPTION);
+	zassert_equal(fake_hmac_secret.count, 3U);
+}
+
+ZTEST(security_key_ctap_commands, test_hmac_secret_follows_the_series)
+{
+	static const uint8_t next[] = {SECURITY_KEY_CTAP_COMMAND_GET_NEXT_ASSERTION};
+	struct test_request request = test_valid();
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	test_save_resident(0x01U, id);
+	test_save_resident(0x02U, id);
+	request.hmac_secret = true;
+
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+
+	/* The next request replaces the request buffer: the input was copied. */
+	(void)memset(test_request_buffer, 0, sizeof(test_request_buffer));
+	(void)security_key_ctap_start(&test_context, next, sizeof(next), test_response,
+				      sizeof(test_response), &test_response_length);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(fake_hmac_secret.count, 2U);
+	zassert_equal(fake_hmac_secret.salt_encrypted_size, 48U);
+}
+
+/** @verifies FR-14 */
+ZTEST(security_key_ctap_commands, test_cred_protect_leaves_out_what_does_not_qualify)
+{
+	struct test_request request = test_valid();
+	uint8_t required[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	uint8_t with_list[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+	uint8_t optional[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	test_save_protected_resident(0x03U, SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED, required);
+	test_save_protected_resident(0x02U, SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL_WITH_ID_LIST,
+				     with_list);
+	request.user_presence_false = true;
+
+	/* Without a list or the user verification: none of these qualifies. */
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+
+	/* An optional one: the only one counted. */
+	test_save_protected_resident(0x01U, SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL, optional);
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_mem_equal(fake_credential.signed_id, optional, sizeof(optional));
+	zassert_not_equal(test_response[test_response_length - 2U], 0x05U, "one counted");
+
+	/* With the user verification: all three. */
+	request.pin_auth = true;
+	request.pin_protocol = true;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	zassert_equal(test_response[test_response_length - 2U], 0x05U);
+	zassert_equal(test_response[test_response_length - 1U], 3U);
+
+	/* In an allow list, without the user verification: the required one is left out. */
+	request.pin_auth = false;
+	request.pin_protocol = false;
+	request.ids[0] = required;
+	request.id_count = 1U;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+	request.ids[0] = with_list;
+	test_write_get_assertion(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_RESPOND);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
+
+	/* In an exclude list: the required one excludes with the user verification only. */
+	request.user_presence_false = false;
+	request.ids[0] = required;
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK, "a new credential");
+	request.pin_auth = true;
+	request.pin_protocol = true;
+	test_write_make_credential(&request);
+	zassert_equal(test_start(), SECURITY_KEY_CTAP_STEP_USER_PRESENCE);
+	test_continue(SECURITY_KEY_CTAP_PRESENCE_CONFIRMED);
+	test_assert_status(SECURITY_KEY_CTAP_STATUS_CREDENTIAL_EXCLUDED);
 }

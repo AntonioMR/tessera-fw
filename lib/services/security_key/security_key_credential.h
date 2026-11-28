@@ -22,11 +22,15 @@
  * - **Credential key.** HKDF-SHA-256 on the nRF52840, from the seed, with the nonce of the
  *   credential as the salt and the information "Tessera FIDO2 credential key": a P-256 key pair,
  *   whose private key never leaves the RAM of the request.
- * - **Credential ID**, SECURITY_KEY_CREDENTIAL_ID_SIZE bytes: version, flags, nonce (16 random
- *   bytes) and a tag, the first 16 bytes of HMAC-SHA-256 of the version, the flags and the nonce
- *   with the MAC key of the relying party, HKDF-SHA-256 of the seed with the information
- *   "Tessera FIDO2 credential id". The tag recognises the credentials of this badge for this
- *   relying party: the ID of another relying party, or a forged one, does not check.
+ * - **CredRandom of hmac-secret.** HKDF-SHA-256 of the seed, with the nonce as the salt and the
+ *   information "Tessera FIDO2 hmac-secret with UV" or "... without UV": 32 bytes per credential,
+ *   derived again for each assertion, never kept.
+ * - **Credential ID**, SECURITY_KEY_CREDENTIAL_ID_SIZE bytes: version, flags (discoverable, and
+ *   the credProtect level), nonce (16 random bytes) and a tag, the first 16 bytes of HMAC-SHA-256
+ * of the version, the flags and the nonce with the MAC key of the relying party, HKDF-SHA-256 of
+ * the seed with the information "Tessera FIDO2 credential id". The tag recognises the credentials
+ * of this badge for this relying party: the ID of another relying party, or a forged one, does not
+ * check.
  *
  * Errors: -EPERM when the unit cannot hold credentials (not paired with its secure element, or
  * not configured for the symmetric key slots), -EIO when the secure element fails, -EBADMSG when
@@ -41,6 +45,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "security_key_ctap_codes.h"
 #include "security_key_ctap_response.h"
 
 /** Symmetric key slot of the secure element that holds the master secret. */
@@ -74,6 +79,15 @@
  */
 #define SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE 0x01U
 
+/** First bit of the credProtect level in the flags of a credential ID. */
+#define SECURITY_KEY_CREDENTIAL_FLAG_PROTECTION_SHIFT 1U
+
+/** Bits of the credProtect level in the flags: 0 for the default, else 1 to 3. */
+#define SECURITY_KEY_CREDENTIAL_FLAG_PROTECTION_MASK 0x06U
+
+/** Size of a salt of hmac-secret, and of an output. */
+#define SECURITY_KEY_CREDENTIAL_HMAC_SECRET_SALT_SIZE 32U
+
 /** Size of a credential ID: version, flags, nonce and tag. */
 #define SECURITY_KEY_CREDENTIAL_ID_SIZE                                                            \
 	(2U + SECURITY_KEY_CREDENTIAL_NONCE_SIZE + SECURITY_KEY_CREDENTIAL_TAG_SIZE)
@@ -89,6 +103,35 @@ struct security_key_credential_relying_party {
 	/** Opened: the seed and the MAC key are valid. */
 	bool open;
 };
+
+/**
+ * @brief Flags of a credential ID for its credProtect level.
+ *
+ * @param level SECURITY_KEY_CTAP_CRED_PROTECT_* level, or 0 for the default.
+ *
+ * @return Flags.
+ */
+static inline uint8_t security_key_credential_protection_flags(uint32_t level)
+{
+	return (uint8_t)((level << SECURITY_KEY_CREDENTIAL_FLAG_PROTECTION_SHIFT) &
+			 SECURITY_KEY_CREDENTIAL_FLAG_PROTECTION_MASK);
+}
+
+/**
+ * @brief credProtect level of a credential: from the flags of its ID.
+ *
+ * @param id Credential ID, SECURITY_KEY_CREDENTIAL_ID_SIZE bytes.
+ *
+ * @return SECURITY_KEY_CTAP_CRED_PROTECT_* level: userVerificationOptional for the default.
+ */
+static inline uint32_t security_key_credential_protection(const uint8_t *id)
+{
+	const uint32_t level = ((uint32_t)id[SECURITY_KEY_CREDENTIAL_ID_FLAGS] &
+				SECURITY_KEY_CREDENTIAL_FLAG_PROTECTION_MASK) >>
+			       SECURITY_KEY_CREDENTIAL_FLAG_PROTECTION_SHIFT;
+
+	return (level == 0U) ? SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL : level;
+}
 
 /**
  * @brief Open a relying party: hash its identifier, make the master secret if the secure element
@@ -170,6 +213,25 @@ int security_key_credential_create(
 int security_key_credential_public_key(
 	const struct security_key_credential_relying_party *relying_party, const uint8_t *id,
 	uint8_t *public_key);
+
+/**
+ * @brief Compute the outputs of hmac-secret: HMAC-SHA-256 of each salt with CredRandomWithUV or
+ * CredRandomWithoutUV of a credential.
+ *
+ * @param relying_party Opened relying party.
+ * @param id Credential ID, known to the relying party (security_key_credential_is_known()).
+ * @param user_verified The user is verified: CredRandomWithUV, else CredRandomWithoutUV.
+ * @param salts One or two salts of SECURITY_KEY_CREDENTIAL_HMAC_SECRET_SALT_SIZE bytes.
+ * @param size Size of the salts.
+ * @param[out] outputs One output per salt, in the same order, size bytes.
+ *
+ * @retval 0       Computed.
+ * @retval -EINVAL An unknown credential ID, or salts of another size.
+ * @retval -EIO    The key derivation or the HMAC fails.
+ */
+int security_key_credential_hmac_secret(
+	const struct security_key_credential_relying_party *relying_party, const uint8_t *id,
+	bool user_verified, const uint8_t *salts, size_t size, uint8_t *outputs);
 
 /**
  * @brief Destroy the master secret: every credential made so far stops being known. The next

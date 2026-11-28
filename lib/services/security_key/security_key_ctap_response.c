@@ -75,6 +75,8 @@ enum security_key_ctap_management_result_key {
 	SECURITY_KEY_CTAP_MANAGEMENT_PUBLIC_KEY = 0x08,
 	/** totalCredentials. */
 	SECURITY_KEY_CTAP_MANAGEMENT_TOTAL_CREDENTIALS = 0x09,
+	/** credProtect. */
+	SECURITY_KEY_CTAP_MANAGEMENT_CRED_PROTECT = 0x0A,
 };
 
 /** Key of the COSE key of the authenticator in a ClientPIN result. */
@@ -569,14 +571,15 @@ int security_key_ctap_write_managed_relying_party(const uint8_t *relying_party_i
  * @brief Write the result of enumerateCredentialsBegin or enumerateCredentialsGetNextCredential,
  * without the status byte.
  *
- * {6: user, 7: {"id": credential ID, "type": "public-key"}, 8: COSE key, 9: totalCredentials},
- * totalCredentials when given.
+ * {6: user, 7: {"id": credential ID, "type": "public-key"}, 8: COSE key, 9: totalCredentials,
+ * 10: credProtect}, totalCredentials when given.
  *
  * @param user User of the credential.
  * @param credential_id Credential ID.
  * @param credential_id_size Size of the credential ID.
  * @param public_key Public key: 0x04, X, Y.
  * @param total totalCredentials, 0 to leave it out.
+ * @param cred_protect credProtect level of the credential.
  * @param[out] buffer Buffer.
  * @param size Size of the buffer.
  * @param[out] length Length of the result.
@@ -587,13 +590,13 @@ int security_key_ctap_write_managed_relying_party(const uint8_t *relying_party_i
 int security_key_ctap_write_managed_credential(const struct security_key_ctap_user_entity *user,
 					       const uint8_t *credential_id,
 					       size_t credential_id_size, const uint8_t *public_key,
-					       size_t total, uint8_t *buffer, size_t size,
-					       size_t *length)
+					       size_t total, uint32_t cred_protect, uint8_t *buffer,
+					       size_t size, size_t *length)
 {
 	struct security_key_cbor_writer writer;
 
 	security_key_cbor_writer_init(&writer, buffer, size);
-	security_key_cbor_start_map(&writer, (total != 0U) ? 4U : 3U);
+	security_key_cbor_start_map(&writer, (total != 0U) ? 5U : 4U);
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_USER);
 	security_key_ctap_put_user(&writer, user);
 	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_CREDENTIAL_ID);
@@ -605,6 +608,74 @@ int security_key_ctap_write_managed_credential(const struct security_key_ctap_us
 					       SECURITY_KEY_CTAP_MANAGEMENT_TOTAL_CREDENTIALS);
 		security_key_cbor_put_unsigned(&writer, total);
 	}
+	security_key_cbor_put_unsigned(&writer, SECURITY_KEY_CTAP_MANAGEMENT_CRED_PROTECT);
+	security_key_cbor_put_unsigned(&writer, cred_protect);
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the extension outputs of authenticatorMakeCredential, the extensions of the
+ * authenticator data.
+ *
+ * {"credProtect": level, "hmac-secret": true}, each when asked for.
+ *
+ * @param cred_protect credProtect level asked for, 0 to leave it out.
+ * @param hmac_secret hmac-secret was asked for.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the map: 0 when no output is asked for.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The map does not fit.
+ */
+int security_key_ctap_write_make_credential_extensions(uint32_t cred_protect, bool hmac_secret,
+						       uint8_t *buffer, size_t size, size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	if ((cred_protect == 0U) && !hmac_secret) {
+		*length = 0U;
+		return 0;
+	}
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer,
+				    ((cred_protect != 0U) ? 1U : 0U) + (hmac_secret ? 1U : 0U));
+	if (cred_protect != 0U) {
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "credProtect");
+		security_key_cbor_put_unsigned(&writer, cred_protect);
+	}
+	if (hmac_secret) {
+		SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "hmac-secret");
+		security_key_cbor_put_bool(&writer, true);
+	}
+
+	return security_key_cbor_finish(&writer, length);
+}
+
+/**
+ * @brief Write the extension outputs of an assertion: {"hmac-secret": encrypted outputs}.
+ *
+ * @param hmac_secret Encrypted outputs of hmac-secret.
+ * @param hmac_secret_size Size of the encrypted outputs.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the map.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The map does not fit.
+ */
+int security_key_ctap_write_get_assertion_extensions(const uint8_t *hmac_secret,
+						     size_t hmac_secret_size, uint8_t *buffer,
+						     size_t size, size_t *length)
+{
+	struct security_key_cbor_writer writer;
+
+	security_key_cbor_writer_init(&writer, buffer, size);
+	security_key_cbor_start_map(&writer, 1U);
+	SECURITY_KEY_CBOR_PUT_TEXT_LITERAL(&writer, "hmac-secret");
+	security_key_cbor_put_bytes(&writer, hmac_secret, hmac_secret_size);
 
 	return security_key_cbor_finish(&writer, length);
 }

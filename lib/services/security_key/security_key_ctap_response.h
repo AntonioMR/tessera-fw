@@ -227,14 +227,15 @@ int security_key_ctap_write_managed_relying_party(const uint8_t *relying_party_i
  * @brief Write the result of enumerateCredentialsBegin or enumerateCredentialsGetNextCredential,
  * without the status byte.
  *
- * {6: user, 7: {"id": credential ID, "type": "public-key"}, 8: COSE key, 9: totalCredentials},
- * totalCredentials when given.
+ * {6: user, 7: {"id": credential ID, "type": "public-key"}, 8: COSE key, 9: totalCredentials,
+ * 10: credProtect}, totalCredentials when given.
  *
  * @param user User of the credential.
  * @param credential_id Credential ID.
  * @param credential_id_size Size of the credential ID.
  * @param public_key Public key: 0x04, X, Y.
  * @param total totalCredentials, 0 to leave it out.
+ * @param cred_protect credProtect level of the credential.
  * @param[out] buffer Buffer.
  * @param size Size of the buffer.
  * @param[out] length Length of the result.
@@ -245,8 +246,43 @@ int security_key_ctap_write_managed_relying_party(const uint8_t *relying_party_i
 int security_key_ctap_write_managed_credential(const struct security_key_ctap_user_entity *user,
 					       const uint8_t *credential_id,
 					       size_t credential_id_size, const uint8_t *public_key,
-					       size_t total, uint8_t *buffer, size_t size,
-					       size_t *length);
+					       size_t total, uint32_t cred_protect, uint8_t *buffer,
+					       size_t size, size_t *length);
+
+/**
+ * @brief Write the extension outputs of authenticatorMakeCredential, the extensions of the
+ * authenticator data.
+ *
+ * {"credProtect": level, "hmac-secret": true}, each when asked for.
+ *
+ * @param cred_protect credProtect level asked for, 0 to leave it out.
+ * @param hmac_secret hmac-secret was asked for.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the map: 0 when no output is asked for.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The map does not fit.
+ */
+int security_key_ctap_write_make_credential_extensions(uint32_t cred_protect, bool hmac_secret,
+						       uint8_t *buffer, size_t size,
+						       size_t *length);
+
+/**
+ * @brief Write the extension outputs of an assertion: {"hmac-secret": encrypted outputs}.
+ *
+ * @param hmac_secret Encrypted outputs of hmac-secret.
+ * @param hmac_secret_size Size of the encrypted outputs.
+ * @param[out] buffer Buffer.
+ * @param size Size of the buffer.
+ * @param[out] length Length of the map.
+ *
+ * @retval 0       Success.
+ * @retval -ENOMEM The map does not fit.
+ */
+int security_key_ctap_write_get_assertion_extensions(const uint8_t *hmac_secret,
+						     size_t hmac_secret_size, uint8_t *buffer,
+						     size_t size, size_t *length);
 
 /**
  * @brief Write the result of the ClientPIN subcommand getKeyAgreement, without the status byte.

@@ -1225,3 +1225,251 @@ enum security_key_ctap_status security_key_ctap_decode_credential_management(
 		outer.subcommand_parameters.data, outer.subcommand_parameters.size,
 		security_key_ctap_request_management_entry, request);
 }
+
+/** Keys of the hmac-secret input of authenticatorGetAssertion. */
+enum security_key_ctap_hmac_secret_key {
+	/** keyAgreement. */
+	SECURITY_KEY_CTAP_HMAC_SECRET_KEY_AGREEMENT = 0x01,
+	/** saltEnc. */
+	SECURITY_KEY_CTAP_HMAC_SECRET_SALT_ENCRYPTED = 0x02,
+	/** saltAuth. */
+	SECURITY_KEY_CTAP_HMAC_SECRET_SALT_AUTHENTICATION = 0x03,
+	/** pinUvAuthProtocol. */
+	SECURITY_KEY_CTAP_HMAC_SECRET_PROTOCOL = 0x04,
+};
+
+/**
+ * @brief Decode a map with text keys from its bytes: the extensions of a request.
+ *
+ * @param map The bytes of the map.
+ * @param member Decodes the value of a member, or skips it: called with the key.
+ * @param context Context of the function.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, or the status of the failure.
+ */
+static enum security_key_ctap_status security_key_ctap_request_extension_map(
+	const struct security_key_ctap_bytes *map,
+	enum security_key_ctap_status (*member)(zcbor_state_t *state,
+						const struct zcbor_string *key, void *context),
+	void *context)
+{
+	ZCBOR_STATE_D(state, SECURITY_KEY_CTAP_REQUEST_BACKUP_COUNT, map->data, map->size, 1, 0);
+
+	return security_key_ctap_request_text_map(state, member, context);
+}
+
+/**
+ * @brief Decode a member of the extensions of authenticatorMakeCredential.
+ *
+ * @param state Decoding state.
+ * @param key Key of the member.
+ * @param context The inputs, struct security_key_ctap_make_credential_extensions.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK or the status of the failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_make_credential_extension(zcbor_state_t *state,
+						    const struct zcbor_string *key, void *context)
+{
+	struct security_key_ctap_make_credential_extensions *const inputs = context;
+	uint32_t level = 0U;
+
+	if (SECURITY_KEY_CTAP_REQUEST_TEXT_IS(key, "credProtect")) {
+		if (!zcbor_uint32_decode(state, &level)) {
+			return security_key_ctap_request_error(state);
+		}
+		inputs->cred_protect = ((level >= SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL) &&
+					(level <= SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED))
+					       ? level
+					       : 0U;
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	}
+	if (SECURITY_KEY_CTAP_REQUEST_TEXT_IS(key, "hmac-secret")) {
+		if (!zcbor_bool_decode(state, &inputs->hmac_secret)) {
+			return security_key_ctap_request_error(state);
+		}
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	}
+
+	return security_key_ctap_request_skip(state);
+}
+
+/**
+ * @brief Copy a byte string, refused when longer than its room.
+ *
+ * @param state Decoding state.
+ * @param[out] copy Copy.
+ * @param room Size of the copy.
+ * @param[out] size Size of the byte string.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, INVALID_PARAMETER for a longer one, or the status of the
+ *         failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_copy(zcbor_state_t *state, uint8_t *copy, size_t room, size_t *size)
+{
+	struct security_key_ctap_bytes bytes = {0};
+	const enum security_key_ctap_status status = security_key_ctap_request_bytes(state, &bytes);
+
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
+	}
+	if (bytes.size > room) {
+		return SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER;
+	}
+	(void)memcpy(copy, bytes.data, bytes.size);
+	*size = bytes.size;
+
+	return SECURITY_KEY_CTAP_STATUS_OK;
+}
+
+/**
+ * @brief Decode the hmac-secret input of authenticatorGetAssertion: a map with integer keys.
+ *
+ * @param state Decoding state.
+ * @param[out] input The input.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, MISSING_PARAMETER, INVALID_PARAMETER, or the status of the
+ *         failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_hmac_secret(zcbor_state_t *state,
+				      struct security_key_ctap_hmac_secret_input *input)
+{
+	bool key_agreement = false;
+	bool salt_encrypted = false;
+	bool salt_authentication = false;
+	enum security_key_ctap_status status = SECURITY_KEY_CTAP_STATUS_OK;
+
+	if (!zcbor_map_start_decode(state)) {
+		return security_key_ctap_request_error(state);
+	}
+
+	while ((status == SECURITY_KEY_CTAP_STATUS_OK) && !zcbor_array_at_end(state)) {
+		uint32_t key;
+
+		if (!zcbor_uint32_decode(state, &key)) {
+			return security_key_ctap_request_error(state);
+		}
+		switch (key) {
+		case SECURITY_KEY_CTAP_HMAC_SECRET_KEY_AGREEMENT:
+			key_agreement = true;
+			status = security_key_ctap_request_cose_key(state, input->key_agreement);
+			break;
+		case SECURITY_KEY_CTAP_HMAC_SECRET_SALT_ENCRYPTED:
+			salt_encrypted = true;
+			status = security_key_ctap_request_copy(state, input->salt_encrypted,
+								sizeof(input->salt_encrypted),
+								&input->salt_encrypted_size);
+			break;
+		case SECURITY_KEY_CTAP_HMAC_SECRET_SALT_AUTHENTICATION:
+			salt_authentication = true;
+			status = security_key_ctap_request_copy(state, input->salt_authentication,
+								sizeof(input->salt_authentication),
+								&input->salt_authentication_size);
+			break;
+		case SECURITY_KEY_CTAP_HMAC_SECRET_PROTOCOL:
+			if (!zcbor_uint32_decode(state, &input->protocol)) {
+				return security_key_ctap_request_error(state);
+			}
+			input->protocol_present = true;
+			break;
+		default:
+			status = security_key_ctap_request_skip(state);
+			break;
+		}
+	}
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		return status;
+	}
+	if (!zcbor_map_end_decode(state)) {
+		return security_key_ctap_request_error(state);
+	}
+
+	return (key_agreement && salt_encrypted && salt_authentication)
+		       ? SECURITY_KEY_CTAP_STATUS_OK
+		       : SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER;
+}
+
+/**
+ * @brief Decode a member of the extensions of authenticatorGetAssertion.
+ *
+ * @param state Decoding state.
+ * @param key Key of the member.
+ * @param context The input, struct security_key_ctap_hmac_secret_input.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK or the status of the failure.
+ */
+static enum security_key_ctap_status
+security_key_ctap_request_get_assertion_extension(zcbor_state_t *state,
+						  const struct zcbor_string *key, void *context)
+{
+	struct security_key_ctap_hmac_secret_input *const input = context;
+
+	if (SECURITY_KEY_CTAP_REQUEST_TEXT_IS(key, "hmac-secret")) {
+		input->present = true;
+		return security_key_ctap_request_hmac_secret(state, input);
+	}
+
+	return security_key_ctap_request_skip(state);
+}
+
+/**
+ * @brief Decode the extension inputs of authenticatorMakeCredential: credProtect and hmac-secret,
+ * the others skipped.
+ *
+ * A credProtect level other than 1 to 3 is ignored.
+ *
+ * @param extensions The extensions map of the request; NULL data when absent.
+ * @param[out] inputs Decoded inputs.
+ *
+ * @return SECURITY_KEY_CTAP_STATUS_OK, or the status of the failure.
+ */
+enum security_key_ctap_status security_key_ctap_decode_make_credential_extensions(
+	const struct security_key_ctap_bytes *extensions,
+	struct security_key_ctap_make_credential_extensions *inputs)
+{
+	(void)memset(inputs, 0, sizeof(*inputs));
+	if (extensions->data == NULL) {
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	}
+
+	return security_key_ctap_request_extension_map(
+		extensions, security_key_ctap_request_make_credential_extension, inputs);
+}
+
+/**
+ * @brief Decode the extension inputs of authenticatorGetAssertion: hmac-secret, the others
+ * skipped.
+ *
+ * hmac-secret needs keyAgreement, saltEnc and saltAuth; saltEnc and saltAuth longer than the
+ * protocols give them are refused here, the rest after the user presence.
+ *
+ * @param extensions The extensions map of the request; NULL data when absent.
+ * @param[out] input Decoded and copied input.
+ *
+ * @retval SECURITY_KEY_CTAP_STATUS_OK                Decoded.
+ * @retval SECURITY_KEY_CTAP_STATUS_MISSING_PARAMETER A member of hmac-secret is absent.
+ * @retval SECURITY_KEY_CTAP_STATUS_INVALID_PARAMETER saltEnc or saltAuth too long, or a
+ *                                                    keyAgreement that is not a P-256 key.
+ * @retval other                                      The status of a CBOR failure.
+ */
+enum security_key_ctap_status
+security_key_ctap_decode_get_assertion_extensions(const struct security_key_ctap_bytes *extensions,
+						  struct security_key_ctap_hmac_secret_input *input)
+{
+	enum security_key_ctap_status status;
+
+	(void)memset(input, 0, sizeof(*input));
+	if (extensions->data == NULL) {
+		return SECURITY_KEY_CTAP_STATUS_OK;
+	}
+
+	status = security_key_ctap_request_extension_map(
+		extensions, security_key_ctap_request_get_assertion_extension, input);
+	if (status != SECURITY_KEY_CTAP_STATUS_OK) {
+		(void)memset(input, 0, sizeof(*input));
+	}
+
+	return status;
+}

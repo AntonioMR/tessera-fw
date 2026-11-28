@@ -20,6 +20,7 @@
 #include <zephyr/ztest.h>
 
 #include "fake_client_pin.h"
+#include "fake_hmac_secret.h"
 #include "fake_credential.h"
 #include "fake_store.h"
 #include "management_vectors.h"
@@ -217,6 +218,7 @@ static void management_before(void *fixture)
 	security_key_ctap_init(&test_context, sizeof(test_response));
 	fake_credential_reset();
 	fake_client_pin_reset();
+	fake_hmac_secret_reset();
 	fake_store_reset();
 	test_response_length = 0U;
 }
@@ -346,7 +348,8 @@ ZTEST(security_key_credential_management, test_results_are_canonical)
 	zassert_mem_equal(test_response, management_vector_relying_party_result, length);
 
 	zassert_ok(security_key_ctap_write_managed_credential(
-		&user, credential_id, sizeof(credential_id), public_key, 3U, test_response,
+		&user, credential_id, sizeof(credential_id), public_key, 3U,
+		SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL_WITH_ID_LIST, test_response,
 		sizeof(test_response), &length));
 	zassert_equal(length, sizeof(management_vector_credential_result));
 	zassert_mem_equal(test_response, management_vector_credential_result, length);
@@ -422,6 +425,8 @@ ZTEST(security_key_credential_management, test_relying_parties_are_enumerated_on
 /** @verifies FR-14 */
 ZTEST(security_key_credential_management, test_credentials_of_a_relying_party_are_enumerated)
 {
+	/* totalCredentials (9): 2. */
+	static const uint8_t total[] = {0x09, 0x02};
 	const struct test_parameters parameters = {.relying_party = 0x01U};
 	uint8_t first[SECURITY_KEY_CREDENTIAL_ID_SIZE];
 	uint8_t second[SECURITY_KEY_CREDENTIAL_ID_SIZE];
@@ -438,8 +443,10 @@ ZTEST(security_key_credential_management, test_credentials_of_a_relying_party_ar
 	zassert_equal(test_response[0], SECURITY_KEY_CTAP_STATUS_OK);
 	zassert_true(test_contains(second, sizeof(second)), "the latest credential");
 	zassert_false(test_contains(first, sizeof(first)));
-	zassert_equal(test_response[test_response_length - 1U], 2U);
-	zassert_equal(test_response[test_response_length - 2U], 0x09U);
+	zassert_true(test_contains(total, sizeof(total)), "totalCredentials 2");
+	zassert_equal(test_response[test_response_length - 2U], 0x0aU, "credProtect last");
+	zassert_equal(test_response[test_response_length - 1U],
+		      SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL);
 	zassert_equal(fake_credential.opened_hash[0], 0x01U);
 
 	/* The tag covers the subcommand then subCommandParams, and binds the relying party. */
@@ -453,12 +460,34 @@ ZTEST(security_key_credential_management, test_credentials_of_a_relying_party_ar
 		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_NEXT,
 			    NULL),
 		SECURITY_KEY_CTAP_STATUS_OK);
-	zassert_not_equal(test_response[test_response_length - 2U], 0x09U, "no total");
+	zassert_false(test_contains(total, sizeof(total)), "no total");
 	zassert_true(test_contains(first, sizeof(first)));
 	zassert_equal(
 		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_NEXT,
 			    NULL),
 		SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+}
+
+ZTEST(security_key_credential_management, test_enumeration_gives_the_protection)
+{
+	const struct test_parameters parameters = {.relying_party = 0x05U};
+	struct security_key_resident resident = {0};
+
+	(void)memset(resident.id, 0x07, sizeof(resident.id));
+	resident.id[SECURITY_KEY_CREDENTIAL_ID_FLAGS] =
+		SECURITY_KEY_CREDENTIAL_FLAG_DISCOVERABLE |
+		security_key_credential_protection_flags(SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED);
+	(void)memset(resident.relying_party_id_hash, 0x05, sizeof(resident.relying_party_id_hash));
+	resident.user_id_size = 1U;
+	zassert_ok(security_key_resident_save(&resident));
+
+	zassert_equal(
+		test_manage(SECURITY_KEY_CTAP_CREDENTIAL_MANAGEMENT_ENUMERATE_CREDENTIALS_BEGIN,
+			    &parameters),
+		SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(test_response[test_response_length - 2U], 0x0aU);
+	zassert_equal(test_response[test_response_length - 1U],
+		      SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED);
 }
 
 ZTEST(security_key_credential_management, test_enumerations_need_their_series)

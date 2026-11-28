@@ -38,6 +38,15 @@
 /** PIN/UV auth protocol two: pinUvAuthProtocol 2 of CTAP 2.1, the preferred one. */
 #define SECURITY_KEY_CTAP_PIN_PROTOCOL_TWO 2U
 
+/** credProtect level userVerificationOptional: the default. */
+#define SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL 1U
+
+/** credProtect level userVerificationOptionalWithCredentialIDList. */
+#define SECURITY_KEY_CTAP_CRED_PROTECT_OPTIONAL_WITH_ID_LIST 2U
+
+/** credProtect level userVerificationRequired. */
+#define SECURITY_KEY_CTAP_CRED_PROTECT_REQUIRED 3U
+
 /** COSE algorithm ES256: ECDSA with SHA-256 on P-256 (RFC 9053). */
 #define SECURITY_KEY_CTAP_ALGORITHM_ES256 (-7)
 

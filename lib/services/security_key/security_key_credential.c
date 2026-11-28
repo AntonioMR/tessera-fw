@@ -41,6 +41,14 @@ static const uint8_t security_key_credential_seed_information[] = "Tessera FIDO2
 /** Information of the key of a credential. */
 static const uint8_t security_key_credential_key_information[] = "Tessera FIDO2 credential key";
 
+/** Information of CredRandomWithUV of hmac-secret. */
+static const uint8_t security_key_credential_hmac_secret_uv_information[] =
+	"Tessera FIDO2 hmac-secret with UV";
+
+/** Information of CredRandomWithoutUV of hmac-secret. */
+static const uint8_t security_key_credential_hmac_secret_information[] =
+	"Tessera FIDO2 hmac-secret without UV";
+
 /** Information of the MAC key of the credential IDs. */
 static const uint8_t security_key_credential_mac_information[] = "Tessera FIDO2 credential id";
 
@@ -311,6 +319,41 @@ void security_key_credential_close(struct security_key_credential_relying_party 
 }
 
 /**
+ * @brief Compute HMAC-SHA-256 with a key of SECURITY_KEY_CREDENTIAL_SECRET_SIZE bytes.
+ *
+ * @param key Key.
+ * @param message Message.
+ * @param size Size of the message.
+ * @param[out] mac MAC, SECURITY_KEY_CREDENTIAL_DIGEST_SIZE bytes.
+ *
+ * @return 0, or an error of security_key_crypto_error().
+ */
+static int security_key_credential_hmac(const uint8_t *key, const uint8_t *message, size_t size,
+					uint8_t *mac)
+{
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	psa_key_id_t key_id = PSA_KEY_ID_NULL;
+	size_t length = 0U;
+	psa_status_t status;
+
+	psa_set_key_type(&attributes, PSA_KEY_TYPE_HMAC);
+	psa_set_key_bits(&attributes, 8U * SECURITY_KEY_CREDENTIAL_SECRET_SIZE);
+	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_MESSAGE);
+	psa_set_key_algorithm(&attributes, PSA_ALG_HMAC(PSA_ALG_SHA_256));
+
+	status = tessera_crypto_import_key(&attributes, key, SECURITY_KEY_CREDENTIAL_SECRET_SIZE,
+					   &key_id);
+	if (status == PSA_SUCCESS) {
+		status = tessera_crypto_mac_compute(key_id, PSA_ALG_HMAC(PSA_ALG_SHA_256), message,
+						    size, mac, SECURITY_KEY_CREDENTIAL_DIGEST_SIZE,
+						    &length);
+		(void)tessera_crypto_destroy_key(key_id);
+	}
+
+	return security_key_crypto_error(status);
+}
+
+/**
  * @brief Compute the tag of a credential ID.
  *
  * @param relying_party Opened relying party.
@@ -323,31 +366,16 @@ static int
 security_key_credential_tag(const struct security_key_credential_relying_party *relying_party,
 			    const uint8_t *id, uint8_t *tag)
 {
-	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-	uint8_t mac[PSA_HASH_LENGTH(PSA_ALG_SHA_256)];
-	psa_key_id_t key = PSA_KEY_ID_NULL;
-	size_t length = 0U;
-	psa_status_t status;
+	uint8_t mac[SECURITY_KEY_CREDENTIAL_DIGEST_SIZE];
+	const int result = security_key_credential_hmac(relying_party->mac_key, id,
+							SECURITY_KEY_CREDENTIAL_ID_TAG, mac);
 
-	psa_set_key_type(&attributes, PSA_KEY_TYPE_HMAC);
-	psa_set_key_bits(&attributes, 8U * SECURITY_KEY_CREDENTIAL_SECRET_SIZE);
-	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_MESSAGE);
-	psa_set_key_algorithm(&attributes, PSA_ALG_HMAC(PSA_ALG_SHA_256));
-
-	status = tessera_crypto_import_key(&attributes, relying_party->mac_key,
-					   sizeof(relying_party->mac_key), &key);
-	if (status == PSA_SUCCESS) {
-		status = tessera_crypto_mac_compute(key, PSA_ALG_HMAC(PSA_ALG_SHA_256), id,
-						    SECURITY_KEY_CREDENTIAL_ID_TAG, mac,
-						    sizeof(mac), &length);
-		(void)tessera_crypto_destroy_key(key);
-	}
-	if (status == PSA_SUCCESS) {
+	if (result == 0) {
 		(void)memcpy(tag, mac, SECURITY_KEY_CREDENTIAL_TAG_SIZE);
 	}
 	security_key_credential_erase(mac, sizeof(mac));
 
-	return security_key_crypto_error(status);
+	return result;
 }
 
 /**
@@ -586,4 +614,59 @@ int security_key_credential_destroy_master_secret(void)
 		TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(SECURITY_KEY_CREDENTIAL_SECRET_SLOT));
 
 	return (status == PSA_ERROR_INVALID_HANDLE) ? 0 : security_key_crypto_error(status);
+}
+
+/**
+ * @brief Compute the outputs of hmac-secret: HMAC-SHA-256 of each salt with CredRandomWithUV or
+ * CredRandomWithoutUV of a credential.
+ *
+ * @param relying_party Opened relying party.
+ * @param id Credential ID, known to the relying party (security_key_credential_is_known()).
+ * @param user_verified The user is verified: CredRandomWithUV, else CredRandomWithoutUV.
+ * @param salts One or two salts of SECURITY_KEY_CREDENTIAL_HMAC_SECRET_SALT_SIZE bytes.
+ * @param size Size of the salts.
+ * @param[out] outputs One output per salt, in the same order, size bytes.
+ *
+ * @retval 0       Computed.
+ * @retval -EINVAL An unknown credential ID, or salts of another size.
+ * @retval -EIO    The key derivation or the HMAC fails.
+ */
+int security_key_credential_hmac_secret(
+	const struct security_key_credential_relying_party *relying_party, const uint8_t *id,
+	bool user_verified, const uint8_t *salts, size_t size, uint8_t *outputs)
+{
+	uint8_t credential_random[SECURITY_KEY_CREDENTIAL_SECRET_SIZE];
+	const uint8_t *const information =
+		user_verified ? security_key_credential_hmac_secret_uv_information
+			      : security_key_credential_hmac_secret_information;
+	const size_t information_size =
+		user_verified ? SECURITY_KEY_CREDENTIAL_TEXT_SIZE(
+					security_key_credential_hmac_secret_uv_information)
+			      : SECURITY_KEY_CREDENTIAL_TEXT_SIZE(
+					security_key_credential_hmac_secret_information);
+	int result;
+
+	if (((size != SECURITY_KEY_CREDENTIAL_HMAC_SECRET_SALT_SIZE) &&
+	     (size != (2U * SECURITY_KEY_CREDENTIAL_HMAC_SECRET_SALT_SIZE))) ||
+	    !security_key_credential_is_known(relying_party, id, SECURITY_KEY_CREDENTIAL_ID_SIZE)) {
+		return -EINVAL;
+	}
+
+	/* CredRandom: derived from the seed and the nonce, as the key of the credential. */
+	result = security_key_credential_derive_bytes(
+		relying_party->seed, sizeof(relying_party->seed),
+		&id[SECURITY_KEY_CREDENTIAL_ID_NONCE], SECURITY_KEY_CREDENTIAL_NONCE_SIZE,
+		information, information_size, credential_random, sizeof(credential_random));
+	for (size_t offset = 0U; (result == 0) && (offset < size);
+	     offset += SECURITY_KEY_CREDENTIAL_HMAC_SECRET_SALT_SIZE) {
+		result = security_key_credential_hmac(credential_random, &salts[offset],
+						      SECURITY_KEY_CREDENTIAL_HMAC_SECRET_SALT_SIZE,
+						      &outputs[offset]);
+	}
+	security_key_credential_erase(credential_random, sizeof(credential_random));
+	if (result != 0) {
+		security_key_credential_erase(outputs, size);
+	}
+
+	return result;
 }
