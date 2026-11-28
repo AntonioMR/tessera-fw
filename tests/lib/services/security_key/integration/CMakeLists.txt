@@ -25,3 +25,5 @@ target_sources(app PRIVATE
   src/test_pin.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )
+# On the badge target (Renode), the tests end with the stack use of the Security key queue.
+target_sources_ifdef(CONFIG_BOARD_TESSERA app PRIVATE src/security_key_stack_report.c)

@@ -13,7 +13,7 @@ and the same commands.
 
 | Item | Value |
 |------|-------|
-| Image | `ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5` |
+| Image | `ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-7` |
 | Tag scheme | `<NCS version>-<image revision>`, plus the short commit SHA |
 | Base image | Official NCS toolchain image `ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.1`, pinned by digest |
 | Definition | `.devcontainer/Dockerfile`, `.devcontainer/devcontainer.json` |
@@ -34,7 +34,7 @@ and the same commands.
 | usbip | user-space tool | Attaching the `native_sim` USB device |
 | iproute2, kmod | Ubuntu 24.04 | The TAP interface of the USB/IP tests; loading `vhci-hcd` in CI |
 | smpmgr | 0.19.1 | MCUmgr SMP client for the management interface; the badge command groups are a plugin, `scripts/smpmgr/` |
-| fido2-tools, python-fido2 | 1.14 / 2.2.1 | FIDO2 clients for the security key tests over USB/IP: the command-line tools of libfido2, and the Python client |
+| fido2-tools, python-fido2 | 1.14 / 2.2.1 | FIDO2 clients for the security key tests over USB/IP: the command-line tools of libfido2, and the Python client of `scripts/fido2_client.py` |
 | pre-commit | 4.6.2 | Commit hooks of the coding standard |
 | CodeChecker | 6.29.1 | Static analysis driver (Zephyr SCA variant `codechecker`) |
 | clang, clang-tidy, cppcheck | Ubuntu 24.04 | Analyzers run by CodeChecker |
@@ -79,7 +79,7 @@ personal access token:
 Then pull the image:
 
 ```bash
-docker pull ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
+docker pull ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-7
 ```
 
 ### 3b. Build the image locally
@@ -94,7 +94,7 @@ The first build takes 10 – 30 minutes, most of it downloading the base image. 
 not identical to the published one: the Ubuntu packages may have changed in between.
 
 To use a local build in the dev container, either tag it with the version the configuration
-expects (`docker tag ghcr.io/antoniomr/tessera-fw-dev:local ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5`),
+expects (`docker tag ghcr.io/antoniomr/tessera-fw-dev:local ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-7`),
 or switch `devcontainer.json` from `"image"` to the commented `"build"` entry.
 
 ---
@@ -132,7 +132,7 @@ From the workspace root:
 
 ```bash
 docker run --rm -it --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD":/workdir -w /workdir ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-5
+    -v "$PWD":/workdir -w /workdir ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-7
 ```
 
 Inside the container, build and test with the commands of

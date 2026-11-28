@@ -228,7 +228,7 @@ static enum security_key_ctap_status test_client_pin(const struct test_request *
 
 	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, test_request_buffer,
 			       1U + length);
-	zassert_ok(security_key_test_receive(K_SECONDS(2)));
+	zassert_ok(security_key_test_receive(SECURITY_KEY_TEST_COMMAND_TIMEOUT));
 	zassert_equal(security_key_test_received.channel, test_channel);
 	zassert_equal(security_key_test_received.command, SECURITY_KEY_CTAPHID_COMMAND_CBOR);
 	zassert_true(security_key_test_received.length >= 1U);
@@ -1035,7 +1035,7 @@ ZTEST(security_key_client_pin, test_fault_of_the_secure_element_clears_the_healt
 	stsafe_a120_emulator_refuse_next_transfers(security_key_test_emulator, 1000U);
 	security_key_test_send(test_channel, SECURITY_KEY_CTAPHID_COMMAND_CBOR, get_retries,
 			       sizeof(get_retries));
-	zassert_ok(security_key_test_receive(K_SECONDS(5)));
+	zassert_ok(security_key_test_receive(SECURITY_KEY_TEST_FAULT_TIMEOUT));
 	security_key_test_assert_cbor_status(test_channel, SECURITY_KEY_CTAP_STATUS_OTHER);
 	zassert_true(security_key_test_wait_for_health(false));
 	stsafe_a120_emulator_refuse_next_transfers(security_key_test_emulator, 0U);
@@ -1214,7 +1214,7 @@ static enum security_key_ctap_status test_answer(bool user_presence)
 			APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
 		security_key_test_publish_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED);
 	}
-	zassert_ok(security_key_test_receive(K_SECONDS(2)));
+	zassert_ok(security_key_test_receive(SECURITY_KEY_TEST_COMMAND_TIMEOUT));
 	zassert_equal(security_key_test_received.command, SECURITY_KEY_CTAPHID_COMMAND_CBOR);
 	if (!user_presence) {
 		zassert_equal(security_key_test_received.keepalives, 0U, "no user asked");
@@ -1488,6 +1488,11 @@ ZTEST(security_key_user_verification, test_token_needs_the_permission_and_its_ta
 ZTEST(security_key_user_verification, test_token_has_a_limited_time)
 {
 	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	/* The life of a token is 10 minutes: too long for the badge target on Renode, where the
+	 * tests only measure the stack.
+	 */
+	Z_TEST_SKIP_IFDEF(CONFIG_BOARD_TESSERA);
 
 	(void)test_register(TEST_RELYING_PARTY, TEST_WITHOUT_TOKEN, id);
 
@@ -2217,7 +2222,7 @@ ZTEST(security_key_residents, test_reset_needs_its_window_and_the_user)
 			       sizeof(reset));
 	security_key_test_wait_for_announcement(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
 	security_key_test_publish_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED);
-	zassert_ok(security_key_test_receive(K_SECONDS(2)));
+	zassert_ok(security_key_test_receive(SECURITY_KEY_TEST_COMMAND_TIMEOUT));
 	security_key_test_assert_cbor_status(test_channel,
 					     SECURITY_KEY_CTAP_STATUS_OPERATION_DENIED);
 

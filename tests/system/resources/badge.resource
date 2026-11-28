@@ -24,6 +24,9 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Connect USB Power, Disconnect USB Power: plug and unplug the USB cable,
 ...                 before power-up or while the badge runs
 ...                 - Power Up The Badge, Power Down The Badge
+...                 - Skip The Time While The Badge Sleeps: while the processor sleeps, the
+...                 time jumps to its next timer, for the tests that wait for long timers. Set
+...                 before power-up; nothing on a backend that runs in real time
 ...                 - Press Button: a button (BOOT) pressed, held and released, one or more
 ...                 times, with the timing given in seconds of badge time; a whole gesture is
 ...                 one call. The application must have started

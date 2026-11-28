@@ -77,9 +77,9 @@ tests:
         - "error_state"
     timeout: 400
 
-  # The application in Run on USB power, with a paired secure element and the shell that presses
-  # BOOT: the password keyboard types a password on the gesture, and a short press confirms the
-  # upload window for an image upload.
+  # The application in Run on USB power, with a paired and configured secure element and the
+  # shell that presses BOOT: the password keyboard types a password on the gesture, a short press
+  # confirms the upload window for an image upload, and the user presence of the security key.
   tessera.application.usbip.usb_powered:
     platform_allow:
       - native_sim
@@ -99,7 +99,9 @@ tests:
       pytest_args:
         - "-m"
         - "usb_powered"
-    timeout: 400
+    # About 4 minutes of tests (the CTAP commands take about 0.2 s per HID report over USB/IP),
+    # and the wait for the other USB/IP scenarios.
+    timeout: 600
 
   tessera.application.buttons:
     platform_allow:

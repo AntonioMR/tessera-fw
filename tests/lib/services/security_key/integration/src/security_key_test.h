@@ -22,14 +22,30 @@
 #include "security_key_ctap_codes.h"
 #include "security_key_ctaphid.h"
 
+/*
+ * Factor of the waits of the tests. On the badge target (Renode) the cryptography runs in software
+ * on the emulated CPU, and so does the emulator of the secure element: every step takes longer.
+ */
+#if defined(CONFIG_BOARD_TESSERA)
+#define SECURITY_KEY_TEST_TIME_FACTOR 20
+#else
+#define SECURITY_KEY_TEST_TIME_FACTOR 1
+#endif
+
 /* Longest wait for a response that comes without the user. */
-#define SECURITY_KEY_TEST_RESPONSE_TIMEOUT K_MSEC(500)
+#define SECURITY_KEY_TEST_RESPONSE_TIMEOUT K_MSEC(500 * SECURITY_KEY_TEST_TIME_FACTOR)
+
+/* Longest wait for the response of a command that computes with the secure element. */
+#define SECURITY_KEY_TEST_COMMAND_TIMEOUT K_MSEC(2000 * SECURITY_KEY_TEST_TIME_FACTOR)
+
+/* Longest wait for the response of a command whose secure element refuses every transfer. */
+#define SECURITY_KEY_TEST_FAULT_TIMEOUT K_MSEC(5000 * SECURITY_KEY_TEST_TIME_FACTOR)
 
 /* Longest wait for a report that must not come. */
 #define SECURITY_KEY_TEST_SILENCE K_MSEC(150)
 
 /* Longest wait for a change of the state of the service. */
-#define SECURITY_KEY_TEST_STATE_TIMEOUT_MS 500
+#define SECURITY_KEY_TEST_STATE_TIMEOUT_MS (500 * SECURITY_KEY_TEST_TIME_FACTOR)
 
 /* Longest message of the tests. */
 #define SECURITY_KEY_TEST_MESSAGE_SIZE_MAX CONFIG_TESSERA_SECURITY_KEY_MESSAGE_SIZE_MAX

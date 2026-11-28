@@ -15,9 +15,15 @@
  * unit is then paired, as after the pairing of a unit in production, and the services use the
  * data zones of the secure element. The option needs both emulators, so no image of the badge has
  * this file.
+ *
+ * With CONFIG_TESSERA_STSAFE_A120_EMULATOR_TEST_CONFIGURATION, it then configures the emulator as
+ * tessera_crypto_configure_secure_element() configures a secure element: the plaintext method in
+ * every symmetric key slot, the change right given up, and the update of the zones that the
+ * crypto service restricts with the host session only.
  */
 
 #include <errno.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <zephyr/device.h>
@@ -25,9 +31,11 @@
 #include <zephyr/drivers/emul.h>
 #include <zephyr/init.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
 
 #include <tessera/drivers/provisioning_data.h>
 #include <tessera/drivers/provisioning_data_emulated.h>
+#include <tessera/drivers/stsafe_a120.h>
 #include <tessera/drivers/stsafe_a120_emulator.h>
 
 LOG_MODULE_DECLARE(stsafe_a120, CONFIG_TESSERA_STSAFE_A120_LOG_LEVEL);
@@ -40,6 +48,12 @@ static const uint8_t
 		0x38, 0xbe, 0x05, 0x8c, 0xf3, 0x72, 0x1a, 0xe4, 0x5b, 0xc0,
 };
 
+/**
+ * Zones whose update the crypto service restricts to the host session (crypto_module.c): the
+ * certificates of the private key slots, and the zones of the services.
+ */
+static const uint8_t stsafe_a120_emulator_test_restricted_zones[] = {1U, 2U, 3U, 4U, 9U, 10U, 11U};
+
 /** Emulated provisioning data of the image. */
 static const struct device *const stsafe_a120_emulator_test_provisioning_data =
 	DEVICE_DT_GET(DT_CHOSEN(tessera_provisioning_data));
@@ -49,13 +63,49 @@ static const struct emul *const stsafe_a120_emulator_test_emulator =
 	EMUL_DT_GET(DT_COMPAT_GET_ANY_STATUS_OKAY(st_stsafe_a120));
 
 /**
- * @brief Pair the emulated secure element: the same test host keys in the provisioning data and
- * in its host key slot, with the MAC sequence counter at 0.
+ * @brief Configure the emulated secure element as tessera_crypto_configure_secure_element() does.
  *
- * @retval 0       Paired.
+ * @retval 0       Configured.
+ * @retval -EINVAL No such slot or zone.
+ */
+static int stsafe_a120_emulator_test_configure(void)
+{
+	struct stsafe_a120_emulator_zone_access_rights rights;
+	int result = 0;
+
+	for (uint8_t slot = 0U; (result == 0) && (slot < STSAFE_A120_SYMMETRIC_KEY_SLOT_COUNT);
+	     slot++) {
+		result = stsafe_a120_emulator_set_symmetric_key_provisioning(
+			stsafe_a120_emulator_test_emulator, slot,
+			STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_PLAINTEXT);
+	}
+	for (size_t index = 0U;
+	     (result == 0) && (index < ARRAY_SIZE(stsafe_a120_emulator_test_restricted_zones));
+	     index++) {
+		const uint8_t zone = stsafe_a120_emulator_test_restricted_zones[index];
+
+		result = stsafe_a120_emulator_get_zone_access(stsafe_a120_emulator_test_emulator,
+							      zone, &rights);
+		if (result == 0) {
+			result = stsafe_a120_emulator_set_zone_access(
+				stsafe_a120_emulator_test_emulator, zone, rights.read,
+				STSAFE_A120_EMULATOR_ZONE_ACCESS_HOST);
+		}
+	}
+
+	return result;
+}
+
+/**
+ * @brief Pair the emulated secure element: the same test host keys in the provisioning data and
+ * in its host key slot, with the MAC sequence counter at 0. With
+ * CONFIG_TESSERA_STSAFE_A120_EMULATOR_TEST_CONFIGURATION, configure it then.
+ *
+ * @retval 0       Paired, and configured if asked.
  * @retval -ENODEV The emulated provisioning data is not ready.
- * @retval <0      Error of provisioning_data_emulated_write() or of
- *                 stsafe_a120_emulator_provision_host_keys().
+ * @retval <0      Error of provisioning_data_emulated_write(), of
+ *                 stsafe_a120_emulator_provision_host_keys() or of
+ *                 stsafe_a120_emulator_test_configure().
  */
 static int stsafe_a120_emulator_test_pairing_init(void)
 {
@@ -81,8 +131,17 @@ static int stsafe_a120_emulator_test_pairing_init(void)
 		LOG_ERR("Test pairing failed (%d)", result);
 		return result;
 	}
-
 	LOG_WRN("Secure element paired with the test host keys");
+
+	if (IS_ENABLED(CONFIG_TESSERA_STSAFE_A120_EMULATOR_TEST_CONFIGURATION)) {
+		result = stsafe_a120_emulator_test_configure();
+		if (result != 0) {
+			LOG_ERR("Test configuration failed (%d)", result);
+			return result;
+		}
+		LOG_WRN("Secure element configured for the tests");
+	}
+
 	return 0;
 }
 

@@ -297,6 +297,12 @@ pairing of a unit in production does. The native_sim images of the end-to-end te
 The keys are public test values; the option needs the emulated provisioning data too, so no image
 of the badge has it.
 
+With `CONFIG_TESSERA_STSAFE_A120_EMULATOR_TEST_CONFIGURATION` as well, the emulator is configured
+right after the pairing, as `tessera_crypto_configure_secure_element()` leaves the device: every
+symmetric key slot takes a plaintext import, and the data zones 1–4 and 9–11 are written only with
+the host session. The security key keeps its master secret in a symmetric key slot, so its
+end-to-end tests need it (`tests/usbip/test_security_key.py`).
+
 ## Deviations from the real device
 
 - **Exact timing.** tI2C_READY is the datasheet maximum (20 ms); the real device is usually ready

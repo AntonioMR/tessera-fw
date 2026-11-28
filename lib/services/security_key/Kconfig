@@ -113,11 +113,13 @@ config TESSERA_SECURITY_KEY_QUEUE_PRIORITY
 
 config TESSERA_SECURITY_KEY_QUEUE_STACK_SIZE
 	int "Stack size of the security key queue"
-	default 4096
+	default 5120
 	help
 	  Stack size of the work queue of the security key service, in bytes.
 	  The local cryptography of the credentials (key derivation, HMAC and
-	  ECDSA on the PSA engine) runs on it.
+	  ECDSA on the PSA engine) runs on it. The integration tests on the
+	  badge target use at most 3910 bytes (tests/system/security_key/), so
+	  the default keeps a margin of 30 % over that peak.
 
 module = TESSERA_SECURITY_KEY
 module-str = Security key

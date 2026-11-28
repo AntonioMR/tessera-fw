@@ -105,10 +105,18 @@ badge plugged into a USB port.
   the test confirms or rejects it with BOOT, then uploads a test image signed with the imgtool of
   MCUboot (without a key) to the secondary slot of the flash simulator. Uploads are refused while
   the window is closed, and a completed upload closes it.
+- `test_security_key.py`: the security key from two FIDO2 clients on its hidraw node, each
+  verifying the attestations and the signatures: python-fido2 through `scripts/fido2_client.py`
+  (run with `test-python`, JSON output, the PIN on standard input) and the libfido2 tools
+  (`fido2-token`, `fido2-cred`, `fido2-assert`). GetInfo, registrations and assertions without
+  and with a PIN, discoverable credentials, credential management and hmac-secret, whose outputs
+  both clients must agree on. BOOT confirms each user presence. Over USB/IP the interface is
+  configured once, at start-up, by the host stack of the firmware, so the 10 s window of the reset
+  is over: the test checks the refusal, and the integration tests of the service the reset.
 - The scenario `tessera.application.usbip.usb_powered` adds `app/native_sim_shell.conf`, so that
   the tests press BOOT, and `app/usbip_usb_powered.conf`: the application starts on USB power,
-  the secure element is paired with test host keys at start-up, and the user confirmation and
-  the upload window are short. It runs only the tests marked `usb_powered`, and the first
+  the secure element is paired with test host keys and configured at start-up, and the user
+  confirmation and the upload window are short. It runs only the tests marked `usb_powered`, and the first
   scenario all the others.
 - Tests marked `reboots_device` end the firmware instance that the session shares, and run last.
 
@@ -123,7 +131,9 @@ They need:
 - Root for `scripts/usbip_device.sh`, which the tests call through `sudo` (the `developer` user
   of the container has it).
 - Root for `test_password_keyboard.py`, which opens the event device of the keyboard
-  (`/dev/input/event*`): run Twister as root, as in CI.
+  (`/dev/input/event*`): run Twister as root, as in CI. `test_security_key.py` opens the hidraw
+  node of the security key: root too, or the access that udev gives the user of the desktop
+  session of the host (uaccess).
 
 Without them the tests are skipped, with the reason; in CI they fail. A full Twister run includes
 them, and `-e usbip` leaves them out.
@@ -239,7 +249,11 @@ secondary slot). `system/crypto/crypto_queue_stack.robot` runs a test image inst
 integration tests of the crypto service built for the board, with the STSAFE-A120 emulator on an
 emulated I2C bus (`lib/services/crypto/integration/boards/`), and checks that the peak stack use
 of the Crypto queue keeps a 30 % margin. The emulator runs on that stack too, so the figure is
-an upper bound. `scripts/run_renode_tests.sh` builds the images the
+an upper bound. `system/security_key/security_key_queue_stack.robot` does the same for the
+Security key queue, with the integration tests of the security key service
+(`lib/services/security_key/integration/boards/`); they wait for timers of up to 30 s, so the
+virtual time jumps ahead while the processor sleeps, and the test of the 10-minute token life is
+skipped on the board. `scripts/run_renode_tests.sh` builds the images the
 selected suites need (incrementally), runs every suite except the `needs-hw` tests and writes
 the results to `build/renode-tests/`; CI runs the same script:
 

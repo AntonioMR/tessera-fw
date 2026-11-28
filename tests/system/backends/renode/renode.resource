@@ -129,6 +129,11 @@ Power Down The Badge
     Execute Command    machine Reset
     Set Test Variable    ${BADGE_POWERED}    ${False}
 
+Skip The Time While The Badge Sleeps
+    [Documentation]    While the processor sleeps (WFI), the virtual time advances at once to
+    ...    the next event instead of with the host time. Set before power-up.
+    Execute Command    emulation SetGlobalAdvanceImmediately true
+
 Press Button
     [Documentation]    Presses a button ${times} times, each press held ${held} seconds and the
     ...    presses ${gap} seconds apart, in virtual time, then lets the badge run. The badge

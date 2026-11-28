@@ -178,7 +178,7 @@ analysis build does not use a cache.
 - **New USB/IP test:** a `test_*.py` file in `tests/usbip/` runs in the
   `tessera.application.usbip` scenario without changes to the workflow; with the marker
   `error_state`, in `tessera.application.usbip.error` instead, and with the marker
-  `usb_powered` (BOOT presses, USB power, paired secure element), in
+  `usb_powered` (BOOT presses, USB power, paired and configured secure element), in
   `tessera.application.usbip.usb_powered`.
 - **Check the workflow** before pushing, with actionlint (it also runs shellcheck on the steps):
 

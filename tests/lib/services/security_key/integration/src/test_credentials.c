@@ -589,7 +589,7 @@ ZTEST(security_key_credentials, test_fault_of_the_secure_element_clears_the_heal
 	stsafe_a120_emulator_refuse_next_transfers(security_key_test_emulator, 1000U);
 
 	test_send_make_credential(TEST_RELYING_PARTY, hash, NULL);
-	zassert_ok(security_key_test_receive(K_SECONDS(5)));
+	zassert_ok(security_key_test_receive(SECURITY_KEY_TEST_FAULT_TIMEOUT));
 	security_key_test_assert_cbor_status(test_channel, SECURITY_KEY_CTAP_STATUS_OTHER);
 	zassert_true(security_key_test_wait_for_health(false));
 	stsafe_a120_emulator_refuse_next_transfers(security_key_test_emulator, 0U);

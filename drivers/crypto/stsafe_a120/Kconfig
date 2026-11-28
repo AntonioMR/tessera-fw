@@ -139,6 +139,18 @@ config TESSERA_STSAFE_A120_EMULATOR_TEST_PAIRING
 	  the option needs both emulators, so no image of the badge can have
 	  it.
 
+config TESSERA_STSAFE_A120_EMULATOR_TEST_CONFIGURATION
+	bool "Configure the emulated secure element at start-up, after its test pairing"
+	depends on TESSERA_STSAFE_A120_EMULATOR_TEST_PAIRING
+	help
+	  For the native_sim images of the end-to-end tests: after the test
+	  pairing, leave the emulated secure element as
+	  tessera_crypto_configure_secure_element() leaves a real one: every
+	  symmetric key slot takes a key in plaintext, for good, and the
+	  data zones that the crypto service restricts are updated with the
+	  host session only. The security key then keeps its master secret
+	  in the secure element.
+
 module = TESSERA_STSAFE_A120
 module-str = STSAFE-A120
 source "subsys/logging/Kconfig.template.log_config"

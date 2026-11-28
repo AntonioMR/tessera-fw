@@ -30,7 +30,7 @@ Test Tags           test-image
 *** Variables ***
 ${CRYPTO_TEST_IMAGE}    ${CURDIR}/../../../build/renode-crypto-stack/zephyr/zephyr.elf
 # Virtual time of the whole integration suite (15 to 30 s measured), with a margin, within the
-# time limit of each test of scripts/run_renode_tests.sh (120 s)
+# time limit of each test of scripts/run_renode_tests.sh (240 s)
 ${CRYPTO_TESTS_TIME}    90
 # Margin of the stack sizes over the measured peak
 ${STACK_MARGIN}         1.3
