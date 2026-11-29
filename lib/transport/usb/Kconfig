@@ -99,9 +99,10 @@ config TESSERA_USB_TRANSPORT_CCID_TIME_EXTENSION_MS
 	range 100 2000
 	depends on TESSERA_USB_TRANSPORT_CCID
 	help
-	  While a command waits for the token, the CCID interface sends a
-	  time extension at this interval, in milliseconds, so that the
-	  host waits once more. The CCID driver of pcscd gives up a read
+	  While a command APDU waits for the token, the CCID interface sends
+	  a time extension at this interval, in milliseconds, so that the
+	  host waits once more. A power on gets none: the host waits for it
+	  up to 60 s. The CCID driver of pcscd gives up a read
 	  after about 3.8 s with the answer to reset of the token, and
 	  after 3 s before the card is powered on.
 

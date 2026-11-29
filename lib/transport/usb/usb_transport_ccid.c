@@ -20,9 +20,9 @@
  * - **One command at a time.** The bulk OUT endpoint is armed again only once the response of
  *   the command has left: the host waits, and the slot is never busy.
  * - **Token.** A command that needs the token is submitted to it, and its answer is announced on
- *   token_event_channel. Meanwhile, a time extension leaves at every
+ *   token_event_channel. Meanwhile, for a command APDU, a time extension leaves at every
  *   CONFIG_TESSERA_USB_TRANSPORT_CCID_TIME_EXTENSION_MS, so that the host keeps waiting. A token
- *   still busy with an operation given up earlier is asked again at the next time extension.
+ *   still busy with an operation given up earlier is asked again at the same interval.
  * - **Responses.** One transfer at a time on the bulk IN endpoint. A response whose length is a
  *   multiple of the packet size ends with a zero-length packet, since the host reads it in one
  *   transfer and would otherwise wait for more.
@@ -794,7 +794,8 @@ static void usb_transport_ccid_on_message(struct module_runtime_work *work)
  * @brief Keep the host waiting for the token. Handler of the time extension work item.
  *
  * Also submits the operation again if the token was busy, and takes an answer whose announcement
- * was lost.
+ * was lost. Only a command APDU gets time extensions: the CCID driver of pcscd takes the first
+ * data block after a power on as the answer to reset, and waits for it up to 60 s.
  *
  * @param work Unused.
  */
@@ -818,13 +819,17 @@ static void usb_transport_ccid_on_time_extension(struct module_runtime_delayable
 		return;
 	}
 
-	length = usb_transport_ccid_slot_write_time_extension(&usb_transport_ccid_state.slot,
-							      usb_transport_ccid_command,
-							      usb_transport_ccid_time_extension);
-	/* A time extension still in flight is enough: the host has not read it yet. */
-	(void)usb_transport_ccid_send(
-		&usb_transport_ccid_class, usb_transport_ccid_descriptors.bulk_in.bEndpointAddress,
-		USB_TRANSPORT_CCID_FLAG_SENDING, usb_transport_ccid_time_extension, length, false);
+	if (usb_transport_ccid_state.action == USB_TRANSPORT_CCID_ACTION_TRANSMIT) {
+		length = usb_transport_ccid_slot_write_time_extension(
+			&usb_transport_ccid_state.slot, usb_transport_ccid_command,
+			usb_transport_ccid_time_extension);
+		/* A time extension still in flight is enough: the host has not read it yet. */
+		(void)usb_transport_ccid_send(
+			&usb_transport_ccid_class,
+			usb_transport_ccid_descriptors.bulk_in.bEndpointAddress,
+			USB_TRANSPORT_CCID_FLAG_SENDING, usb_transport_ccid_time_extension, length,
+			false);
+	}
 
 	(void)module_runtime_delayable_work_schedule(
 		&usb_transport_ccid_time_extension_work,

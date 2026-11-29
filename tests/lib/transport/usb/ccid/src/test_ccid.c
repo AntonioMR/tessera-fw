@@ -1010,6 +1010,20 @@ ZTEST(usb_transport_ccid, test_long_operation_keeps_the_host_waiting)
 	zassert_true(test_time_extensions >= 3U, "%u time extensions", test_time_extensions);
 }
 
+ZTEST(usb_transport_ccid, test_slow_power_on_gets_no_time_extension)
+{
+	/* The CCID driver of pcscd would take a time extension for the answer to reset. */
+	fake_token_set_latency(TEST_LONG_LATENCY);
+
+	(void)test_exchange(USB_TRANSPORT_CCID_COMMAND_ICC_POWER_ON, NULL, 0U);
+
+	test_assert_response(USB_TRANSPORT_CCID_RESPONSE_DATA_BLOCK, USB_TRANSPORT_CCID_ICC_ACTIVE,
+			     0U);
+	zassert_mem_equal(&test_response[USB_TRANSPORT_CCID_HEADER_SIZE],
+			  fake_token_answer_to_reset, fake_token_answer_to_reset_length);
+	zassert_equal(test_time_extensions, 0U, "%u time extensions", test_time_extensions);
+}
+
 ZTEST(usb_transport_ccid, test_busy_token_is_asked_again)
 {
 	test_power_on();
