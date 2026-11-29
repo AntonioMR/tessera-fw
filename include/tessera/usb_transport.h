@@ -47,7 +47,10 @@ enum usb_transport_state {
 	USB_TRANSPORT_STATE_ATTACHED,
 	/** Configured by the host: the interfaces can be used. No token session open. */
 	USB_TRANSPORT_STATE_CONFIGURED,
-	/** Token session open. Not left until in-flight crypto and settings writes complete. */
+	/**
+	 * Configured by the host, with a token session open: the host powered on the card of the
+	 * CCID interface, and has not powered it off since.
+	 */
 	USB_TRANSPORT_STATE_SESSION_OPEN,
 	/**
 	 * The host suspended the bus: it sleeps, or it stopped all traffic. The device keeps its

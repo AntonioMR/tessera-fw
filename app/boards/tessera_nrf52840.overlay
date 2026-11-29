@@ -15,6 +15,10 @@
  * - Security key: the FIDO HID interface of CTAP 2.1, served by the security key service. One
  *   interrupt IN and one interrupt OUT endpoint for the 64-byte CTAPHID packets, polled every
  *   5 ms. No boot protocol: the host finds it by the FIDO usage page of its report descriptor.
+ * - Token: the CCID interface, a smart card reader with one slot whose card is the token
+ *   service, served by the USB transport. A bulk OUT and a bulk IN endpoint for the messages of
+ *   the reader, and an interrupt IN endpoint for the changes of the slot. The host finds it by its
+ *   class, CCID; the label is its interface string.
  */
 
 / {
@@ -45,5 +49,10 @@
 		in-polling-period-us = <5000>;
 		out-report-size = <64>;
 		out-polling-period-us = <5000>;
+	};
+
+	token_ccid: token-ccid {
+		compatible = "tessera,usb-ccid";
+		label = "Tessera Token";
 	};
 };

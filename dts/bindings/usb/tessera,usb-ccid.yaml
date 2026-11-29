@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  CCID interface of the token: a smart card reader with one slot, whose card is fixed and is
+  served by the token service. The host finds it by its class (CCID, 0x0B) and talks to the card
+  with ISO/IEC 7816-4 APDUs through PC/SC. The USB transport serves it.
+
+  The node is a child of the USB device controller, like the other class instances of the device.
+
+compatible: "tessera,usb-ccid"
+
+include: base.yaml
+
+on-bus: usb
+
+properties:
+  label:
+    required: true
+    description: |
+      Interface string of the CCID interface, which the host shows next to the name of the reader.

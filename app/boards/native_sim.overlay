@@ -24,6 +24,7 @@
  *   MCUmgr (chosen zephyr,uart-mcumgr, instead of uart0, the default of native_sim).
  * - Password keyboard: the HID boot keyboard of the badge, as on tessera/nrf52840.
  * - Security key: the FIDO HID interface of the badge, as on tessera/nrf52840.
+ * - Token: the CCID interface of the badge, as on tessera/nrf52840.
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
@@ -67,6 +68,11 @@
 				in-polling-period-us = <5000>;
 				out-report-size = <64>;
 				out-polling-period-us = <5000>;
+			};
+
+			token_ccid: token-ccid {
+				compatible = "tessera,usb-ccid";
+				label = "Tessera Token";
 			};
 		};
 	};

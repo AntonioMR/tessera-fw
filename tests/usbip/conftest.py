@@ -42,6 +42,8 @@ DEVICE_ON_THE_BUS = "USB device on the bus"
 START_TIMEOUT = 30.0  # seconds
 SCRIPT_TIMEOUT = 60.0
 DRIVER_TIMEOUT = 10.0
+# Interface class without a kernel driver: CCID, claimed from user space by pcscd through libusb.
+CCID_INTERFACE_CLASS = "0b"
 # Held for the whole session: one firmware instance with USB/IP at a time.
 SESSION_LOCK = Path(tempfile.gettempdir()) / "tessera-usbip.lock"
 # smpmgr, the SMP client of the management interface, with the plugin of the badge groups.
@@ -149,7 +151,8 @@ class AttachedDevice:
     def wait_for_drivers(self, timeout: float = DRIVER_TIMEOUT) -> dict[str, str | None]:
         """Wait until Linux has bound a driver to every interface; return the driver of each.
 
-        Drivers are bound after the configuration, and a driver module may be loaded first.
+        Drivers are bound after the configuration, and a driver module may be loaded first. The
+        CCID interface has no kernel driver: it is not waited for.
         """
         deadline = time.monotonic() + timeout
         while True:
@@ -160,6 +163,7 @@ class AttachedDevice:
                     else None
                 )
                 for interface in self.interfaces()
+                if not self.interface_class(interface).startswith(f"{CCID_INTERFACE_CLASS}/")
             }
             if (drivers and None not in drivers.values()) or time.monotonic() > deadline:
                 return drivers

@@ -4,11 +4,15 @@
 
 zephyr_library_named(tessera_usb_transport)
 zephyr_library_sources(
+  usb_transport_ccid_protocol.c
   usb_transport_channels.c
 )
 zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MODULE
   usb_transport_device.c
   usb_transport_module.c
+)
+zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_CCID
+  usb_transport_ccid.c
 )
 zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT
   usb_transport_management.c

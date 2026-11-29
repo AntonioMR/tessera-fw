@@ -20,11 +20,13 @@
  * - VBUS ready puts the device on the bus, and VBUS removed takes it off. A controller that does
  *   not detect VBUS (the virtual controller of native_sim) has the device on the bus from the
  *   start-up.
- * - The state published on usb_transport_state_channel follows from three facts: the device is
- *   on the bus, the host configured it, the host suspended the bus.
+ * - The state published on usb_transport_state_channel follows from four facts: the device is
+ *   on the bus, the host configured it, the host suspended the bus, and the host has the card of
+ *   the CCID interface powered on (a token session).
  * - The same message announces the request of the management interface that waits for a
  *   confirmation of the user (the upload window). It is withdrawn when the device leaves the
  *   configured state.
+ * - The CCID interface follows the state and the answers of the token (usb_transport_ccid.c).
  */
 
 #include <errno.h>
@@ -36,10 +38,12 @@
 #include <zephyr/zbus/zbus.h>
 
 #include <tessera/module_runtime.h>
+#include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
 /* Also the API of the USB device stack, <zephyr/usb/usbd.h>. */
 #include "usb_transport_device.h"
+#include "usb_transport_ccid.h"
 #include "usb_transport_management.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
@@ -70,6 +74,8 @@ struct usb_transport_module_status {
 	bool configured;
 	/** The host suspended the bus. */
 	bool suspended;
+	/** The host has the card of the CCID interface powered on. */
+	bool session_open;
 };
 
 static int usb_transport_module_init(void);
@@ -163,12 +169,26 @@ static void usb_transport_module_update_state(void)
 	} else if (usb_transport_module_status.suspended) {
 		state.state = USB_TRANSPORT_STATE_SUSPENDED;
 	} else if (usb_transport_module_status.configured) {
-		state.state = USB_TRANSPORT_STATE_CONFIGURED;
+		state.state = usb_transport_module_status.session_open
+				      ? USB_TRANSPORT_STATE_SESSION_OPEN
+				      : USB_TRANSPORT_STATE_CONFIGURED;
 	} else {
 		state.state = USB_TRANSPORT_STATE_ATTACHED;
 	}
 
 	usb_transport_module_set_state(&state);
+}
+
+/**
+ * @brief Tell the module whether the host has the card powered on: a token session is open.
+ * Implemented by the module. Runs on the queue of the USB transport only.
+ *
+ * @param open The session is open.
+ */
+void usb_transport_module_set_session_open(bool open)
+{
+	usb_transport_module_status.session_open = open;
+	usb_transport_module_update_state();
 }
 
 /**
@@ -281,14 +301,20 @@ static void usb_transport_module_on_message(const struct zbus_channel *channel, 
 	} else if (channel == &application_event_channel) {
 		usb_transport_management_on_application_event(message);
 #endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_CCID
+	} else if (channel == &token_state_channel) {
+		usb_transport_ccid_on_token_state(message);
+	} else if (channel == &token_event_channel) {
+		usb_transport_ccid_on_token_event(message);
+#endif
 	} else {
 		LOG_WRN("Message of an unexpected channel");
 	}
 }
 
 /**
- * Listener of the events of the USB device stack, and of the confirmation outcomes of the
- * application, on the queue of the module.
+ * Listener of the events of the USB device stack, of the confirmation outcomes of the
+ * application, and of the state and the answers of the token, on the queue of the module.
  */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 MODULE_RUNTIME_LISTENER_DEFINE(usb_transport, usb_transport_listener,
@@ -298,6 +324,12 @@ ZBUS_CHAN_ADD_OBS(usb_transport_device_event_channel, usb_transport_listener,
 		  USB_TRANSPORT_MODULE_OBSERVER_PRIORITY);
 #ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
 ZBUS_CHAN_ADD_OBS(application_event_channel, usb_transport_listener,
+		  USB_TRANSPORT_MODULE_OBSERVER_PRIORITY);
+#endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_CCID
+ZBUS_CHAN_ADD_OBS(token_state_channel, usb_transport_listener,
+		  USB_TRANSPORT_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(token_event_channel, usb_transport_listener,
 		  USB_TRANSPORT_MODULE_OBSERVER_PRIORITY);
 #endif
 
@@ -360,10 +392,10 @@ static void usb_transport_module_on_device_message(struct usbd_context *const co
 /**
  * @brief Init of the USB transport module.
  *
- * Sets up the USB device and initialises its controller. With VBUS detection, the device goes on
- * the bus on the first VBUS ready, which the controller reports at once if the cable is already
- * plugged in: the event waits in the module queue behind this init. Without it, the device goes
- * on the bus here.
+ * Prepares the CCID interface, then sets up the USB device and initialises its controller. With
+ * VBUS detection, the device goes on the bus on the first VBUS ready, which the controller reports
+ * at once if the cable is already plugged in: the event waits in the module queue behind this
+ * init. Without it, the device goes on the bus here.
  *
  * @retval 0  Success.
  * @retval <0 Error from the USB device stack.
@@ -371,6 +403,10 @@ static void usb_transport_module_on_device_message(struct usbd_context *const co
 static int usb_transport_module_init(void)
 {
 	int result;
+
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_CCID
+	usb_transport_ccid_init();
+#endif
 
 	result = usb_transport_device_init(usb_transport_module_on_device_message);
 	if (result != 0) {

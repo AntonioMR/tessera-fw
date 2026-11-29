@@ -95,6 +95,7 @@ INCLUDE_PATH           = include
 # A new macro used at file scope needs an entry here, or Doxygen misreads the code around it.
 PREDEFINED             = "__subsystem=" \
                          "__aligned(_alignment)=" \
+                         "__packed=" \
                          "BUILD_ASSERT(...)=" \
                          "LOG_MODULE_REGISTER(...)=" \
                          "LOG_MODULE_DECLARE(...)=" \
@@ -114,7 +115,9 @@ PREDEFINED             = "__subsystem=" \
                          "USBD_DESC_MANUFACTURER_DEFINE(_name, _string)=static struct usbd_desc_node _name" \
                          "USBD_DESC_PRODUCT_DEFINE(_name, _string)=static struct usbd_desc_node _name" \
                          "USBD_DESC_SERIAL_NUMBER_DEFINE(_name)=static struct usbd_desc_node _name" \
-                         "USBD_CONFIGURATION_DEFINE(_name, _attrib, _power, _desc_nd)=static struct usbd_config_node _name"
+                         "USBD_CONFIGURATION_DEFINE(_name, _attrib, _power, _desc_nd)=static struct usbd_config_node _name" \
+                         "USBD_DESC_STRING_DEFINE(_name, _string, _utype)=static struct usbd_desc_node _name" \
+                         "USBD_DEFINE_CLASS(_name, _api, _priv, _vendor_requests)=static struct usbd_class_data _name"
 
 #---------------------------------------------------------------------------
 # Output: HTML with the source code

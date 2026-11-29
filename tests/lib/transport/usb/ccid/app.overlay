@@ -1,0 +1,43 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * - Virtual USB host controller and virtual USB device controller, full speed, with endpoint 0
+ *   and 7 IN and 7 OUT endpoints as the nRF52840 USBD.
+ * - Management interface: the CDC ACM class instance of the badge.
+ * - Token: the CCID interface of the badge.
+ * - Provisioning data, emulated and empty: the serial number comes from the device ID.
+ */
+
+/delete-node/ &zephyr_udc0;
+
+/ {
+	chosen {
+		tessera,provisioning-data = &provisioning_data;
+	};
+
+	provisioning_data: provisioning-data {
+		compatible = "tessera,provisioning-data-emulated";
+	};
+
+	zephyr_uhc0: uhc_vrt0 {
+		compatible = "zephyr,uhc-virtual";
+
+		zephyr_udc0: udc_vrt0 {
+			compatible = "zephyr,udc-virtual";
+			num-bidir-endpoints = <8>;
+			maximum-speed = "full-speed";
+
+			management_cdc_acm: management-cdc-acm {
+				compatible = "zephyr,cdc-acm-uart";
+				label = "Tessera Management";
+			};
+
+			token_ccid: token-ccid {
+				compatible = "tessera,usb-ccid";
+				label = "Tessera Token";
+			};
+		};
+	};
+};

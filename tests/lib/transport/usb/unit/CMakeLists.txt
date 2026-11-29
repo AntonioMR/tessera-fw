@@ -17,4 +17,10 @@ zephyr_ld_options(
   -Wl,--wrap=usbd_msg_register_cb
 )
 
-target_sources(app PRIVATE src/test_module.c)
+# The constants and functions of the CCID protocol, an internal header of the USB transport.
+target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/transport/usb)
+
+target_sources(app PRIVATE
+  src/test_ccid_protocol.c
+  src/test_module.c
+)

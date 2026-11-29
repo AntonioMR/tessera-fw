@@ -82,6 +82,29 @@ config TESSERA_USB_TRANSPORT_PRODUCT
 	  Product string descriptor of the application. ASCII characters
 	  only.
 
+config TESSERA_USB_TRANSPORT_CCID
+	bool "CCID interface of the token"
+	default y
+	depends on TESSERA_TOKEN
+	depends on $(dt_nodelabel_enabled,token_ccid)
+	help
+	  The CCID interface of the token: a smart card reader with one slot,
+	  whose card is the token service, for the PC/SC stack of the host.
+	  The class instance of the node with the label token_ccid
+	  (compatible tessera,usb-ccid).
+
+config TESSERA_USB_TRANSPORT_CCID_TIME_EXTENSION_MS
+	int "Interval of the time extensions of the CCID interface"
+	default 1000
+	range 100 2000
+	depends on TESSERA_USB_TRANSPORT_CCID
+	help
+	  While a command waits for the token, the CCID interface sends a
+	  time extension at this interval, in milliseconds, so that the
+	  host waits once more. The CCID driver of pcscd gives up a read
+	  after about 3.8 s with the answer to reset of the token, and
+	  after 3 s before the card is powered on.
+
 config TESSERA_USB_TRANSPORT_MANAGEMENT
 	bool "Management interface commands"
 	default y
