@@ -1,0 +1,51 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Token service. The cryptographic token: the smart card behind the CCID interface.
+
+config TESSERA_TOKEN
+	bool "Token service"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	help
+	  Cryptographic token: the smart card that the CCID interface of the
+	  USB device exposes to the host. Builds the zbus channels of the
+	  service and the answers of the card, and the module itself.
+
+if TESSERA_TOKEN
+
+config TESSERA_TOKEN_MODULE
+	bool "Token module"
+	default y
+	help
+	  Work queue of the token service, which runs the operations of the
+	  transports: power on, power off and command APDUs. It observes the
+	  state of the application. Without it, the image provides the
+	  functions of the service itself, as the tests of the USB transport do
+	  with a fake token.
+
+if TESSERA_TOKEN_MODULE
+
+config TESSERA_TOKEN_QUEUE_PRIORITY
+	int "Priority of the token queue"
+	default 8
+	help
+	  Priority of the work queue of the token service. Below the
+	  transports, which only frame the commands, as the crypto service
+	  that runs its long operations.
+
+config TESSERA_TOKEN_QUEUE_STACK_SIZE
+	int "Stack size of the token queue"
+	default 2048
+	help
+	  Stack size of the work queue of the token service, in bytes.
+
+module = TESSERA_TOKEN
+module-str = Token
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_TOKEN_MODULE
+
+endif # TESSERA_TOKEN
