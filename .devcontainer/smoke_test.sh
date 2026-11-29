@@ -25,6 +25,14 @@ test-python -c "import robot, smartcard; print('Robot Framework', robot.__versio
 # python-fido2 has no __version__: its version comes from the package metadata.
 test-python -c "import fido2, importlib.metadata as m; print('python-fido2', m.version('fido2'))"
 test -x "$(command -v fido2-token)" && echo "libfido2 tools installed"
+test-python - <<'EOF'
+import plistlib
+
+with open("/usr/lib/pcsc/drivers/ifd-ccid.bundle/Contents/Info.plist", "rb") as stream:
+    info = plistlib.load(stream)
+assert ("0x1209", "0x0001") in zip(info["ifdVendorID"], info["ifdProductID"])
+print("libccid lists 1209:0001")
+EOF
 pre-commit --version
 # awk reads the whole output: an early exit (head, grep -m) would break the pipe under pipefail.
 CodeChecker version | awk '/Base package version/ && !shown { print; shown = 1 }'

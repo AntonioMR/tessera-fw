@@ -30,7 +30,7 @@ and the same commands.
 | Renode | 1.17.0 | Virtual system tests (L3) |
 | Robot Framework | 6.1 | System test suites, the version Renode requires |
 | SEGGER J-Link | from the base image | Flashing and debugging |
-| pcscd, libccid, pcsc-tools, pyscard | Ubuntu 24.04 / 2.3.1 | Host smart-card stack for the CCID tests over USB/IP |
+| pcscd, libccid, pcsc-tools, pyscard | Ubuntu 24.04 / 2.3.1 | Host smart-card stack for the CCID tests over USB/IP. The `Info.plist` of libccid also lists the pid.codes test IDs of the badge, 1209:0001, which no libccid release lists yet |
 | usbip | user-space tool | Attaching the `native_sim` USB device |
 | iproute2, kmod | Ubuntu 24.04 | The TAP interface of the USB/IP tests; loading `vhci-hcd` in CI |
 | smpmgr | 0.19.1 | MCUmgr SMP client for the management interface; the badge command groups are a plugin, `scripts/smpmgr/` |

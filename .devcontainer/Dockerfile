@@ -19,7 +19,7 @@
 FROM ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.1@sha256:45b97cad97a9967c52d77d1d1a0f7dd8fe027edd17c05c3eda2eeadc23729418
 
 ARG NCS_VERSION=v3.4.1
-ARG IMAGE_REVISION=7
+ARG IMAGE_REVISION=8
 ARG RENODE_VERSION=1.17.0
 ARG RENODE_SHA256=4ba7c68b59e2447f188ef4b4b112fcccd2802582c460beedceb63b84e5605a5f
 ARG DOXYGEN_VERSION=1.15.0
@@ -62,6 +62,14 @@ RUN apt-get update \
         clang clang-tidy cppcheck \
         graphviz \
     && rm -rf /var/lib/apt/lists/*
+
+# libccid binds only the readers listed by USB vendor and product ID in its Info.plist. The badge
+# uses the pid.codes test IDs 1209:0001, which no libccid release lists: they are added here, as
+# on a development host, until a libccid release carries the product ID of the badge.
+COPY .devcontainer/add_libccid_reader.py /tmp/
+RUN /usr/bin/python3 /tmp/add_libccid_reader.py \
+        /usr/lib/pcsc/drivers/ifd-ccid.bundle/Contents/Info.plist 0x1209 0x0001 "Tessera Badge" \
+    && rm /tmp/add_libccid_reader.py
 
 # The usbip wrapper in /usr/bin selects the tools of the running kernel, which is the host kernel
 # inside a container. The user-space tool does not depend on the kernel version, so link it directly.

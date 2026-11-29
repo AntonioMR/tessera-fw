@@ -19,12 +19,14 @@ on:
     paths:
       - .devcontainer/Dockerfile
       - .devcontainer/Dockerfile.dockerignore
+      - .devcontainer/add_libccid_reader.py
       - .devcontainer/requirements-*.txt
       - scripts/requirements-*.txt
   pull_request:
     paths:
       - .devcontainer/Dockerfile
       - .devcontainer/Dockerfile.dockerignore
+      - .devcontainer/add_libccid_reader.py
       - .devcontainer/requirements-*.txt
       - scripts/requirements-*.txt
   workflow_dispatch:

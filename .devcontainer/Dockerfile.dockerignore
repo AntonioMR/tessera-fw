@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# The image only needs the Python requirement files from the repository.
+# The image only needs the Python requirement files and the libccid script from the repository.
 *
 !scripts/requirements-coverage.txt
 !scripts/requirements-traceability.txt
+!.devcontainer/add_libccid_reader.py
 !.devcontainer/requirements-image.txt
 !.devcontainer/requirements-static-analysis.txt
