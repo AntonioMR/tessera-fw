@@ -42,6 +42,15 @@ config TESSERA_TOKEN_QUEUE_STACK_SIZE
 	help
 	  Stack size of the work queue of the token service, in bytes.
 
+config TESSERA_TOKEN_TEST_SHELL
+	bool "Shell command that delays the token, for the tests"
+	depends on SHELL
+	help
+	  The shell command `token latency <milliseconds>`, which delays
+	  every command APDU of the token, as a long operation of the secure
+	  element does, so that the end-to-end tests see the time extensions
+	  of the CCID interface. Test images only.
+
 module = TESSERA_TOKEN
 module-str = Token
 source "subsys/logging/Kconfig.template.log_config"

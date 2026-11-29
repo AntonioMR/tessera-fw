@@ -99,7 +99,7 @@ tests:
       pytest_args:
         - "-m"
         - "usb_powered"
-    # About 4 minutes of tests (the CTAP commands take about 0.2 s per HID report over USB/IP),
+    # About 2.5 minutes of tests, most of it waiting for user confirmations and their timeouts,
     # and the wait for the other USB/IP scenarios.
     timeout: 600
 

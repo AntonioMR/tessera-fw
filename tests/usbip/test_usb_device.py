@@ -26,6 +26,7 @@ CDC_DATA = "0a/00/00"
 CDC_ACM_DRIVER = "cdc_acm"
 BOOT_KEYBOARD = "03/01/01"  # HID, boot interface, keyboard protocol
 HID_DRIVER = "usbhid"
+CCID_READER = "0b/00/00"  # Smart card (CCID), no subclass, CCID messages on bulk endpoints
 # bmAttributes: bit 7 is always set; self-powered (bit 6) and remote wakeup (bit 5) are not.
 BUS_POWERED_WITHOUT_REMOTE_WAKEUP = "80"
 SEND_TIMEOUT = 5.0  # seconds
@@ -137,6 +138,15 @@ def test_password_keyboard_is_a_boot_keyboard_bound_to_the_standard_hid_driver(u
     assert len(keyboards) == 1, f"interfaces {all_interface_classes(usb_device)}"
     drivers = usb_device.wait_for_drivers()
     assert drivers[keyboards[0].name] == HID_DRIVER
+
+
+@pytest.mark.verifies("COM-04")
+def test_token_is_a_ccid_interface(usb_device):
+    """The token is a smart card reader of class CCID. Linux binds no driver to it: pcscd uses
+    it from user space, through libusb (test_token.py)."""
+    readers = interfaces_of_class(usb_device, CCID_READER)
+    assert len(readers) == 1, f"interfaces {all_interface_classes(usb_device)}"
+    assert readers[0].name not in usb_device.wait_for_drivers()
 
 
 @pytest.mark.verifies("COM-04")

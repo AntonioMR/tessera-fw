@@ -37,6 +37,7 @@
 #include <tessera/token.h>
 
 #include "token_apdu.h"
+#include "token_test.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(token, CONFIG_TESSERA_TOKEN_LOG_LEVEL);
@@ -115,6 +116,25 @@ static atomic_t token_module_initialised;
 /** The token is available: the application is in Run. Written on the queue of the token. */
 static atomic_t token_module_available;
 
+#ifdef CONFIG_TESSERA_TOKEN_TEST_SHELL
+/** Delay of every command APDU, in milliseconds, set by the shell command of the test images. */
+static atomic_t token_module_test_latency;
+
+/**
+ * @brief Delay every command APDU of the token, as a long operation of the secure element does.
+ *
+ * The delay runs on the queue of the token, before the command. Power on and power off are not
+ * delayed.
+ *
+ * @param milliseconds Delay, 0 for none, at most TOKEN_TEST_LATENCY_MAX_MS.
+ */
+void token_module_set_test_latency(uint32_t milliseconds)
+{
+	atomic_set(&token_module_test_latency,
+		   (atomic_val_t)MIN(milliseconds, TOKEN_TEST_LATENCY_MAX_MS));
+}
+#endif
+
 /**
  * @brief Run an operation and keep its result and its answer in the exchange.
  *
@@ -180,6 +200,12 @@ static void token_module_on_exchange(struct module_runtime_work *work)
 		       TOKEN_MODULE_EXCHANGE_IDLE)) {
 		return;
 	}
+
+#ifdef CONFIG_TESSERA_TOKEN_TEST_SHELL
+	if (exchange->operation == TOKEN_OPERATION_COMMAND) {
+		k_msleep((int32_t)atomic_get(&token_module_test_latency));
+	}
+#endif
 
 	token_module_run(exchange);
 

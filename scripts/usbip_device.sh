@@ -64,6 +64,11 @@ create_network() {
 	fi
 	ip address replace "${interface_address}" dev "${interface}"
 	ip link set "${interface}" up
+	# Linux acknowledges each TCP segment from the firmware at once (quickack). The TCP stack of
+	# the firmware holds a small segment until the previous one is acknowledged (Nagle), and the
+	# USB/IP server sends the reply of an IN transfer in two segments: a delayed acknowledgment
+	# would hold every IN transfer for tens of milliseconds.
+	ip route replace "${server}/32" dev "${interface}" quickack 1
 }
 
 # Bus ID of the first device that the server exports, as the server names it (1-1), or nothing.

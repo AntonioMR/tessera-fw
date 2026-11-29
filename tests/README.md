@@ -113,6 +113,13 @@ badge plugged into a USB port.
   both clients must agree on. BOOT confirms each user presence. Over USB/IP the interface is
   configured once, at start-up, by the host stack of the firmware, so the 10 s window of the reset
   is over: the test checks the refusal, and the integration tests of the service the reset.
+- `test_token.py`: the token through pcscd and libccid, as GnuPG and OpenSC reach a card. pcscd
+  of the container starts after the attach, as root and without polkit, and finds the reader of
+  the badge through the test IDs 1209:0001 that the image adds to the `Info.plist` of libccid.
+  `scripts/pcsc_client.py` (pyscard, run with `test-python`, JSON output) reads the ATR and sends
+  command APDUs, with the card powered again in between. A command that the token delays with the
+  shell command `token latency <milliseconds>` (`CONFIG_TESSERA_TOKEN_TEST_SHELL`) is answered
+  after the time extensions of the reader. In the Error state the reader has no card.
 - The scenario `tessera.application.usbip.usb_powered` adds `app/native_sim_shell.conf`, so that
   the tests press BOOT, and `app/usbip_usb_powered.conf`: the application starts on USB power,
   the secure element is paired with test host keys and configured at start-up, and the user
@@ -133,7 +140,8 @@ They need:
 - Root for `test_password_keyboard.py`, which opens the event device of the keyboard
   (`/dev/input/event*`): run Twister as root, as in CI. `test_security_key.py` opens the hidraw
   node of the security key: root too, or the access that udev gives the user of the desktop
-  session of the host (uaccess).
+  session of the host (uaccess). `test_token.py` starts pcscd through `sudo`; while it runs,
+  pcscd also takes the other smart card readers of the host.
 
 Without them the tests are skipped, with the reason; in CI they fail. A full Twister run includes
 them, and `-e usbip` leaves them out.
@@ -194,9 +202,13 @@ Limitations:
   response, and the reset tests detach the device as soon as smpmgr has ended. In a manual
   session, detach the device before the firmware reboots.
 - The USB host stack and the USB/IP server of Zephyr are experimental.
-- Each SMP request takes about 110 ms plus 0.6 ms per byte over USB/IP, an effect of the TCP
-  connection, not of the firmware: an image upload goes at about 1.2 kB/s. The speed on the badge
-  is measured on hardware.
+- Latency over USB/IP: the TAP driver of native_sim checks for received frames every 1 ms, with
+  ticks of 1 ms (`usbip.conf`), and Linux acknowledges each segment of the firmware at once (the
+  `quickack` route of `scripts/usbip_device.sh`, since the TCP stack of the firmware holds a small
+  segment until the previous one is acknowledged). A CCID command and its response then take
+  about 6 ms; with the defaults, a transfer waited for 50 ms checks and delayed
+  acknowledgments, and the CCID driver of pcscd gave the reader up. The speed on the badge is
+  measured on hardware.
 - Native simulator offloaded sockets (NSOS) cannot carry USB/IP: a connection blocks the whole
   simulation in a host `recv()`. `usbip.conf` uses the TAP interface instead.
 - A device left attached after a crash: `sudo firmware/scripts/usbip_device.sh detach`. When the

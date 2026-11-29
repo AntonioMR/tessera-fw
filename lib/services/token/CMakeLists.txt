@@ -10,3 +10,6 @@ zephyr_library_sources(
 zephyr_library_sources_ifdef(CONFIG_TESSERA_TOKEN_MODULE
   token_module.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_TOKEN_TEST_SHELL
+  token_test_shell.c
+)

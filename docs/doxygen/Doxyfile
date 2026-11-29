@@ -117,7 +117,9 @@ PREDEFINED             = "__subsystem=" \
                          "USBD_DESC_SERIAL_NUMBER_DEFINE(_name)=static struct usbd_desc_node _name" \
                          "USBD_CONFIGURATION_DEFINE(_name, _attrib, _power, _desc_nd)=static struct usbd_config_node _name" \
                          "USBD_DESC_STRING_DEFINE(_name, _string, _utype)=static struct usbd_desc_node _name" \
-                         "USBD_DEFINE_CLASS(_name, _api, _priv, _vendor_requests)=static struct usbd_class_data _name"
+                         "USBD_DEFINE_CLASS(_name, _api, _priv, _vendor_requests)=static struct usbd_class_data _name" \
+                         "SHELL_STATIC_SUBCMD_SET_CREATE(_name, ...)=static const union shell_cmd_entry _name" \
+                         "SHELL_CMD_REGISTER(_syntax, _subcmd, _help, _handler)=static const struct shell_cmd_entry shell_cmd_##_syntax"
 
 #---------------------------------------------------------------------------
 # Output: HTML with the source code
