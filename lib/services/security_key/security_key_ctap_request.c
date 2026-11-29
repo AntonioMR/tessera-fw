@@ -223,10 +223,10 @@ security_key_ctap_request_client_data_hash(zcbor_state_t *state, const uint8_t *
 /**
  * @brief Skip a value: a member of a map or an item of an array that the service does not use.
  *
- * zcbor_any_skip() of zcbor 0.9 checks the length of a string against the payload left before the
- * head of the string, not after it: a string that ends past the payload, by at most the size of
- * its head, is skipped and leaves the payload pointer past the end. The skip is checked again
- * here.
+ * zcbor_any_skip() of zcbor 0.9.1 checks the length of a string against the payload left before
+ * the head of the string, not after it: a string that ends past the payload, by at most the size
+ * of its head, is skipped and leaves the payload pointer past the end. The skip is checked again
+ * here. Fixed in zcbor 0.9.2 (nordicsemi/zcbor#594): this check can go when the SDK updates zcbor.
  *
  * @param state Decoding state.
  *
