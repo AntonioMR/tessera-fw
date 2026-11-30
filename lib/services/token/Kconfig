@@ -19,12 +19,14 @@ if TESSERA_TOKEN
 config TESSERA_TOKEN_MODULE
 	bool "Token module"
 	default y
+	select HWINFO
 	help
 	  Work queue of the token service, which runs the operations of the
 	  transports: power on, power off and command APDUs. It observes the
 	  state of the application. Without it, the image provides the
 	  functions of the service itself, as the tests of the USB transport do
-	  with a fake token.
+	  with a fake token. The serial number of the card comes from the
+	  product serial number, or else from the device ID (HWINFO).
 
 if TESSERA_TOKEN_MODULE
 

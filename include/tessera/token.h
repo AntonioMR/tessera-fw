@@ -42,9 +42,8 @@ extern "C" {
  * The token is available only while the application is in Run (token_state_channel). Outside
  * Run it refuses the operations, and every session ends.
  *
- * This version holds no card application yet. It answers SELECT with "file or application not
- * found", a command shorter than its header with "wrong length", and every other command with
- * "instruction not supported".
+ * The card holds the OpenPGP application (OpenPGP card 3.4). Its commands are short APDUs:
+ * longer data come with command chaining, and longer responses in parts read with GET RESPONSE.
  * @{
  */
 

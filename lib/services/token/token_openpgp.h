@@ -1,0 +1,140 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup token
+ * @brief Token service: the OpenPGP card application. Internal header.
+ *
+ * The application of the card, OpenPGP card 3.4 on elliptic curves. It receives the whole
+ * commands of the APDU level (token_apdu.h) and writes their responses.
+ *
+ * - **Selection.** SELECT by DF name with the first bytes of the AID, at least its registered
+ *   application provider and application (D2 76 00 01 24 01), selects the application for the
+ *   session. A SELECT of another application finds nothing and changes nothing. Until the
+ *   application is selected, its instructions are not supported.
+ * - **AID.** D2 76 00 01 24 01, version 3.4, manufacturer FF FF, the serial number of the card,
+ *   and 00 00.
+ */
+
+#ifndef TESSERA_TOKEN_OPENPGP_H_
+#define TESSERA_TOKEN_OPENPGP_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "token_apdu.h"
+
+/** Size of the application identifier (AID) of the OpenPGP application. */
+#define TOKEN_OPENPGP_AID_SIZE 16U
+
+/** Size of the part of the AID that names the application: the RID and the application. */
+#define TOKEN_OPENPGP_AID_NAME_SIZE 6U
+
+/** Offset of the serial number of the card in the AID. */
+#define TOKEN_OPENPGP_AID_SERIAL_NUMBER_OFFSET 10U
+
+/** Size of the serial number of the card in the AID. */
+#define TOKEN_OPENPGP_SERIAL_NUMBER_SIZE 4U
+
+/** Largest product serial number: 8 decimal digits, written as 8 BCD digits in the AID. */
+#define TOKEN_OPENPGP_PRODUCT_SERIAL_NUMBER_MAX 99999999U
+
+/** Instruction SELECT. */
+#define TOKEN_OPENPGP_INSTRUCTION_SELECT 0xA4U
+
+/** P1 of SELECT: selection by DF name. */
+#define TOKEN_OPENPGP_SELECT_BY_NAME 0x04U
+
+/** P2 of SELECT: first or only occurrence. */
+#define TOKEN_OPENPGP_SELECT_FIRST_OCCURRENCE 0x00U
+
+/** P2 of SELECT: first or only occurrence, without response data. */
+#define TOKEN_OPENPGP_SELECT_WITHOUT_RESPONSE 0x0CU
+
+/** OpenPGP application of a session. */
+struct token_openpgp_session {
+	/** The application is selected. */
+	bool selected;
+};
+
+/** Response of the application to a whole command. */
+struct token_openpgp_response {
+	/** Buffer for the response data. */
+	uint8_t *data;
+	/** Size of the buffer. */
+	size_t size;
+	/** Length of the response data written. */
+	size_t length;
+	/** Status word. */
+	uint16_t status_word;
+};
+
+/**
+ * @brief Write a product serial number as the serial number of the card: 8 BCD digits.
+ *
+ * 12345678 is 12 34 56 78, so the host shows the digits of the label of the unit.
+ *
+ * @param product_serial_number Product serial number, at most
+ *                              TOKEN_OPENPGP_PRODUCT_SERIAL_NUMBER_MAX.
+ * @param[out] serial_number Serial number of the card, TOKEN_OPENPGP_SERIAL_NUMBER_SIZE bytes.
+ *
+ * @retval 0       Written.
+ * @retval -ERANGE The product serial number has more than 8 digits: nothing is written.
+ */
+int token_openpgp_encode_product_serial_number(uint32_t product_serial_number,
+					       uint8_t *serial_number);
+
+/**
+ * @brief Take the serial number of the card from a device ID: its low 32 bits.
+ *
+ * For a unit without a product serial number. The low 32 bits are the last bytes of the device
+ * ID, which HWINFO gives in big-endian order: the last 8 hexadecimal digits of the USB serial
+ * number.
+ *
+ * @param device_id Device ID.
+ * @param length Length of the device ID.
+ * @param[out] serial_number Serial number of the card, TOKEN_OPENPGP_SERIAL_NUMBER_SIZE bytes.
+ *
+ * @retval 0       Written.
+ * @retval -EINVAL The device ID is shorter than a serial number: nothing is written.
+ */
+int token_openpgp_take_device_id(const uint8_t *device_id, size_t length, uint8_t *serial_number);
+
+/**
+ * @brief Set the serial number of the card, in its AID.
+ *
+ * @param serial_number Serial number, TOKEN_OPENPGP_SERIAL_NUMBER_SIZE bytes.
+ */
+void token_openpgp_set_serial_number(const uint8_t *serial_number);
+
+/**
+ * @brief The AID of the OpenPGP application, with the serial number of the card.
+ *
+ * @return TOKEN_OPENPGP_AID_SIZE bytes.
+ */
+const uint8_t *token_openpgp_aid(void);
+
+/**
+ * @brief Forget the state of the application in a session: a new session, or one that ends.
+ *
+ * @param session Application of the session.
+ */
+void token_openpgp_reset(struct token_openpgp_session *session);
+
+/**
+ * @brief Run a whole command.
+ *
+ * @param session Application of the session.
+ * @param command The command.
+ * @param[in,out] response Buffer of the response, then its length and status word.
+ */
+void token_openpgp_handle(struct token_openpgp_session *session,
+			  const struct token_apdu_command *command,
+			  struct token_openpgp_response *response);
+
+#endif /* TESSERA_TOKEN_OPENPGP_H_ */

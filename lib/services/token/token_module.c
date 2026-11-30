@@ -15,9 +15,13 @@
  *   token_take_answer(): the command, then the answer. Its state is atomic, since the transports
  *   submit and take from their own queues while the operation runs on the queue of the token.
  * - **Sessions.** A transport opens its session by powering the card on, and closes it by
- *   powering the card off or with token_release(). A command APDU needs an open session.
+ *   powering the card off or with token_release(). A command APDU needs an open session. Each
+ *   session has its own APDU level (chain, response) and its own state of the application, both
+ *   forgotten when it opens and when it closes.
  * - **Availability.** The token is available while the application is in Run. When it is not,
  *   every session closes and the operations are refused, also those submitted before.
+ * - **Serial number of the card.** The product serial number of the provisioning data, or else
+ *   the low 32 bits of the device ID, read once by the init.
  */
 
 #include <errno.h>
@@ -26,17 +30,23 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/zbus/zbus.h>
 
 #include <tessera/application.h>
+#include <tessera/drivers/provisioning_data.h>
 #include <tessera/module_runtime.h>
 #include <tessera/token.h>
 
 #include "token_apdu.h"
+#include "token_openpgp.h"
 #include "token_test.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
@@ -51,8 +61,21 @@ LOG_MODULE_REGISTER(token, CONFIG_TESSERA_TOKEN_LOG_LEVEL);
 /** Longest wait to publish or read a zbus message. */
 #define TOKEN_MODULE_CHANNEL_TIMEOUT K_MSEC(100)
 
+/** Longest device ID read from HWINFO: the low 32 bits are its last bytes. */
+#define TOKEN_MODULE_DEVICE_ID_SIZE_MAX 16U
+
+/** Provisioning data of the unit, or NULL on a board without provisioning data. */
+#define TOKEN_MODULE_PROVISIONING_DATA                                                             \
+	COND_CODE_1(DT_HAS_CHOSEN(tessera_provisioning_data),                                      \
+		    (DEVICE_DT_GET(DT_CHOSEN(tessera_provisioning_data))), (NULL))
+
 BUILD_ASSERT(TOKEN_APDU_ANSWER_TO_RESET_SIZE <= TOKEN_ANSWER_SIZE_MAX,
 	     "The answer to reset fits in an answer");
+BUILD_ASSERT(TOKEN_APDU_SHORT_RESPONSE_SIZE_MAX + TOKEN_APDU_STATUS_WORD_SIZE <=
+		     TOKEN_ANSWER_SIZE_MAX,
+	     "A part of a response fits in an answer");
+BUILD_ASSERT(TOKEN_OPENPGP_PRODUCT_SERIAL_NUMBER_MAX >= PROVISIONING_DATA_PRODUCT_SERIAL_NUMBER_MAX,
+	     "Every product serial number is a serial number of the card");
 
 /** State of the exchange. */
 enum token_module_exchange_state {
@@ -96,6 +119,10 @@ struct token_module_session {
 	enum token_transport transport;
 	/** The card is powered on for the transport. Touched on the queue of the token only. */
 	bool open;
+	/** APDU level of the session: chain and response. */
+	struct token_apdu_session apdu;
+	/** State of the OpenPGP application in the session. */
+	struct token_openpgp_session openpgp;
 };
 
 static int token_module_init(void);
@@ -109,6 +136,9 @@ static struct token_module_exchange token_module_exchange;
 
 /** Session of each transport. */
 static struct token_module_session token_module_sessions[TOKEN_TRANSPORT_COUNT];
+
+/** Provisioning data of the unit, which holds the product serial number. */
+static const struct device *const token_module_provisioning_data = TOKEN_MODULE_PROVISIONING_DATA;
 
 /** Set at the end of the init: the module runs the operations. */
 static atomic_t token_module_initialised;
@@ -136,7 +166,50 @@ void token_module_set_test_latency(uint32_t milliseconds)
 #endif
 
 /**
+ * @brief Open or close a session: in both cases its APDU level and its application start anew.
+ *
+ * @param session Session.
+ * @param open The card is powered on.
+ */
+static void token_module_set_session(struct token_module_session *session, bool open)
+{
+	session->open = open;
+	token_apdu_reset(&session->apdu);
+	token_openpgp_reset(&session->openpgp);
+}
+
+/**
+ * @brief Run a command APDU of an open session: the APDU level, then the application.
+ *
+ * @param session Session of the transport.
+ * @param exchange Exchange of the command, which receives the response APDU.
+ */
+static void token_module_run_command(struct token_module_session *session,
+				     struct token_module_exchange *exchange)
+{
+	struct token_apdu_command command;
+	struct token_openpgp_response response = {
+		.data = token_apdu_response_buffer(&session->apdu),
+		.size = TOKEN_APDU_DATA_SIZE_MAX,
+	};
+
+	if (token_apdu_receive(&session->apdu, exchange->command, exchange->command_length,
+			       &command, exchange->answer, sizeof(exchange->answer),
+			       &exchange->answer_length) == TOKEN_APDU_RECEPTION_ANSWERED) {
+		return;
+	}
+
+	token_openpgp_handle(&session->openpgp, &command, &response);
+
+	exchange->answer_length =
+		token_apdu_respond(&session->apdu, &command, response.status_word, response.length,
+				   exchange->answer, sizeof(exchange->answer));
+}
+
+/**
  * @brief Run an operation and keep its result and its answer in the exchange.
+ *
+ * The command is erased once it has run: it may carry a PIN.
  *
  * @param exchange Exchange of the operation.
  */
@@ -149,33 +222,33 @@ static void token_module_run(struct token_module_exchange *exchange)
 
 	if (!atomic_get(&token_module_available)) {
 		exchange->result = -EACCES;
-		return;
-	}
-
-	switch (exchange->operation) {
-	case TOKEN_OPERATION_POWER_ON:
-		session->open = true;
-		exchange->answer_length = token_apdu_write_answer_to_reset(
-			exchange->answer, sizeof(exchange->answer));
-		LOG_DBG("Session %d open", (int)exchange->transport);
-		break;
-	case TOKEN_OPERATION_POWER_OFF:
-		session->open = false;
-		LOG_DBG("Session %d closed", (int)exchange->transport);
-		break;
-	case TOKEN_OPERATION_COMMAND:
-		if (!session->open) {
-			exchange->result = -EPERM;
+	} else {
+		switch (exchange->operation) {
+		case TOKEN_OPERATION_POWER_ON:
+			token_module_set_session(session, true);
+			exchange->answer_length = token_apdu_write_answer_to_reset(
+				exchange->answer, sizeof(exchange->answer));
+			LOG_DBG("Session %d open", (int)exchange->transport);
+			break;
+		case TOKEN_OPERATION_POWER_OFF:
+			token_module_set_session(session, false);
+			LOG_DBG("Session %d closed", (int)exchange->transport);
+			break;
+		case TOKEN_OPERATION_COMMAND:
+			if (!session->open) {
+				exchange->result = -EPERM;
+				break;
+			}
+			token_module_run_command(session, exchange);
+			break;
+		default:
+			exchange->result = -EINVAL;
 			break;
 		}
-		exchange->answer_length =
-			token_apdu_answer(exchange->command, exchange->command_length,
-					  exchange->answer, sizeof(exchange->answer));
-		break;
-	default:
-		exchange->result = -EINVAL;
-		break;
 	}
+
+	(void)memset(exchange->command, 0, exchange->command_length);
+	exchange->command_length = 0U;
 }
 
 /**
@@ -196,8 +269,11 @@ static void token_module_on_exchange(struct module_runtime_work *work)
 	};
 	int result;
 
-	if (atomic_cas(&exchange->state, TOKEN_MODULE_EXCHANGE_ABANDONED,
-		       TOKEN_MODULE_EXCHANGE_IDLE)) {
+	if (atomic_get(&exchange->state) == TOKEN_MODULE_EXCHANGE_ABANDONED) {
+		/* Erased before the exchange is free for the next operation. */
+		(void)memset(exchange->command, 0, exchange->command_length);
+		exchange->command_length = 0U;
+		atomic_set(&exchange->state, TOKEN_MODULE_EXCHANGE_IDLE);
 		return;
 	}
 
@@ -231,7 +307,7 @@ static void token_module_on_release(struct module_runtime_work *work)
 	struct token_module_session *session =
 		CONTAINER_OF(work, struct token_module_session, release_work);
 
-	session->open = false;
+	token_module_set_session(session, false);
 	LOG_DBG("Session %d released", (int)session->transport);
 }
 
@@ -255,7 +331,7 @@ static void token_module_on_application_state(const struct application_state_mes
 	atomic_set(&token_module_available, available ? 1 : 0);
 	if (!available) {
 		for (size_t index = 0; index < ARRAY_SIZE(token_module_sessions); index++) {
-			token_module_sessions[index].open = false;
+			token_module_set_session(&token_module_sessions[index], false);
 		}
 	}
 
@@ -469,9 +545,81 @@ int token_release(enum token_transport transport)
 }
 
 /**
+ * @brief Read the product serial number from the provisioning data.
+ *
+ * @param[out] product_serial_number Product serial number.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV The board has no provisioning data, or its device is not ready.
+ * @retval -ERANGE The value is 0 or has more than 8 decimal digits.
+ * @retval <0      Other error from the provisioning data, -ENOENT when production has not
+ *                 written one.
+ */
+static int token_module_read_product_serial_number(uint32_t *product_serial_number)
+{
+	uint8_t value[PROVISIONING_DATA_PRODUCT_SERIAL_NUMBER_SIZE];
+	uint32_t number;
+	int result;
+
+	if ((token_module_provisioning_data == NULL) ||
+	    !device_is_ready(token_module_provisioning_data)) {
+		return -ENODEV;
+	}
+
+	result = provisioning_data_read(token_module_provisioning_data,
+					PROVISIONING_DATA_ITEM_PRODUCT_SERIAL_NUMBER, value,
+					sizeof(value));
+	if (result != 0) {
+		return result;
+	}
+
+	number = sys_get_be32(value);
+	if ((number == 0U) || (number > PROVISIONING_DATA_PRODUCT_SERIAL_NUMBER_MAX)) {
+		return -ERANGE;
+	}
+
+	*product_serial_number = number;
+
+	return 0;
+}
+
+/**
+ * @brief Set the serial number of the card: the product serial number, or else the low 32 bits
+ * of the device ID, as the USB serial number.
+ *
+ * A unit without either keeps the serial number 0.
+ */
+static void token_module_set_serial_number(void)
+{
+	uint8_t serial_number[TOKEN_OPENPGP_SERIAL_NUMBER_SIZE] = {0};
+	uint8_t device_id[TOKEN_MODULE_DEVICE_ID_SIZE_MAX];
+	uint32_t product_serial_number = 0U;
+	ssize_t length;
+
+	if ((token_module_read_product_serial_number(&product_serial_number) == 0) &&
+	    (token_openpgp_encode_product_serial_number(product_serial_number, serial_number) ==
+	     0)) {
+		token_openpgp_set_serial_number(serial_number);
+		LOG_INF("Card serial number: product serial number");
+		return;
+	}
+
+	length = hwinfo_get_device_id(device_id, sizeof(device_id));
+	if ((length > 0) &&
+	    (token_openpgp_take_device_id(device_id, (size_t)length, serial_number) == 0)) {
+		LOG_INF("Card serial number: device ID");
+	} else {
+		LOG_WRN("No serial number for the card (%d)", (int)length);
+	}
+
+	token_openpgp_set_serial_number(serial_number);
+}
+
+/**
  * @brief Init of the token module.
  *
- * Reads the state of the application, published before the module was prepared.
+ * Sets the serial number of the card, and reads the state of the application, published before
+ * the module was prepared.
  *
  * @retval 0 Success.
  */
@@ -479,13 +627,15 @@ static int token_module_init(void)
 {
 	struct application_state_message application_state;
 
+	token_module_set_serial_number();
+
 	module_runtime_work_init(&token_module_exchange.work, MODULE_RUNTIME_GET(token),
 				 token_module_on_exchange);
 	atomic_set(&token_module_exchange.state, TOKEN_MODULE_EXCHANGE_IDLE);
 
 	for (size_t index = 0; index < ARRAY_SIZE(token_module_sessions); index++) {
 		token_module_sessions[index].transport = (enum token_transport)index;
-		token_module_sessions[index].open = false;
+		token_module_set_session(&token_module_sessions[index], false);
 		module_runtime_work_init(&token_module_sessions[index].release_work,
 					 MODULE_RUNTIME_GET(token), token_module_on_release);
 	}

@@ -41,13 +41,14 @@ POLL_INTERVAL = 0.5
 
 # Name of the reader, from the Info.plist of libccid.
 READER_NAME = "Tessera Badge"
-# Answer to reset of the token: T=1, IFSC 254, BWI 4, CWI 5, and the historical bytes of the card.
-ANSWER_TO_RESET = "3b8a8131fe4500318073800180009000d2"
+# Answer to reset of the token: T=1, IFSC 254, BWI 4, CWI 5, and the historical bytes of the card,
+# whose status indicator 05 announces TERMINATE DF and ACTIVATE FILE.
+ANSWER_TO_RESET = "3b8a8131fe4500318073800180059000d7"
 # SELECT of the OpenPGP application by its DF name, and GET DATA of its application related data.
 SELECT_OPENPGP = "00a4040006d27600012401"
 GET_DATA = "00ca006e00"
-# Status words of the card, which holds no application yet.
-FILE_NOT_FOUND = "6a82"
+# Status words of the card.
+SUCCESS = "9000"
 INSTRUCTION_NOT_SUPPORTED = "6d00"
 # Above the 3.8 s after which the CCID driver of pcscd gives up a read without a time extension.
 LONG_LATENCY_MS = 5000
@@ -161,7 +162,7 @@ def test_command_apdus_are_answered_by_the_token(pcscd):
     assert output["atr"] == ANSWER_TO_RESET
     assert output["t1"]
     assert [response["status"] for response in output["responses"]] == [
-        FILE_NOT_FOUND,
+        SUCCESS,
         INSTRUCTION_NOT_SUPPORTED,
     ]
     assert all(response["data"] == "" for response in output["responses"])
@@ -171,7 +172,7 @@ def test_command_apdus_are_answered_by_the_token(pcscd):
 def test_card_powered_again_answers(pcscd):
     output = transmit(SELECT_OPENPGP, SELECT_OPENPGP, reconnect=True)
 
-    assert [response["status"] for response in output["responses"]] == [FILE_NOT_FOUND] * 2
+    assert [response["status"] for response in output["responses"]] == [SUCCESS] * 2
     assert output["atr_after"] == ANSWER_TO_RESET
 
 
@@ -185,7 +186,7 @@ def test_long_operation_keeps_pcscd_waiting(pcscd, dut):
         set_latency(dut, 0)
 
     response = output["responses"][0]
-    assert response["status"] == FILE_NOT_FOUND
+    assert response["status"] == SUCCESS
     assert response["seconds"] >= LONG_LATENCY_MS / 1000
 
 

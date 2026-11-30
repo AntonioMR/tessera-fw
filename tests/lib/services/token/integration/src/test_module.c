@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
@@ -28,6 +29,7 @@
 #include <tessera/token.h>
 
 #include "token_apdu.h"
+#include "token_openpgp.h"
 
 /* Notification priority of the test listener. */
 #define TEST_OBSERVER_PRIORITY 1
@@ -227,10 +229,59 @@ ZTEST(token_module, test_commands_of_a_session_are_answered)
 	zassert_ok(test_run(TOKEN_OPERATION_POWER_ON, NULL, 0U));
 
 	zassert_equal(test_status_word(test_select, sizeof(test_select)),
-		      TOKEN_APDU_STATUS_NOT_FOUND);
+		      TOKEN_APDU_STATUS_SUCCESS);
 	zassert_equal(test_status_word(test_get_data, sizeof(test_get_data)),
 		      TOKEN_APDU_STATUS_INSTRUCTION_NOT_SUPPORTED);
 	zassert_equal(test_status_word(NULL, 0U), TOKEN_APDU_STATUS_WRONG_LENGTH);
+}
+
+/** @verifies FR-04 */
+ZTEST(token_module, test_aid_carries_a_serial_number)
+{
+	uint8_t device_id[TOKEN_OPENPGP_SERIAL_NUMBER_SIZE];
+	uint8_t select[5U + TOKEN_OPENPGP_AID_SIZE] = {0x00, 0xA4, 0x04, 0x00,
+						       TOKEN_OPENPGP_AID_SIZE};
+
+	/*
+	 * The test board has no provisioning data: the serial number is the low 32 bits of the
+	 * device ID, all of it on native_sim.
+	 */
+	zassert_equal(hwinfo_get_device_id(device_id, sizeof(device_id)), sizeof(device_id));
+	zassert_mem_equal(&token_openpgp_aid()[TOKEN_OPENPGP_AID_SERIAL_NUMBER_OFFSET], device_id,
+			  sizeof(device_id));
+
+	(void)memcpy(&select[5], token_openpgp_aid(), TOKEN_OPENPGP_AID_SIZE);
+	zassert_ok(test_run(TOKEN_OPERATION_POWER_ON, NULL, 0U));
+	zassert_equal(test_status_word(select, sizeof(select)), TOKEN_APDU_STATUS_SUCCESS);
+}
+
+/** @verifies SW-06 */
+ZTEST(token_module, test_chain_belongs_to_its_session)
+{
+	/* A piece of a chain of PUT DATA. */
+	static const uint8_t piece[] = {0x10, 0xDA, 0x01, 0x01, 0x02, 0x41, 0x42};
+
+	zassert_ok(test_run(TOKEN_OPERATION_POWER_ON, NULL, 0U));
+
+	/* SELECT in the middle of the chain breaks it. */
+	zassert_equal(test_status_word(piece, sizeof(piece)), TOKEN_APDU_STATUS_SUCCESS);
+	zassert_equal(test_status_word(test_select, sizeof(test_select)),
+		      TOKEN_APDU_STATUS_LAST_COMMAND_EXPECTED);
+
+	/* Powering the card off and on drops the chain. */
+	zassert_equal(test_status_word(piece, sizeof(piece)), TOKEN_APDU_STATUS_SUCCESS);
+	zassert_ok(test_run(TOKEN_OPERATION_POWER_OFF, NULL, 0U));
+	zassert_ok(test_run(TOKEN_OPERATION_POWER_ON, NULL, 0U));
+	zassert_equal(test_status_word(test_select, sizeof(test_select)),
+		      TOKEN_APDU_STATUS_SUCCESS);
+
+	/* So does the release of the session. */
+	zassert_equal(test_status_word(piece, sizeof(piece)), TOKEN_APDU_STATUS_SUCCESS);
+	zassert_ok(token_release(TOKEN_TRANSPORT_USB));
+	k_sleep(TEST_SILENCE);
+	zassert_ok(test_run(TOKEN_OPERATION_POWER_ON, NULL, 0U));
+	zassert_equal(test_status_word(test_select, sizeof(test_select)),
+		      TOKEN_APDU_STATUS_SUCCESS);
 }
 
 ZTEST(token_module, test_command_needs_a_session)
@@ -393,9 +444,8 @@ ZTEST(token_module, test_invalid_calls_are_refused)
 
 ZTEST(token_module, test_longest_command_is_accepted)
 {
-	static uint8_t command[TOKEN_COMMAND_SIZE_MAX];
-
-	(void)memcpy(command, test_select, sizeof(test_select));
+	/* SELECT with 255 bytes of name and Le: no such application. */
+	static uint8_t command[TOKEN_COMMAND_SIZE_MAX] = {0x00, 0xA4, 0x04, 0x00, 0xFF};
 
 	zassert_ok(test_run(TOKEN_OPERATION_POWER_ON, NULL, 0U));
 	zassert_equal(test_status_word(command, sizeof(command)), TOKEN_APDU_STATUS_NOT_FOUND);
