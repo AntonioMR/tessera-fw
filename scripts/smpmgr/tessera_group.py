@@ -15,6 +15,8 @@ Groups and commands of the badge (SMP, the protocol of MCUmgr):
 - vCard, group 101: the vCard of the NFC tag (command 0, read and write).
 - password, group 102: the password slots, never their passwords: slots (command 0, read),
   password (1, write), clear (2, write), clear all (3, write).
+- token, group 103: the first use of the OpenPGP card, which has no default PIN: state (command
+  0, read), setup of the first PINs (1, write), which the user confirms on a button.
 
 The badge receives messages of up to 640 bytes, enough for a whole vCard. Without --line-length
 or --line-buffers, smpmgr sends at most two lines of 128 bytes, about 170 bytes of message, so
@@ -46,6 +48,7 @@ from smpmgr.common import Options, connect_with_spinner, get_smpclient, smp_requ
 SYSTEM_GROUP = 100
 VCARD_GROUP = 101
 PASSWORD_GROUP = 102
+TOKEN_GROUP = 103
 BOOTLOADER_COMMAND = 0
 UPLOAD_WINDOW_COMMAND = 1
 VCARD_COMMAND = 0
@@ -53,6 +56,8 @@ PASSWORD_SLOTS_COMMAND = 0
 PASSWORD_COMMAND = 1
 PASSWORD_CLEAR_COMMAND = 2
 PASSWORD_CLEAR_ALL_COMMAND = 3
+TOKEN_STATE_COMMAND = 0
+TOKEN_SETUP_COMMAND = 1
 VCARD_SIZE_MAX = 483
 """Largest vCard that the NFC tag holds, in bytes."""
 LINE_BUFFERS = 6
@@ -69,6 +74,13 @@ confirmation timeout of the badge."""
 UPLOAD_WINDOW_POLL_INTERVAL = 0.5
 """Time between two reads of the upload window while the request waits for the user, in
 seconds."""
+TOKEN_PIN_SIZE_MAX = 127
+"""Longest PIN of the OpenPGP card, in bytes of UTF-8."""
+TOKEN_PIN_SIZE_MIN = {"pw1": 6, "pw3": 8, "rc": 8}
+"""Shortest user PIN (PW1), admin PIN (PW3) and resetting code, in bytes of UTF-8."""
+TOKEN_SETUP_WAIT = 40.0
+"""Longest wait for the user to answer a setup request, in seconds: above the 30 s confirmation
+timeout of the badge."""
 
 
 @unique
@@ -156,6 +168,51 @@ class PasswordGroupError(IntEnum):
     """The password area holds other data or a damaged record: clear all."""
 
 
+@unique
+class TokenGroupError(IntEnum):
+    """Errors of the token group."""
+
+    OK = 0
+    UNKNOWN = 1
+    BUSY = 2
+    """A confirmation of the user is pending, or the token did not answer in time: try again."""
+    UNAVAILABLE = 3
+    """The token or the crypto service is not running."""
+    NOT_PAIRED = 4
+    """The unit is not paired with its secure element, or the secure element is not
+    configured."""
+    SECURE_ELEMENT = 5
+    """The secure element does not answer, or its response is corrupted."""
+    NOT_FACTORY = 6
+    """The card is not in its factory state: change the PINs with GnuPG."""
+    INVALID_PIN = 7
+    """A PIN is shorter or longer than its limits."""
+    INVALID_AREA = 8
+    """The OpenPGP area holds other data or a damaged record."""
+
+
+@unique
+class TokenSetupStatus(IntEnum):
+    """Status of the last setup request."""
+
+    NONE = 0
+    """No request since the start-up of the badge."""
+    PENDING = 1
+    """The request waits for the user."""
+    DONE = 2
+    """The user confirmed it: the card holds its PINs."""
+    REJECTED = 3
+    """The user rejected it."""
+    TIMED_OUT = 4
+    """The user did not answer in time."""
+    CANCELLED = 5
+    """Cancelled: the badge left normal operation."""
+    BUSY = 6
+    """Not started: a request of another function was already waiting for the user."""
+    FAILED = 7
+    """The user confirmed it, but the secure element did not store the PINs."""
+
+
 def group_error_v2(errors: type[IntEnum]) -> type[smperror.ErrorV2]:
     """The SMP error response of a group, for its errors.
 
@@ -202,6 +259,21 @@ class PasswordErrorV2(group_error_v2(PasswordGroupError)):
 
     position: int | None = None
     """Position of the refused character, from 0: NOT_UTF8 and CHARACTER_NOT_TYPED."""
+
+
+class TokenErrorV1(smperror.ErrorV1):
+    """Error of the token group, original SMP protocol."""
+
+    _GROUP_ID = TOKEN_GROUP
+
+
+class TokenErrorV2(group_error_v2(TokenGroupError)):
+    """Error of the token group, with the name of a PIN of the wrong length."""
+
+    _GROUP_ID = TOKEN_GROUP
+
+    pin: str | None = None
+    """The PIN of the wrong length: "pw1", "pw3" or "rc"."""
 
 
 class BootloaderWriteRequest(smpmessage.WriteRequest):
@@ -371,6 +443,46 @@ class PasswordClearAllWriteResponse(smpmessage.WriteResponse):
     _COMMAND_ID = PASSWORD_CLEAR_ALL_COMMAND
 
 
+class TokenStateReadRequest(smpmessage.ReadRequest):
+    """Read the state of the first use of the OpenPGP card."""
+
+    _GROUP_ID = TOKEN_GROUP
+    _COMMAND_ID = TOKEN_STATE_COMMAND
+
+
+class TokenStateReadResponse(smpmessage.ReadResponse):
+    """The factory state of the card and the status of the last setup request."""
+
+    _GROUP_ID = TOKEN_GROUP
+    _COMMAND_ID = TOKEN_STATE_COMMAND
+
+    factory: bool
+    """The card is in its factory state: it has no PIN."""
+    request: int
+    """Status of the last setup request, a value of TokenSetupStatus."""
+
+
+class TokenSetupWriteRequest(smpmessage.WriteRequest):
+    """Set the first PINs of the card; the user confirms on a button."""
+
+    _GROUP_ID = TOKEN_GROUP
+    _COMMAND_ID = TOKEN_SETUP_COMMAND
+
+    pw1: str
+    """User PIN."""
+    pw3: str
+    """Admin PIN."""
+    rc: str | None = None
+    """Resetting code, optional: left out of the request without one."""
+
+
+class TokenSetupWriteResponse(smpmessage.WriteResponse):
+    """The request waits for the user: the response does not wait."""
+
+    _GROUP_ID = TOKEN_GROUP
+    _COMMAND_ID = TOKEN_SETUP_COMMAND
+
+
 class BootloaderWrite(BootloaderWriteRequest):
     """Bootloader request, with its responses for smpclient."""
 
@@ -443,9 +555,26 @@ class PasswordClearAll(PasswordClearAllWriteRequest):
     _ErrorV2 = PasswordErrorV2
 
 
+class TokenStateRead(TokenStateReadRequest):
+    """Token state read, with its responses for smpclient."""
+
+    _Response = TokenStateReadResponse
+    _ErrorV1 = TokenErrorV1
+    _ErrorV2 = TokenErrorV2
+
+
+class TokenSetupWrite(TokenSetupWriteRequest):
+    """Token setup request, with its responses for smpclient."""
+
+    _Response = TokenSetupWriteResponse
+    _ErrorV1 = TokenErrorV1
+    _ErrorV2 = TokenErrorV2
+
+
 app = typer.Typer(
     name="tessera",
-    help="Command groups of the Tessera badge: system (100), vCard (101) and password (102).",
+    help="Command groups of the Tessera badge: system (100), vCard (101), password (102) and "
+    "token (103).",
 )
 upload_window_app = typer.Typer(
     name="upload-window",
@@ -458,6 +587,11 @@ password_app = typer.Typer(
     name="password", help="The password slots (group 102). No command reads a password."
 )
 app.add_typer(password_app)
+token_app = typer.Typer(
+    name="token",
+    help="The first use of the OpenPGP card (group 103): no default PIN.",
+)
+app.add_typer(token_app)
 
 
 def badge_client(context: typer.Context) -> SMPClient:
@@ -475,6 +609,9 @@ def describe_error(response: smperror.ErrorV1 | smperror.ErrorV2) -> str:
         position = getattr(response, "position", None)
         if position is not None:
             text += f" at character {position + 1}"
+        pin = getattr(response, "pin", None)
+        if pin is not None:
+            text += f" for {pin}"
         return text
     return f"SMP error {response.rc.name}"
 
@@ -688,3 +825,96 @@ def password_clear_all(
         typer.confirm("Erase every password of the badge?", abort=True)
     send(context, PasswordClearAll())
     typer.echo("Every password erased")
+
+
+def describe_token_state(response: TokenStateReadResponse) -> str:
+    """Text of the factory state of the card and of the status of its last setup request."""
+    state = "factory state, no PIN" if response.factory else "PINs set"
+    try:
+        status = TokenSetupStatus(response.request).name.lower().replace("_", " ")
+    except ValueError:
+        status = str(response.request)
+    return f"OpenPGP card: {state}, last setup request: {status}"
+
+
+def read_token_pins(from_stdin: bool, with_resetting_code: bool) -> dict[str, str]:
+    """The first PINs: lines of standard input, or each typed twice at a hidden prompt."""
+    names = ["pw1", "pw3"] + (["rc"] if with_resetting_code else [])
+    prompts = {"pw1": "User PIN (PW1)", "pw3": "Admin PIN (PW3)", "rc": "Resetting code"}
+    if from_stdin:
+        return {name: sys.stdin.readline().rstrip("\r\n") for name in names}
+    return {
+        name: typer.prompt(prompts[name], hide_input=True, confirmation_prompt=True)
+        for name in names
+    }
+
+
+def check_token_pins(pins: dict[str, str]) -> str | None:
+    """The first PIN out of its limits, as the badge checks them, or None."""
+    for name, pin in pins.items():
+        size = len(pin.encode("utf-8"))
+        if size < TOKEN_PIN_SIZE_MIN[name] or size > TOKEN_PIN_SIZE_MAX:
+            return name
+    return None
+
+
+@token_app.command("state")
+def token_state(context: typer.Context) -> None:
+    """Show whether the OpenPGP card is in its factory state, and the last setup request."""
+    response = cast(TokenStateReadResponse, send(context, TokenStateRead()))
+    typer.echo(describe_token_state(response))
+
+
+@token_app.command("setup")
+def token_setup(
+    context: typer.Context,
+    resetting_code: Annotated[
+        bool, typer.Option(help="Also set a resetting code, which gives a new PW1 without PW3.")
+    ] = False,
+    stdin: Annotated[
+        bool,
+        typer.Option(
+            help="Read the PINs from standard input, one per line: PW1, PW3, then the "
+            "resetting code."
+        ),
+    ] = False,
+    wait: Annotated[
+        bool,
+        typer.Option(help="Wait for the answer of the user, and exit with 1 unless confirmed."),
+    ] = True,
+) -> None:
+    """Set the first PINs of the OpenPGP card, which leave its factory state: a short press on a
+    button of the badge confirms, a multiple press rejects. Once only: then change the PINs with
+    GnuPG."""
+    pins = read_token_pins(stdin, resetting_code)
+    invalid = check_token_pins(pins)
+    if invalid is not None:
+        minimum = TOKEN_PIN_SIZE_MIN[invalid]
+        typer.echo(
+            f"{invalid} must have {minimum} to {TOKEN_PIN_SIZE_MAX} bytes of UTF-8.", err=True
+        )
+        raise typer.Exit(code=2)
+    client = badge_client(context)
+
+    async def request_setup() -> TokenStateReadResponse | None:
+        await connect_with_spinner(client)
+        refuse_on_error(await smp_request(client, TokenSetupWrite(**pins)))  # type: ignore[arg-type]
+        if not wait:
+            return None
+        typer.echo("Confirm on the badge: a short press on a button (a multiple press rejects)")
+        deadline = time.monotonic() + TOKEN_SETUP_WAIT
+        while True:
+            response = await smp_request(client, TokenStateRead())  # type: ignore[arg-type]
+            refuse_on_error(response)
+            state = cast(TokenStateReadResponse, response)
+            if state.request != TokenSetupStatus.PENDING or time.monotonic() > deadline:
+                return state
+            await asyncio.sleep(UPLOAD_WINDOW_POLL_INTERVAL)
+
+    state = asyncio.run(request_setup())
+    if state is None:
+        typer.echo("Setup requested")
+        return
+    typer.echo(describe_token_state(state))
+    if state.factory or state.request != TokenSetupStatus.DONE:
+        raise typer.Exit(code=1)

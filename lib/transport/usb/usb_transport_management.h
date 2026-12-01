@@ -34,6 +34,9 @@
 /** Group of the password commands. */
 #define USB_TRANSPORT_MANAGEMENT_GROUP_PASSWORD 102U
 
+/** Group of the token commands: the first use of the OpenPGP card. */
+#define USB_TRANSPORT_MANAGEMENT_GROUP_TOKEN 103U
+
 /** System group: enter the bootloader (write, empty map). */
 #define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_BOOTLOADER 0U
 
@@ -69,6 +72,21 @@
 
 /** Password group: erase every password and format the password area. Write: empty map. */
 #define USB_TRANSPORT_MANAGEMENT_PASSWORD_COMMAND_CLEAR_ALL 3U
+
+/**
+ * Token group: the state of the first use of the OpenPGP card. Read: response {"factory": bool,
+ * "request": uint}, the factory state, without PINs, and the status of the last setup request
+ * (enum token_setup_status).
+ */
+#define USB_TRANSPORT_MANAGEMENT_TOKEN_COMMAND_STATE 0U
+
+/**
+ * Token group: set the first PINs of the card, after a confirmation of the user on a button.
+ * Write: request {"pw1": text, "pw3": text, "rc": text}, "rc" optional; the response does not
+ * wait for the user. A PIN of the wrong length comes back with its name: {"err": {...}, "pin":
+ * "pw1"}.
+ */
+#define USB_TRANSPORT_MANAGEMENT_TOKEN_COMMAND_SETUP 1U
 
 /** Errors of the system group. */
 enum usb_transport_management_system_error {
@@ -154,6 +172,30 @@ enum usb_transport_management_password_error {
 	USB_TRANSPORT_MANAGEMENT_PASSWORD_ERROR_SECURE_ELEMENT = 12,
 	/** The password area holds data of another format or a damaged record: clear all. */
 	USB_TRANSPORT_MANAGEMENT_PASSWORD_ERROR_INVALID_AREA = 13,
+};
+
+/** Errors of the token group. */
+enum usb_transport_management_token_error {
+	/** No error. */
+	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_OK = 0,
+	/** An error that no other code describes. */
+	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_UNKNOWN = 1,
+	/** A confirmation of the user is pending, or the token did not answer in time: try again.
+	 */
+	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_BUSY = 2,
+	/** The token or the crypto service is not running. */
+	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_UNAVAILABLE = 3,
+	/** The unit is not paired with its secure element, or the secure element is not configured.
+	 */
+	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_NOT_PAIRED = 4,
+	/** The secure element does not answer, or its response is corrupted. */
+	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_SECURE_ELEMENT = 5,
+	/** The card is not in its factory state: its PINs change with the OpenPGP commands. */
+	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_NOT_FACTORY = 6,
+	/** The PIN named in "pin" is shorter or longer than its limits. */
+	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_INVALID_PIN = 7,
+	/** The OpenPGP area holds data of another format or a damaged record. */
+	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_INVALID_AREA = 8,
 };
 
 /**

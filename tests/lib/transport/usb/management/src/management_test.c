@@ -47,6 +47,9 @@ DEFINE_FAKE_VALUE_FUNC(int, password_write, uint8_t, const uint8_t *, size_t,
 DEFINE_FAKE_VALUE_FUNC(int, password_clear, uint8_t, k_timeout_t);
 DEFINE_FAKE_VALUE_FUNC(int, password_clear_all, k_timeout_t);
 DEFINE_FAKE_VALUE_FUNC(int, password_list, struct password_slot_status *, k_timeout_t);
+DEFINE_FAKE_VALUE_FUNC(int, token_request_setup, const struct token_setup_pins *, enum token_pin *,
+		       k_timeout_t);
+DEFINE_FAKE_VALUE_FUNC(int, token_read_setup, struct token_setup_state *, k_timeout_t);
 
 MODULE_RUNTIME_DECLARE(usb_transport);
 
@@ -291,6 +294,7 @@ static void usb_transport_test_decode(const uint8_t *packet, size_t length)
 	struct usb_transport_test_group_error group_error = {0};
 	struct zcbor_string vcard = {0};
 	struct zcbor_string echo = {0};
+	struct zcbor_string pin = {0};
 	zcbor_state_t states[6];
 	size_t decoded = 0U;
 	struct zcbor_map_decode_key_val map[] = {
@@ -307,6 +311,8 @@ static void usb_transport_test_decode(const uint8_t *packet, size_t length)
 		ZCBOR_MAP_DECODE_KEY_DECODER("request", zcbor_uint32_decode,
 					     &response->request_status),
 		ZCBOR_MAP_DECODE_KEY_DECODER("off", zcbor_uint32_decode, &response->offset),
+		ZCBOR_MAP_DECODE_KEY_DECODER("factory", zcbor_bool_decode, &response->factory),
+		ZCBOR_MAP_DECODE_KEY_DECODER("pin", zcbor_tstr_decode, &pin),
 	};
 
 	zassert_true(length >= USB_TRANSPORT_TEST_HEADER_SIZE, "response without header");
@@ -344,6 +350,13 @@ static void usb_transport_test_decode(const uint8_t *packet, size_t length)
 	response->has_request_status =
 		zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "request");
 	response->has_offset = zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "off");
+	response->has_factory = zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "factory");
+	response->has_pin = zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "pin");
+	if (response->has_pin) {
+		zassert_true(pin.len < sizeof(response->pin), "PIN name too long");
+		memcpy(response->pin, pin.value, pin.len);
+		response->pin[pin.len] = '\0';
+	}
 }
 
 /**
@@ -570,6 +583,8 @@ void usb_transport_test_before(void *fixture)
 	RESET_FAKE(password_list);
 	password_write_fake.custom_fake = usb_transport_test_write_password;
 	password_list_fake.custom_fake = usb_transport_test_list_passwords;
+	RESET_FAKE(token_request_setup);
+	RESET_FAKE(token_read_setup);
 	usb_transport_test_written_password_size = 0U;
 	memset(usb_transport_test_written_password, 0, sizeof(usb_transport_test_written_password));
 	memset(usb_transport_test_stored_slots, 0, sizeof(usb_transport_test_stored_slots));

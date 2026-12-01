@@ -161,6 +161,16 @@ config TESSERA_USB_TRANSPORT_MANAGEMENT_PASSWORD
 	  password keyboard service. No command reads a password back. The
 	  list is a CBOR list of maps in the response map: three levels.
 
+config TESSERA_USB_TRANSPORT_MANAGEMENT_TOKEN
+	bool "Token commands"
+	default y
+	depends on TESSERA_TOKEN
+	help
+	  The first use of the OpenPGP card of the token: its factory state,
+	  and the setup of its first PINs, which the user confirms on a
+	  button (no default PIN). The PINs cross the management interface in
+	  plaintext, once, in the setup request.
+
 config TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
 	bool "Image management commands and upload window"
 	default y

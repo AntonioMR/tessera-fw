@@ -63,6 +63,8 @@ def test_error_codes_match_the_firmware(tessera_group):
     assert [error.value for error in tessera_group.SystemGroupError] == [0, 1, 2]
     assert [status.value for status in tessera_group.UploadWindowStatus] == list(range(7))
     assert [error.value for error in tessera_group.PasswordGroupError] == list(range(14))
+    assert [error.value for error in tessera_group.TokenGroupError] == list(range(9))
+    assert [status.value for status in tessera_group.TokenSetupStatus] == list(range(8))
 
 
 def test_plugin_is_an_smpmgr_command_group(tessera_group):
@@ -226,3 +228,71 @@ def test_upload_window_commands_are_in_the_plugin(tessera_group):
     names = {command.name for command in tessera_group.upload_window_app.registered_commands}
 
     assert names == {"open", "status"}
+
+
+def test_token_state_is_a_read_of_the_token_group(tessera_group):
+    assert header(tessera_group.TokenStateRead()) == (SMP_OPERATION_READ, SMP_VERSION_2, 103, 0)
+
+
+@pytest.mark.verifies("REG-08")
+def test_token_setup_carries_the_pins_as_text(tessera_group):
+    request = tessera_group.TokenSetupWrite(pw1="123456", pw3="12345678")
+
+    assert header(request) == (SMP_OPERATION_WRITE, SMP_VERSION_2, 103, 1)
+    # Without a resetting code, "rc" is left out.
+    assert payload(request) == {"pw1": "123456", "pw3": "12345678"}
+
+    request = tessera_group.TokenSetupWrite(pw1="123456", pw3="12345678", rc="87654321")
+    assert payload(request) == {"pw1": "123456", "pw3": "12345678", "rc": "87654321"}
+
+
+@pytest.mark.verifies("REG-08")
+def test_token_state_gives_the_factory_state_and_the_request(tessera_group):
+    response = tessera_group.TokenStateReadResponse.loads(
+        response_bytes(1, 103, 0, {"factory": True, "request": 3})
+    )
+
+    assert response.factory
+    assert tessera_group.describe_token_state(response) == (
+        "OpenPGP card: factory state, no PIN, last setup request: rejected"
+    )
+
+    response = tessera_group.TokenStateReadResponse.loads(
+        response_bytes(1, 103, 0, {"factory": False, "request": 2})
+    )
+    assert tessera_group.describe_token_state(response) == (
+        "OpenPGP card: PINs set, last setup request: done"
+    )
+
+
+def test_token_error_names_the_pin(tessera_group):
+    body = {"err": {"group": 103, "rc": 7}, "pin": "pw3"}
+
+    response = tessera_group.TokenErrorV2.loads(response_bytes(3, 103, 1, body))
+
+    assert response.pin == "pw3"
+    assert tessera_group.describe_error(response) == "group 103 error INVALID_PIN for pw3"
+
+    body = {"err": {"group": 103, "rc": 6}}
+    response = tessera_group.TokenErrorV2.loads(response_bytes(3, 103, 1, body))
+    assert tessera_group.describe_error(response) == "group 103 error NOT_FACTORY"
+
+
+@pytest.mark.verifies("REG-08")
+def test_token_pins_are_checked_before_they_are_sent(tessera_group):
+    assert tessera_group.check_token_pins({"pw1": "123456", "pw3": "12345678"}) is None
+    assert tessera_group.check_token_pins({"pw1": "12345", "pw3": "12345678"}) == "pw1"
+    assert tessera_group.check_token_pins({"pw1": "123456", "pw3": "1234567"}) == "pw3"
+    assert (
+        tessera_group.check_token_pins({"pw1": "123456", "pw3": "12345678", "rc": "1234567"})
+        == "rc"
+    )
+    assert tessera_group.check_token_pins({"pw1": "a" * 128, "pw3": "12345678"}) == "pw1"
+    # Bytes of UTF-8, not characters: three characters of two bytes are six bytes.
+    assert tessera_group.check_token_pins({"pw1": "ñññ", "pw3": "12345678"}) is None
+
+
+def test_token_commands_are_in_the_plugin(tessera_group):
+    names = {command.name for command in tessera_group.token_app.registered_commands}
+
+    assert names == {"state", "setup"}

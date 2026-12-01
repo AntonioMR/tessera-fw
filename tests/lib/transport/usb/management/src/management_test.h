@@ -25,6 +25,7 @@
 #include <tessera/application.h>
 #include <tessera/nfc.h>
 #include <tessera/password.h>
+#include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
 #include "usb_transport_management.h"
@@ -36,6 +37,9 @@ DECLARE_FAKE_VALUE_FUNC(int, password_write, uint8_t, const uint8_t *, size_t,
 DECLARE_FAKE_VALUE_FUNC(int, password_clear, uint8_t, k_timeout_t);
 DECLARE_FAKE_VALUE_FUNC(int, password_clear_all, k_timeout_t);
 DECLARE_FAKE_VALUE_FUNC(int, password_list, struct password_slot_status *, k_timeout_t);
+DECLARE_FAKE_VALUE_FUNC(int, token_request_setup, const struct token_setup_pins *, enum token_pin *,
+			k_timeout_t);
+DECLARE_FAKE_VALUE_FUNC(int, token_read_setup, struct token_setup_state *, k_timeout_t);
 
 /** Size of the SMP header. */
 #define USB_TRANSPORT_TEST_HEADER_SIZE 8U
@@ -124,6 +128,14 @@ struct usb_transport_test_response {
 	bool has_request_status;
 	/** Status of the upload window request. */
 	uint32_t request_status;
+	/** The response tells whether the card is in its factory state ("factory"). */
+	bool has_factory;
+	/** The card is in its factory state. */
+	bool factory;
+	/** The response names a PIN ("pin"). */
+	bool has_pin;
+	/** Name of the PIN, NUL-terminated. */
+	char pin[8];
 	/** The response has the offset of an image upload ("off"). */
 	bool has_offset;
 	/** Offset of an image upload: the bytes received. */
