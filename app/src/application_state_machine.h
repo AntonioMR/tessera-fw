@@ -31,6 +31,7 @@
 #include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/security_key.h>
+#include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
 /** Result of the start-up sequence of Init. */
@@ -140,6 +141,17 @@ void application_state_machine_on_password_event(const struct password_event_mes
  */
 void application_state_machine_on_security_key_state(
 	const struct security_key_state_message *message);
+
+/**
+ * @brief Handle a message of token_state_channel: the request of the token that waits for the
+ * user is announced here, and a fault of the token gives its error code.
+ *
+ * The token is not essential: Run goes on degraded, and the other services keep using the secure
+ * element.
+ *
+ * @param message State of the token service.
+ */
+void application_state_machine_on_token_state(const struct token_state_message *message);
 
 /**
  * @brief Handle a message of management_request_channel.

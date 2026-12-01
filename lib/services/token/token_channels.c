@@ -27,7 +27,8 @@ BUILD_ASSERT(sizeof(struct token_event_message) <=
 /** State of the token service. Published by the token service only. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 ZBUS_CHAN_DEFINE(token_state_channel, struct token_state_message, NULL, NULL, ZBUS_OBSERVERS_EMPTY,
-		 ZBUS_MSG_INIT(.available = false));
+		 ZBUS_MSG_INIT(.available = false, .healthy = true,
+			       .confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE));
 
 /** Events of the token service. Published by the token service only. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */

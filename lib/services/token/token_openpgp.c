@@ -9,7 +9,7 @@
  * @ingroup token
  * @brief Token service: the OpenPGP card application.
  *
- * See token_openpgp.h.
+ * See token_openpgp.h. Runs on the queue of the token only.
  */
 
 #include <errno.h>
@@ -20,8 +20,13 @@
 
 #include <zephyr/sys/util.h>
 
+#include <tessera/token.h>
+
 #include "token_apdu.h"
+#include "token_area.h"
 #include "token_openpgp.h"
+#include "token_pin.h"
+#include "token_store.h"
 
 /** Radix of the digits of the product serial number. */
 #define TOKEN_OPENPGP_DECIMAL_RADIX 10U
@@ -137,6 +142,9 @@ const uint8_t *token_openpgp_aid(void)
 void token_openpgp_reset(struct token_openpgp_session *session)
 {
 	session->selected = false;
+	session->user_pin_signature_verified = false;
+	session->user_pin_verified = false;
+	session->admin_pin_verified = false;
 }
 
 /**
@@ -172,22 +180,391 @@ static uint16_t token_openpgp_select(struct token_openpgp_session *session,
 }
 
 /**
+ * @brief Note the result of an operation of the secure element in the health of a response.
+ *
+ * A fault (a failed read or update, an area that is not valid) wins over a success in the same
+ * command. A unit that is not paired, and a stopped crypto service, are not faults.
+ *
+ * @param response Response of the command.
+ * @param result Result of the operation: 0, or an error of token_store.h or token_pin.h.
+ *
+ * @return result.
+ */
+static int token_openpgp_track(struct token_openpgp_response *response, int result)
+{
+	switch (result) {
+	case 0:
+		if (response->health == TOKEN_OPENPGP_HEALTH_UNCHANGED) {
+			response->health = TOKEN_OPENPGP_HEALTH_HEALTHY;
+		}
+		break;
+	case -EIO:
+	case -ENOSPC:
+	case -EBADMSG:
+		response->health = TOKEN_OPENPGP_HEALTH_FAULTY;
+		break;
+	default:
+		break;
+	}
+
+	return result;
+}
+
+/**
+ * @brief Status word of an error of an operation of the secure element.
+ *
+ * @param result Error of token_store.h or token_pin.h.
+ *
+ * @return Status word: conditions of use not satisfied for a unit that is not paired, memory
+ *         failure for data that the secure element did not store, no precise diagnosis otherwise.
+ */
+static uint16_t token_openpgp_error_status_word(int result)
+{
+	switch (result) {
+	case -EPERM:
+		return TOKEN_APDU_STATUS_CONDITIONS_NOT_SATISFIED;
+	case -ENOSPC:
+		return TOKEN_APDU_STATUS_MEMORY_FAILURE;
+	default:
+		return TOKEN_APDU_STATUS_NO_PRECISE_DIAGNOSIS;
+	}
+}
+
+/**
+ * @brief Read the OpenPGP area for a command that needs PINs.
+ *
+ * @param response Response of the command, whose health it notes.
+ * @param[out] status_word Status word that ends the command when the area cannot be used:
+ *             conditions of use not satisfied in the factory state or for a unit that is not
+ *             paired, or the status word of the error.
+ *
+ * @return The area of an operational card, NULL when the command ends with status_word.
+ */
+static const uint8_t *token_openpgp_operational_area(struct token_openpgp_response *response,
+						     uint16_t *status_word)
+{
+	const int result = token_openpgp_track(response, token_store_load());
+
+	if (result != 0) {
+		*status_word = token_openpgp_error_status_word(result);
+		return NULL;
+	}
+
+	if (token_area_is_factory(token_store_area())) {
+		*status_word = TOKEN_APDU_STATUS_CONDITIONS_NOT_SATISFIED;
+		return NULL;
+	}
+
+	return token_store_area();
+}
+
+/**
+ * @brief Status word of the presentation of a PIN.
+ *
+ * @param response Response of the command, whose health it notes.
+ * @param result Result of token_pin_present().
+ * @param outcome Outcome of token_pin_present(), on success.
+ *
+ * @return TOKEN_APDU_STATUS_SUCCESS for a right PIN, security status not satisfied for a wrong
+ *         one, authentication blocked for a PIN blocked or not set, or the status word of the
+ *         error.
+ */
+static uint16_t token_openpgp_presentation_status_word(struct token_openpgp_response *response,
+						       int result, enum token_pin_outcome outcome)
+{
+	if (token_openpgp_track(response, result) != 0) {
+		return token_openpgp_error_status_word(result);
+	}
+
+	switch (outcome) {
+	case TOKEN_PIN_OUTCOME_RIGHT:
+		return TOKEN_APDU_STATUS_SUCCESS;
+	case TOKEN_PIN_OUTCOME_WRONG:
+		return TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED;
+	default:
+		return TOKEN_APDU_STATUS_AUTHENTICATION_BLOCKED;
+	}
+}
+
+/**
+ * @brief Set a new value of a PIN after its checks.
+ *
+ * @param response Response of the command, whose health it notes.
+ * @param pin PIN.
+ * @param value New value. May be NULL if length is 0.
+ * @param length Length of the new value.
+ *
+ * @return TOKEN_APDU_STATUS_SUCCESS, wrong length for a value out of the limits of the PIN, or
+ *         the status word of the error.
+ */
+static uint16_t token_openpgp_set_pin(struct token_openpgp_response *response, enum token_pin pin,
+				      const uint8_t *value, size_t length)
+{
+	int result;
+
+	if (!token_area_pin_length_is_valid(pin, length)) {
+		return TOKEN_APDU_STATUS_WRONG_LENGTH;
+	}
+
+	result = token_openpgp_track(response, token_pin_set(pin, value, length));
+
+	return (result == 0) ? TOKEN_APDU_STATUS_SUCCESS : token_openpgp_error_status_word(result);
+}
+
+/**
+ * @brief VERIFY: present a PIN, read its state, or end its verification.
+ *
+ * P2 81 and 82 both present PW1, for a signature and for the other commands; 83 presents PW3.
+ * Without data the command answers 9000 for a verified PIN and 63Cx otherwise, x the retries
+ * left. P1 FF ends the verification. A wrong PIN, or a blocked one, also ends it.
+ *
+ * @param session Application of the session.
+ * @param command VERIFY.
+ * @param response Response of the command.
+ *
+ * @return Status word.
+ */
+static uint16_t token_openpgp_verify(struct token_openpgp_session *session,
+				     const struct token_apdu_command *command,
+				     struct token_openpgp_response *response)
+{
+	enum token_pin_outcome outcome = TOKEN_PIN_OUTCOME_BLOCKED;
+	enum token_pin pin = TOKEN_PIN_USER;
+	uint16_t status_word = TOKEN_APDU_STATUS_SUCCESS;
+	const uint8_t *area;
+	bool *verified;
+	int result;
+
+	switch (command->parameter_2) {
+	case TOKEN_OPENPGP_REFERENCE_USER_PIN_SIGNATURE:
+		verified = &session->user_pin_signature_verified;
+		break;
+	case TOKEN_OPENPGP_REFERENCE_USER_PIN:
+		verified = &session->user_pin_verified;
+		break;
+	case TOKEN_OPENPGP_REFERENCE_ADMIN_PIN:
+		pin = TOKEN_PIN_ADMIN;
+		verified = &session->admin_pin_verified;
+		break;
+	default:
+		return TOKEN_APDU_STATUS_WRONG_PARAMETERS;
+	}
+
+	if (command->parameter_1 == TOKEN_OPENPGP_VERIFY_RESET) {
+		if (command->data_length != 0U) {
+			return TOKEN_APDU_STATUS_WRONG_LENGTH;
+		}
+		*verified = false;
+		return TOKEN_APDU_STATUS_SUCCESS;
+	}
+
+	if (command->parameter_1 != TOKEN_OPENPGP_VERIFY_PRESENT) {
+		return TOKEN_APDU_STATUS_WRONG_PARAMETERS;
+	}
+
+	area = token_openpgp_operational_area(response, &status_word);
+	if (area == NULL) {
+		return status_word;
+	}
+
+	if (command->data_length == 0U) {
+		return *verified ? TOKEN_APDU_STATUS_SUCCESS
+				 : (uint16_t)(TOKEN_APDU_STATUS_PIN_NOT_VERIFIED |
+					      token_area_pin_retries(area, pin));
+	}
+
+	if (command->data_length > TOKEN_PIN_SIZE_MAX) {
+		return TOKEN_APDU_STATUS_WRONG_LENGTH;
+	}
+
+	result = token_pin_present(pin, command->data, command->data_length, &outcome);
+	status_word = token_openpgp_presentation_status_word(response, result, outcome);
+	*verified = (status_word == TOKEN_APDU_STATUS_SUCCESS);
+
+	return status_word;
+}
+
+/**
+ * @brief CHANGE REFERENCE DATA: the current PIN, then its new value.
+ *
+ * The card knows the length of the current PIN, so the data split there. A data field shorter
+ * than the current PIN presents a wrong PIN. The verified states do not change.
+ *
+ * @param command CHANGE REFERENCE DATA.
+ * @param response Response of the command.
+ *
+ * @return Status word.
+ */
+static uint16_t token_openpgp_change_reference_data(const struct token_apdu_command *command,
+						    struct token_openpgp_response *response)
+{
+	enum token_pin_outcome outcome = TOKEN_PIN_OUTCOME_BLOCKED;
+	uint16_t status_word = TOKEN_APDU_STATUS_SUCCESS;
+	const uint8_t *area;
+	enum token_pin pin;
+	size_t current_length;
+	int result;
+
+	if (command->parameter_1 != TOKEN_OPENPGP_CHANGE_CURRENT_AND_NEW) {
+		return TOKEN_APDU_STATUS_WRONG_PARAMETERS;
+	}
+
+	switch (command->parameter_2) {
+	case TOKEN_OPENPGP_REFERENCE_USER_PIN_SIGNATURE:
+		pin = TOKEN_PIN_USER;
+		break;
+	case TOKEN_OPENPGP_REFERENCE_ADMIN_PIN:
+		pin = TOKEN_PIN_ADMIN;
+		break;
+	default:
+		return TOKEN_APDU_STATUS_WRONG_PARAMETERS;
+	}
+
+	area = token_openpgp_operational_area(response, &status_word);
+	if (area == NULL) {
+		return status_word;
+	}
+
+	current_length = MIN(token_area_pin_length(area, pin), command->data_length);
+	result = token_pin_present(pin, command->data, current_length, &outcome);
+	status_word = token_openpgp_presentation_status_word(response, result, outcome);
+	if (status_word != TOKEN_APDU_STATUS_SUCCESS) {
+		return status_word;
+	}
+
+	return token_openpgp_set_pin(
+		response, pin,
+		(command->data_length > current_length) ? &command->data[current_length] : NULL,
+		command->data_length - current_length);
+}
+
+/**
+ * @brief RESET RETRY COUNTER: a new PW1, after the resetting code (P1 00) or after PW3 (P1 02).
+ *
+ * The new PW1 has no wrong presentation: a blocked PW1 is unblocked. A resetting code that is not
+ * set is blocked.
+ *
+ * @param session Application of the session.
+ * @param command RESET RETRY COUNTER.
+ * @param response Response of the command.
+ *
+ * @return Status word.
+ */
+static uint16_t token_openpgp_reset_retry_counter(const struct token_openpgp_session *session,
+						  const struct token_apdu_command *command,
+						  struct token_openpgp_response *response)
+{
+	enum token_pin_outcome outcome = TOKEN_PIN_OUTCOME_BLOCKED;
+	uint16_t status_word = TOKEN_APDU_STATUS_SUCCESS;
+	size_t code_length = 0U;
+	const uint8_t *area;
+	int result;
+
+	if ((command->parameter_2 != TOKEN_OPENPGP_REFERENCE_USER_PIN_SIGNATURE) ||
+	    ((command->parameter_1 != TOKEN_OPENPGP_RESET_WITH_RESETTING_CODE) &&
+	     (command->parameter_1 != TOKEN_OPENPGP_RESET_AFTER_ADMIN_PIN))) {
+		return TOKEN_APDU_STATUS_WRONG_PARAMETERS;
+	}
+
+	area = token_openpgp_operational_area(response, &status_word);
+	if (area == NULL) {
+		return status_word;
+	}
+
+	if (command->parameter_1 == TOKEN_OPENPGP_RESET_AFTER_ADMIN_PIN) {
+		if (!session->admin_pin_verified) {
+			return TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED;
+		}
+	} else {
+		code_length = MIN(token_area_pin_length(area, TOKEN_PIN_RESETTING_CODE),
+				  command->data_length);
+		result = token_pin_present(TOKEN_PIN_RESETTING_CODE, command->data, code_length,
+					   &outcome);
+		status_word = token_openpgp_presentation_status_word(response, result, outcome);
+		if (status_word != TOKEN_APDU_STATUS_SUCCESS) {
+			return status_word;
+		}
+	}
+
+	return token_openpgp_set_pin(
+		response, TOKEN_PIN_USER,
+		(command->data_length > code_length) ? &command->data[code_length] : NULL,
+		command->data_length - code_length);
+}
+
+/**
+ * @brief PUT DATA: write a data object. The resetting code, after PW3: empty data erase it.
+ *
+ * @param session Application of the session.
+ * @param command PUT DATA.
+ * @param response Response of the command.
+ *
+ * @return Status word.
+ */
+static uint16_t token_openpgp_put_data(const struct token_openpgp_session *session,
+				       const struct token_apdu_command *command,
+				       struct token_openpgp_response *response)
+{
+	const uint16_t tag =
+		(uint16_t)(((uint16_t)command->parameter_1 << 8) | command->parameter_2);
+	uint16_t status_word = TOKEN_APDU_STATUS_SUCCESS;
+
+	if (tag != TOKEN_OPENPGP_TAG_RESETTING_CODE) {
+		return TOKEN_APDU_STATUS_DATA_NOT_FOUND;
+	}
+
+	if (token_openpgp_operational_area(response, &status_word) == NULL) {
+		return status_word;
+	}
+
+	if (!session->admin_pin_verified) {
+		return TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED;
+	}
+
+	return token_openpgp_set_pin(response, TOKEN_PIN_RESETTING_CODE, command->data,
+				     command->data_length);
+}
+
+/**
  * @brief Run a whole command.
  *
  * @param session Application of the session.
  * @param command The command.
- * @param[in,out] response Buffer of the response, then its length and status word.
+ * @param[in,out] response Buffer of the response, then its length, status word and health.
  */
 void token_openpgp_handle(struct token_openpgp_session *session,
 			  const struct token_apdu_command *command,
 			  struct token_openpgp_response *response)
 {
 	response->length = 0U;
+	response->health = TOKEN_OPENPGP_HEALTH_UNCHANGED;
 
 	if (command->instruction == TOKEN_OPENPGP_INSTRUCTION_SELECT) {
 		response->status_word = token_openpgp_select(session, command);
 		return;
 	}
 
-	response->status_word = TOKEN_APDU_STATUS_INSTRUCTION_NOT_SUPPORTED;
+	if (!session->selected) {
+		response->status_word = TOKEN_APDU_STATUS_INSTRUCTION_NOT_SUPPORTED;
+		return;
+	}
+
+	switch (command->instruction) {
+	case TOKEN_OPENPGP_INSTRUCTION_VERIFY:
+		response->status_word = token_openpgp_verify(session, command, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_CHANGE_REFERENCE_DATA:
+		response->status_word = token_openpgp_change_reference_data(command, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_RESET_RETRY_COUNTER:
+		response->status_word =
+			token_openpgp_reset_retry_counter(session, command, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_PUT_DATA:
+		response->status_word = token_openpgp_put_data(session, command, response);
+		break;
+	default:
+		response->status_word = TOKEN_APDU_STATUS_INSTRUCTION_NOT_SUPPORTED;
+		break;
+	}
 }

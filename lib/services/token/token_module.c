@@ -22,6 +22,12 @@
  *   every session closes and the operations are refused, also those submitted before.
  * - **Serial number of the card.** The product serial number of the provisioning data, or else
  *   the low 32 bits of the device ID, read once by the init.
+ * - **First use.** The management interface asks for the setup through the request slot of the
+ *   module: the handler checks the card and announces the request on token_state_channel, then
+ *   returns. The application answers on application_event_channel; a confirmation stores the
+ *   PINs. The copy of the PINs is erased after any outcome.
+ * - **Health.** Each command and each setup tells whether the secure element worked or failed:
+ *   the module publishes the health of the service on token_state_channel.
  */
 
 #include <errno.h>
@@ -46,7 +52,10 @@
 #include <tessera/token.h>
 
 #include "token_apdu.h"
+#include "token_area.h"
 #include "token_openpgp.h"
+#include "token_pin.h"
+#include "token_store.h"
 #include "token_test.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
@@ -127,9 +136,46 @@ struct token_module_session {
 
 static int token_module_init(void);
 
-/** The token module: essential, since the token is a function of the badge (FR-04). */
+/** Operation of the request slot of the module. */
+enum token_module_operation {
+	/** Ask for the setup of the first PINs. */
+	TOKEN_MODULE_OPERATION_SETUP,
+	/** Read the state of the first use. */
+	TOKEN_MODULE_OPERATION_READ_SETUP,
+};
+
+/** The request slot and the data of its request. */
+struct token_module_request {
+	/** Request slot of the module runtime. */
+	struct module_runtime_request request;
+	/** Operation. */
+	enum token_module_operation operation;
+	/** Length of each PIN of a setup, in token_module_request_pins. */
+	size_t lengths[TOKEN_PIN_COUNT];
+	/** The PIN whose length is out of range, on -ERANGE. */
+	enum token_pin invalid_pin;
+	/** State read by TOKEN_MODULE_OPERATION_READ_SETUP. */
+	struct token_setup_state setup_state;
+};
+
+/** The setup that waits for the user. */
+struct token_module_setup {
+	/** A setup waits for the outcome of its confirmation. Changed on the module queue only. */
+	bool pending;
+	/** Status of the last setup request. */
+	enum token_setup_status status;
+	/** Length of each PIN. */
+	size_t lengths[TOKEN_PIN_COUNT];
+	/** The PINs, erased after the outcome. */
+	uint8_t values[TOKEN_PIN_COUNT][TOKEN_PIN_SIZE_MAX];
+};
+
+/**
+ * The token module: not essential. A fault of the secure element, or the module quarantined,
+ * leaves the other functions of the badge running, with a reader without a card.
+ */
 MODULE_RUNTIME_DEFINE(token, TOKEN_MODULE_ORDER, CONFIG_TESSERA_TOKEN_QUEUE_PRIORITY,
-		      CONFIG_TESSERA_TOKEN_QUEUE_STACK_SIZE, true, token_module_init);
+		      CONFIG_TESSERA_TOKEN_QUEUE_STACK_SIZE, false, token_module_init);
 
 /** The exchange of the operations. */
 static struct token_module_exchange token_module_exchange;
@@ -145,6 +191,22 @@ static atomic_t token_module_initialised;
 
 /** The token is available: the application is in Run. Written on the queue of the token. */
 static atomic_t token_module_available;
+
+/** State published on token_state_channel. Changed on the module queue only. */
+static struct token_state_message token_module_state = {
+	.available = false,
+	.healthy = true,
+	.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE,
+};
+
+/** The request slot of the module, with the data of its request. */
+static struct token_module_request token_module_request;
+
+/** Copy of the PINs of the request in the slot. Erased when the request ends. */
+static uint8_t token_module_request_pins[TOKEN_PIN_COUNT][TOKEN_PIN_SIZE_MAX];
+
+/** The setup that waits for the user, and the status of the last one. */
+static struct token_module_setup token_module_setup;
 
 #ifdef CONFIG_TESSERA_TOKEN_TEST_SHELL
 /** Delay of every command APDU, in milliseconds, set by the shell command of the test images. */
@@ -164,6 +226,108 @@ void token_module_set_test_latency(uint32_t milliseconds)
 		   (atomic_val_t)MIN(milliseconds, TOKEN_TEST_LATENCY_MAX_MS));
 }
 #endif
+
+/**
+ * @brief Erase a buffer that held PINs.
+ *
+ * @param buffer Buffer.
+ * @param size Size of the buffer.
+ */
+static void token_module_erase(void *buffer, size_t size)
+{
+	volatile uint8_t *byte = buffer;
+
+	for (size_t index = 0U; index < size; index++) {
+		byte[index] = 0U;
+	}
+}
+
+/**
+ * @brief Publish the state if it changed.
+ *
+ * @param state New state.
+ */
+static void token_module_set_state(const struct token_state_message *state)
+{
+	int result;
+
+	if ((state->available == token_module_state.available) &&
+	    (state->healthy == token_module_state.healthy) &&
+	    (state->confirmation_request == token_module_state.confirmation_request)) {
+		return;
+	}
+
+	token_module_state = *state;
+
+	result = zbus_chan_pub(&token_state_channel, &token_module_state,
+			       TOKEN_MODULE_CHANNEL_TIMEOUT);
+	if (result != 0) {
+		LOG_ERR("State not published (%d)", result);
+	}
+}
+
+/**
+ * @brief Announce the request that waits for the user, if it changed.
+ *
+ * @param request Request, APPLICATION_CONFIRMATION_REQUEST_NONE to withdraw it.
+ */
+static void token_module_announce(enum application_confirmation_request request)
+{
+	struct token_state_message state = token_module_state;
+
+	state.confirmation_request = request;
+	token_module_set_state(&state);
+}
+
+/**
+ * @brief Apply what a command or a setup tells of the health of the secure element.
+ *
+ * @param health Health seen.
+ */
+static void token_module_apply_health(enum token_openpgp_health health)
+{
+	struct token_state_message state = token_module_state;
+
+	switch (health) {
+	case TOKEN_OPENPGP_HEALTH_HEALTHY:
+		state.healthy = true;
+		break;
+	case TOKEN_OPENPGP_HEALTH_FAULTY:
+		LOG_WRN("Secure element fault");
+		state.healthy = false;
+		break;
+	case TOKEN_OPENPGP_HEALTH_UNCHANGED:
+	default:
+		return;
+	}
+
+	token_module_set_state(&state);
+}
+
+/**
+ * @brief Apply the health of the secure element from the result of an operation of the setup.
+ *
+ * @param result 0, or an error of token_store.h or token_pin.h.
+ *
+ * @return result.
+ */
+static int token_module_note_result(int result)
+{
+	switch (result) {
+	case 0:
+		token_module_apply_health(TOKEN_OPENPGP_HEALTH_HEALTHY);
+		break;
+	case -EIO:
+	case -ENOSPC:
+	case -EBADMSG:
+		token_module_apply_health(TOKEN_OPENPGP_HEALTH_FAULTY);
+		break;
+	default:
+		break;
+	}
+
+	return result;
+}
 
 /**
  * @brief Open or close a session: in both cases its APDU level and its application start anew.
@@ -200,6 +364,7 @@ static void token_module_run_command(struct token_module_session *session,
 	}
 
 	token_openpgp_handle(&session->openpgp, &command, &response);
+	token_module_apply_health(response.health);
 
 	exchange->answer_length =
 		token_apdu_respond(&session->apdu, &command, response.status_word, response.length,
@@ -312,17 +477,56 @@ static void token_module_on_release(struct module_runtime_work *work)
 }
 
 /**
+ * @brief End the setup that waits for the user: erase its PINs and withdraw its request.
+ *
+ * @param status Status of the setup.
+ */
+static void token_module_end_setup(enum token_setup_status status)
+{
+	token_module_erase(token_module_setup.values, sizeof(token_module_setup.values));
+	(void)memset(token_module_setup.lengths, 0, sizeof(token_module_setup.lengths));
+	token_module_setup.pending = false;
+	token_module_setup.status = status;
+	token_module_announce(APPLICATION_CONFIRMATION_REQUEST_NONE);
+}
+
+/**
+ * @brief Store the PINs of the setup that the user confirmed.
+ */
+static void token_module_finish_setup(void)
+{
+	const struct token_setup_pins pins = {
+		.user_pin = token_module_setup.values[TOKEN_PIN_USER],
+		.user_pin_length = token_module_setup.lengths[TOKEN_PIN_USER],
+		.admin_pin = token_module_setup.values[TOKEN_PIN_ADMIN],
+		.admin_pin_length = token_module_setup.lengths[TOKEN_PIN_ADMIN],
+		.resetting_code = token_module_setup.values[TOKEN_PIN_RESETTING_CODE],
+		.resetting_code_length = token_module_setup.lengths[TOKEN_PIN_RESETTING_CODE],
+	};
+	const int result = token_module_note_result(token_pin_set_up(&pins));
+
+	if (result != 0) {
+		LOG_ERR("PINs not stored (%d)", result);
+		token_module_end_setup(TOKEN_SETUP_STATUS_FAILED);
+		return;
+	}
+
+	LOG_INF("PINs set: the card left its factory state");
+	token_module_end_setup(TOKEN_SETUP_STATUS_DONE);
+}
+
+/**
  * @brief Follow the lifecycle state of the application: the token is available in Run only.
  *
- * Leaving Run closes every session. Each change is published on token_state_channel.
+ * Leaving Run closes every session, cancels a setup that waits for the user, and drops the copy
+ * of the OpenPGP area. Each change is published on token_state_channel.
  *
  * @param message State of the application.
  */
 static void token_module_on_application_state(const struct application_state_message *message)
 {
 	const bool available = (message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_RUN);
-	const struct token_state_message state = {.available = available};
-	int result;
+	struct token_state_message state;
 
 	if (available == (atomic_get(&token_module_available) != 0)) {
 		return;
@@ -333,13 +537,54 @@ static void token_module_on_application_state(const struct application_state_mes
 		for (size_t index = 0; index < ARRAY_SIZE(token_module_sessions); index++) {
 			token_module_set_session(&token_module_sessions[index], false);
 		}
+		if (token_module_setup.pending) {
+			token_module_end_setup(TOKEN_SETUP_STATUS_CANCELLED);
+		}
+		token_store_forget();
 	}
 
 	LOG_INF("Token %s", available ? "available" : "unavailable");
 
-	result = zbus_chan_pub(&token_state_channel, &state, TOKEN_MODULE_CHANNEL_TIMEOUT);
-	if (result != 0) {
-		LOG_ERR("State not published (%d)", result);
+	state = token_module_state;
+	state.available = available;
+	token_module_set_state(&state);
+}
+
+/**
+ * @brief Handle an event of the application: the outcome of the setup that waits for the user.
+ *
+ * @param message Event of application_event_channel.
+ */
+static void token_module_on_application_event(const struct application_event_message *message)
+{
+	if (!token_module_setup.pending ||
+	    (message->confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_TOKEN) ||
+	    (message->confirmation_request != APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP)) {
+		return;
+	}
+
+	switch (message->type) {
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED:
+		token_module_finish_setup();
+		break;
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED:
+		LOG_INF("Setup rejected by the user");
+		token_module_end_setup(TOKEN_SETUP_STATUS_REJECTED);
+		break;
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_TIMED_OUT:
+		LOG_INF("Setup timed out");
+		token_module_end_setup(TOKEN_SETUP_STATUS_TIMED_OUT);
+		break;
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED:
+		LOG_INF("Setup cancelled");
+		token_module_end_setup(TOKEN_SETUP_STATUS_CANCELLED);
+		break;
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY:
+		LOG_INF("Setup busy: another confirmation is pending");
+		token_module_end_setup(TOKEN_SETUP_STATUS_BUSY);
+		break;
+	default:
+		break;
 	}
 }
 
@@ -353,16 +598,19 @@ static void token_module_on_message(const struct zbus_channel *channel, const vo
 {
 	if (channel == &application_state_channel) {
 		token_module_on_application_state(message);
+	} else if (channel == &application_event_channel) {
+		token_module_on_application_event(message);
 	} else {
 		LOG_WRN("Message of an unexpected channel");
 	}
 }
 
-/** Listener of the application state, on the queue of the module. */
+/** Listener of the channels of the application, on the queue of the module. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 MODULE_RUNTIME_LISTENER_DEFINE(token, token_listener, token_module_on_message);
 
 ZBUS_CHAN_ADD_OBS(application_state_channel, token_listener, TOKEN_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(application_event_channel, token_listener, TOKEN_MODULE_OBSERVER_PRIORITY);
 
 /**
  * @brief Check a transport.
@@ -545,6 +793,255 @@ int token_release(enum token_transport transport)
 }
 
 /**
+ * @brief Ask for the setup: check the card, keep the PINs, announce the request.
+ *
+ * Runs on the queue of the token, for the request slot.
+ *
+ * @return 0 when the request waits for the user, or an error of token_request_setup().
+ */
+static int token_module_request_setup(void)
+{
+	struct application_state_message application_state = {
+		.confirmation_requester = APPLICATION_CONFIRMATION_REQUESTER_NONE,
+	};
+	int result;
+
+	if (!atomic_get(&token_module_available)) {
+		return -ESHUTDOWN;
+	}
+
+	if (token_module_setup.pending) {
+		return -EBUSY;
+	}
+
+	result = token_module_note_result(token_store_load());
+	if (result != 0) {
+		return result;
+	}
+
+	if (!token_area_is_factory(token_store_area())) {
+		return -EALREADY;
+	}
+
+	/* The PIN key first: a secure element that is not configured is refused at once. */
+	result = token_module_note_result(token_pin_prepare_key());
+	if (result != 0) {
+		return result;
+	}
+
+	(void)zbus_chan_read(&application_state_channel, &application_state,
+			     TOKEN_MODULE_CHANNEL_TIMEOUT);
+	if (application_state.confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_NONE) {
+		return -EBUSY;
+	}
+
+	(void)memcpy(token_module_setup.values, token_module_request_pins,
+		     sizeof(token_module_setup.values));
+	(void)memcpy(token_module_setup.lengths, token_module_request.lengths,
+		     sizeof(token_module_setup.lengths));
+	token_module_setup.pending = true;
+	token_module_setup.status = TOKEN_SETUP_STATUS_PENDING;
+	token_module_announce(APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP);
+	LOG_INF("Setup asked: waits for the user");
+
+	return 0;
+}
+
+/**
+ * @brief Read the state of the first use: factory state and status of the last setup.
+ *
+ * Runs on the queue of the token, for the request slot.
+ *
+ * @param[out] state State.
+ *
+ * @return 0, or an error of token_read_setup().
+ */
+static int token_module_read_setup(struct token_setup_state *state)
+{
+	int result;
+
+	if (!atomic_get(&token_module_available)) {
+		return -ESHUTDOWN;
+	}
+
+	result = token_module_note_result(token_store_load());
+	if (result == -EPERM) {
+		/* A unit that is not paired: its card stays in the factory state. */
+		state->factory = true;
+	} else if (result == 0) {
+		state->factory = token_area_is_factory(token_store_area());
+	} else {
+		return result;
+	}
+
+	state->status = token_module_setup.status;
+
+	return 0;
+}
+
+/**
+ * @brief Run the request of the request slot. Handler of the slot.
+ *
+ * The copy of the PINs of the request is erased at its end.
+ *
+ * @param request request member of token_module_request.
+ *
+ * @return Result of the request.
+ */
+static int token_module_handle_request(struct module_runtime_request *request)
+{
+	struct token_module_request *token_request =
+		CONTAINER_OF(request, struct token_module_request, request);
+	int result;
+
+	switch (token_request->operation) {
+	case TOKEN_MODULE_OPERATION_SETUP:
+		result = token_module_request_setup();
+		break;
+	case TOKEN_MODULE_OPERATION_READ_SETUP:
+		result = token_module_read_setup(&token_request->setup_state);
+		break;
+	default:
+		result = -EINVAL;
+		break;
+	}
+
+	token_module_erase(token_module_request_pins, sizeof(token_module_request_pins));
+	(void)memset(token_request->lengths, 0, sizeof(token_request->lengths));
+
+	return result;
+}
+
+/**
+ * @brief Ask to set the first PINs of the card, which leave its factory state.
+ *
+ * The token checks the PINs and the state of the card, keeps the PINs and asks the user for a
+ * confirmation on a button, then returns: it does not wait for the user. On a confirmation it
+ * stores the PINs in one atomic write of the secure element, and erases its copy of them after
+ * any outcome. token_read_setup() gives the outcome.
+ *
+ * @param pins The PINs: the user PIN, the admin PIN and an optional resetting code.
+ * @param[out] invalid_pin On -ERANGE, the PIN whose length is out of range. May be NULL.
+ * @param timeout Longest wait for the token.
+ *
+ * @retval 0           The request waits for the user.
+ * @retval -EINVAL     No PINs, or a PIN of some length without its bytes.
+ * @retval -ERANGE     A PIN is shorter or longer than its limits.
+ * @retval -EALREADY   The card is not in its factory state: the PINs change with the OpenPGP
+ *                     commands.
+ * @retval -EPERM      The unit is not paired with its secure element, or the secure element is not
+ *                     configured.
+ * @retval -EBUSY      A confirmation of the user is pending: this request, or another one.
+ * @retval -EIO        The secure element failed.
+ * @retval -EBADMSG    The OpenPGP area of the card is not valid.
+ * @retval -ESHUTDOWN  The token or the crypto service is not available.
+ * @retval -ENODEV     The token is not initialised.
+ * @retval -EAGAIN     The token did not answer within the timeout.
+ */
+int token_request_setup(const struct token_setup_pins *pins, enum token_pin *invalid_pin,
+			k_timeout_t timeout)
+{
+	const k_timepoint_t end = sys_timepoint_calc(timeout);
+	const uint8_t *values[TOKEN_PIN_COUNT];
+	size_t lengths[TOKEN_PIN_COUNT];
+	int result;
+
+	if (pins == NULL) {
+		return -EINVAL;
+	}
+
+	values[TOKEN_PIN_USER] = pins->user_pin;
+	lengths[TOKEN_PIN_USER] = pins->user_pin_length;
+	values[TOKEN_PIN_RESETTING_CODE] = pins->resetting_code;
+	lengths[TOKEN_PIN_RESETTING_CODE] = pins->resetting_code_length;
+	values[TOKEN_PIN_ADMIN] = pins->admin_pin;
+	lengths[TOKEN_PIN_ADMIN] = pins->admin_pin_length;
+
+	for (size_t pin = 0U; pin < (size_t)TOKEN_PIN_COUNT; pin++) {
+		if ((values[pin] == NULL) && (lengths[pin] != 0U)) {
+			return -EINVAL;
+		}
+	}
+
+	for (size_t pin = 0U; pin < (size_t)TOKEN_PIN_COUNT; pin++) {
+		if (!token_area_pin_length_is_valid((enum token_pin)pin, lengths[pin])) {
+			if (invalid_pin != NULL) {
+				*invalid_pin = (enum token_pin)pin;
+			}
+			return -ERANGE;
+		}
+	}
+
+	result = module_runtime_request_take(&token_module_request.request, end);
+	if (result != 0) {
+		return result;
+	}
+
+	for (size_t pin = 0U; pin < (size_t)TOKEN_PIN_COUNT; pin++) {
+		if (lengths[pin] != 0U) {
+			(void)memcpy(token_module_request_pins[pin], values[pin], lengths[pin]);
+		}
+		token_module_request.lengths[pin] = lengths[pin];
+	}
+	token_module_request.operation = TOKEN_MODULE_OPERATION_SETUP;
+
+	if (module_runtime_request_run(&token_module_request.request, end) != 0) {
+		return -EAGAIN;
+	}
+
+	result = token_module_request.request.result;
+	module_runtime_request_release(&token_module_request.request);
+
+	return result;
+}
+
+/**
+ * @brief Read the state of the first use of the card: factory state, and the status of the last
+ * setup request.
+ *
+ * A unit that is not paired with its secure element has a card in its factory state.
+ *
+ * @param[out] state State.
+ * @param timeout Longest wait for the token.
+ *
+ * @retval 0          Read.
+ * @retval -EINVAL    No state.
+ * @retval -EIO       The secure element failed.
+ * @retval -EBADMSG   The OpenPGP area of the card is not valid.
+ * @retval -ESHUTDOWN The token or the crypto service is not available.
+ * @retval -ENODEV    The token is not initialised.
+ * @retval -EAGAIN    The token did not answer within the timeout.
+ */
+int token_read_setup(struct token_setup_state *state, k_timeout_t timeout)
+{
+	const k_timepoint_t end = sys_timepoint_calc(timeout);
+	int result;
+
+	if (state == NULL) {
+		return -EINVAL;
+	}
+
+	result = module_runtime_request_take(&token_module_request.request, end);
+	if (result != 0) {
+		return result;
+	}
+
+	token_module_request.operation = TOKEN_MODULE_OPERATION_READ_SETUP;
+
+	if (module_runtime_request_run(&token_module_request.request, end) != 0) {
+		return -EAGAIN;
+	}
+
+	result = token_module_request.request.result;
+	if (result == 0) {
+		*state = token_module_request.setup_state;
+	}
+	module_runtime_request_release(&token_module_request.request);
+
+	return result;
+}
+
+/**
  * @brief Read the product serial number from the provisioning data.
  *
  * @param[out] product_serial_number Product serial number.
@@ -628,6 +1125,8 @@ static int token_module_init(void)
 	struct application_state_message application_state;
 
 	token_module_set_serial_number();
+	module_runtime_request_init(&token_module_request.request, MODULE_RUNTIME_GET(token),
+				    token_module_handle_request);
 
 	module_runtime_work_init(&token_module_exchange.work, MODULE_RUNTIME_GET(token),
 				 token_module_on_exchange);

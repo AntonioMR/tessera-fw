@@ -32,6 +32,7 @@
 #include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/security_key.h>
+#include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
 #include "application_platform.h"
@@ -86,6 +87,8 @@ static void application_module_on_message(const struct zbus_channel *channel, co
 		application_state_machine_on_password_event(message);
 	} else if (channel == &security_key_state_channel) {
 		application_state_machine_on_security_key_state(message);
+	} else if (channel == &token_state_channel) {
+		application_state_machine_on_token_state(message);
 	} else {
 		LOG_WRN("Message of an unexpected channel");
 	}
@@ -113,6 +116,7 @@ ZBUS_CHAN_ADD_OBS(password_event_channel, application_listener,
 		  APPLICATION_MODULE_OBSERVER_PRIORITY);
 ZBUS_CHAN_ADD_OBS(security_key_state_channel, application_listener,
 		  APPLICATION_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(token_state_channel, application_listener, APPLICATION_MODULE_OBSERVER_PRIORITY);
 
 /**
  * @brief Start every module except the application and the quarantined ones, in order.

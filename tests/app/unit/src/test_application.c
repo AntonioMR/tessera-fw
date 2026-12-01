@@ -34,6 +34,7 @@
 #include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/security_key.h>
+#include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
 #include "application_platform.h"
@@ -77,6 +78,8 @@ MODULE_RUNTIME_DEFINE(password, 40, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QU
 		      false, NULL);
 MODULE_RUNTIME_DEFINE(security_key, 50, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE,
 		      false, NULL);
+MODULE_RUNTIME_DEFINE(token, 60, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE, false,
+		      NULL);
 
 MODULE_RUNTIME_DECLARE(application);
 
@@ -541,6 +544,25 @@ static void test_announce_security_key_request(enum application_confirmation_req
 	};
 
 	zassert_ok(zbus_chan_pub(&security_key_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish a state of the token, as the token service does, and wait until the
+ * application handled it.
+ *
+ * @param healthy The token is healthy.
+ * @param request Request that waits for the user, APPLICATION_CONFIRMATION_REQUEST_NONE for none.
+ */
+static void test_publish_token_state(bool healthy, enum application_confirmation_request request)
+{
+	const struct token_state_message message = {
+		.available = true,
+		.healthy = healthy,
+		.confirmation_request = request,
+	};
+
+	zassert_ok(zbus_chan_pub(&token_state_channel, &message, TEST_PUBLISH_TIMEOUT));
 	test_application_drain();
 }
 
@@ -1201,6 +1223,51 @@ ZTEST(application, test_fault_of_the_security_key_runs_degraded)
 	zassert_ok(zbus_chan_pub(&security_key_state_channel, &message, TEST_PUBLISH_TIMEOUT));
 	test_application_drain();
 	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
+}
+
+ZTEST(application, test_fault_of_the_token_runs_degraded)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+
+	/* Not essential: Run goes on with its error code. */
+	test_publish_token_state(false, APPLICATION_CONFIRMATION_REQUEST_NONE);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_TOKEN);
+
+	/* The next successful access of the token clears the fault. */
+	test_publish_token_state(true, APPLICATION_CONFIRMATION_REQUEST_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_short_press_confirms_the_setup_of_the_token)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_publish_token_state(true, APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP);
+	test_assert_pending_confirmation(APPLICATION_CONFIRMATION_REQUESTER_TOKEN,
+					 APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP);
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+
+	zassert_equal(recorded_event_count, 1, "%zu application events", recorded_event_count);
+	test_assert_outcome(0, APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED,
+			    APPLICATION_CONFIRMATION_REQUESTER_TOKEN,
+			    APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP);
+	test_assert_no_pending_confirmation();
+
+	/* Withdrawn after its outcome: a multiple press now rejects the next one. */
+	test_publish_token_state(true, APPLICATION_CONFIRMATION_REQUEST_NONE);
+	test_publish_token_state(true, APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_MULTIPLE_PRESS);
+	zassert_equal(recorded_event_count, 2, "%zu application events", recorded_event_count);
+	test_assert_outcome(1, APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED,
+			    APPLICATION_CONFIRMATION_REQUESTER_TOKEN,
+			    APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP);
 }
 
 ZTEST(application, test_typing_mode_ends_when_the_usb_device_is_not_configured)

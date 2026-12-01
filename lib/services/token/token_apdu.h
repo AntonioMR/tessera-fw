@@ -85,6 +85,12 @@
 /** First byte of the status word that announces more response bytes for GET RESPONSE. */
 #define TOKEN_APDU_STATUS_BYTES_REMAINING 0x61U
 
+/** Status word, with the retries in its low 4 bits: the PIN is not verified. */
+#define TOKEN_APDU_STATUS_PIN_NOT_VERIFIED 0x63C0U
+
+/** Status word: memory failure, the secure element did not store the data. */
+#define TOKEN_APDU_STATUS_MEMORY_FAILURE 0x6581U
+
 /** Status word: wrong length. */
 #define TOKEN_APDU_STATUS_WRONG_LENGTH 0x6700U
 
@@ -94,11 +100,20 @@
 /** Status word: the last command of a chain was expected. */
 #define TOKEN_APDU_STATUS_LAST_COMMAND_EXPECTED 0x6883U
 
+/** Status word: security status not satisfied, a wrong PIN or a PIN not verified. */
+#define TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED 0x6982U
+
+/** Status word: authentication method blocked, a PIN without retries. */
+#define TOKEN_APDU_STATUS_AUTHENTICATION_BLOCKED 0x6983U
+
 /** Status word: conditions of use not satisfied. */
 #define TOKEN_APDU_STATUS_CONDITIONS_NOT_SATISFIED 0x6985U
 
 /** Status word: file or application not found. */
 #define TOKEN_APDU_STATUS_NOT_FOUND 0x6A82U
+
+/** Status word: referenced data or data object not found. */
+#define TOKEN_APDU_STATUS_DATA_NOT_FOUND 0x6A88U
 
 /** Status word: wrong parameters P1-P2. */
 #define TOKEN_APDU_STATUS_WRONG_PARAMETERS 0x6B00U
@@ -108,6 +123,9 @@
 
 /** Status word: class not supported. */
 #define TOKEN_APDU_STATUS_CLASS_NOT_SUPPORTED 0x6E00U
+
+/** Status word: no precise diagnosis, the secure element failed. */
+#define TOKEN_APDU_STATUS_NO_PRECISE_DIAGNOSIS 0x6F00U
 
 /** Size of the answer to reset of the token. */
 #define TOKEN_APDU_ANSWER_TO_RESET_SIZE 17U

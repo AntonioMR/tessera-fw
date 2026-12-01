@@ -10,11 +10,16 @@ project(tessera_test_token_integration)
 # The channels of the application, which the service reads and observes.
 set(APPLICATION_SOURCE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../app/src)
 
-# Module-internal headers of the token service.
+# Module-internal headers of the token service, and driver-internal header of the STSAFE-A120,
+# for its test hook that forgets the device.
 target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/services/token
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../drivers/crypto/stsafe_a120
 )
 target_sources(app PRIVATE
   src/test_module.c
+  src/test_pins.c
+  src/test_setup.c
+  src/token_integration.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )

@@ -462,6 +462,8 @@ application_state_machine_request_name(enum application_confirmation_request req
 		return "upload window";
 	case APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE:
 		return "user presence";
+	case APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP:
+		return "token setup";
 	default:
 		return "unknown";
 	}
@@ -1613,6 +1615,23 @@ void application_state_machine_on_security_key_state(
 		APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY, message->confirmation_request);
 	application_state_machine_on_service_state(APPLICATION_SERVICE_SECURITY_KEY,
 						   message->healthy, false);
+}
+
+/**
+ * @brief Handle a message of token_state_channel: the request of the token that waits for the
+ * user is announced here, and a fault of the token gives its error code.
+ *
+ * The token is not essential: Run goes on degraded, and the other services keep using the secure
+ * element.
+ *
+ * @param message State of the token service.
+ */
+void application_state_machine_on_token_state(const struct token_state_message *message)
+{
+	application_state_machine_on_announced_request(APPLICATION_CONFIRMATION_REQUESTER_TOKEN,
+						       message->confirmation_request);
+	application_state_machine_on_service_state(APPLICATION_SERVICE_TOKEN, message->healthy,
+						   false);
 }
 
 /**

@@ -1,0 +1,245 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup token
+ * @brief Token service: format of the OpenPGP area.
+ *
+ * See token_area.h.
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/sys/util.h>
+
+#include <tessera/token.h>
+
+#include "token_area.h"
+
+BUILD_ASSERT(TOKEN_AREA_HEADER_RESERVED_OFFSET ==
+		     TOKEN_AREA_KEY_INFORMATION_OFFSET + TOKEN_AREA_KEY_COUNT,
+	     "The reserved bytes follow the key information");
+BUILD_ASSERT(TOKEN_AREA_PIN_RESERVED_OFFSET <= TOKEN_AREA_PIN_RECORD_SIZE,
+	     "A PIN record holds its salt and its HMAC");
+BUILD_ASSERT(TOKEN_PIN_SIZE_MAX <= UINT8_MAX, "The length of a PIN fits in its byte");
+BUILD_ASSERT(TOKEN_AREA_SIZE <= TOKEN_AREA_ZONE_SIZE, "The area fits in its room");
+
+/**
+ * @brief Check that bytes are zeros.
+ *
+ * @param bytes Bytes.
+ * @param size Number of bytes.
+ *
+ * @return true if every byte is 0.
+ */
+static bool token_area_is_zero(const uint8_t *bytes, size_t size)
+{
+	uint8_t accumulated = 0U;
+
+	for (size_t index = 0U; index < size; index++) {
+		accumulated |= bytes[index];
+	}
+
+	return accumulated == 0U;
+}
+
+/**
+ * @brief Check that each byte of a field is at most a value.
+ *
+ * @param bytes Field.
+ * @param size Size of the field.
+ * @param max Largest value of a byte.
+ *
+ * @return true if no byte is above max.
+ */
+static bool token_area_bytes_at_most(const uint8_t *bytes, size_t size, uint8_t max)
+{
+	for (size_t index = 0U; index < size; index++) {
+		if (bytes[index] > max) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/**
+ * @brief Check the length of a new PIN against its limits.
+ *
+ * @param pin PIN.
+ * @param length Length of the PIN.
+ *
+ * @return true if the PIN may have this length. 0 is valid for the resetting code only: no
+ *         resetting code.
+ */
+bool token_area_pin_length_is_valid(enum token_pin pin, size_t length)
+{
+	switch (pin) {
+	case TOKEN_PIN_USER:
+		return (length >= TOKEN_USER_PIN_SIZE_MIN) && (length <= TOKEN_PIN_SIZE_MAX);
+	case TOKEN_PIN_RESETTING_CODE:
+		return (length == 0U) || ((length >= TOKEN_RESETTING_CODE_SIZE_MIN) &&
+					  (length <= TOKEN_PIN_SIZE_MAX));
+	case TOKEN_PIN_ADMIN:
+		return (length >= TOKEN_ADMIN_PIN_SIZE_MIN) && (length <= TOKEN_PIN_SIZE_MAX);
+	default:
+		return false;
+	}
+}
+
+/**
+ * @brief Check a PIN record of an operational card.
+ *
+ * @param record Record.
+ * @param pin PIN of the record.
+ *
+ * @return true if the record is valid: its length within the limits of the PIN, at most
+ *         TOKEN_AREA_PIN_RETRIES wrong presentations, zeros for a PIN that is not set.
+ */
+static bool token_area_pin_record_is_valid(const uint8_t *record, enum token_pin pin)
+{
+	const size_t length = record[TOKEN_AREA_PIN_LENGTH_OFFSET];
+
+	if (!token_area_pin_length_is_valid(pin, length) ||
+	    !token_area_is_zero(&record[TOKEN_AREA_PIN_RESERVED_OFFSET],
+				TOKEN_AREA_PIN_RECORD_SIZE - TOKEN_AREA_PIN_RESERVED_OFFSET)) {
+		return false;
+	}
+
+	if (length == 0U) {
+		return token_area_is_zero(record, TOKEN_AREA_PIN_RECORD_SIZE);
+	}
+
+	return record[TOKEN_AREA_PIN_FAILURES_OFFSET] <= TOKEN_AREA_PIN_RETRIES;
+}
+
+/**
+ * @brief Check the area read from the secure element.
+ *
+ * @param area Area, TOKEN_AREA_SIZE bytes.
+ *
+ * @retval 0        A valid area: the factory state, or an operational card.
+ * @retval -EBADMSG Another format version, a value out of its range, reserved bytes that are not
+ *                  0, or an operational card without its user and admin PINs.
+ */
+int token_area_check(const uint8_t *area)
+{
+	const uint8_t *header = &area[TOKEN_AREA_HEADER_OFFSET];
+
+	if (header[TOKEN_AREA_VERSION_OFFSET] == TOKEN_AREA_VERSION_NONE) {
+		return 0;
+	}
+
+	if ((header[TOKEN_AREA_VERSION_OFFSET] != TOKEN_AREA_VERSION) ||
+	    (header[TOKEN_AREA_LIFE_CYCLE_OFFSET] != TOKEN_AREA_LIFE_CYCLE_OPERATIONAL) ||
+	    (header[TOKEN_AREA_PW_STATUS_OFFSET] > TOKEN_AREA_PW_STATUS_MAX) ||
+	    !token_area_bytes_at_most(&header[TOKEN_AREA_USER_INTERACTION_OFFSET],
+				      TOKEN_AREA_KEY_COUNT, TOKEN_AREA_USER_INTERACTION_MAX) ||
+	    !token_area_bytes_at_most(&header[TOKEN_AREA_KEY_INFORMATION_OFFSET],
+				      TOKEN_AREA_KEY_COUNT, TOKEN_AREA_KEY_INFORMATION_MAX) ||
+	    !token_area_is_zero(&header[TOKEN_AREA_HEADER_RESERVED_OFFSET],
+				TOKEN_AREA_HEADER_SIZE - TOKEN_AREA_HEADER_RESERVED_OFFSET)) {
+		return -EBADMSG;
+	}
+
+	for (size_t pin = 0U; pin < (size_t)TOKEN_PIN_COUNT; pin++) {
+		if (!token_area_pin_record_is_valid(&area[TOKEN_AREA_PIN_RECORD_OFFSET(pin)],
+						    (enum token_pin)pin)) {
+			return -EBADMSG;
+		}
+	}
+
+	return 0;
+}
+
+/**
+ * @brief Whether the card is in its factory state.
+ *
+ * @param area Valid area.
+ *
+ * @return true if the area was never written.
+ */
+bool token_area_is_factory(const uint8_t *area)
+{
+	return area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_VERSION_OFFSET] ==
+	       TOKEN_AREA_VERSION_NONE;
+}
+
+/**
+ * @brief Length of a PIN.
+ *
+ * @param area Valid area.
+ * @param pin PIN.
+ *
+ * @return Length, 0 when the PIN is not set.
+ */
+size_t token_area_pin_length(const uint8_t *area, enum token_pin pin)
+{
+	if (token_area_is_factory(area)) {
+		return 0U;
+	}
+
+	return area[TOKEN_AREA_PIN_RECORD_OFFSET(pin) + TOKEN_AREA_PIN_LENGTH_OFFSET];
+}
+
+/**
+ * @brief Retries left of a PIN, as the PW status bytes give them.
+ *
+ * @param area Valid area.
+ * @param pin PIN.
+ *
+ * @return TOKEN_AREA_PIN_RETRIES minus the wrong presentations; 0 for a PIN that is not set,
+ *         which cannot be used.
+ */
+uint8_t token_area_pin_retries(const uint8_t *area, enum token_pin pin)
+{
+	if (token_area_pin_length(area, pin) == 0U) {
+		return 0U;
+	}
+
+	return (uint8_t)(TOKEN_AREA_PIN_RETRIES -
+			 area[TOKEN_AREA_PIN_RECORD_OFFSET(pin) + TOKEN_AREA_PIN_FAILURES_OFFSET]);
+}
+
+/**
+ * @brief Write a PIN record: no wrong presentation.
+ *
+ * @param[out] record Record, TOKEN_AREA_PIN_RECORD_SIZE bytes.
+ * @param length Length of the PIN, 0 for a PIN that is not set: the record is then zeros.
+ * @param salt Salt, TOKEN_AREA_PIN_SALT_SIZE bytes. Ignored when length is 0.
+ * @param mac HMAC, TOKEN_AREA_PIN_MAC_SIZE bytes. Ignored when length is 0.
+ */
+void token_area_write_pin_record(uint8_t *record, size_t length, const uint8_t *salt,
+				 const uint8_t *mac)
+{
+	(void)memset(record, 0, TOKEN_AREA_PIN_RECORD_SIZE);
+
+	if (length == 0U) {
+		return;
+	}
+
+	record[TOKEN_AREA_PIN_LENGTH_OFFSET] = (uint8_t)length;
+	(void)memcpy(&record[TOKEN_AREA_PIN_SALT_OFFSET], salt, TOKEN_AREA_PIN_SALT_SIZE);
+	(void)memcpy(&record[TOKEN_AREA_PIN_MAC_OFFSET], mac, TOKEN_AREA_PIN_MAC_SIZE);
+}
+
+/**
+ * @brief Write the header of a card that leaves its factory state: operational, PW1 valid for
+ * one signature, no user interaction flag, no key.
+ *
+ * @param[out] header Header, TOKEN_AREA_HEADER_SIZE bytes.
+ */
+void token_area_write_operational_header(uint8_t *header)
+{
+	(void)memset(header, 0, TOKEN_AREA_HEADER_SIZE);
+	header[TOKEN_AREA_VERSION_OFFSET] = TOKEN_AREA_VERSION;
+	header[TOKEN_AREA_LIFE_CYCLE_OFFSET] = TOKEN_AREA_LIFE_CYCLE_OPERATIONAL;
+}

@@ -107,6 +107,8 @@ enum application_confirmation_requester {
 	APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT,
 	/** Security key: the FIDO2 authenticator. */
 	APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+	/** Token: the OpenPGP card. */
+	APPLICATION_CONFIRMATION_REQUESTER_TOKEN,
 	/** Number of values. */
 	APPLICATION_CONFIRMATION_REQUESTER_COUNT,
 };
@@ -119,6 +121,8 @@ enum application_confirmation_request {
 	APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW,
 	/** User presence for a registration or an authentication of the security key. */
 	APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE,
+	/** Set the first PINs of the OpenPGP card of the token, which leave its factory state. */
+	APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP,
 };
 
 /** Message of application_state_channel. */

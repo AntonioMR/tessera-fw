@@ -18,6 +18,13 @@
  *   application is selected, its instructions are not supported.
  * - **AID.** D2 76 00 01 24 01, version 3.4, manufacturer FF FF, the serial number of the card,
  *   and 00 00.
+ * - **Factory state.** Without PINs, every command that needs one, VERIFY, CHANGE REFERENCE DATA
+ *   and RESET RETRY COUNTER included, ends with "conditions of use not satisfied". So does a unit
+ *   that is not paired with its secure element: its card stays in the factory state.
+ * - **Verified PINs.** Each session keeps its own: PW1 for a signature (81), PW1 for the other
+ *   commands (82), PW3 (83). VERIFY with P1 FF and the end of the session clear them.
+ * - **Health.** Each response tells whether the secure element worked or failed for the command,
+ *   so that the module keeps the health of the service.
  */
 
 #ifndef TESSERA_TOKEN_OPENPGP_H_
@@ -47,6 +54,18 @@
 /** Instruction SELECT. */
 #define TOKEN_OPENPGP_INSTRUCTION_SELECT 0xA4U
 
+/** Instruction VERIFY. */
+#define TOKEN_OPENPGP_INSTRUCTION_VERIFY 0x20U
+
+/** Instruction CHANGE REFERENCE DATA. */
+#define TOKEN_OPENPGP_INSTRUCTION_CHANGE_REFERENCE_DATA 0x24U
+
+/** Instruction RESET RETRY COUNTER. */
+#define TOKEN_OPENPGP_INSTRUCTION_RESET_RETRY_COUNTER 0x2CU
+
+/** Instruction PUT DATA. */
+#define TOKEN_OPENPGP_INSTRUCTION_PUT_DATA 0xDAU
+
 /** P1 of SELECT: selection by DF name. */
 #define TOKEN_OPENPGP_SELECT_BY_NAME 0x04U
 
@@ -56,10 +75,53 @@
 /** P2 of SELECT: first or only occurrence, without response data. */
 #define TOKEN_OPENPGP_SELECT_WITHOUT_RESPONSE 0x0CU
 
+/** P1 of VERIFY: present the PIN, or read its state without data. */
+#define TOKEN_OPENPGP_VERIFY_PRESENT 0x00U
+
+/** P1 of VERIFY: the PIN is no longer verified. */
+#define TOKEN_OPENPGP_VERIFY_RESET 0xFFU
+
+/** P1 of CHANGE REFERENCE DATA: the current PIN, then the new one. */
+#define TOKEN_OPENPGP_CHANGE_CURRENT_AND_NEW 0x00U
+
+/** P1 of RESET RETRY COUNTER: the resetting code, then the new PW1. */
+#define TOKEN_OPENPGP_RESET_WITH_RESETTING_CODE 0x00U
+
+/** P1 of RESET RETRY COUNTER: the new PW1, after PW3. */
+#define TOKEN_OPENPGP_RESET_AFTER_ADMIN_PIN 0x02U
+
+/** P2 reference of PW1 for a signature. */
+#define TOKEN_OPENPGP_REFERENCE_USER_PIN_SIGNATURE 0x81U
+
+/** P2 reference of PW1 for the other commands. */
+#define TOKEN_OPENPGP_REFERENCE_USER_PIN 0x82U
+
+/** P2 reference of PW3. */
+#define TOKEN_OPENPGP_REFERENCE_ADMIN_PIN 0x83U
+
+/** Tag of the resetting code (PUT DATA, P1 P2). */
+#define TOKEN_OPENPGP_TAG_RESETTING_CODE 0x00D3U
+
 /** OpenPGP application of a session. */
 struct token_openpgp_session {
 	/** The application is selected. */
 	bool selected;
+	/** PW1 is verified for a signature (81). */
+	bool user_pin_signature_verified;
+	/** PW1 is verified for the other commands (82). */
+	bool user_pin_verified;
+	/** PW3 is verified (83). */
+	bool admin_pin_verified;
+};
+
+/** What a command tells of the health of the secure element. */
+enum token_openpgp_health {
+	/** The command did not use the secure element, or its failure is not a fault. */
+	TOKEN_OPENPGP_HEALTH_UNCHANGED,
+	/** The secure element worked for the command. */
+	TOKEN_OPENPGP_HEALTH_HEALTHY,
+	/** The secure element failed, or the OpenPGP area is not valid. */
+	TOKEN_OPENPGP_HEALTH_FAULTY,
 };
 
 /** Response of the application to a whole command. */
@@ -72,6 +134,8 @@ struct token_openpgp_response {
 	size_t length;
 	/** Status word. */
 	uint16_t status_word;
+	/** Health of the secure element seen by the command. */
+	enum token_openpgp_health health;
 };
 
 /**
@@ -131,7 +195,7 @@ void token_openpgp_reset(struct token_openpgp_session *session);
  *
  * @param session Application of the session.
  * @param command The command.
- * @param[in,out] response Buffer of the response, then its length and status word.
+ * @param[in,out] response Buffer of the response, then its length, status word and health.
  */
 void token_openpgp_handle(struct token_openpgp_session *session,
 			  const struct token_apdu_command *command,

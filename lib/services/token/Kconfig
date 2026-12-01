@@ -9,24 +9,30 @@ config TESSERA_TOKEN
 	depends on MULTITHREADING
 	select ZBUS
 	select TESSERA_MODULE_RUNTIME
+	select HWINFO
 	help
 	  Cryptographic token: the smart card that the CCID interface of the
 	  USB device exposes to the host. Builds the zbus channels of the
-	  service and the answers of the card, and the module itself.
+	  service and the answers of the card, and the module itself. The
+	  serial number of the card comes from the product serial number, or
+	  else from the device ID (HWINFO).
 
 if TESSERA_TOKEN
 
 config TESSERA_TOKEN_MODULE
 	bool "Token module"
 	default y
-	select HWINFO
+	depends on TESSERA_CRYPTO_MODULE
+	select PSA_WANT_ALG_SHA_256
 	help
 	  Work queue of the token service, which runs the operations of the
-	  transports: power on, power off and command APDUs. It observes the
-	  state of the application. Without it, the image provides the
-	  functions of the service itself, as the tests of the USB transport do
-	  with a fake token. The serial number of the card comes from the
-	  product serial number, or else from the device ID (HWINFO).
+	  transports: power on, power off and command APDUs, with the OpenPGP
+	  application of the card. It observes the channels of the
+	  application. Without it, the image provides the functions of the
+	  service itself, as the tests of the USB transport do with a fake
+	  token. The card keeps its PINs and data objects in the secure
+	  element, through the crypto service; SHA-256 mixes the random bytes
+	  of a new PIN key.
 
 if TESSERA_TOKEN_MODULE
 
