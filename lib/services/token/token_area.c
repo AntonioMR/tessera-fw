@@ -31,6 +31,41 @@ BUILD_ASSERT(TOKEN_AREA_PIN_RESERVED_OFFSET <= TOKEN_AREA_PIN_RECORD_SIZE,
 	     "A PIN record holds its salt and its HMAC");
 BUILD_ASSERT(TOKEN_PIN_SIZE_MAX <= UINT8_MAX, "The length of a PIN fits in its byte");
 BUILD_ASSERT(TOKEN_AREA_SIZE <= TOKEN_AREA_ZONE_SIZE, "The area fits in its room");
+BUILD_ASSERT(TOKEN_AREA_ATTRIBUTES_RESERVED_OFFSET <= TOKEN_AREA_DECRYPTION_KEY_OFFSET,
+	     "The algorithm attributes end before the decryption key");
+BUILD_ASSERT(TOKEN_AREA_CARDHOLDER_RESERVED_OFFSET < TOKEN_AREA_LOGIN_DATA_OFFSET,
+	     "The cardholder related data end before the login data");
+BUILD_ASSERT(TOKEN_AREA_SPECIAL_SIZE_MAX < UINT8_MAX,
+	     "The length of a special DO fits in its byte");
+
+/** A variable field of the area, after the header and the PIN records. */
+struct token_area_variable_field {
+	/** Offset of the field. */
+	uint16_t offset;
+	/** Largest value. */
+	uint8_t size_max;
+};
+
+/** The variable fields of the area. */
+static const struct token_area_variable_field token_area_variable_fields[] = {
+	{TOKEN_AREA_ATTRIBUTES_OFFSET, TOKEN_AREA_ATTRIBUTES_SIZE_MAX},
+	{TOKEN_AREA_ATTRIBUTES_OFFSET + TOKEN_AREA_ATTRIBUTES_FIELD_SIZE,
+	 TOKEN_AREA_ATTRIBUTES_SIZE_MAX},
+	{TOKEN_AREA_ATTRIBUTES_OFFSET + (2U * TOKEN_AREA_ATTRIBUTES_FIELD_SIZE),
+	 TOKEN_AREA_ATTRIBUTES_SIZE_MAX},
+	{TOKEN_AREA_NAME_OFFSET, TOKEN_AREA_NAME_SIZE_MAX},
+	{TOKEN_AREA_LANGUAGE_OFFSET, TOKEN_AREA_LANGUAGE_SIZE_MAX},
+	{TOKEN_AREA_SEX_OFFSET, TOKEN_AREA_SEX_SIZE_MAX},
+	{TOKEN_AREA_LOGIN_DATA_OFFSET, TOKEN_AREA_SPECIAL_SIZE_MAX},
+	{TOKEN_AREA_URL_OFFSET, TOKEN_AREA_SPECIAL_SIZE_MAX},
+	{TOKEN_AREA_PRIVATE_USE_OFFSET, TOKEN_AREA_SPECIAL_SIZE_MAX},
+	{TOKEN_AREA_PRIVATE_USE_OFFSET + TOKEN_AREA_SPECIAL_FIELD_SIZE,
+	 TOKEN_AREA_SPECIAL_SIZE_MAX},
+	{TOKEN_AREA_PRIVATE_USE_OFFSET + (2U * TOKEN_AREA_SPECIAL_FIELD_SIZE),
+	 TOKEN_AREA_SPECIAL_SIZE_MAX},
+	{TOKEN_AREA_PRIVATE_USE_OFFSET + (3U * TOKEN_AREA_SPECIAL_FIELD_SIZE),
+	 TOKEN_AREA_SPECIAL_SIZE_MAX},
+};
 
 /**
  * @brief Check that bytes are zeros.
@@ -69,6 +104,21 @@ static bool token_area_bytes_at_most(const uint8_t *bytes, size_t size, uint8_t 
 	}
 
 	return true;
+}
+
+/**
+ * @brief Check a variable field: a length up to its largest value, then zeros.
+ *
+ * @param field Field: the length byte, then size_max bytes.
+ * @param size_max Largest value.
+ *
+ * @return true if the field is valid.
+ */
+bool token_area_variable_field_is_valid(const uint8_t *field, size_t size_max)
+{
+	const size_t length = field[0];
+
+	return (length <= size_max) && token_area_is_zero(&field[1U + length], size_max - length);
 }
 
 /**
@@ -155,6 +205,23 @@ int token_area_check(const uint8_t *area)
 						    (enum token_pin)pin)) {
 			return -EBADMSG;
 		}
+	}
+
+	for (size_t index = 0U; index < ARRAY_SIZE(token_area_variable_fields); index++) {
+		if (!token_area_variable_field_is_valid(
+			    &area[token_area_variable_fields[index].offset],
+			    token_area_variable_fields[index].size_max)) {
+			return -EBADMSG;
+		}
+	}
+
+	if (!token_area_is_zero(&area[TOKEN_AREA_ATTRIBUTES_RESERVED_OFFSET],
+				TOKEN_AREA_DECRYPTION_KEY_OFFSET -
+					TOKEN_AREA_ATTRIBUTES_RESERVED_OFFSET) ||
+	    !token_area_is_zero(&area[TOKEN_AREA_CARDHOLDER_RESERVED_OFFSET],
+				TOKEN_AREA_LOGIN_DATA_OFFSET -
+					TOKEN_AREA_CARDHOLDER_RESERVED_OFFSET)) {
+		return -EBADMSG;
 	}
 
 	return 0;

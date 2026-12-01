@@ -38,8 +38,8 @@ MODULE_RUNTIME_DECLARE(token);
 static const uint8_t test_select[] = {0x00, 0xA4, 0x04, 0x00, 0x06, 0xD2,
 				      0x76, 0x00, 0x01, 0x24, 0x01, 0x00};
 
-/* GET DATA of the application related data. */
-static const uint8_t test_get_data[] = {0x00, 0xCA, 0x00, 0x6E, 0x00};
+/* An instruction that the card does not have. */
+static const uint8_t test_unknown_instruction[] = {0x00, 0xFF, 0x00, 0x00, 0x00};
 
 /**
  * @brief Start the modules once: before, the token refuses every call.
@@ -98,7 +98,8 @@ ZTEST(token_module, test_commands_of_a_session_are_answered)
 
 	zassert_equal(token_integration_status_word(test_select, sizeof(test_select)),
 		      TOKEN_APDU_STATUS_SUCCESS);
-	zassert_equal(token_integration_status_word(test_get_data, sizeof(test_get_data)),
+	zassert_equal(token_integration_status_word(test_unknown_instruction,
+						    sizeof(test_unknown_instruction)),
 		      TOKEN_APDU_STATUS_INSTRUCTION_NOT_SUPPORTED);
 	zassert_equal(token_integration_status_word(NULL, 0U), TOKEN_APDU_STATUS_WRONG_LENGTH);
 }

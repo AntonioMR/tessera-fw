@@ -21,6 +21,8 @@
  * - **Factory state.** Without PINs, every command that needs one, VERIFY, CHANGE REFERENCE DATA
  *   and RESET RETRY COUNTER included, ends with "conditions of use not satisfied". So does a unit
  *   that is not paired with its secure element: its card stays in the factory state.
+ * - **Data objects.** GET DATA and PUT DATA of the DOs of token_data.h, of the resetting code,
+ *   and of the cardholder certificates, whose occurrence SELECT DATA and GET NEXT DATA choose.
  * - **Verified PINs.** Each session keeps its own: PW1 for a signature (81), PW1 for the other
  *   commands (82), PW3 (83). VERIFY with P1 FF and the end of the session clear them.
  * - **Health.** Each response tells whether the secure element worked or failed for the command,
@@ -65,6 +67,18 @@
 
 /** Instruction PUT DATA. */
 #define TOKEN_OPENPGP_INSTRUCTION_PUT_DATA 0xDAU
+
+/** Instruction GET DATA. */
+#define TOKEN_OPENPGP_INSTRUCTION_GET_DATA 0xCAU
+
+/** Instruction GET NEXT DATA. */
+#define TOKEN_OPENPGP_INSTRUCTION_GET_NEXT_DATA 0xCCU
+
+/** Instruction SELECT DATA. */
+#define TOKEN_OPENPGP_INSTRUCTION_SELECT_DATA 0xA5U
+
+/** P2 of SELECT DATA: the first occurrence after the P1 occurrences skipped. */
+#define TOKEN_OPENPGP_SELECT_DATA_NEXT_OCCURRENCE 0x04U
 
 /** P1 of SELECT: selection by DF name. */
 #define TOKEN_OPENPGP_SELECT_BY_NAME 0x04U
@@ -112,6 +126,8 @@ struct token_openpgp_session {
 	bool user_pin_verified;
 	/** PW3 is verified (83). */
 	bool admin_pin_verified;
+	/** Current occurrence of the cardholder certificates: 0 AUT, 1 DEC, 2 SIG. */
+	uint8_t certificate_occurrence;
 };
 
 /** What a command tells of the health of the secure element. */

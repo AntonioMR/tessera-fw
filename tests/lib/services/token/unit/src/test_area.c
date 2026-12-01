@@ -237,3 +237,42 @@ ZTEST(token_area, test_pin_record_and_header)
 		zassert_equal(header[index], 0U);
 	}
 }
+
+/** @verifies FR-04 */
+ZTEST(token_area, test_fields_of_the_data_objects_are_checked)
+{
+	/* Each change below makes the area invalid on its own. */
+	static const struct {
+		size_t offset;
+		uint8_t value;
+	} changes[] = {
+		/* Lengths above the largest value. */
+		{TOKEN_AREA_ATTRIBUTES_OFFSET, TOKEN_AREA_ATTRIBUTES_SIZE_MAX + 1U},
+		{TOKEN_AREA_NAME_OFFSET, TOKEN_AREA_NAME_SIZE_MAX + 1U},
+		{TOKEN_AREA_LANGUAGE_OFFSET, TOKEN_AREA_LANGUAGE_SIZE_MAX + 1U},
+		{TOKEN_AREA_SEX_OFFSET, TOKEN_AREA_SEX_SIZE_MAX + 1U},
+		{TOKEN_AREA_URL_OFFSET, TOKEN_AREA_SPECIAL_SIZE_MAX + 1U},
+		{TOKEN_AREA_PRIVATE_USE_OFFSET + (3U * TOKEN_AREA_SPECIAL_FIELD_SIZE),
+		 TOKEN_AREA_SPECIAL_SIZE_MAX + 1U},
+		/* A byte after the value of a field. */
+		{TOKEN_AREA_LOGIN_DATA_OFFSET + TOKEN_AREA_SPECIAL_SIZE_MAX, 1U},
+		/* Reserved bytes. */
+		{TOKEN_AREA_ATTRIBUTES_RESERVED_OFFSET, 1U},
+		{TOKEN_AREA_CARDHOLDER_RESERVED_OFFSET, 1U},
+	};
+
+	for (size_t index = 0U; index < ARRAY_SIZE(changes); index++) {
+		test_write_operational_area();
+		*test_byte(changes[index].offset) = changes[index].value;
+		zassert_equal(token_area_check(test_area), -EBADMSG, "change %u",
+			      (unsigned int)index);
+	}
+
+	/* A value of the largest length, and the fields that are not checked. */
+	test_write_operational_area();
+	*test_byte(TOKEN_AREA_URL_OFFSET) = TOKEN_AREA_SPECIAL_SIZE_MAX;
+	(void)memset(test_byte(TOKEN_AREA_URL_OFFSET + 1U), 'u', TOKEN_AREA_SPECIAL_SIZE_MAX);
+	(void)memset(test_byte(TOKEN_AREA_FINGERPRINTS_OFFSET), 0xF1, 60U);
+	*test_byte(TOKEN_AREA_DECRYPTION_KEY_OFFSET) = 0x55U;
+	zassert_ok(token_area_check(test_area));
+}

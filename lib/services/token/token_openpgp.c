@@ -25,6 +25,7 @@
 #include "token_apdu.h"
 #include "token_area.h"
 #include "token_openpgp.h"
+#include "token_openpgp_internal.h"
 #include "token_pin.h"
 #include "token_store.h"
 
@@ -145,6 +146,7 @@ void token_openpgp_reset(struct token_openpgp_session *session)
 	session->user_pin_signature_verified = false;
 	session->user_pin_verified = false;
 	session->admin_pin_verified = false;
+	session->certificate_occurrence = 0U;
 }
 
 /**
@@ -175,6 +177,7 @@ static uint16_t token_openpgp_select(struct token_openpgp_session *session,
 	}
 
 	session->selected = true;
+	session->certificate_occurrence = 0U;
 
 	return TOKEN_APDU_STATUS_SUCCESS;
 }
@@ -190,7 +193,7 @@ static uint16_t token_openpgp_select(struct token_openpgp_session *session,
  *
  * @return result.
  */
-static int token_openpgp_track(struct token_openpgp_response *response, int result)
+int token_openpgp_track(struct token_openpgp_response *response, int result)
 {
 	switch (result) {
 	case 0:
@@ -218,7 +221,7 @@ static int token_openpgp_track(struct token_openpgp_response *response, int resu
  * @return Status word: conditions of use not satisfied for a unit that is not paired, memory
  *         failure for data that the secure element did not store, no precise diagnosis otherwise.
  */
-static uint16_t token_openpgp_error_status_word(int result)
+uint16_t token_openpgp_error_status_word(int result)
 {
 	switch (result) {
 	case -EPERM:
@@ -240,8 +243,8 @@ static uint16_t token_openpgp_error_status_word(int result)
  *
  * @return The area of an operational card, NULL when the command ends with status_word.
  */
-static const uint8_t *token_openpgp_operational_area(struct token_openpgp_response *response,
-						     uint16_t *status_word)
+const uint8_t *token_openpgp_operational_area(struct token_openpgp_response *response,
+					      uint16_t *status_word)
 {
 	const int result = token_openpgp_track(response, token_store_load());
 
@@ -297,8 +300,8 @@ static uint16_t token_openpgp_presentation_status_word(struct token_openpgp_resp
  * @return TOKEN_APDU_STATUS_SUCCESS, wrong length for a value out of the limits of the PIN, or
  *         the status word of the error.
  */
-static uint16_t token_openpgp_set_pin(struct token_openpgp_response *response, enum token_pin pin,
-				      const uint8_t *value, size_t length)
+uint16_t token_openpgp_set_pin(struct token_openpgp_response *response, enum token_pin pin,
+			       const uint8_t *value, size_t length)
 {
 	int result;
 
@@ -493,39 +496,6 @@ static uint16_t token_openpgp_reset_retry_counter(const struct token_openpgp_ses
 }
 
 /**
- * @brief PUT DATA: write a data object. The resetting code, after PW3: empty data erase it.
- *
- * @param session Application of the session.
- * @param command PUT DATA.
- * @param response Response of the command.
- *
- * @return Status word.
- */
-static uint16_t token_openpgp_put_data(const struct token_openpgp_session *session,
-				       const struct token_apdu_command *command,
-				       struct token_openpgp_response *response)
-{
-	const uint16_t tag =
-		(uint16_t)(((uint16_t)command->parameter_1 << 8) | command->parameter_2);
-	uint16_t status_word = TOKEN_APDU_STATUS_SUCCESS;
-
-	if (tag != TOKEN_OPENPGP_TAG_RESETTING_CODE) {
-		return TOKEN_APDU_STATUS_DATA_NOT_FOUND;
-	}
-
-	if (token_openpgp_operational_area(response, &status_word) == NULL) {
-		return status_word;
-	}
-
-	if (!session->admin_pin_verified) {
-		return TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED;
-	}
-
-	return token_openpgp_set_pin(response, TOKEN_PIN_RESETTING_CODE, command->data,
-				     command->data_length);
-}
-
-/**
  * @brief Run a whole command.
  *
  * @param session Application of the session.
@@ -559,6 +529,15 @@ void token_openpgp_handle(struct token_openpgp_session *session,
 	case TOKEN_OPENPGP_INSTRUCTION_RESET_RETRY_COUNTER:
 		response->status_word =
 			token_openpgp_reset_retry_counter(session, command, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_GET_DATA:
+		response->status_word = token_openpgp_get_data(session, command, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_GET_NEXT_DATA:
+		response->status_word = token_openpgp_get_next_data(session, command, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_SELECT_DATA:
+		response->status_word = token_openpgp_select_data(session, command);
 		break;
 	case TOKEN_OPENPGP_INSTRUCTION_PUT_DATA:
 		response->status_word = token_openpgp_put_data(session, command, response);

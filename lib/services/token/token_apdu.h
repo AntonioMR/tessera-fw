@@ -109,6 +109,9 @@
 /** Status word: conditions of use not satisfied. */
 #define TOKEN_APDU_STATUS_CONDITIONS_NOT_SATISFIED 0x6985U
 
+/** Status word: wrong data in the data field. */
+#define TOKEN_APDU_STATUS_WRONG_DATA 0x6A80U
+
 /** Status word: file or application not found. */
 #define TOKEN_APDU_STATUS_NOT_FOUND 0x6A82U
 
@@ -129,6 +132,12 @@
 
 /** Size of the answer to reset of the token. */
 #define TOKEN_APDU_ANSWER_TO_RESET_SIZE 17U
+
+/** Offset of the historical bytes in the answer to reset: after TS, T0, TD1, TD2, TA3 and TB3. */
+#define TOKEN_APDU_HISTORICAL_BYTES_OFFSET 6U
+
+/** Size of the historical bytes of the answer to reset, also DO 5F52. */
+#define TOKEN_APDU_HISTORICAL_BYTES_SIZE 10U
 
 /** A whole command, as the application receives it: class 00. */
 struct token_apdu_command {
@@ -189,6 +198,13 @@ enum token_apdu_reception {
  * @return Length of the ATR, 0 if it does not fit.
  */
 size_t token_apdu_write_answer_to_reset(uint8_t *answer, size_t size);
+
+/**
+ * @brief The historical bytes of the answer to reset.
+ *
+ * @return TOKEN_APDU_HISTORICAL_BYTES_SIZE bytes.
+ */
+const uint8_t *token_apdu_historical_bytes(void);
 
 /**
  * @brief Forget the chain and the response of a session: a new session, or one that ends.

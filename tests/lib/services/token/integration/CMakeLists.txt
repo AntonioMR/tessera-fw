@@ -17,6 +17,7 @@ target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../drivers/crypto/stsafe_a120
 )
 target_sources(app PRIVATE
+  src/test_data_objects.c
   src/test_module.c
   src/test_pins.c
   src/test_setup.c

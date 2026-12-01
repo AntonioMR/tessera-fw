@@ -51,6 +51,10 @@ static const uint8_t token_apdu_answer_to_reset[TOKEN_APDU_ANSWER_TO_RESET_SIZE]
 	0xD7, /* TCK: exclusive or of T0 to the last historical byte. */
 };
 
+BUILD_ASSERT(TOKEN_APDU_HISTORICAL_BYTES_OFFSET + TOKEN_APDU_HISTORICAL_BYTES_SIZE + 1U ==
+		     TOKEN_APDU_ANSWER_TO_RESET_SIZE,
+	     "The historical bytes end before TCK");
+
 /**
  * @brief Write the answer to reset (ATR) of the token.
  *
@@ -70,6 +74,16 @@ size_t token_apdu_write_answer_to_reset(uint8_t *answer, size_t size)
 	(void)memcpy(answer, token_apdu_answer_to_reset, sizeof(token_apdu_answer_to_reset));
 
 	return sizeof(token_apdu_answer_to_reset);
+}
+
+/**
+ * @brief The historical bytes of the answer to reset.
+ *
+ * @return TOKEN_APDU_HISTORICAL_BYTES_SIZE bytes.
+ */
+const uint8_t *token_apdu_historical_bytes(void)
+{
+	return &token_apdu_answer_to_reset[TOKEN_APDU_HISTORICAL_BYTES_OFFSET];
 }
 
 /**

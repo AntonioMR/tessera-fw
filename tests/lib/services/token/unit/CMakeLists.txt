@@ -17,10 +17,14 @@ target_sources(app PRIVATE
   src/fake_crypto.c
   src/test_apdu.c
   src/test_area.c
+  src/test_data.c
   src/test_openpgp.c
+  src/test_openpgp_data.c
   src/test_openpgp_pins.c
   src/test_pin.c
+  ${TOKEN_SOURCE_DIRECTORY}/token_data.c
   ${TOKEN_SOURCE_DIRECTORY}/token_openpgp.c
+  ${TOKEN_SOURCE_DIRECTORY}/token_openpgp_data.c
   ${TOKEN_SOURCE_DIRECTORY}/token_pin.c
   ${TOKEN_SOURCE_DIRECTORY}/token_store.c
 )

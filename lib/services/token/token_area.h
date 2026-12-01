@@ -19,6 +19,19 @@
  * | 16     | 64   | PIN record of the user PIN (PW1)                                           |
  * | 80     | 64   | PIN record of the resetting code                                           |
  * | 144    | 64   | PIN record of the admin PIN (PW3)                                          |
+ * | 208    | 36   | Algorithm attributes of the signature, decryption and authentication keys  |
+ * | 244    | 12   | Reserved, 0                                                                |
+ * | 256    | 232  | Decryption key: reserved for its wrapped key and its public key            |
+ * | 488    | 60   | Fingerprints of the signature, decryption and authentication keys (C7–C9)  |
+ * | 548    | 60   | Fingerprints of the CA keys (CA–CC)                                        |
+ * | 608    | 12   | Generation times of the keys (CE–D0)                                       |
+ * | 620    | 40   | Variable field of the name (5B)                                            |
+ * | 660    | 9    | Variable field of the language preferences (5F2D)                          |
+ * | 669    | 2    | Variable field of the sex (5F35)                                           |
+ * | 671    | 1    | Reserved, 0                                                                |
+ * | 672    | 128  | Variable field of the login data (5E)                                      |
+ * | 800    | 128  | Variable field of the URL of the public keys (5F50)                        |
+ * | 928    | 512  | Variable fields of the private use DOs 0101 to 0104                        |
  *
  * Header:
  *
@@ -41,6 +54,11 @@
  * | 2      | 16   | Random salt                                                                |
  * | 18     | 32   | HMAC-SHA-256 of the salt and the PIN, by the PIN key of the secure element |
  * | 50     | 14   | Reserved, 0                                                                |
+ *
+ * The algorithm attributes of a key are a variable field of TOKEN_AREA_ATTRIBUTES_SIZE_MAX bytes:
+ * a length of 0 is the factory attributes. A variable field is a length byte, then the value,
+ * then zeros up to the end of the field. Fixed fields (fingerprints, times) are zeros when the
+ * DO is empty.
  *
  * An area of zeros, as the secure element comes from the factory, is the card in its factory
  * state: no PIN, no key, empty data objects. The setup writes the header and the three PIN
@@ -160,8 +178,88 @@
 /** Size of the part of the area that the setup writes: the header and the PIN records. */
 #define TOKEN_AREA_SETUP_SIZE (TOKEN_AREA_PIN_RECORD_OFFSET(TOKEN_PIN_COUNT))
 
+/** Offset of the algorithm attributes of the three keys, one variable field each. */
+#define TOKEN_AREA_ATTRIBUTES_OFFSET TOKEN_AREA_SETUP_SIZE
+
+/** Longest algorithm attributes: the algorithm and the longest OID, of Curve25519. */
+#define TOKEN_AREA_ATTRIBUTES_SIZE_MAX 11U
+
+/** Size of the variable field of the algorithm attributes of a key. */
+#define TOKEN_AREA_ATTRIBUTES_FIELD_SIZE (1U + TOKEN_AREA_ATTRIBUTES_SIZE_MAX)
+
+/** Offset of the reserved bytes after the algorithm attributes. */
+#define TOKEN_AREA_ATTRIBUTES_RESERVED_OFFSET                                                      \
+	(TOKEN_AREA_ATTRIBUTES_OFFSET + (TOKEN_AREA_KEY_COUNT * TOKEN_AREA_ATTRIBUTES_FIELD_SIZE))
+
+/** Offset of the record of the decryption key. */
+#define TOKEN_AREA_DECRYPTION_KEY_OFFSET 256U
+
+/** Size of the record of the decryption key. */
+#define TOKEN_AREA_DECRYPTION_KEY_SIZE 232U
+
+/** Offset of the fingerprints of the three keys, 20 bytes each (C7, C8, C9). */
+#define TOKEN_AREA_FINGERPRINTS_OFFSET                                                             \
+	(TOKEN_AREA_DECRYPTION_KEY_OFFSET + TOKEN_AREA_DECRYPTION_KEY_SIZE)
+
+/** Size of a fingerprint. */
+#define TOKEN_AREA_FINGERPRINT_SIZE 20U
+
+/** Offset of the fingerprints of the three CA keys (CA, CB, CC). */
+#define TOKEN_AREA_CA_FINGERPRINTS_OFFSET                                                          \
+	(TOKEN_AREA_FINGERPRINTS_OFFSET + (TOKEN_AREA_KEY_COUNT * TOKEN_AREA_FINGERPRINT_SIZE))
+
+/** Offset of the generation times of the three keys, 4 bytes each (CE, CF, D0). */
+#define TOKEN_AREA_GENERATION_TIMES_OFFSET                                                         \
+	(TOKEN_AREA_CA_FINGERPRINTS_OFFSET + (TOKEN_AREA_KEY_COUNT * TOKEN_AREA_FINGERPRINT_SIZE))
+
+/** Size of a generation time. */
+#define TOKEN_AREA_GENERATION_TIME_SIZE 4U
+
+/** Offset of the variable field of the name (5B). */
+#define TOKEN_AREA_NAME_OFFSET                                                                     \
+	(TOKEN_AREA_GENERATION_TIMES_OFFSET +                                                      \
+	 (TOKEN_AREA_KEY_COUNT * TOKEN_AREA_GENERATION_TIME_SIZE))
+
+/** Longest name. */
+#define TOKEN_AREA_NAME_SIZE_MAX 39U
+
+/** Offset of the variable field of the language preferences (5F2D). */
+#define TOKEN_AREA_LANGUAGE_OFFSET (TOKEN_AREA_NAME_OFFSET + 1U + TOKEN_AREA_NAME_SIZE_MAX)
+
+/** Longest language preferences: four languages of two letters. */
+#define TOKEN_AREA_LANGUAGE_SIZE_MAX 8U
+
+/** Offset of the variable field of the sex (5F35). */
+#define TOKEN_AREA_SEX_OFFSET (TOKEN_AREA_LANGUAGE_OFFSET + 1U + TOKEN_AREA_LANGUAGE_SIZE_MAX)
+
+/** Size of the sex. */
+#define TOKEN_AREA_SEX_SIZE_MAX 1U
+
+/** Offset of the reserved byte after the cardholder related data. */
+#define TOKEN_AREA_CARDHOLDER_RESERVED_OFFSET (TOKEN_AREA_SEX_OFFSET + 1U + TOKEN_AREA_SEX_SIZE_MAX)
+
+/** Offset of the variable field of the login data (5E). */
+#define TOKEN_AREA_LOGIN_DATA_OFFSET 672U
+
+/** Longest login data, URL and private use DO: the special DOs of the extended capabilities. */
+#define TOKEN_AREA_SPECIAL_SIZE_MAX 127U
+
+/** Size of the variable field of a special DO. */
+#define TOKEN_AREA_SPECIAL_FIELD_SIZE (1U + TOKEN_AREA_SPECIAL_SIZE_MAX)
+
+/** Offset of the variable field of the URL of the public keys (5F50). */
+#define TOKEN_AREA_URL_OFFSET (TOKEN_AREA_LOGIN_DATA_OFFSET + TOKEN_AREA_SPECIAL_FIELD_SIZE)
+
+/** Offset of the variable fields of the private use DOs 0101 to 0104. */
+#define TOKEN_AREA_PRIVATE_USE_OFFSET (TOKEN_AREA_URL_OFFSET + TOKEN_AREA_SPECIAL_FIELD_SIZE)
+
+/** Number of private use DOs. */
+#define TOKEN_AREA_PRIVATE_USE_COUNT 4U
+
 /** Size of the part of the area that the token reads and keeps in RAM. */
-#define TOKEN_AREA_SIZE TOKEN_AREA_SETUP_SIZE
+#define TOKEN_AREA_SIZE                                                                            \
+	(TOKEN_AREA_PRIVATE_USE_OFFSET +                                                           \
+	 (TOKEN_AREA_PRIVATE_USE_COUNT * TOKEN_AREA_SPECIAL_FIELD_SIZE))
 
 /**
  * @brief Check the area read from the secure element.
@@ -173,6 +271,16 @@
  *                  0, or an operational card without its user and admin PINs.
  */
 int token_area_check(const uint8_t *area);
+
+/**
+ * @brief Check a variable field: a length up to its largest value, then zeros.
+ *
+ * @param field Field: the length byte, then size_max bytes.
+ * @param size_max Largest value.
+ *
+ * @return true if the field is valid.
+ */
+bool token_area_variable_field_is_valid(const uint8_t *field, size_t size_max);
 
 /**
  * @brief Whether the card is in its factory state.
