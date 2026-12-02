@@ -10,7 +10,7 @@
  * @brief Token service, internal to the OpenPGP application: what its source files share.
  *
  * token_openpgp.c holds the dispatcher, the selection and the PIN commands; token_openpgp_data.c
- * holds the commands of the data objects.
+ * holds the commands of the data objects; token_openpgp_key.c holds the commands of the keys.
  */
 
 #ifndef TESSERA_TOKEN_OPENPGP_INTERNAL_H_
@@ -22,6 +22,7 @@
 #include <tessera/token.h>
 
 #include "token_apdu.h"
+#include "token_key.h"
 #include "token_openpgp.h"
 
 /**
@@ -31,7 +32,8 @@
  * command. A unit that is not paired, and a stopped crypto service, are not faults.
  *
  * @param response Response of the command.
- * @param result Result of the operation: 0, or an error of token_store.h or token_pin.h.
+ * @param result Result of the operation: 0, or an error of token_store.h, token_pin.h or
+ *               token_key.h.
  *
  * @return result.
  */
@@ -40,10 +42,12 @@ int token_openpgp_track(struct token_openpgp_response *response, int result);
 /**
  * @brief Status word of an error of an operation of the secure element.
  *
- * @param result Error of token_store.h or token_pin.h.
+ * @param result Error of token_store.h, token_pin.h or token_key.h.
  *
  * @return Status word: conditions of use not satisfied for a unit that is not paired, memory
- *         failure for data that the secure element did not store, no precise diagnosis otherwise.
+ *         failure for data that the secure element did not store, data not found for a key that
+ *         does not exist, wrong data for key material that the curve does not take, no precise
+ *         diagnosis otherwise.
  */
 uint16_t token_openpgp_error_status_word(int result);
 
@@ -123,7 +127,8 @@ uint16_t token_openpgp_select_data(struct token_openpgp_session *session,
  * current occurrence.
  *
  * Every DO needs PW3 but 0101 and 0103, which need PW1 (82). Empty data erase a DO. The card in
- * its factory state refuses every write.
+ * its factory state refuses every write. The algorithm attributes C1 to C3 go to
+ * token_openpgp_put_attributes().
  *
  * @param session Application of the session.
  * @param command PUT DATA, the tag in P1 P2.
@@ -134,5 +139,68 @@ uint16_t token_openpgp_select_data(struct token_openpgp_session *session,
 uint16_t token_openpgp_put_data(struct token_openpgp_session *session,
 				const struct token_apdu_command *command,
 				struct token_openpgp_response *response);
+
+/**
+ * @brief GENERATE ASYMMETRIC KEY PAIR: generate a key (P1 80, after PW3), or read its public key
+ * (P1 81).
+ *
+ * The data are the control reference template of the key. The response is the public key
+ * template: 7F49, with the public key in 86.
+ *
+ * @param session Application of the session.
+ * @param command GENERATE ASYMMETRIC KEY PAIR.
+ * @param response Response of the command.
+ *
+ * @return Status word.
+ */
+uint16_t token_openpgp_generate(const struct token_openpgp_session *session,
+				const struct token_apdu_command *command,
+				struct token_openpgp_response *response);
+
+/**
+ * @brief The key import: PUT DATA with an odd instruction byte, P1 P2 3FFF, after PW3.
+ *
+ * The data are the extended header list 4D: the control reference template of the key, the
+ * private key template 7F48 with the length of the private key in 92 and, optionally, of the
+ * public key in 99, then the key data 5F48. Only the decryption key is imported.
+ *
+ * @param session Application of the session.
+ * @param command The key import.
+ * @param response Response of the command.
+ *
+ * @return Status word.
+ */
+uint16_t token_openpgp_import_key(const struct token_openpgp_session *session,
+				  const struct token_apdu_command *command,
+				  struct token_openpgp_response *response);
+
+/**
+ * @brief PUT DATA of the algorithm attributes of a key (C1, C2, C3), after PW3.
+ *
+ * The attributes are an entry of the algorithm information for the key. New attributes delete
+ * the key, before they are written: the wrapping of the decryption key depends on them. The
+ * attributes that the key has already change nothing.
+ *
+ * @param session Application of the session.
+ * @param command PUT DATA.
+ * @param response Response of the command.
+ * @param key Key.
+ *
+ * @return Status word.
+ */
+uint16_t token_openpgp_put_attributes(const struct token_openpgp_session *session,
+				      const struct token_apdu_command *command,
+				      struct token_openpgp_response *response, enum token_key key);
+
+/**
+ * @brief GET CHALLENGE: random bytes of the local generator, as many as Ne, from 1 to 255.
+ *
+ * @param command GET CHALLENGE.
+ * @param response Response of the command.
+ *
+ * @return Status word.
+ */
+uint16_t token_openpgp_get_challenge(const struct token_apdu_command *command,
+				     struct token_openpgp_response *response);
 
 #endif /* TESSERA_TOKEN_OPENPGP_INTERNAL_H_ */

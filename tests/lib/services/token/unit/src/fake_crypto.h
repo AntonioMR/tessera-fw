@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Fake of the cryptographic interface of the crypto service, for the unit tests of the token: the
- * data zones in RAM, the PIN key as an HMAC key of the local PSA engine, the random generators of
- * the PSA engine. Each call can be made to fail, and the calls that touch the secure element are
- * logged in order.
+ * data zones in RAM; the keys of the symmetric and private key slots as keys of the local PSA
+ * engine; local keys, key derivations and random generators on the PSA engine itself. Each call
+ * that touches the secure element can be made to fail, and is logged in order.
  */
 
 #ifndef FAKE_CRYPTO_H_
@@ -30,10 +30,20 @@ enum fake_crypto_call {
 	FAKE_CRYPTO_CALL_MAC,
 	/* tessera_crypto_get_key_attributes(). */
 	FAKE_CRYPTO_CALL_ATTRIBUTES,
-	/* tessera_crypto_import_key(). */
+	/* tessera_crypto_import_key() of a key of the secure element. */
 	FAKE_CRYPTO_CALL_IMPORT,
 	/* tessera_crypto_generate_secure_element_random(). */
 	FAKE_CRYPTO_CALL_SECURE_ELEMENT_RANDOM,
+	/* tessera_crypto_generate_key() of a key of the secure element. */
+	FAKE_CRYPTO_CALL_GENERATE,
+	/* tessera_crypto_destroy_key() of a key of the secure element. */
+	FAKE_CRYPTO_CALL_DESTROY,
+	/* tessera_crypto_export_public_key() of a key of the secure element. */
+	FAKE_CRYPTO_CALL_EXPORT_PUBLIC,
+	/* tessera_crypto_aead_encrypt(). */
+	FAKE_CRYPTO_CALL_AEAD_ENCRYPT,
+	/* tessera_crypto_aead_decrypt(). */
+	FAKE_CRYPTO_CALL_AEAD_DECRYPT,
 	/* Number of calls. */
 	FAKE_CRYPTO_CALL_COUNT,
 };
@@ -41,11 +51,17 @@ enum fake_crypto_call {
 /* Most calls kept in the log. */
 #define FAKE_CRYPTO_LOG_SIZE 32U
 
+/* Symmetric key slots of the fake: 0 to 2. */
+#define FAKE_CRYPTO_SYMMETRIC_SLOT_COUNT 3U
+
+/* Private key slots of the fake: 0, the device key, which the fake does not hold, to 2. */
+#define FAKE_CRYPTO_PRIVATE_SLOT_COUNT 3U
+
 /* A call of the log. */
 struct fake_crypto_log_entry {
 	/* Call. */
 	enum fake_crypto_call call;
-	/* Offset in the zone of a read or an update. */
+	/* Offset in the zone of a read or an update, identifier of the key of the other calls. */
 	size_t offset;
 	/* Length of a read or an update. */
 	size_t length;
@@ -53,21 +69,35 @@ struct fake_crypto_log_entry {
 	uint8_t first_byte;
 };
 
+/* A key slot of the secure element. */
+struct fake_crypto_slot {
+	/* The slot holds a key. */
+	bool present;
+	/* A symmetric key of another kind than those of the token: an HKDF key. */
+	bool foreign;
+	/* Type of the key. */
+	psa_key_type_t type;
+	/* Bits of the key. */
+	size_t bits;
+	/* Algorithm of the key. */
+	psa_algorithm_t algorithm;
+	/* Local PSA key with the material of the key. */
+	psa_key_id_t key;
+};
+
 /* State of the fake. */
 struct fake_crypto {
 	/* Data zones of the secure element. */
 	uint8_t zone_0[TESSERA_CRYPTO_DATA_ZONE_0_SIZE];
 	uint8_t zone_1[TESSERA_CRYPTO_DATA_ZONE_1_SIZE];
-	/* The unit is paired: the data zones can be read and written. */
+	/* The unit is paired: the data zones and the private key slots can be used. */
 	bool paired;
 	/* The secure element is configured: its symmetric key slots take keys. */
 	bool configured;
-	/* Symmetric key slot 2 holds a key. */
-	bool pin_key_present;
-	/* That key is of another kind than the PIN key. */
-	bool pin_key_foreign;
-	/* Local PSA key with the material of the PIN key. */
-	psa_key_id_t pin_key;
+	/* Symmetric key slots. */
+	struct fake_crypto_slot symmetric[FAKE_CRYPTO_SYMMETRIC_SLOT_COUNT];
+	/* Private key slots. */
+	struct fake_crypto_slot private_key[FAKE_CRYPTO_PRIVATE_SLOT_COUNT];
 	/* Status of the next calls of each kind, PSA_SUCCESS to work. */
 	psa_status_t failure[FAKE_CRYPTO_CALL_COUNT];
 	/* Calls of each kind that work before failure applies. */
@@ -84,7 +114,7 @@ struct fake_crypto {
 extern struct fake_crypto fake_crypto;
 
 /**
- * @brief Reset the fake: zones of zeros, a paired and configured unit without a PIN key, no
+ * @brief Reset the fake: zones of zeros, a paired and configured unit with empty key slots, no
  * failure, empty log.
  */
 void fake_crypto_reset(void);

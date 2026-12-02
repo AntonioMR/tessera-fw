@@ -19,10 +19,12 @@
 #include <tessera/crypto_interface.h>
 
 #include "fake_crypto.h"
-#include "token_pin.h"
 
-/* Bits of the PIN key. */
-#define FAKE_CRYPTO_PIN_KEY_BITS 256U
+/* Bits of a byte. */
+#define FAKE_CRYPTO_BITS_PER_BYTE 8U
+
+/* Size of the nonce of AES-GCM in a symmetric key slot. */
+#define FAKE_CRYPTO_GCM_NONCE_SIZE 12U
 
 struct fake_crypto fake_crypto;
 
@@ -30,7 +32,7 @@ struct fake_crypto fake_crypto;
  * @brief Count a call, log it, and tell whether it fails.
  *
  * @param call Kind of call.
- * @param offset Offset of a read or an update, 0 otherwise.
+ * @param offset Offset of a read or an update, identifier of the key of the other calls.
  * @param length Length of a read or an update, 0 otherwise.
  * @param first_byte First byte of an update, 0 otherwise.
  *
@@ -86,10 +88,76 @@ static uint8_t *fake_crypto_zone(uint8_t zone, size_t offset, size_t length)
 	return &bytes[offset];
 }
 
+/**
+ * @brief Whether a key identifier is one of the secure element.
+ *
+ * @param key Identifier.
+ *
+ * @return true for a key slot or a trusted key.
+ */
+static bool fake_crypto_is_secure_element_key(psa_key_id_t key)
+{
+	return (key >= TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(0U)) &&
+	       (key <= TESSERA_CRYPTO_KEY_ID_TRUSTED_KEY(TESSERA_CRYPTO_TRUSTED_KEY_LAST));
+}
+
+/**
+ * @brief Find the symmetric key slot of a key identifier.
+ *
+ * @param key Identifier.
+ *
+ * @return The slot, NULL for another identifier.
+ */
+static struct fake_crypto_slot *fake_crypto_symmetric_slot(psa_key_id_t key)
+{
+	for (size_t slot = 0U; slot < FAKE_CRYPTO_SYMMETRIC_SLOT_COUNT; slot++) {
+		if (key == TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(slot)) {
+			return &fake_crypto.symmetric[slot];
+		}
+	}
+
+	return NULL;
+}
+
+/**
+ * @brief Find the private key slot of a key identifier, but the device key.
+ *
+ * @param key Identifier.
+ *
+ * @return The slot, NULL for another identifier.
+ */
+static struct fake_crypto_slot *fake_crypto_private_slot(psa_key_id_t key)
+{
+	for (size_t slot = 1U; slot < FAKE_CRYPTO_PRIVATE_SLOT_COUNT; slot++) {
+		if (key == TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(slot)) {
+			return &fake_crypto.private_key[slot];
+		}
+	}
+
+	return NULL;
+}
+
+/**
+ * @brief Empty a key slot.
+ *
+ * @param slot Slot.
+ */
+static void fake_crypto_empty(struct fake_crypto_slot *slot)
+{
+	if (slot->present) {
+		zassert_equal(psa_destroy_key(slot->key), PSA_SUCCESS);
+	}
+
+	(void)memset(slot, 0, sizeof(*slot));
+}
+
 void fake_crypto_reset(void)
 {
-	if (fake_crypto.pin_key != PSA_KEY_ID_NULL) {
-		(void)psa_destroy_key(fake_crypto.pin_key);
+	for (size_t slot = 0U; slot < FAKE_CRYPTO_SYMMETRIC_SLOT_COUNT; slot++) {
+		fake_crypto_empty(&fake_crypto.symmetric[slot]);
+	}
+	for (size_t slot = 0U; slot < FAKE_CRYPTO_PRIVATE_SLOT_COUNT; slot++) {
+		fake_crypto_empty(&fake_crypto.private_key[slot]);
 	}
 
 	(void)memset(&fake_crypto, 0, sizeof(fake_crypto));
@@ -157,44 +225,51 @@ psa_status_t tessera_crypto_mac_compute(psa_key_id_t key, psa_algorithm_t alg, c
 					size_t input_length, uint8_t *mac, size_t mac_size,
 					size_t *mac_length)
 {
-	const psa_status_t status = fake_crypto_call(FAKE_CRYPTO_CALL_MAC, 0U, 0U, 0U);
+	const psa_status_t status = fake_crypto_call(FAKE_CRYPTO_CALL_MAC, key, 0U, 0U);
+	const struct fake_crypto_slot *slot = fake_crypto_symmetric_slot(key);
 
 	if (status != PSA_SUCCESS) {
 		return status;
 	}
-	if ((key != TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(TOKEN_PIN_KEY_SLOT)) ||
-	    !fake_crypto.pin_key_present || fake_crypto.pin_key_foreign) {
+	if ((slot == NULL) || !slot->present || slot->foreign) {
 		return PSA_ERROR_INVALID_HANDLE;
 	}
 
-	return psa_mac_compute(fake_crypto.pin_key, alg, input, input_length, mac, mac_size,
-			       mac_length);
+	return psa_mac_compute(slot->key, alg, input, input_length, mac, mac_size, mac_length);
 }
 
 psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attributes_t *attributes)
 {
-	const psa_status_t status = fake_crypto_call(FAKE_CRYPTO_CALL_ATTRIBUTES, 0U, 0U, 0U);
+	const psa_status_t status = fake_crypto_call(FAKE_CRYPTO_CALL_ATTRIBUTES, key, 0U, 0U);
+	const struct fake_crypto_slot *slot = fake_crypto_symmetric_slot(key);
+	psa_key_usage_t usage = PSA_KEY_USAGE_SIGN_HASH;
 
 	if (status != PSA_SUCCESS) {
 		return status;
 	}
-	if ((key != TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(TOKEN_PIN_KEY_SLOT)) ||
-	    !fake_crypto.pin_key_present) {
+	if (slot == NULL) {
+		slot = fake_crypto_private_slot(key);
+	} else if (slot->type == PSA_KEY_TYPE_AES) {
+		usage = PSA_KEY_USAGE_ENCRYPT | PSA_KEY_USAGE_DECRYPT;
+	} else {
+		usage = PSA_KEY_USAGE_SIGN_MESSAGE | PSA_KEY_USAGE_VERIFY_MESSAGE;
+	}
+	if ((slot == NULL) || !slot->present) {
 		return PSA_ERROR_INVALID_HANDLE;
 	}
 
 	*attributes = psa_key_attributes_init();
 	psa_set_key_id(attributes, key);
 	psa_set_key_lifetime(attributes, TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120);
-	psa_set_key_bits(attributes, FAKE_CRYPTO_PIN_KEY_BITS);
-	if (fake_crypto.pin_key_foreign) {
+	psa_set_key_bits(attributes, slot->bits);
+	if (slot->foreign) {
 		psa_set_key_type(attributes, PSA_KEY_TYPE_DERIVE);
 		psa_set_key_usage_flags(attributes, PSA_KEY_USAGE_DERIVE);
 		psa_set_key_algorithm(attributes, PSA_ALG_HKDF(PSA_ALG_SHA_256));
 	} else {
-		psa_set_key_type(attributes, PSA_KEY_TYPE_HMAC);
-		psa_set_key_usage_flags(attributes, PSA_KEY_USAGE_SIGN_MESSAGE);
-		psa_set_key_algorithm(attributes, PSA_ALG_HMAC(PSA_ALG_SHA_256));
+		psa_set_key_type(attributes, slot->type);
+		psa_set_key_usage_flags(attributes, usage);
+		psa_set_key_algorithm(attributes, slot->algorithm);
 	}
 
 	return PSA_SUCCESS;
@@ -203,39 +278,254 @@ psa_status_t tessera_crypto_get_key_attributes(psa_key_id_t key, psa_key_attribu
 psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, const uint8_t *data,
 				       size_t data_length, psa_key_id_t *key)
 {
-	const psa_status_t status = fake_crypto_call(FAKE_CRYPTO_CALL_IMPORT, 0U, 0U, 0U);
+	const psa_key_id_t id = psa_get_key_id(attributes);
 	psa_key_attributes_t local = PSA_KEY_ATTRIBUTES_INIT;
-	psa_status_t imported;
+	struct fake_crypto_slot *slot;
+	psa_status_t status;
 
+	if (psa_get_key_lifetime(attributes) != TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120) {
+		return psa_import_key(attributes, data, data_length, key);
+	}
+
+	status = fake_crypto_call(FAKE_CRYPTO_CALL_IMPORT, id, data_length, 0U);
+	slot = fake_crypto_symmetric_slot(id);
 	if (status != PSA_SUCCESS) {
 		return status;
 	}
-	if (psa_get_key_id(attributes) !=
-	    TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(TOKEN_PIN_KEY_SLOT)) {
+	if (slot == NULL) {
 		return PSA_ERROR_NOT_SUPPORTED;
 	}
-	if (fake_crypto.pin_key_present) {
+	if (slot->present) {
 		return PSA_ERROR_ALREADY_EXISTS;
 	}
 	if (!fake_crypto.configured) {
 		return PSA_ERROR_NOT_PERMITTED;
 	}
 
-	/* The attributes of the secure element, on a volatile key of the PSA engine. */
-	zassert_equal(psa_get_key_lifetime(attributes), TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120);
-	zassert_equal(psa_get_key_type(attributes), PSA_KEY_TYPE_HMAC);
-	zassert_equal(psa_get_key_algorithm(attributes), PSA_ALG_HMAC(PSA_ALG_SHA_256));
-	zassert_equal(psa_get_key_bits(attributes), 8U * data_length);
-	psa_set_key_type(&local, PSA_KEY_TYPE_HMAC);
+	/* The attributes of a symmetric key slot, on a volatile key of the PSA engine. */
+	zassert_true((psa_get_key_type(attributes) == PSA_KEY_TYPE_HMAC) ||
+		     (psa_get_key_type(attributes) == PSA_KEY_TYPE_AES));
+	zassert_equal(psa_get_key_bits(attributes), FAKE_CRYPTO_BITS_PER_BYTE * data_length);
+	psa_set_key_type(&local, psa_get_key_type(attributes));
 	psa_set_key_usage_flags(&local, psa_get_key_usage_flags(attributes));
-	psa_set_key_algorithm(&local, PSA_ALG_HMAC(PSA_ALG_SHA_256));
-	imported = psa_import_key(&local, data, data_length, &fake_crypto.pin_key);
-	if (imported == PSA_SUCCESS) {
-		fake_crypto.pin_key_present = true;
-		*key = psa_get_key_id(attributes);
+	psa_set_key_algorithm(&local, psa_get_key_algorithm(attributes));
+	status = psa_import_key(&local, data, data_length, &slot->key);
+	if (status == PSA_SUCCESS) {
+		slot->present = true;
+		slot->type = psa_get_key_type(attributes);
+		slot->bits = psa_get_key_bits(attributes);
+		slot->algorithm = psa_get_key_algorithm(attributes);
+		*key = id;
 	}
 
-	return imported;
+	return status;
+}
+
+psa_status_t tessera_crypto_generate_key(const psa_key_attributes_t *attributes, psa_key_id_t *key)
+{
+	const psa_key_id_t id = psa_get_key_id(attributes);
+	psa_key_attributes_t local = PSA_KEY_ATTRIBUTES_INIT;
+	struct fake_crypto_slot *slot;
+	psa_status_t status;
+
+	if (psa_get_key_lifetime(attributes) != TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120) {
+		return psa_generate_key(attributes, key);
+	}
+
+	status = fake_crypto_call(FAKE_CRYPTO_CALL_GENERATE, id, 0U, 0U);
+	slot = fake_crypto_private_slot(id);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+	if (slot == NULL) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+	if (slot->present) {
+		return PSA_ERROR_ALREADY_EXISTS;
+	}
+	if (!fake_crypto.paired) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+
+	/* The attributes of a private key slot, on a volatile key of the PSA engine. */
+	zassert_equal(psa_get_key_type(attributes),
+		      PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+	zassert_true((psa_get_key_usage_flags(attributes) & PSA_KEY_USAGE_SIGN_HASH) != 0U);
+	zassert_equal(psa_get_key_algorithm(attributes), PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+	psa_set_key_type(&local, psa_get_key_type(attributes));
+	psa_set_key_bits(&local, psa_get_key_bits(attributes));
+	psa_set_key_usage_flags(&local, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_VERIFY_HASH);
+	psa_set_key_algorithm(&local, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+	status = psa_generate_key(&local, &slot->key);
+	if (status == PSA_SUCCESS) {
+		slot->present = true;
+		slot->type = psa_get_key_type(attributes);
+		slot->bits = psa_get_key_bits(attributes);
+		slot->algorithm = psa_get_key_algorithm(attributes);
+		*key = id;
+	}
+
+	return status;
+}
+
+psa_status_t tessera_crypto_destroy_key(psa_key_id_t key)
+{
+	struct fake_crypto_slot *slot;
+	psa_status_t status;
+
+	if (!fake_crypto_is_secure_element_key(key)) {
+		return psa_destroy_key(key);
+	}
+
+	status = fake_crypto_call(FAKE_CRYPTO_CALL_DESTROY, key, 0U, 0U);
+	slot = fake_crypto_symmetric_slot(key);
+	if (slot == NULL) {
+		slot = fake_crypto_private_slot(key);
+	}
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+	if (slot == NULL) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+	if (!slot->present) {
+		return PSA_ERROR_INVALID_HANDLE;
+	}
+
+	fake_crypto_empty(slot);
+
+	return PSA_SUCCESS;
+}
+
+psa_status_t tessera_crypto_export_public_key(psa_key_id_t key, uint8_t *data, size_t data_size,
+					      size_t *data_length)
+{
+	const struct fake_crypto_slot *slot;
+	psa_status_t status;
+
+	if (!fake_crypto_is_secure_element_key(key)) {
+		return psa_export_public_key(key, data, data_size, data_length);
+	}
+
+	status = fake_crypto_call(FAKE_CRYPTO_CALL_EXPORT_PUBLIC, key, 0U, 0U);
+	slot = fake_crypto_private_slot(key);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+	if (slot == NULL) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+	if (!fake_crypto.paired) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+	if (!slot->present) {
+		return PSA_ERROR_INVALID_HANDLE;
+	}
+
+	return psa_export_public_key(slot->key, data, data_size, data_length);
+}
+
+/**
+ * @brief Find the key of a symmetric key slot for an AEAD operation.
+ *
+ * @param key Identifier of the key.
+ * @param alg AEAD algorithm.
+ * @param nonce_length Length of the nonce.
+ * @param[out] slot The slot.
+ *
+ * @return PSA_SUCCESS, or the status of an operation that the slot refuses.
+ */
+static psa_status_t fake_crypto_aead_slot(psa_key_id_t key, psa_algorithm_t alg,
+					  size_t nonce_length, const struct fake_crypto_slot **slot)
+{
+	*slot = fake_crypto_symmetric_slot(key);
+
+	if ((*slot == NULL) || !(*slot)->present) {
+		return PSA_ERROR_INVALID_HANDLE;
+	}
+	if ((*slot)->foreign || ((*slot)->type != PSA_KEY_TYPE_AES) ||
+	    ((*slot)->algorithm != alg)) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+	if ((alg != PSA_ALG_GCM) || (nonce_length != FAKE_CRYPTO_GCM_NONCE_SIZE)) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+
+	return PSA_SUCCESS;
+}
+
+psa_status_t tessera_crypto_aead_encrypt(psa_key_id_t key, psa_algorithm_t alg,
+					 const uint8_t *nonce, size_t nonce_length,
+					 const uint8_t *additional_data,
+					 size_t additional_data_length, const uint8_t *plaintext,
+					 size_t plaintext_length, uint8_t *ciphertext,
+					 size_t ciphertext_size, size_t *ciphertext_length)
+{
+	psa_status_t status =
+		fake_crypto_call(FAKE_CRYPTO_CALL_AEAD_ENCRYPT, key, plaintext_length, 0U);
+	const struct fake_crypto_slot *slot = NULL;
+
+	if (status == PSA_SUCCESS) {
+		status = fake_crypto_aead_slot(key, alg, nonce_length, &slot);
+	}
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	return psa_aead_encrypt(slot->key, alg, nonce, nonce_length, additional_data,
+				additional_data_length, plaintext, plaintext_length, ciphertext,
+				ciphertext_size, ciphertext_length);
+}
+
+psa_status_t tessera_crypto_aead_decrypt(psa_key_id_t key, psa_algorithm_t alg,
+					 const uint8_t *nonce, size_t nonce_length,
+					 const uint8_t *additional_data,
+					 size_t additional_data_length, const uint8_t *ciphertext,
+					 size_t ciphertext_length, uint8_t *plaintext,
+					 size_t plaintext_size, size_t *plaintext_length)
+{
+	psa_status_t status =
+		fake_crypto_call(FAKE_CRYPTO_CALL_AEAD_DECRYPT, key, ciphertext_length, 0U);
+	const struct fake_crypto_slot *slot = NULL;
+
+	if (status == PSA_SUCCESS) {
+		status = fake_crypto_aead_slot(key, alg, nonce_length, &slot);
+	}
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+
+	return psa_aead_decrypt(slot->key, alg, nonce, nonce_length, additional_data,
+				additional_data_length, ciphertext, ciphertext_length, plaintext,
+				plaintext_size, plaintext_length);
+}
+
+psa_status_t
+tessera_crypto_key_derivation_setup(tessera_crypto_key_derivation_operation_t *operation,
+				    psa_algorithm_t alg)
+{
+	return psa_key_derivation_setup(&operation->psa, alg);
+}
+
+psa_status_t
+tessera_crypto_key_derivation_input_bytes(tessera_crypto_key_derivation_operation_t *operation,
+					  psa_key_derivation_step_t step, const uint8_t *data,
+					  size_t data_length)
+{
+	return psa_key_derivation_input_bytes(&operation->psa, step, data, data_length);
+}
+
+psa_status_t
+tessera_crypto_key_derivation_output_bytes(tessera_crypto_key_derivation_operation_t *operation,
+					   uint8_t *output, size_t output_length)
+{
+	return psa_key_derivation_output_bytes(&operation->psa, output, output_length);
+}
+
+psa_status_t
+tessera_crypto_key_derivation_abort(tessera_crypto_key_derivation_operation_t *operation)
+{
+	return psa_key_derivation_abort(&operation->psa);
 }
 
 psa_status_t tessera_crypto_generate_random(uint8_t *output, size_t output_size)

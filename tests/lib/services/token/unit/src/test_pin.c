@@ -153,7 +153,7 @@ ZTEST(token_pin, test_pin_key_is_kept)
 	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_IMPORT], 1U);
 
 	/* Another kind of key in its slot. */
-	fake_crypto.pin_key_foreign = true;
+	fake_crypto.symmetric[TOKEN_PIN_KEY_SLOT].foreign = true;
 	zassert_equal(token_pin_prepare_key(), -EBADMSG);
 }
 

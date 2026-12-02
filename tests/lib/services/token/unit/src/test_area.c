@@ -117,6 +117,11 @@ ZTEST(token_area, test_operational_area_is_valid)
 		*test_byte(TOKEN_AREA_KEY_INFORMATION_OFFSET + key) =
 			TOKEN_AREA_KEY_INFORMATION_MAX;
 	}
+	/* The decryption key that its key information announces. */
+	*test_byte(TOKEN_AREA_DECRYPTION_KEY_OFFSET + TOKEN_AREA_DECRYPTION_PRIVATE_LENGTH_OFFSET) =
+		32U;
+	*test_byte(TOKEN_AREA_DECRYPTION_KEY_OFFSET + TOKEN_AREA_DECRYPTION_PUBLIC_LENGTH_OFFSET) =
+		65U;
 	(void)memset(test_byte(TOKEN_AREA_SIGNATURE_COUNTER_OFFSET), 0xFF,
 		     TOKEN_AREA_SIGNATURE_COUNTER_SIZE);
 	*test_pin_byte(TOKEN_PIN_USER, TOKEN_AREA_PIN_FAILURES_OFFSET) = TOKEN_AREA_PIN_RETRIES;
@@ -273,6 +278,72 @@ ZTEST(token_area, test_fields_of_the_data_objects_are_checked)
 	*test_byte(TOKEN_AREA_URL_OFFSET) = TOKEN_AREA_SPECIAL_SIZE_MAX;
 	(void)memset(test_byte(TOKEN_AREA_URL_OFFSET + 1U), 'u', TOKEN_AREA_SPECIAL_SIZE_MAX);
 	(void)memset(test_byte(TOKEN_AREA_FINGERPRINTS_OFFSET), 0xF1, 60U);
-	*test_byte(TOKEN_AREA_DECRYPTION_KEY_OFFSET) = 0x55U;
+	zassert_ok(token_area_check(test_area));
+}
+
+/**
+ * @brief Write the area of an operational card with an imported decryption key.
+ *
+ * @param private_length Length of the private key.
+ * @param public_length Length of the public key.
+ */
+static void test_write_decryption_key(uint8_t private_length, uint8_t public_length)
+{
+	uint8_t *record = test_byte(TOKEN_AREA_DECRYPTION_KEY_OFFSET);
+
+	test_write_operational_area();
+	*test_byte(TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_KEY_INFORMATION_OFFSET + 1U) =
+		TOKEN_AREA_KEY_IMPORTED;
+	record[TOKEN_AREA_DECRYPTION_PRIVATE_LENGTH_OFFSET] = private_length;
+	record[TOKEN_AREA_DECRYPTION_PUBLIC_LENGTH_OFFSET] = public_length;
+	(void)memset(&record[TOKEN_AREA_DECRYPTION_NONCE_OFFSET], 0xAA,
+		     TOKEN_AREA_DECRYPTION_NONCE_SIZE);
+	(void)memset(&record[TOKEN_AREA_DECRYPTION_CIPHERTEXT_OFFSET], 0xC1, private_length);
+	(void)memset(&record[TOKEN_AREA_DECRYPTION_TAG_OFFSET], 0x7A,
+		     TOKEN_AREA_DECRYPTION_TAG_SIZE);
+	(void)memset(&record[TOKEN_AREA_DECRYPTION_PUBLIC_OFFSET], 0x04, public_length);
+}
+
+/** @verifies FR-04 */
+ZTEST(token_area, test_record_of_the_decryption_key_is_checked)
+{
+	/* Each change below makes the area invalid on its own, with a key of NIST P-256. */
+	static const struct {
+		size_t offset;
+		uint8_t value;
+	} changes[] = {
+		/* Lengths of no curve. */
+		{TOKEN_AREA_DECRYPTION_PRIVATE_LENGTH_OFFSET, 33U},
+		{TOKEN_AREA_DECRYPTION_PUBLIC_LENGTH_OFFSET, 66U},
+		/* A byte after a value. */
+		{TOKEN_AREA_DECRYPTION_CIPHERTEXT_OFFSET + 32U, 1U},
+		{TOKEN_AREA_DECRYPTION_CIPHERTEXT_OFFSET + TOKEN_AREA_PRIVATE_KEY_SIZE_MAX - 1U,
+		 1U},
+		{TOKEN_AREA_DECRYPTION_PUBLIC_OFFSET + 65U, 1U},
+		{TOKEN_AREA_DECRYPTION_PUBLIC_OFFSET + TOKEN_AREA_PUBLIC_KEY_SIZE_MAX - 1U, 1U},
+		/* Reserved bytes. */
+		{TOKEN_AREA_DECRYPTION_RESERVED_OFFSET, 1U},
+		{TOKEN_AREA_DECRYPTION_KEY_SIZE - 1U, 1U},
+	};
+	/* Lengths of the private and public keys of each curve. */
+	static const uint8_t curves[][2] = {{32U, 65U}, {48U, 97U}, {66U, 133U}, {32U, 32U}};
+
+	for (size_t index = 0U; index < ARRAY_SIZE(changes); index++) {
+		test_write_decryption_key(32U, 65U);
+		*test_byte(TOKEN_AREA_DECRYPTION_KEY_OFFSET + changes[index].offset) =
+			changes[index].value;
+		zassert_equal(token_area_check(test_area), -EBADMSG, "change %u",
+			      (unsigned int)index);
+	}
+
+	for (size_t index = 0U; index < ARRAY_SIZE(curves); index++) {
+		test_write_decryption_key(curves[index][0], curves[index][1]);
+		zassert_ok(token_area_check(test_area), "curve %u", (unsigned int)index);
+	}
+
+	/* Without a key the record is not read: a write or an erase cut by a power loss. */
+	test_write_decryption_key(33U, 64U);
+	*test_byte(TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_KEY_INFORMATION_OFFSET + 1U) =
+		TOKEN_AREA_KEY_ABSENT;
 	zassert_ok(token_area_check(test_area));
 }

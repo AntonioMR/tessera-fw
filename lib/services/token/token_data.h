@@ -137,6 +137,18 @@
 /** Algorithm ID of ECDSA (RFC 6637). */
 #define TOKEN_DATA_ALGORITHM_ECDSA 0x13U
 
+/** Curve of the algorithm attributes of a key. */
+enum token_data_curve {
+	/** NIST P-256. */
+	TOKEN_DATA_CURVE_P256,
+	/** NIST P-384. */
+	TOKEN_DATA_CURVE_P384,
+	/** NIST P-521. */
+	TOKEN_DATA_CURVE_P521,
+	/** Curve25519, for ECDH only. */
+	TOKEN_DATA_CURVE_CURVE25519,
+};
+
 /** Who may read or write a DO. */
 enum token_data_access {
 	/** Anyone. */
@@ -213,5 +225,38 @@ int token_data_read(uint16_t tag, const uint8_t *area, const uint8_t *aid, uint8
  */
 uint16_t token_data_prepare_update(uint16_t tag, const uint8_t *area, const uint8_t *data,
 				   size_t length, struct token_data_update *update);
+
+/**
+ * @brief Check algorithm attributes written with PUT DATA C1, C2 or C3: an entry of the algorithm
+ * information for the key, without the import format byte.
+ *
+ * @param key Index of the key: signature, decryption, authentication.
+ * @param attributes Attributes. May be NULL if length is 0.
+ * @param length Length of the attributes.
+ *
+ * @return true if the key takes these attributes.
+ */
+bool token_data_attributes_are_supported(uint8_t key, const uint8_t *attributes, size_t length);
+
+/**
+ * @brief The algorithm attributes of a key: those of the area, or the factory ones.
+ *
+ * @param area Valid area.
+ * @param key Index of the key: signature, decryption, authentication.
+ * @param[out] attributes Attributes, TOKEN_AREA_ATTRIBUTES_SIZE_MAX bytes.
+ *
+ * @return Length of the attributes.
+ */
+size_t token_data_key_attributes(const uint8_t *area, uint8_t key, uint8_t *attributes);
+
+/**
+ * @brief The curve of a key, from its algorithm attributes.
+ *
+ * @param area Valid area.
+ * @param key Index of the key: signature, decryption, authentication.
+ *
+ * @return Curve. Attributes that no key takes, which a valid area never holds, give P-256.
+ */
+enum token_data_curve token_data_key_curve(const uint8_t *area, uint8_t key);
 
 #endif /* TESSERA_TOKEN_DATA_H_ */

@@ -265,7 +265,8 @@ static uint16_t token_openpgp_data_write_certificate(const struct token_openpgp_
  * current occurrence.
  *
  * Every DO needs PW3 but 0101 and 0103, which need PW1 (82). Empty data erase a DO. The card in
- * its factory state refuses every write.
+ * its factory state refuses every write. The algorithm attributes C1 to C3 go to
+ * token_openpgp_put_attributes().
  *
  * @param session Application of the session.
  * @param command PUT DATA, the tag in P1 P2.
@@ -286,6 +287,13 @@ uint16_t token_openpgp_put_data(struct token_openpgp_session *session,
 
 	if (tag == TOKEN_DATA_TAG_CERTIFICATE) {
 		return token_openpgp_data_write_certificate(session, command, response);
+	}
+
+	if ((tag >= TOKEN_DATA_TAG_ATTRIBUTES_SIGNATURE) &&
+	    (tag <= TOKEN_DATA_TAG_ATTRIBUTES_AUTHENTICATION)) {
+		return token_openpgp_put_attributes(
+			session, command, response,
+			(enum token_key)(tag - TOKEN_DATA_TAG_ATTRIBUTES_SIGNATURE));
 	}
 
 	if ((tag != TOKEN_OPENPGP_TAG_RESETTING_CODE) && (access == TOKEN_DATA_ACCESS_NEVER)) {

@@ -23,6 +23,8 @@
  *   that is not paired with its secure element: its card stays in the factory state.
  * - **Data objects.** GET DATA and PUT DATA of the DOs of token_data.h, of the resetting code,
  *   and of the cardholder certificates, whose occurrence SELECT DATA and GET NEXT DATA choose.
+ * - **Keys.** GENERATE ASYMMETRIC KEY PAIR, the import of the decryption key, and PUT DATA of the
+ *   algorithm attributes, of token_key.h. GET CHALLENGE gives random bytes.
  * - **Verified PINs.** Each session keeps its own: PW1 for a signature (81), PW1 for the other
  *   commands (82), PW3 (83). VERIFY with P1 FF and the end of the session clear them.
  * - **Health.** Each response tells whether the secure element worked or failed for the command,
@@ -76,6 +78,24 @@
 
 /** Instruction SELECT DATA. */
 #define TOKEN_OPENPGP_INSTRUCTION_SELECT_DATA 0xA5U
+
+/** Instruction PUT DATA with an odd instruction byte: the key import. */
+#define TOKEN_OPENPGP_INSTRUCTION_IMPORT_KEY 0xDBU
+
+/** Instruction GENERATE ASYMMETRIC KEY PAIR. */
+#define TOKEN_OPENPGP_INSTRUCTION_GENERATE 0x47U
+
+/** Instruction GET CHALLENGE. */
+#define TOKEN_OPENPGP_INSTRUCTION_GET_CHALLENGE 0x84U
+
+/** P1 of GENERATE ASYMMETRIC KEY PAIR: generate a key, which replaces the key that existed. */
+#define TOKEN_OPENPGP_GENERATE_NEW 0x80U
+
+/** P1 of GENERATE ASYMMETRIC KEY PAIR: read the public key of the key that exists. */
+#define TOKEN_OPENPGP_GENERATE_READ 0x81U
+
+/** P1 P2 of the key import: an extended header list. */
+#define TOKEN_OPENPGP_TAG_EXTENDED_HEADER_LIST 0x3FFFU
 
 /** P2 of SELECT DATA: the first occurrence after the P1 occurrences skipped. */
 #define TOKEN_OPENPGP_SELECT_DATA_NEXT_OCCURRENCE 0x04U

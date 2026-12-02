@@ -23,16 +23,28 @@ config TESSERA_TOKEN_MODULE
 	bool "Token module"
 	default y
 	depends on TESSERA_CRYPTO_MODULE
+	select PSA_WANT_ALG_ECDH
+	select PSA_WANT_ALG_HKDF
 	select PSA_WANT_ALG_SHA_256
+	select PSA_WANT_ECC_MONTGOMERY_255
+	select PSA_WANT_ECC_SECP_R1_256
+	select PSA_WANT_ECC_SECP_R1_384
+	select PSA_WANT_ECC_SECP_R1_521
+	select PSA_WANT_KEY_TYPE_DERIVE
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
 	help
 	  Work queue of the token service, which runs the operations of the
 	  transports: power on, power off and command APDUs, with the OpenPGP
 	  application of the card. It observes the channels of the
 	  application. Without it, the image provides the functions of the
 	  service itself, as the tests of the USB transport do with a fake
-	  token. The card keeps its PINs and data objects in the secure
+	  token. The card keeps its PINs, data objects and keys in the secure
 	  element, through the crypto service; SHA-256 mixes the random bytes
-	  of a new PIN key.
+	  of a new symmetric key. The decryption key works on the local PSA
+	  engine: HKDF-SHA-256 for a new one, and the import of a key pair on
+	  NIST P-256, P-384, P-521 or Curve25519, which checks it and gives
+	  its public key, for ECDH.
 
 if TESSERA_TOKEN_MODULE
 
@@ -46,9 +58,10 @@ config TESSERA_TOKEN_QUEUE_PRIORITY
 
 config TESSERA_TOKEN_QUEUE_STACK_SIZE
 	int "Stack size of the token queue"
-	default 2048
+	default 4096
 	help
-	  Stack size of the work queue of the token service, in bytes.
+	  Stack size of the work queue of the token service, in bytes. The
+	  local operations of the decryption key on NIST P-521 take the most.
 
 config TESSERA_TOKEN_TEST_SHELL
 	bool "Shell command that delays the token, for the tests"

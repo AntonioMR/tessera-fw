@@ -189,7 +189,8 @@ static uint16_t token_openpgp_select(struct token_openpgp_session *session,
  * command. A unit that is not paired, and a stopped crypto service, are not faults.
  *
  * @param response Response of the command.
- * @param result Result of the operation: 0, or an error of token_store.h or token_pin.h.
+ * @param result Result of the operation: 0, or an error of token_store.h, token_pin.h or
+ *               token_key.h.
  *
  * @return result.
  */
@@ -216,10 +217,12 @@ int token_openpgp_track(struct token_openpgp_response *response, int result)
 /**
  * @brief Status word of an error of an operation of the secure element.
  *
- * @param result Error of token_store.h or token_pin.h.
+ * @param result Error of token_store.h, token_pin.h or token_key.h.
  *
  * @return Status word: conditions of use not satisfied for a unit that is not paired, memory
- *         failure for data that the secure element did not store, no precise diagnosis otherwise.
+ *         failure for data that the secure element did not store, data not found for a key that
+ *         does not exist, wrong data for key material that the curve does not take, no precise
+ *         diagnosis otherwise.
  */
 uint16_t token_openpgp_error_status_word(int result)
 {
@@ -228,6 +231,10 @@ uint16_t token_openpgp_error_status_word(int result)
 		return TOKEN_APDU_STATUS_CONDITIONS_NOT_SATISFIED;
 	case -ENOSPC:
 		return TOKEN_APDU_STATUS_MEMORY_FAILURE;
+	case -ENOENT:
+		return TOKEN_APDU_STATUS_DATA_NOT_FOUND;
+	case -EINVAL:
+		return TOKEN_APDU_STATUS_WRONG_DATA;
 	default:
 		return TOKEN_APDU_STATUS_NO_PRECISE_DIAGNOSIS;
 	}
@@ -541,6 +548,15 @@ void token_openpgp_handle(struct token_openpgp_session *session,
 		break;
 	case TOKEN_OPENPGP_INSTRUCTION_PUT_DATA:
 		response->status_word = token_openpgp_put_data(session, command, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_IMPORT_KEY:
+		response->status_word = token_openpgp_import_key(session, command, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_GENERATE:
+		response->status_word = token_openpgp_generate(session, command, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_GET_CHALLENGE:
+		response->status_word = token_openpgp_get_challenge(command, response);
 		break;
 	default:
 		response->status_word = TOKEN_APDU_STATUS_INSTRUCTION_NOT_SUPPORTED;

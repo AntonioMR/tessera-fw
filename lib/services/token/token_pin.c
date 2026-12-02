@@ -9,8 +9,7 @@
  * @ingroup token
  * @brief Token service: the PINs of the card.
  *
- * See token_pin.h. Runs on the queue of the token only. Each copy of a PIN, and of the random
- * bytes of a new PIN key, is erased after use.
+ * See token_pin.h. Runs on the queue of the token only. Each copy of a PIN is erased after use.
  */
 
 #include <errno.h>
@@ -28,6 +27,7 @@
 
 #include "token_area.h"
 #include "token_crypto_error.h"
+#include "token_key.h"
 #include "token_pin.h"
 #include "token_store.h"
 
@@ -37,21 +37,11 @@
 /** Algorithm of the PIN key. */
 #define TOKEN_PIN_KEY_ALGORITHM PSA_ALG_HMAC(PSA_ALG_SHA_256)
 
-/** Bits of a byte. */
-#define TOKEN_PIN_BITS_PER_BYTE 8U
-
 /** Longest message of the HMAC of a PIN: the salt, then the PIN. */
 #define TOKEN_PIN_MESSAGE_SIZE_MAX (TOKEN_AREA_PIN_SALT_SIZE + TOKEN_PIN_SIZE_MAX)
 
-/** Random bytes of each generator in a new PIN key. */
-#define TOKEN_PIN_KEY_RANDOM_SIZE TOKEN_PIN_KEY_SIZE
-
 BUILD_ASSERT(TOKEN_PIN_MESSAGE_SIZE_MAX <= TESSERA_CRYPTO_MAC_MESSAGE_SIZE_MAX,
 	     "The secure element computes the HMAC of a PIN in one command");
-BUILD_ASSERT(TOKEN_PIN_KEY_RANDOM_SIZE <= TESSERA_CRYPTO_SECURE_ELEMENT_RANDOM_SIZE_MAX,
-	     "One command of the secure element gives its random bytes");
-BUILD_ASSERT(PSA_HASH_LENGTH(PSA_ALG_SHA_256) == TOKEN_PIN_KEY_SIZE,
-	     "SHA-256 gives the bytes of the PIN key");
 
 /**
  * @brief Erase a buffer: a copy of a PIN, or of key material.
@@ -263,54 +253,8 @@ int token_pin_set(enum token_pin pin, const uint8_t *value, size_t length)
  */
 int token_pin_prepare_key(void)
 {
-	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-	uint8_t random_bytes[2U * TOKEN_PIN_KEY_RANDOM_SIZE];
-	uint8_t key_material[TOKEN_PIN_KEY_SIZE];
-	psa_key_id_t key = PSA_KEY_ID_NULL;
-	size_t length = 0U;
-	psa_status_t status;
-	int result;
-
-	status = tessera_crypto_get_key_attributes(TOKEN_PIN_KEY_ID, &attributes);
-	if (status == PSA_SUCCESS) {
-		result = ((psa_get_key_type(&attributes) == PSA_KEY_TYPE_HMAC) &&
-			  (psa_get_key_algorithm(&attributes) == TOKEN_PIN_KEY_ALGORITHM))
-				 ? 0
-				 : -EBADMSG;
-		psa_reset_key_attributes(&attributes);
-		return result;
-	}
-	if (status != PSA_ERROR_INVALID_HANDLE) {
-		return token_crypto_error(status);
-	}
-
-	status = tessera_crypto_generate_secure_element_random(random_bytes,
-							       TOKEN_PIN_KEY_RANDOM_SIZE);
-	if (status == PSA_SUCCESS) {
-		status = tessera_crypto_generate_random(&random_bytes[TOKEN_PIN_KEY_RANDOM_SIZE],
-							TOKEN_PIN_KEY_RANDOM_SIZE);
-	}
-	if (status == PSA_SUCCESS) {
-		status = tessera_crypto_hash_compute(PSA_ALG_SHA_256, random_bytes,
-						     sizeof(random_bytes), key_material,
-						     sizeof(key_material), &length);
-	}
-	token_pin_erase(random_bytes, sizeof(random_bytes));
-
-	if (status == PSA_SUCCESS) {
-		attributes = psa_key_attributes_init();
-		psa_set_key_id(&attributes, TOKEN_PIN_KEY_ID);
-		psa_set_key_lifetime(&attributes, TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120);
-		psa_set_key_type(&attributes, PSA_KEY_TYPE_HMAC);
-		psa_set_key_bits(&attributes, TOKEN_PIN_BITS_PER_BYTE * TOKEN_PIN_KEY_SIZE);
-		psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_MESSAGE);
-		psa_set_key_algorithm(&attributes, TOKEN_PIN_KEY_ALGORITHM);
-		status = tessera_crypto_import_key(&attributes, key_material, sizeof(key_material),
-						   &key);
-	}
-	token_pin_erase(key_material, sizeof(key_material));
-
-	return token_crypto_error(status);
+	return token_key_prepare_symmetric(TOKEN_PIN_KEY_SLOT, PSA_KEY_TYPE_HMAC,
+					   PSA_KEY_USAGE_SIGN_MESSAGE, TOKEN_PIN_KEY_ALGORITHM);
 }
 
 /**

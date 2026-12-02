@@ -391,6 +391,61 @@ ZTEST(token_data, test_stored_attributes_replace_the_factory_ones)
 	zassert_mem_equal(test_value, test_ecdsa_p256, sizeof(test_ecdsa_p256));
 }
 
+/** @verifies FR-04 */
+ZTEST(token_data, test_attributes_and_curves_of_the_keys)
+{
+	static const uint8_t ecdsa_p521[] = {0x13, 0x2B, 0x81, 0x04, 0x00, 0x23};
+	static const uint8_t ecdh_p384[] = {0x12, 0x2B, 0x81, 0x04, 0x00, 0x22};
+	static const uint8_t ecdh_curve25519[] = {0x12, 0x2B, 0x06, 0x01, 0x04, 0x01,
+						  0x97, 0x55, 0x01, 0x05, 0x01};
+	uint8_t *decryption_field =
+		&test_area[TOKEN_AREA_ATTRIBUTES_OFFSET + TOKEN_AREA_ATTRIBUTES_FIELD_SIZE];
+	uint8_t attributes[TOKEN_AREA_ATTRIBUTES_SIZE_MAX];
+
+	/* Each key takes the entries of its algorithm, and nothing else. */
+	zassert_true(token_data_attributes_are_supported(0U, ecdsa_p521, sizeof(ecdsa_p521)));
+	zassert_true(
+		token_data_attributes_are_supported(2U, test_ecdsa_p256, sizeof(test_ecdsa_p256)));
+	zassert_true(
+		token_data_attributes_are_supported(1U, ecdh_curve25519, sizeof(ecdh_curve25519)));
+	zassert_false(token_data_attributes_are_supported(0U, ecdh_p384, sizeof(ecdh_p384)));
+	zassert_false(token_data_attributes_are_supported(1U, ecdsa_p521, sizeof(ecdsa_p521)));
+	zassert_false(
+		token_data_attributes_are_supported(2U, ecdh_curve25519, sizeof(ecdh_curve25519)));
+	zassert_false(token_data_attributes_are_supported(0U, test_ecdsa_p256,
+							  sizeof(test_ecdsa_p256) - 1U));
+	zassert_false(token_data_attributes_are_supported(0U, NULL, 0U));
+
+	/* The factory attributes: NIST P-256. */
+	zassert_equal(token_data_key_attributes(test_area, 1U, attributes), sizeof(test_ecdh_p256));
+	zassert_mem_equal(attributes, test_ecdh_p256, sizeof(test_ecdh_p256));
+	for (uint8_t key = 0U; key < TOKEN_AREA_KEY_COUNT; key++) {
+		zassert_equal(token_data_key_curve(test_area, key), TOKEN_DATA_CURVE_P256);
+	}
+
+	/* The attributes of the area. */
+	decryption_field[0] = sizeof(ecdh_curve25519);
+	(void)memcpy(&decryption_field[1], ecdh_curve25519, sizeof(ecdh_curve25519));
+	zassert_equal(token_data_key_attributes(test_area, 1U, attributes),
+		      sizeof(ecdh_curve25519));
+	zassert_mem_equal(attributes, ecdh_curve25519, sizeof(ecdh_curve25519));
+	zassert_equal(token_data_key_curve(test_area, 1U), TOKEN_DATA_CURVE_CURVE25519);
+
+	decryption_field[0] = sizeof(ecdh_p384);
+	(void)memcpy(&decryption_field[1], ecdh_p384, sizeof(ecdh_p384));
+	(void)memset(&decryption_field[1U + sizeof(ecdh_p384)], 0,
+		     TOKEN_AREA_ATTRIBUTES_SIZE_MAX - sizeof(ecdh_p384));
+	zassert_equal(token_data_key_curve(test_area, 1U), TOKEN_DATA_CURVE_P384);
+
+	test_area[TOKEN_AREA_ATTRIBUTES_OFFSET] = sizeof(ecdsa_p521);
+	(void)memcpy(&test_area[TOKEN_AREA_ATTRIBUTES_OFFSET + 1U], ecdsa_p521, sizeof(ecdsa_p521));
+	zassert_equal(token_data_key_curve(test_area, 0U), TOKEN_DATA_CURVE_P521);
+
+	/* Attributes that no key takes, which a valid area never holds. */
+	decryption_field[1] = 0x16U;
+	zassert_equal(token_data_key_curve(test_area, 1U), TOKEN_DATA_CURVE_P256);
+}
+
 /** @verifies SW-06 */
 ZTEST(token_data, test_values_outside_their_limits_are_refused)
 {

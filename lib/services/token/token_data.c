@@ -227,6 +227,8 @@ BUILD_ASSERT(sizeof(token_data_ecdh_curve25519) == TOKEN_AREA_ATTRIBUTES_SIZE_MA
 struct token_data_attributes {
 	/** Index of the key: signature, decryption, authentication. */
 	uint8_t key;
+	/** Curve, enum token_data_curve. */
+	uint8_t curve;
 	/** The attributes. */
 	const uint8_t *bytes;
 	/** Length of the attributes. */
@@ -238,16 +240,17 @@ struct token_data_attributes {
  * attributes.
  */
 static const struct token_data_attributes token_data_supported_attributes[] = {
-	{0U, token_data_ecdsa_p256, sizeof(token_data_ecdsa_p256)},
-	{0U, token_data_ecdsa_p384, sizeof(token_data_ecdsa_p384)},
-	{0U, token_data_ecdsa_p521, sizeof(token_data_ecdsa_p521)},
-	{1U, token_data_ecdh_p256, sizeof(token_data_ecdh_p256)},
-	{1U, token_data_ecdh_p384, sizeof(token_data_ecdh_p384)},
-	{1U, token_data_ecdh_p521, sizeof(token_data_ecdh_p521)},
-	{1U, token_data_ecdh_curve25519, sizeof(token_data_ecdh_curve25519)},
-	{2U, token_data_ecdsa_p256, sizeof(token_data_ecdsa_p256)},
-	{2U, token_data_ecdsa_p384, sizeof(token_data_ecdsa_p384)},
-	{2U, token_data_ecdsa_p521, sizeof(token_data_ecdsa_p521)},
+	{0U, TOKEN_DATA_CURVE_P256, token_data_ecdsa_p256, sizeof(token_data_ecdsa_p256)},
+	{0U, TOKEN_DATA_CURVE_P384, token_data_ecdsa_p384, sizeof(token_data_ecdsa_p384)},
+	{0U, TOKEN_DATA_CURVE_P521, token_data_ecdsa_p521, sizeof(token_data_ecdsa_p521)},
+	{1U, TOKEN_DATA_CURVE_P256, token_data_ecdh_p256, sizeof(token_data_ecdh_p256)},
+	{1U, TOKEN_DATA_CURVE_P384, token_data_ecdh_p384, sizeof(token_data_ecdh_p384)},
+	{1U, TOKEN_DATA_CURVE_P521, token_data_ecdh_p521, sizeof(token_data_ecdh_p521)},
+	{1U, TOKEN_DATA_CURVE_CURVE25519, token_data_ecdh_curve25519,
+	 sizeof(token_data_ecdh_curve25519)},
+	{2U, TOKEN_DATA_CURVE_P256, token_data_ecdsa_p256, sizeof(token_data_ecdsa_p256)},
+	{2U, TOKEN_DATA_CURVE_P384, token_data_ecdsa_p384, sizeof(token_data_ecdsa_p384)},
+	{2U, TOKEN_DATA_CURVE_P521, token_data_ecdsa_p521, sizeof(token_data_ecdsa_p521)},
 };
 
 /** Output of the DOs: counts the bytes, and writes them when it has a buffer. */
@@ -365,6 +368,48 @@ static void token_data_put_constructed(struct token_data_writer *writer, uint16_
 }
 
 /**
+ * @brief Find the supported attributes of a key that match some attributes.
+ *
+ * @param key Index of the key.
+ * @param attributes Attributes. May be NULL if length is 0.
+ * @param length Length of the attributes.
+ *
+ * @return The entry of the algorithm information, NULL for attributes that the key does not take.
+ */
+static const struct token_data_attributes *
+token_data_find_attributes(uint8_t key, const uint8_t *attributes, size_t length)
+{
+	for (size_t index = 0U; index < ARRAY_SIZE(token_data_supported_attributes); index++) {
+		const struct token_data_attributes *entry = &token_data_supported_attributes[index];
+
+		if ((entry->key == key) && (entry->length == length) &&
+		    (memcmp(entry->bytes, attributes, length) == 0)) {
+			return entry;
+		}
+	}
+
+	return NULL;
+}
+
+/**
+ * @brief The factory attributes of a key: its first entry of the algorithm information.
+ *
+ * @param key Index of the key.
+ *
+ * @return The entry.
+ */
+static const struct token_data_attributes *token_data_factory_attributes(uint8_t key)
+{
+	size_t index = 0U;
+
+	while (token_data_supported_attributes[index].key != key) {
+		index++;
+	}
+
+	return &token_data_supported_attributes[index];
+}
+
+/**
  * @brief Write the algorithm attributes of a key: those of the area, or the factory ones.
  *
  * @param writer Output.
@@ -374,21 +419,10 @@ static void token_data_put_constructed(struct token_data_writer *writer, uint16_
 static void token_data_put_attributes(struct token_data_writer *writer, const uint8_t *area,
 				      uint8_t key)
 {
-	const uint8_t *field =
-		&area[TOKEN_AREA_ATTRIBUTES_OFFSET + (key * TOKEN_AREA_ATTRIBUTES_FIELD_SIZE)];
+	uint8_t attributes[TOKEN_AREA_ATTRIBUTES_SIZE_MAX];
+	const size_t length = token_data_key_attributes(area, key, attributes);
 
-	if (field[0] != 0U) {
-		token_data_put(writer, &field[1], field[0]);
-		return;
-	}
-
-	for (size_t index = 0U; index < ARRAY_SIZE(token_data_supported_attributes); index++) {
-		if (token_data_supported_attributes[index].key == key) {
-			token_data_put(writer, token_data_supported_attributes[index].bytes,
-				       token_data_supported_attributes[index].length);
-			return;
-		}
-	}
+	token_data_put(writer, attributes, length);
 }
 
 /**
@@ -829,4 +863,63 @@ uint16_t token_data_prepare_update(uint16_t tag, const uint8_t *area, const uint
 	}
 
 	return TOKEN_APDU_STATUS_SUCCESS;
+}
+
+/**
+ * @brief Check algorithm attributes written with PUT DATA C1, C2 or C3: an entry of the algorithm
+ * information for the key, without the import format byte.
+ *
+ * @param key Index of the key: signature, decryption, authentication.
+ * @param attributes Attributes. May be NULL if length is 0.
+ * @param length Length of the attributes.
+ *
+ * @return true if the key takes these attributes.
+ */
+bool token_data_attributes_are_supported(uint8_t key, const uint8_t *attributes, size_t length)
+{
+	return (length != 0U) && (token_data_find_attributes(key, attributes, length) != NULL);
+}
+
+/**
+ * @brief The algorithm attributes of a key: those of the area, or the factory ones.
+ *
+ * @param area Valid area.
+ * @param key Index of the key: signature, decryption, authentication.
+ * @param[out] attributes Attributes, TOKEN_AREA_ATTRIBUTES_SIZE_MAX bytes.
+ *
+ * @return Length of the attributes.
+ */
+size_t token_data_key_attributes(const uint8_t *area, uint8_t key, uint8_t *attributes)
+{
+	const uint8_t *field =
+		&area[TOKEN_AREA_ATTRIBUTES_OFFSET + (key * TOKEN_AREA_ATTRIBUTES_FIELD_SIZE)];
+	const struct token_data_attributes *factory;
+
+	if (field[0] != 0U) {
+		(void)memcpy(attributes, &field[1], field[0]);
+		return field[0];
+	}
+
+	factory = token_data_factory_attributes(key);
+	(void)memcpy(attributes, factory->bytes, factory->length);
+
+	return factory->length;
+}
+
+/**
+ * @brief The curve of a key, from its algorithm attributes.
+ *
+ * @param area Valid area.
+ * @param key Index of the key: signature, decryption, authentication.
+ *
+ * @return Curve. Attributes that no key takes, which a valid area never holds, give P-256.
+ */
+enum token_data_curve token_data_key_curve(const uint8_t *area, uint8_t key)
+{
+	uint8_t attributes[TOKEN_AREA_ATTRIBUTES_SIZE_MAX];
+	const size_t length = token_data_key_attributes(area, key, attributes);
+	const struct token_data_attributes *entry =
+		token_data_find_attributes(key, attributes, length);
+
+	return (entry != NULL) ? (enum token_data_curve)entry->curve : TOKEN_DATA_CURVE_P256;
 }

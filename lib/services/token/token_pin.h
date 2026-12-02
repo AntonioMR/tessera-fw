@@ -30,11 +30,8 @@
 
 #include <tessera/token.h>
 
-/** Symmetric key slot of the PIN key in the secure element. */
+/** Symmetric key slot of the PIN key in the secure element: HMAC-SHA-256, a key of 256 bits. */
 #define TOKEN_PIN_KEY_SLOT 2U
-
-/** Size of the PIN key: HMAC-SHA-256 with a key of 256 bits. */
-#define TOKEN_PIN_KEY_SIZE 32U
 
 /** Outcome of the presentation of a PIN. */
 enum token_pin_outcome {

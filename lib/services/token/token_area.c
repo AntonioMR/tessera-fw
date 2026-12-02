@@ -35,6 +35,8 @@ BUILD_ASSERT(TOKEN_AREA_ATTRIBUTES_RESERVED_OFFSET <= TOKEN_AREA_DECRYPTION_KEY_
 	     "The algorithm attributes end before the decryption key");
 BUILD_ASSERT(TOKEN_AREA_CARDHOLDER_RESERVED_OFFSET < TOKEN_AREA_LOGIN_DATA_OFFSET,
 	     "The cardholder related data end before the login data");
+BUILD_ASSERT(TOKEN_AREA_DECRYPTION_RESERVED_OFFSET <= TOKEN_AREA_DECRYPTION_KEY_SIZE,
+	     "The record of the decryption key holds its keys");
 BUILD_ASSERT(TOKEN_AREA_SPECIAL_SIZE_MAX < UINT8_MAX,
 	     "The length of a special DO fits in its byte");
 
@@ -119,6 +121,49 @@ bool token_area_variable_field_is_valid(const uint8_t *field, size_t size_max)
 	const size_t length = field[0];
 
 	return (length <= size_max) && token_area_is_zero(&field[1U + length], size_max - length);
+}
+
+/**
+ * @brief Check the record of the decryption key.
+ *
+ * Without a key the record is not read: a key is written before its key information, and
+ * withdrawn before it is erased, so that a power loss in between leaves bytes there.
+ *
+ * @param area Area of an operational card.
+ *
+ * @return true if the record is valid: any record without a key; with a key, lengths of a curve
+ *         of the card and zeros after each value.
+ */
+static bool token_area_decryption_key_is_valid(const uint8_t *area)
+{
+	static const uint8_t private_lengths[] = {32U, 48U, TOKEN_AREA_PRIVATE_KEY_SIZE_MAX};
+	static const uint8_t public_lengths[] = {32U, 65U, 97U, TOKEN_AREA_PUBLIC_KEY_SIZE_MAX};
+	const uint8_t *record = &area[TOKEN_AREA_DECRYPTION_KEY_OFFSET];
+	const size_t private_length = record[TOKEN_AREA_DECRYPTION_PRIVATE_LENGTH_OFFSET];
+	const size_t public_length = record[TOKEN_AREA_DECRYPTION_PUBLIC_LENGTH_OFFSET];
+	bool private_known = false;
+	bool public_known = false;
+
+	if (area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_KEY_INFORMATION_OFFSET + 1U] ==
+	    TOKEN_AREA_KEY_ABSENT) {
+		return true;
+	}
+
+	for (size_t index = 0U; index < ARRAY_SIZE(private_lengths); index++) {
+		private_known = private_known || (private_lengths[index] == private_length);
+	}
+	for (size_t index = 0U; index < ARRAY_SIZE(public_lengths); index++) {
+		public_known = public_known || (public_lengths[index] == public_length);
+	}
+
+	return private_known && public_known &&
+	       token_area_is_zero(&record[TOKEN_AREA_DECRYPTION_CIPHERTEXT_OFFSET + private_length],
+				  TOKEN_AREA_PRIVATE_KEY_SIZE_MAX - private_length) &&
+	       token_area_is_zero(&record[TOKEN_AREA_DECRYPTION_PUBLIC_OFFSET + public_length],
+				  TOKEN_AREA_PUBLIC_KEY_SIZE_MAX - public_length) &&
+	       token_area_is_zero(&record[TOKEN_AREA_DECRYPTION_RESERVED_OFFSET],
+				  TOKEN_AREA_DECRYPTION_KEY_SIZE -
+					  TOKEN_AREA_DECRYPTION_RESERVED_OFFSET);
 }
 
 /**
@@ -213,6 +258,10 @@ int token_area_check(const uint8_t *area)
 			    token_area_variable_fields[index].size_max)) {
 			return -EBADMSG;
 		}
+	}
+
+	if (!token_area_decryption_key_is_valid(area)) {
+		return -EBADMSG;
 	}
 
 	if (!token_area_is_zero(&area[TOKEN_AREA_ATTRIBUTES_RESERVED_OFFSET],
