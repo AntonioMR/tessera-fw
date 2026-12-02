@@ -105,12 +105,13 @@ jobs:
           key: west-deps-${{ hashFiles('firmware/west.yml') }}
 
       # The image entry point runs its argument with bash, which loads the toolchain environment.
+      # The patches of zephyr/patches.yml, applied again: the cached modules may hold them.
       - name: Smoke test
         run: |
           docker run --rm -v "${GITHUB_WORKSPACE}:/workdir" -w /workdir \
             "${IMAGE_NAME}:${{ steps.version.outputs.tag }}" \
             "west init -l firmware && west update --narrow -o=--depth=1 \
-              && firmware/.devcontainer/smoke_test.sh"
+              && west patch clean && west patch apply && firmware/.devcontainer/smoke_test.sh"
 
       - name: Publish image
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'

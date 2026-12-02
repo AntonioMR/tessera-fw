@@ -70,10 +70,13 @@ jobs:
           path: deps
           key: west-deps-${{ hashFiles('firmware/west.yml') }}
 
+      # The patches of zephyr/patches.yml, applied again: the cached modules may hold them.
       - name: Fetch west modules
         run: |
           west init -l firmware
           west update --narrow -o=--depth=1
+          west patch clean
+          west patch apply
 
       - name: Restore pre-commit environments
         uses: actions/cache@v4
@@ -154,10 +157,13 @@ jobs:
           path: deps
           key: west-deps-${{ hashFiles('firmware/west.yml') }}
 
+      # The patches of zephyr/patches.yml, applied again: the cached modules may hold them.
       - name: Fetch west modules
         run: |
           west init -l firmware
           west update --narrow -o=--depth=1
+          west patch clean
+          west patch apply
 
       - name: Run static analysis
         run: firmware/scripts/run_static_checks.sh static-analysis
@@ -193,10 +199,13 @@ jobs:
           path: deps
           key: west-deps-${{ hashFiles('firmware/west.yml') }}
 
+      # The patches of zephyr/patches.yml, applied again: the cached modules may hold them.
       - name: Fetch west modules
         run: |
           west init -l firmware
           west update --narrow -o=--depth=1
+          west patch clean
+          west patch apply
 
       # Saved from master only (below): pull requests start from the cache of master.
       - name: Restore compiler cache
@@ -274,10 +283,13 @@ jobs:
           path: deps
           key: west-deps-${{ hashFiles('firmware/west.yml') }}
 
+      # The patches of zephyr/patches.yml, applied again: the cached modules may hold them.
       - name: Fetch west modules
         run: |
           west init -l firmware
           west update --narrow -o=--depth=1
+          west patch clean
+          west patch apply
 
       - name: Restore compiler cache
         uses: actions/cache/restore@v4
@@ -360,10 +372,13 @@ jobs:
           path: deps
           key: west-deps-${{ hashFiles('firmware/west.yml') }}
 
+      # The patches of zephyr/patches.yml, applied again: the cached modules may hold them.
       - name: Fetch west modules
         run: |
           west init -l firmware
           west update --narrow -o=--depth=1
+          west patch clean
+          west patch apply
 
       - name: Restore compiler cache
         uses: actions/cache/restore@v4

@@ -49,6 +49,8 @@ else
 	diff_arguments=("$1")
 fi
 
-git diff --no-ext-diff "${diff_arguments[@]}" |
+# The patches of other projects (zephyr/patches/) are diffs themselves, with the format of their
+# project: left out.
+git diff --no-ext-diff "${diff_arguments[@]}" -- . ':(exclude)*.patch' |
 	perl "${zephyr_base}/scripts/checkpatch.pl" --mailback --no-tree \
 		--typedefsfile="${zephyr_base}/scripts/checkpatch/typedefsfile" -

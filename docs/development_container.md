@@ -108,9 +108,12 @@ workspace from inside the container (§5), at the workspace root:
 ```bash
 west init -l firmware
 west update
+west patch apply
 ```
 
-`.west/` and `deps/` are created on the host, in the workspace root, so they survive the
+`west patch apply` applies the patches of `firmware/zephyr/patches.yml` to `deps/`
+([dev_environment_setup.md](dev_environment_setup.md) step 4). `.west/` and `deps/` are created on
+the host, in the workspace root, so they survive the
 container and are shared with a native setup.
 
 ---

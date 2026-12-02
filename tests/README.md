@@ -131,6 +131,8 @@ They need:
 
 - The virtual host controller in the host kernel: `sudo modprobe vhci-hcd`, on the host, again
   after every reboot.
+- The patches of `zephyr/patches.yml` applied to the workspace (`west patch apply`): the USB/IP
+  server of the Zephyr release otherwise cuts every response of the reader longer than 20 bytes.
 - A privileged container with the host `/dev`
   ([development_container.md](../docs/development_container.md) §7). The TAP interface of the
   firmware network (`zeth`, 192.0.2.2; the firmware is 192.0.2.1) is created in the network

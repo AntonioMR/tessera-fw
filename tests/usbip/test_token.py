@@ -49,11 +49,18 @@ SELECT_OPENPGP = "00a4040006d27600012401"
 GET_DATA = "00ca006e00"
 # Status words of the card.
 SUCCESS = "9000"
-INSTRUCTION_NOT_SUPPORTED = "6d00"
+# The application related data (6E) of a card in its factory state, with NIST P-256 keys: 255
+# bytes, the longest answer of the card in one response APDU but the certificates.
+APPLICATION_RELATED_DATA_HEADER = "6e81fc"
+APPLICATION_RELATED_DATA_SIZE = 255
 # Above the 3.8 s after which the CCID driver of pcscd gives up a read without a time extension.
 LONG_LATENCY_MS = 5000
 # Logged by the shell command of the token when it sets a latency.
 LATENCY_SET = "Token latency {} ms"
+
+# Log of the pcscd of the tests, which the fixture sets: the failure messages show it, as libccid
+# writes there why a transaction failed.
+pcscd_log: Path | None = None
 
 
 def unavailable(reason: str) -> None:
@@ -101,7 +108,9 @@ def pcscd(usb_device, tmp_path_factory):
     command = [PCSCD, "--foreground", "--disable-polkit", "--info"]
     if os.geteuid() != 0:
         command = ["sudo", "--non-interactive", *command]
+    global pcscd_log
     log_path = tmp_path_factory.mktemp("pcscd") / "pcscd.log"
+    pcscd_log = log_path
     with log_path.open("w") as log:
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
     try:
@@ -122,7 +131,7 @@ def transmit(*apdus: str, reconnect: bool = False) -> dict:
     if reconnect:
         arguments.append("--reconnect")
     status, output = pcsc_client("--reader", READER_NAME, *arguments)
-    assert status == 0, output
+    assert status == 0, f"{output}\npcscd log:\n{pcscd_log.read_text() if pcscd_log else ''}"
     return output
 
 
@@ -161,11 +170,11 @@ def test_command_apdus_are_answered_by_the_token(pcscd):
 
     assert output["atr"] == ANSWER_TO_RESET
     assert output["t1"]
-    assert [response["status"] for response in output["responses"]] == [
-        SUCCESS,
-        INSTRUCTION_NOT_SUPPORTED,
-    ]
-    assert all(response["data"] == "" for response in output["responses"])
+    assert [response["status"] for response in output["responses"]] == [SUCCESS, SUCCESS]
+    assert output["responses"][0]["data"] == ""
+    # The application related data of the factory state: 6E and its length 252, after 81.
+    assert output["responses"][1]["data"].startswith(APPLICATION_RELATED_DATA_HEADER)
+    assert len(bytes.fromhex(output["responses"][1]["data"])) == APPLICATION_RELATED_DATA_SIZE
 
 
 @pytest.mark.usb_powered

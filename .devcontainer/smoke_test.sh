@@ -7,7 +7,7 @@
 # runs the unit and integration tests and the host script tests.
 #
 # Run inside the container, from the west workspace root (the parent of firmware/), after
-# `west update`. Outputs go to firmware/build/smoke/, which is git-ignored.
+# `west update` and `west patch apply`. Outputs go to firmware/build/smoke/, which is git-ignored.
 
 set -euo pipefail
 

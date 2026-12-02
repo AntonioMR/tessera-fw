@@ -186,6 +186,7 @@ Run from the **workspace root** (the directory that contains `firmware/`:
 ```bash
 west init -l firmware     # register firmware/ as the manifest repository
 west update               # fetch NCS v3.4.1 + Zephyr + modules into deps/
+west patch apply          # apply the patches of firmware/zephyr/patches.yml to deps/
 west zephyr-export        # register the Zephyr CMake package
 ```
 
@@ -194,6 +195,13 @@ west zephyr-export        # register the Zephyr CMake package
 - `west update` downloads about 3.5 GB the first time and can take several
   minutes. To fetch only the pinned commits and reduce download size, use
   `west update --narrow -o=--depth=1`.
+- `west patch apply` fixes faults of the pinned releases until a release
+  carries the fix: each patch of `firmware/zephyr/patches.yml` says what it
+  fixes. It applies them with `git apply`, so it fails on a tree that already
+  has them. Before a `west update` to other revisions, and after a change of
+  the patches, run `west patch clean` (it reverts every change and deletes the
+  untracked files of the patched projects), then `west update` and
+  `west patch apply` again.
 - The manifest leaves out the SDK projects the badge never uses (the
   `name-blocklist` of `west.yml`). West does not delete the directory of a
   project that leaves the manifest: in an existing workspace, remove it from
@@ -326,3 +334,4 @@ once `.west/` exists. Select the v3.4.1 toolchain in it.
 | `FATAL ERROR: already initialized in ...` on `west init` | `.west/` already exists. Nothing to do; run `west update`. |
 | `native_sim`: `cannot find -lgcc` / `bits/libc-header-start.h: No such file` | Missing 32-bit host libraries. Install `gcc-multilib g++-multilib` (1.1). |
 | `west update` fails on a single project | Re-run `west update`. For a corrupted checkout, delete that directory under `deps/` and update again. |
+| `failed to apply patch` on `west patch apply` | The patches are applied already, or the project has other changes. Run `west patch clean`, then `west patch apply` (step 4). |

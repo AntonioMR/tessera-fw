@@ -22,8 +22,10 @@ The image of the development container is built by its own workflow, `container.
   (`scripts/run_static_checks.sh`, `scripts/run_renode_tests.sh`, the Python scripts of
   `scripts/`), in the same image. A CI failure is reproduced with the command of §2.
 - **Same workspace layout.** Each job that needs the nRF Connect SDK checks this repository out
-  to `firmware/` and fetches the west modules to `deps/`, as in a local workspace. `documentation`
-  and `traceability` need this repository only.
+  to `firmware/`, fetches the west modules to `deps/` and applies the patches of
+  `zephyr/patches.yml`, as in a local workspace. The cached modules may hold the patches of an
+  earlier run: `west patch clean` reverts them first. `documentation` and `traceability` need this
+  repository only.
 - **CI only checks.** No job commits, formats or fixes anything.
 - **One result.** `ci-result` fails when any job fails or is cancelled. It is the check to
   require for merging (§5).

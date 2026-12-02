@@ -1,0 +1,54 @@
+From: Antonio Morales <antonio1010.mr@gmail.com>
+Date: Wed, 2 Dec 2026 12:00:00 +0100
+Subject: [PATCH] usb: host: usbip: limit the buffer of long IN transfers
+
+SPDX-License-Identifier: Apache-2.0
+
+The server allocates the buffer of each URB with the transfer buffer length
+of the client, but a net_buf holds at most UINT16_MAX bytes: a longer length
+is cut to its low 16 bits. libccid reads each CCID response with a buffer of
+65556 bytes, which became 20, so the virtual host controller asked the
+device for 20 bytes and the rest of a longer response was lost.
+
+An IN transfer may end before its buffer is full: a longer one gets a buffer
+of UINT16_MAX bytes. The data of a longer OUT transfer would not fit: it is
+refused.
+
+---
+ subsys/usb/host/usbip.c | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/subsys/usb/host/usbip.c b/subsys/usb/host/usbip.c
+index e50e3738cff..a22d3f361b7 100644
+--- a/subsys/usb/host/usbip.c
++++ b/subsys/usb/host/usbip.c
+@@ -277,10 +277,27 @@ static int usbip_handle_submit(struct usbip_dev_ctx *const dev_ctx,
+ 
+ 	ep = cmd->hdr.ep;
+ 	if (cmd->submit.length != 0) {
++		/*
++		 * A net_buf holds at most UINT16_MAX bytes. An IN transfer may
++		 * end before its buffer is full, so a longer one gets the largest
++		 * buffer; the data of a longer OUT transfer would not fit.
++		 */
++		size_t length = cmd->submit.length;
++
++		if (length > UINT16_MAX) {
++			if (cmd->hdr.direction == USBIP_DIR_OUT) {
++				LOG_ERR("OUT transfer of %u bytes is too long",
++					cmd->submit.length);
++				return -EMSGSIZE;
++			}
++
++			length = UINT16_MAX;
++		}
++
+ 		if (USB_EP_GET_IDX(ep) == 0U) {
+-			buf = usbh_xfer_buf_alloc(dev_ctx->udev, cmd->submit.length);
++			buf = usbh_xfer_buf_alloc(dev_ctx->udev, length);
+ 		} else {
+-			buf = net_buf_alloc_len(&usbip_pool, cmd->submit.length, K_NO_WAIT);
++			buf = net_buf_alloc_len(&usbip_pool, length, K_NO_WAIT);
+ 		}
+ 
+ 		if (buf == NULL) {

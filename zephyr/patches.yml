@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Patches of the west projects, which `west patch apply` applies after `west update`
+# (docs/dev_environment_setup.md). Each one fixes a fault of a pinned release, until a release
+# carries the fix: remove it then. The schema is scripts/schemas/patch-schema.yml of Zephyr.
+
+patches:
+  - path: zephyr/0001-usb-host-usbip-limit-the-buffer-of-long-in-transfers.patch
+    sha256sum: e08a1db941b1195ca603cfc7aef58644682ace8242fd92aed2a621348ce21419
+    module: deps/zephyr
+    author: Antonio Morales
+    email: antonio1010.mr@gmail.com
+    date: 2026-12-02
+    upstreamable: true
+    comments: |
+      The USB/IP server of Zephyr cut the buffer of an URB longer than 65535 bytes to its low
+      16 bits: libccid reads each CCID response with 65556 bytes, so a response longer than 20
+      bytes was lost. Only the USB/IP tests (tests/usbip/) use the server. Zephyr main of
+      2026-12 has the same fault.
