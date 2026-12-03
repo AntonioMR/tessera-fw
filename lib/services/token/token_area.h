@@ -38,7 +38,7 @@
  * | Offset | Size | Content                                                                    |
  * |--------|------|----------------------------------------------------------------------------|
  * | 0      | 1    | Format version: TOKEN_AREA_VERSION, or ..._VERSION_NONE in the factory state |
- * | 1      | 1    | Life cycle state: TOKEN_AREA_LIFE_CYCLE_OPERATIONAL                          |
+ * | 1      | 1    | Life cycle state: operational, terminating or terminated                   |
  * | 2      | 1    | First byte of the PW status bytes: 00 PW1 for one signature, 01 for several |
  * | 3      | 3    | User interaction flags of the signature, decryption and authentication keys |
  * | 6      | 3    | Signature counter, big-endian                                              |
@@ -77,6 +77,11 @@
  * state: no PIN, no key, empty data objects. The setup writes the header and the three PIN
  * records together, in one atomic update. The count of wrong presentations, rather than the
  * retries left, keeps zero as the right default.
+ *
+ * The factory reset first sets the life cycle state to terminating, in a header that is otherwise
+ * the operational one, and the rest of the area may then be partly erased. Once everything is
+ * erased, the header becomes that of a terminated card: the format version and the state, then
+ * zeros, with an area of zeros after it. ACTIVATE FILE then erases the header: the factory state.
  *
  * Pure functions on the bytes of the area.
  */
@@ -140,6 +145,12 @@
 
 /** Life cycle state: operational, with its PINs. */
 #define TOKEN_AREA_LIFE_CYCLE_OPERATIONAL 1U
+
+/** Life cycle state: terminated, its erase not finished yet. */
+#define TOKEN_AREA_LIFE_CYCLE_TERMINATING 2U
+
+/** Life cycle state: terminated and erased, until ACTIVATE FILE. */
+#define TOKEN_AREA_LIFE_CYCLE_TERMINATED 3U
 
 /** Largest first byte of the PW status bytes: PW1 valid for several signatures. */
 #define TOKEN_AREA_PW_STATUS_MAX 1U
@@ -325,9 +336,10 @@
  *
  * @param area Area, TOKEN_AREA_SIZE bytes.
  *
- * @retval 0        A valid area: the factory state, or an operational card.
- * @retval -EBADMSG Another format version, a value out of its range, reserved bytes that are not
- *                  0, or an operational card without its user and admin PINs.
+ * @retval 0        A valid area: the factory state, an operational card, or a terminated card.
+ * @retval -EBADMSG Another format version or state, a value out of its range, reserved bytes that
+ *                  are not 0, an operational card without its user and admin PINs, or a
+ *                  terminated card whose erase left bytes that are not 0.
  */
 int token_area_check(const uint8_t *area);
 
@@ -349,6 +361,24 @@ bool token_area_variable_field_is_valid(const uint8_t *field, size_t size_max);
  * @return true if the area was never written.
  */
 bool token_area_is_factory(const uint8_t *area);
+
+/**
+ * @brief Whether the card is terminated: by TERMINATE DF, its erase finished or not.
+ *
+ * @param area Valid area.
+ *
+ * @return true for a terminating or terminated card.
+ */
+bool token_area_is_terminated(const uint8_t *area);
+
+/**
+ * @brief Whether the erase of a terminated card is not finished: a power loss cut it.
+ *
+ * @param area Valid area.
+ *
+ * @return true for a terminating card.
+ */
+bool token_area_is_terminating(const uint8_t *area);
 
 /**
  * @brief Length of a PIN.
@@ -400,5 +430,13 @@ void token_area_write_pin_record(uint8_t *record, size_t length, const uint8_t *
  * @param[out] header Header, TOKEN_AREA_HEADER_SIZE bytes.
  */
 void token_area_write_operational_header(uint8_t *header);
+
+/**
+ * @brief Write the header of a terminated card, whose erase is finished: the format version, the
+ * terminated state, zeros.
+ *
+ * @param[out] header Header, TOKEN_AREA_HEADER_SIZE bytes.
+ */
+void token_area_write_terminated_header(uint8_t *header);
 
 #endif /* TESSERA_TOKEN_AREA_H_ */

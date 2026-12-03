@@ -24,6 +24,7 @@
 
 #include "token_apdu.h"
 #include "token_area.h"
+#include "token_lifecycle.h"
 #include "token_openpgp.h"
 #include "token_openpgp_internal.h"
 #include "token_pin.h"
@@ -503,13 +504,108 @@ static uint16_t token_openpgp_reset_retry_counter(const struct token_openpgp_ses
 }
 
 /**
+ * @brief TERMINATE DF: the factory reset of the card, after PW3 or with PW3 blocked, and always
+ * after a confirmation of the user.
+ *
+ * GnuPG blocks PW3 with wrong PINs first, so that a forgotten PW3 still allows the reset; the
+ * confirmation keeps a program of the host from erasing the keys that way alone. The verified
+ * PINs of the session end with the reset.
+ *
+ * @param session Application of the session.
+ * @param command TERMINATE DF, P1 P2 0000, without data.
+ * @param confirmed The user confirmed the command.
+ * @param response Response of the command: its confirmation before the user confirms.
+ *
+ * @return Status word.
+ */
+static uint16_t token_openpgp_terminate_df(struct token_openpgp_session *session,
+					   const struct token_apdu_command *command, bool confirmed,
+					   struct token_openpgp_response *response)
+{
+	uint16_t status_word = TOKEN_APDU_STATUS_SUCCESS;
+	const uint8_t *area;
+	int result;
+
+	if ((command->parameter_1 != 0U) || (command->parameter_2 != 0U)) {
+		return TOKEN_APDU_STATUS_WRONG_PARAMETERS;
+	}
+
+	area = token_openpgp_operational_area(response, &status_word);
+	if (area == NULL) {
+		return status_word;
+	}
+
+	if (!session->admin_pin_verified && (token_area_pin_retries(area, TOKEN_PIN_ADMIN) != 0U)) {
+		return TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED;
+	}
+
+	if (command->data_length != 0U) {
+		return TOKEN_APDU_STATUS_WRONG_LENGTH;
+	}
+
+	if (!confirmed) {
+		response->confirmation = TOKEN_OPENPGP_CONFIRMATION_FACTORY_RESET;
+		return TOKEN_APDU_STATUS_SUCCESS;
+	}
+
+	session->user_pin_signature_verified = false;
+	session->user_pin_verified = false;
+	session->admin_pin_verified = false;
+	session->certificate_occurrence = 0U;
+
+	result = token_openpgp_track(response, token_lifecycle_terminate());
+
+	return (result == 0) ? TOKEN_APDU_STATUS_SUCCESS : token_openpgp_error_status_word(result);
+}
+
+/**
+ * @brief ACTIVATE FILE: a terminated card back to its factory state. Any other card is left as it
+ * is.
+ *
+ * @param command ACTIVATE FILE, P1 P2 0000, without data.
+ * @param response Response of the command.
+ *
+ * @return Status word.
+ */
+static uint16_t token_openpgp_activate_file(const struct token_apdu_command *command,
+					    struct token_openpgp_response *response)
+{
+	int result;
+
+	if ((command->parameter_1 != 0U) || (command->parameter_2 != 0U)) {
+		return TOKEN_APDU_STATUS_WRONG_PARAMETERS;
+	}
+
+	if (command->data_length != 0U) {
+		return TOKEN_APDU_STATUS_WRONG_LENGTH;
+	}
+
+	result = token_openpgp_track(response, token_lifecycle_activate());
+
+	return (result == 0) ? TOKEN_APDU_STATUS_SUCCESS : token_openpgp_error_status_word(result);
+}
+
+/**
+ * @brief Whether the card is terminated.
+ *
+ * Not a part of the health: an area that cannot be read is not terminated, and the commands that
+ * need it end with its error.
+ *
+ * @return true for a terminating or terminated card.
+ */
+static bool token_openpgp_is_terminated(void)
+{
+	return (token_store_load() == 0) && token_area_is_terminated(token_store_area());
+}
+
+/**
  * @brief Run a whole command, before or after the confirmation of the user.
  *
  * @param session Application of the session.
  * @param command The command.
  * @param confirmed The user confirmed the command.
  * @param[in,out] response Buffer of the response, then its length, status word and health, or
- *                waits_for_user.
+ *                confirmation.
  */
 static void token_openpgp_dispatch(struct token_openpgp_session *session,
 				   const struct token_apdu_command *command, bool confirmed,
@@ -517,15 +613,28 @@ static void token_openpgp_dispatch(struct token_openpgp_session *session,
 {
 	response->length = 0U;
 	response->health = TOKEN_OPENPGP_HEALTH_UNCHANGED;
-	response->waits_for_user = false;
+	response->confirmation = TOKEN_OPENPGP_CONFIRMATION_NONE;
 
 	if (command->instruction == TOKEN_OPENPGP_INSTRUCTION_SELECT) {
 		response->status_word = token_openpgp_select(session, command);
+		if ((response->status_word == TOKEN_APDU_STATUS_SUCCESS) &&
+		    token_openpgp_is_terminated()) {
+			response->status_word = TOKEN_APDU_STATUS_TERMINATED;
+		}
 		return;
 	}
 
 	if (!session->selected) {
 		response->status_word = TOKEN_APDU_STATUS_INSTRUCTION_NOT_SUPPORTED;
+		return;
+	}
+
+	/* A terminated card takes ACTIVATE FILE only. */
+	if (token_openpgp_is_terminated()) {
+		response->status_word =
+			(command->instruction == TOKEN_OPENPGP_INSTRUCTION_ACTIVATE_FILE)
+				? token_openpgp_activate_file(command, response)
+				: TOKEN_APDU_STATUS_CONDITIONS_NOT_SATISFIED;
 		return;
 	}
 
@@ -569,6 +678,13 @@ static void token_openpgp_dispatch(struct token_openpgp_session *session,
 		response->status_word =
 			token_openpgp_internal_authenticate(session, command, confirmed, response);
 		break;
+	case TOKEN_OPENPGP_INSTRUCTION_TERMINATE_DF:
+		response->status_word =
+			token_openpgp_terminate_df(session, command, confirmed, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_ACTIVATE_FILE:
+		response->status_word = token_openpgp_activate_file(command, response);
+		break;
 	default:
 		response->status_word = TOKEN_APDU_STATUS_INSTRUCTION_NOT_SUPPORTED;
 		break;
@@ -581,7 +697,7 @@ static void token_openpgp_dispatch(struct token_openpgp_session *session,
  * @param session Application of the session.
  * @param command The command.
  * @param[in,out] response Buffer of the response, then its length, status word and health, or
- *                waits_for_user.
+ *                confirmation.
  */
 void token_openpgp_handle(struct token_openpgp_session *session,
 			  const struct token_apdu_command *command,

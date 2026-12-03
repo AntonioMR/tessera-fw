@@ -11,6 +11,7 @@ zephyr_library_sources(
 zephyr_library_sources_ifdef(CONFIG_TESSERA_TOKEN_MODULE
   token_data.c
   token_key.c
+  token_lifecycle.c
   token_module.c
   token_openpgp.c
   token_openpgp_data.c

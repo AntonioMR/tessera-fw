@@ -20,6 +20,7 @@ target_sources(app PRIVATE
   src/test_data_objects.c
   src/test_key_use.c
   src/test_keys.c
+  src/test_lifecycle.c
   src/test_module.c
   src/test_pins.c
   src/test_setup.c

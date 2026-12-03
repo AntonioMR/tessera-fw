@@ -19,14 +19,17 @@ target_sources(app PRIVATE
   src/test_area.c
   src/test_data.c
   src/test_key.c
+  src/test_lifecycle.c
   src/test_openpgp.c
   src/test_openpgp_data.c
   src/test_openpgp_key_use.c
   src/test_openpgp_keys.c
+  src/test_openpgp_lifecycle.c
   src/test_openpgp_pins.c
   src/test_pin.c
   ${TOKEN_SOURCE_DIRECTORY}/token_data.c
   ${TOKEN_SOURCE_DIRECTORY}/token_key.c
+  ${TOKEN_SOURCE_DIRECTORY}/token_lifecycle.c
   ${TOKEN_SOURCE_DIRECTORY}/token_openpgp.c
   ${TOKEN_SOURCE_DIRECTORY}/token_openpgp_data.c
   ${TOKEN_SOURCE_DIRECTORY}/token_openpgp_key.c

@@ -42,13 +42,17 @@ static const uint8_t test_select[] = {0x00, 0xA4, 0x04, 0x00, 0x06, 0xD2,
 static const uint8_t test_unknown_instruction[] = {0x00, 0xFF, 0x00, 0x00, 0x00};
 
 /**
- * @brief Start the modules once: before, the token refuses every call.
+ * @brief Start the modules once: before, the token refuses every call. Then a new secure
+ * element, with a card in its factory state.
  *
  * @return Unused fixture.
  */
 static void *module_setup(void)
 {
 	token_integration_start_modules();
+
+	/* A card in its factory state, whatever an earlier suite left. */
+	token_integration_new_secure_element(true, true);
 
 	return NULL;
 }

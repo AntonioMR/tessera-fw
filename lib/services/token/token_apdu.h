@@ -85,6 +85,9 @@
 /** First byte of the status word that announces more response bytes for GET RESPONSE. */
 #define TOKEN_APDU_STATUS_BYTES_REMAINING 0x61U
 
+/** Status word: warning, the selected file is in its termination state. It is selected. */
+#define TOKEN_APDU_STATUS_TERMINATED 0x6285U
+
 /** Status word, with the retries in its low 4 bits: the PIN is not verified. */
 #define TOKEN_APDU_STATUS_PIN_NOT_VERIFIED 0x63C0U
 

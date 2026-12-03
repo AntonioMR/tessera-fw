@@ -596,7 +596,7 @@ uint16_t token_openpgp_get_challenge(const struct token_apdu_command *command,
  * @param area Area of an operational card.
  * @param key Key.
  * @param confirmed The user confirmed the command.
- * @param response Response of the command: waits_for_user when the user must confirm first.
+ * @param response Response of the command: its confirmation when the user must confirm first.
  * @param[out] status_word Status word that ends the command: data not found without the key. Not
  *             written when the command waits for the user.
  *
@@ -615,7 +615,7 @@ static bool token_openpgp_key_is_ready(const uint8_t *area, enum token_key key, 
 	if (!confirmed &&
 	    (area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_USER_INTERACTION_OFFSET + (size_t)key] !=
 	     TOKEN_OPENPGP_KEY_USER_INTERACTION_OFF)) {
-		response->waits_for_user = true;
+		response->confirmation = TOKEN_OPENPGP_CONFIRMATION_KEY_USE;
 		return false;
 	}
 
@@ -631,7 +631,7 @@ static bool token_openpgp_key_is_ready(const uint8_t *area, enum token_key key, 
  * @param verified The PIN that the command needs is verified.
  * @param command The command, with the hash in its data field.
  * @param confirmed The user confirmed the command.
- * @param response Response of the command: r and s, or waits_for_user.
+ * @param response Response of the command: r and s, or its confirmation.
  *
  * @return Status word.
  */
@@ -689,7 +689,7 @@ static uint16_t token_openpgp_key_sign_hash(struct token_openpgp_session *sessio
  * @param session Application of the session.
  * @param command The command, with the cipher DO in its data field.
  * @param confirmed The user confirmed the command.
- * @param response Response of the command: the shared secret, or waits_for_user.
+ * @param response Response of the command: the shared secret, or its confirmation.
  *
  * @return Status word.
  */
@@ -768,7 +768,7 @@ static uint16_t token_openpgp_key_decipher(const struct token_openpgp_session *s
  * @param session Application of the session.
  * @param command PERFORM SECURITY OPERATION.
  * @param confirmed The user confirmed the command: it runs whatever its user interaction flag.
- * @param response Response of the command: waits_for_user when the user must confirm first.
+ * @param response Response of the command: its confirmation when the user must confirm first.
  *
  * @return Status word.
  */
@@ -798,7 +798,7 @@ uint16_t token_openpgp_perform_security_operation(struct token_openpgp_session *
  * @param session Application of the session.
  * @param command INTERNAL AUTHENTICATE, P1 P2 0000.
  * @param confirmed The user confirmed the command: it runs whatever its user interaction flag.
- * @param response Response of the command: waits_for_user when the user must confirm first.
+ * @param response Response of the command: its confirmation when the user must confirm first.
  *
  * @return Status word.
  */

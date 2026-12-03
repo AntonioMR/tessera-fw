@@ -101,7 +101,7 @@ static uint16_t test_run(uint8_t instruction, uint8_t parameter_1, uint8_t param
 	struct token_openpgp_response response = {
 		.data = test_data,
 		.size = sizeof(test_data),
-		.waits_for_user = true,
+		.confirmation = TOKEN_OPENPGP_CONFIRMATION_KEY_USE,
 	};
 
 	(void)memset(test_data, 0xEE, sizeof(test_data));
@@ -112,7 +112,7 @@ static uint16_t test_run(uint8_t instruction, uint8_t parameter_1, uint8_t param
 	}
 	test_length = response.length;
 	test_health = response.health;
-	test_waits = response.waits_for_user;
+	test_waits = (response.confirmation == TOKEN_OPENPGP_CONFIRMATION_KEY_USE);
 
 	return response.status_word;
 }

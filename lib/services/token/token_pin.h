@@ -81,6 +81,13 @@ int token_pin_set(enum token_pin pin, const uint8_t *value, size_t length);
 int token_pin_prepare_key(void);
 
 /**
+ * @brief Destroy the PIN key, for the factory reset: the next setup puts a new one.
+ *
+ * @return 0, also when the slot holds no key, or an error of the top of this file.
+ */
+int token_pin_destroy_key(void);
+
+/**
  * @brief Set the first PINs of a card in its factory state: the header of an operational card and
  * the three PIN records, in one atomic update.
  *

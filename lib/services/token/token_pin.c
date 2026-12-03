@@ -258,6 +258,19 @@ int token_pin_prepare_key(void)
 }
 
 /**
+ * @brief Destroy the PIN key, for the factory reset: the next setup puts a new one.
+ *
+ * @return 0, also when the slot holds no key, or an error of the top of this file.
+ */
+int token_pin_destroy_key(void)
+{
+	const psa_status_t status = tessera_crypto_destroy_key(
+		TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(TOKEN_PIN_KEY_SLOT));
+
+	return (status == PSA_ERROR_INVALID_HANDLE) ? 0 : token_crypto_error(status);
+}
+
+/**
  * @brief Set the first PINs of a card in its factory state: the header of an operational card and
  * the three PIN records, in one atomic update.
  *

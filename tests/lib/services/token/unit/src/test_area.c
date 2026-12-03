@@ -347,3 +347,54 @@ ZTEST(token_area, test_record_of_the_decryption_key_is_checked)
 		TOKEN_AREA_KEY_ABSENT;
 	zassert_ok(token_area_check(test_area));
 }
+
+/** @verifies REG-08 */
+ZTEST(token_area, test_life_cycle_states_of_the_area)
+{
+	uint8_t *const life_cycle =
+		test_byte(TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_LIFE_CYCLE_OFFSET);
+
+	/* Operational: neither terminated nor terminating. */
+	zassert_false(token_area_is_terminated(test_area));
+	zassert_false(token_area_is_terminating(test_area));
+
+	/* Terminating: the header is checked, the rest may be partly erased. */
+	*life_cycle = TOKEN_AREA_LIFE_CYCLE_TERMINATING;
+	(void)memset(test_pin_byte(TOKEN_PIN_USER, 0U), 0, TOKEN_AREA_PIN_RECORD_SIZE);
+	zassert_ok(token_area_check(test_area));
+	zassert_true(token_area_is_terminated(test_area));
+	zassert_true(token_area_is_terminating(test_area));
+	zassert_false(token_area_is_factory(test_area));
+	*test_byte(TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_HEADER_RESERVED_OFFSET) = 1U;
+	zassert_equal(token_area_check(test_area), -EBADMSG);
+
+	/* Terminated: its header, then zeros only. */
+	(void)memset(test_area, 0, sizeof(test_area));
+	token_area_write_terminated_header(&test_area[TOKEN_AREA_HEADER_OFFSET]);
+	zassert_equal(test_area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_VERSION_OFFSET],
+		      TOKEN_AREA_VERSION);
+	zassert_equal(*life_cycle, TOKEN_AREA_LIFE_CYCLE_TERMINATED);
+	zassert_ok(token_area_check(test_area));
+	zassert_true(token_area_is_terminated(test_area));
+	zassert_false(token_area_is_terminating(test_area));
+	zassert_false(token_area_is_factory(test_area));
+
+	*test_byte(TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_KEY_INFORMATION_OFFSET) =
+		TOKEN_AREA_KEY_GENERATED;
+	zassert_equal(token_area_check(test_area), -EBADMSG);
+	*test_byte(TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_KEY_INFORMATION_OFFSET) = 0U;
+	*test_byte(TOKEN_AREA_SIZE - 1U) = 1U;
+	zassert_equal(token_area_check(test_area), -EBADMSG);
+	*test_byte(TOKEN_AREA_SIZE - 1U) = 0U;
+	*test_byte(TOKEN_AREA_HEADER_SIZE) = 1U;
+	zassert_equal(token_area_check(test_area), -EBADMSG);
+	*test_byte(TOKEN_AREA_HEADER_SIZE) = 0U;
+	*test_byte(TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_VERSION_OFFSET) = TOKEN_AREA_VERSION + 1U;
+	zassert_equal(token_area_check(test_area), -EBADMSG);
+
+	/* An unknown state. */
+	test_write_operational_area();
+	*life_cycle = TOKEN_AREA_LIFE_CYCLE_TERMINATED + 1U;
+	zassert_equal(token_area_check(test_area), -EBADMSG);
+	zassert_false(token_area_is_terminated(test_area));
+}

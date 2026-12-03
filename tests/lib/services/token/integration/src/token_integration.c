@@ -198,14 +198,8 @@ bool token_integration_wait_for_health(bool healthy)
 	return false;
 }
 
-/**
- * @brief Publish the outcome of a request of the token, as the application does.
- *
- * @param request Request.
- * @param type Outcome.
- */
-static void token_integration_publish_request_outcome(enum application_confirmation_request request,
-						      enum application_event_type type)
+void token_integration_publish_request_outcome(enum application_confirmation_request request,
+					       enum application_event_type type)
 {
 	const struct application_event_message message = {
 		.type = type,

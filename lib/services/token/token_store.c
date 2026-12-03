@@ -41,6 +41,12 @@ BUILD_ASSERT(TOKEN_STORE_CERTIFICATES_OFFSET +
 BUILD_ASSERT(TOKEN_STORE_CERTIFICATE_SIZE_MAX <= TESSERA_CRYPTO_DATA_ZONE_ACCESS_SIZE_MAX,
 	     "A certificate is read and written in one call");
 
+BUILD_ASSERT(TOKEN_STORE_ATOMIC_UPDATE_SIZE_MAX <= TOKEN_STORE_CERTIFICATE_SIZE_MAX,
+	     "The zeros of an erase cover an atomic update of the area");
+
+/** Zeros written by an erase: a certificate, or an atomic update of the area. */
+static const uint8_t token_store_zeros[TOKEN_STORE_CERTIFICATE_SIZE_MAX];
+
 /** Copy of the area. */
 static uint8_t token_store_copy[TOKEN_AREA_SIZE];
 
@@ -120,6 +126,34 @@ int token_store_update(size_t offset, const uint8_t *data, size_t length)
 	(void)memcpy(&token_store_copy[offset], data, length);
 
 	return 0;
+}
+
+/**
+ * @brief Write zeros over bytes of the area, in atomic updates, then in the copy.
+ *
+ * @param offset Offset of the first byte in the area.
+ * @param length Number of bytes, inside the area.
+ *
+ * @return 0, -EINVAL for bytes outside the area, or an error of the top of this file other than
+ *         -EIO and -EBADMSG. After an error, the bytes may be partly erased.
+ */
+int token_store_erase(size_t offset, size_t length)
+{
+	size_t done = 0U;
+	int result = 0;
+
+	if ((offset > sizeof(token_store_copy)) || (length > (sizeof(token_store_copy) - offset))) {
+		return -EINVAL;
+	}
+
+	while ((result == 0) && (done < length)) {
+		const size_t part = MIN(length - done, TOKEN_STORE_ATOMIC_UPDATE_SIZE_MAX);
+
+		result = token_store_update(offset + done, token_store_zeros, part);
+		done += part;
+	}
+
+	return result;
 }
 
 /**
@@ -254,4 +288,33 @@ int token_store_write_certificate(size_t occurrence, const uint8_t *certificate,
 	}
 
 	return token_store_write_certificate_length(occurrence, length);
+}
+
+/**
+ * @brief Erase a cardholder certificate: its length set to 0 first, then zeros over its place.
+ *
+ * @param occurrence Occurrence: 0 AUT, 1 DEC, 2 SIG.
+ *
+ * @return 0, -EINVAL for another occurrence, or an error of the top of this file other than -EIO
+ *         and -EBADMSG.
+ */
+int token_store_erase_certificate(size_t occurrence)
+{
+	int result;
+
+	if (occurrence >= TOKEN_STORE_CERTIFICATE_COUNT) {
+		return -EINVAL;
+	}
+
+	result = token_store_write_certificate_length(occurrence, 0U);
+	if (result != 0) {
+		return result;
+	}
+
+	result = token_crypto_error(tessera_crypto_update_data_zone(
+		TOKEN_STORE_CERTIFICATE_ZONE,
+		token_store_certificate_offset(occurrence) + TOKEN_STORE_CERTIFICATE_LENGTH_SIZE,
+		token_store_zeros, sizeof(token_store_zeros)));
+
+	return (result == -EIO) ? -ENOSPC : result;
 }

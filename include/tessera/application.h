@@ -123,6 +123,8 @@ enum application_confirmation_request {
 	APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE,
 	/** Set the first PINs of the OpenPGP card of the token, which leave its factory state. */
 	APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP,
+	/** Reset the OpenPGP card of the token to its factory state, erasing its keys and data. */
+	APPLICATION_CONFIRMATION_REQUEST_TOKEN_RESET,
 };
 
 /** Message of application_state_channel. */

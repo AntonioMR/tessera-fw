@@ -756,6 +756,65 @@ int token_key_unwrap_decryption(uint8_t *private_key, size_t size, size_t *lengt
 }
 
 /**
+ * @brief Destroy a key of the secure element, if its slot holds one.
+ *
+ * @param id Identifier of the key.
+ *
+ * @return 0, also for an empty slot, or an error of the top of token_key.h.
+ */
+static int token_key_destroy_if_present(psa_key_id_t id)
+{
+	const psa_status_t status = tessera_crypto_destroy_key(id);
+
+	return (status == PSA_ERROR_INVALID_HANDLE) ? 0 : token_crypto_error(status);
+}
+
+/**
+ * @brief Erase the keys of the card in the secure element.
+ *
+ * In private key slots TOKEN_KEY_SLOT_SIGNATURE and TOKEN_KEY_SLOT_AUTHENTICATION, the key is
+ * destroyed, then a throwaway NIST P-256 key pair is generated and destroyed, so that no earlier
+ * key stays in the secure element. Then the wrapping key is destroyed: a stored decryption key
+ * cannot be decrypted any more. The OpenPGP area is not touched. Each step can run again.
+ *
+ * @return 0, or an error of the top of this file.
+ */
+int token_key_wipe(void)
+{
+	static const enum token_key keys[] = {TOKEN_KEY_SIGNATURE, TOKEN_KEY_AUTHENTICATION};
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	psa_key_id_t generated = PSA_KEY_ID_NULL;
+	int result = 0;
+
+	for (size_t index = 0U; (result == 0) && (index < ARRAY_SIZE(keys)); index++) {
+		const psa_key_id_t id = token_key_secure_element_id(keys[index]);
+
+		result = token_key_destroy_if_present(id);
+		if (result != 0) {
+			break;
+		}
+
+		psa_set_key_id(&attributes, id);
+		psa_set_key_lifetime(&attributes, TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120);
+		psa_set_key_type(&attributes, token_key_curves[TOKEN_DATA_CURVE_P256].type);
+		psa_set_key_bits(&attributes, token_key_curves[TOKEN_DATA_CURVE_P256].bits);
+		psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH);
+		psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+		result = token_crypto_error(tessera_crypto_generate_key(&attributes, &generated));
+		if (result == 0) {
+			result = token_key_destroy_if_present(id);
+		}
+	}
+
+	if (result == 0) {
+		result = token_key_destroy_if_present(
+			TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(TOKEN_KEY_WRAPPING_SLOT));
+	}
+
+	return result;
+}
+
+/**
  * @brief Count a signature: the signature counter plus one, unless it is at its largest value.
  *
  * @return 0, or an error of token_store.h.

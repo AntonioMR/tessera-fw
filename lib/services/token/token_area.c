@@ -221,20 +221,34 @@ static bool token_area_pin_record_is_valid(const uint8_t *record, enum token_pin
  *
  * @param area Area, TOKEN_AREA_SIZE bytes.
  *
- * @retval 0        A valid area: the factory state, or an operational card.
- * @retval -EBADMSG Another format version, a value out of its range, reserved bytes that are not
- *                  0, or an operational card without its user and admin PINs.
+ * @retval 0        A valid area: the factory state, an operational card, or a terminated card.
+ * @retval -EBADMSG Another format version or state, a value out of its range, reserved bytes that
+ *                  are not 0, an operational card without its user and admin PINs, or a
+ *                  terminated card whose erase left bytes that are not 0.
  */
 int token_area_check(const uint8_t *area)
 {
 	const uint8_t *header = &area[TOKEN_AREA_HEADER_OFFSET];
 
+	uint8_t terminated[TOKEN_AREA_HEADER_SIZE];
+
 	if (header[TOKEN_AREA_VERSION_OFFSET] == TOKEN_AREA_VERSION_NONE) {
 		return 0;
 	}
 
+	/* A terminated card: its header, then zeros. */
+	if (header[TOKEN_AREA_LIFE_CYCLE_OFFSET] == TOKEN_AREA_LIFE_CYCLE_TERMINATED) {
+		token_area_write_terminated_header(terminated);
+		return ((memcmp(header, terminated, sizeof(terminated)) == 0) &&
+			token_area_is_zero(&area[TOKEN_AREA_HEADER_SIZE],
+					   TOKEN_AREA_SIZE - TOKEN_AREA_HEADER_SIZE))
+			       ? 0
+			       : -EBADMSG;
+	}
+
 	if ((header[TOKEN_AREA_VERSION_OFFSET] != TOKEN_AREA_VERSION) ||
-	    (header[TOKEN_AREA_LIFE_CYCLE_OFFSET] != TOKEN_AREA_LIFE_CYCLE_OPERATIONAL) ||
+	    ((header[TOKEN_AREA_LIFE_CYCLE_OFFSET] != TOKEN_AREA_LIFE_CYCLE_OPERATIONAL) &&
+	     (header[TOKEN_AREA_LIFE_CYCLE_OFFSET] != TOKEN_AREA_LIFE_CYCLE_TERMINATING)) ||
 	    (header[TOKEN_AREA_PW_STATUS_OFFSET] > TOKEN_AREA_PW_STATUS_MAX) ||
 	    !token_area_bytes_at_most(&header[TOKEN_AREA_USER_INTERACTION_OFFSET],
 				      TOKEN_AREA_KEY_COUNT, TOKEN_AREA_USER_INTERACTION_MAX) ||
@@ -243,6 +257,11 @@ int token_area_check(const uint8_t *area)
 	    !token_area_is_zero(&header[TOKEN_AREA_HEADER_RESERVED_OFFSET],
 				TOKEN_AREA_HEADER_SIZE - TOKEN_AREA_HEADER_RESERVED_OFFSET)) {
 		return -EBADMSG;
+	}
+
+	/* The rest of a terminating card may be partly erased: its erase finishes it. */
+	if (header[TOKEN_AREA_LIFE_CYCLE_OFFSET] == TOKEN_AREA_LIFE_CYCLE_TERMINATING) {
+		return 0;
 	}
 
 	for (size_t pin = 0U; pin < (size_t)TOKEN_PIN_COUNT; pin++) {
@@ -287,6 +306,34 @@ bool token_area_is_factory(const uint8_t *area)
 {
 	return area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_VERSION_OFFSET] ==
 	       TOKEN_AREA_VERSION_NONE;
+}
+
+/**
+ * @brief Whether the card is terminated: by TERMINATE DF, its erase finished or not.
+ *
+ * @param area Valid area.
+ *
+ * @return true for a terminating or terminated card.
+ */
+bool token_area_is_terminated(const uint8_t *area)
+{
+	const uint8_t state = area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_LIFE_CYCLE_OFFSET];
+
+	return (state == TOKEN_AREA_LIFE_CYCLE_TERMINATING) ||
+	       (state == TOKEN_AREA_LIFE_CYCLE_TERMINATED);
+}
+
+/**
+ * @brief Whether the erase of a terminated card is not finished: a power loss cut it.
+ *
+ * @param area Valid area.
+ *
+ * @return true for a terminating card.
+ */
+bool token_area_is_terminating(const uint8_t *area)
+{
+	return area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_LIFE_CYCLE_OFFSET] ==
+	       TOKEN_AREA_LIFE_CYCLE_TERMINATING;
 }
 
 /**
@@ -358,4 +405,17 @@ void token_area_write_operational_header(uint8_t *header)
 	(void)memset(header, 0, TOKEN_AREA_HEADER_SIZE);
 	header[TOKEN_AREA_VERSION_OFFSET] = TOKEN_AREA_VERSION;
 	header[TOKEN_AREA_LIFE_CYCLE_OFFSET] = TOKEN_AREA_LIFE_CYCLE_OPERATIONAL;
+}
+
+/**
+ * @brief Write the header of a terminated card, whose erase is finished: the format version, the
+ * terminated state, zeros.
+ *
+ * @param[out] header Header, TOKEN_AREA_HEADER_SIZE bytes.
+ */
+void token_area_write_terminated_header(uint8_t *header)
+{
+	(void)memset(header, 0, TOKEN_AREA_HEADER_SIZE);
+	header[TOKEN_AREA_VERSION_OFFSET] = TOKEN_AREA_VERSION;
+	header[TOKEN_AREA_LIFE_CYCLE_OFFSET] = TOKEN_AREA_LIFE_CYCLE_TERMINATED;
 }

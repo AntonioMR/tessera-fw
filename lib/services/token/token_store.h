@@ -75,6 +75,17 @@ const uint8_t *token_store_area(void);
 int token_store_update(size_t offset, const uint8_t *data, size_t length);
 
 /**
+ * @brief Write zeros over bytes of the area, in atomic updates, then in the copy.
+ *
+ * @param offset Offset of the first byte in the area.
+ * @param length Number of bytes, inside the area.
+ *
+ * @return 0, -EINVAL for bytes outside the area, or an error of the top of this file other than
+ *         -EIO and -EBADMSG. After an error, the bytes may be partly erased.
+ */
+int token_store_erase(size_t offset, size_t length);
+
+/**
  * @brief Drop the copy of the area: the next need reads it again.
  */
 void token_store_forget(void);
@@ -109,5 +120,15 @@ int token_store_read_certificate(size_t occurrence, uint8_t *certificate, size_t
  *         this file other than -EIO and -EBADMSG.
  */
 int token_store_write_certificate(size_t occurrence, const uint8_t *certificate, size_t length);
+
+/**
+ * @brief Erase a cardholder certificate: its length set to 0 first, then zeros over its place.
+ *
+ * @param occurrence Occurrence: 0 AUT, 1 DEC, 2 SIG.
+ *
+ * @return 0, -EINVAL for another occurrence, or an error of the top of this file other than -EIO
+ *         and -EBADMSG.
+ */
+int token_store_erase_certificate(size_t occurrence);
 
 #endif /* TESSERA_TOKEN_STORE_H_ */

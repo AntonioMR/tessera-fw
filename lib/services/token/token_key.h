@@ -166,6 +166,18 @@ int token_key_delete(enum token_key key);
 int token_key_unwrap_decryption(uint8_t *private_key, size_t size, size_t *length);
 
 /**
+ * @brief Erase the keys of the card in the secure element.
+ *
+ * In private key slots TOKEN_KEY_SLOT_SIGNATURE and TOKEN_KEY_SLOT_AUTHENTICATION, the key is
+ * destroyed, then a throwaway NIST P-256 key pair is generated and destroyed, so that no earlier
+ * key stays in the secure element. Then the wrapping key is destroyed: a stored decryption key
+ * cannot be decrypted any more. The OpenPGP area is not touched. Each step can run again.
+ *
+ * @return 0, or an error of the top of this file.
+ */
+int token_key_wipe(void);
+
+/**
  * @brief Sign a hash with the signature or the authentication key, in the secure element.
  *
  * Randomized ECDSA: a hash longer than the curve is truncated to it, as ECDSA does. Signing with

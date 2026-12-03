@@ -28,10 +28,13 @@
  *   PINs. The copy of the PINs is erased after any outcome.
  * - **Health.** Each command and each setup tells whether the secure element worked or failed:
  *   the module publishes the health of the service on token_state_channel.
- * - **User presence.** A command whose user interaction flag is on keeps its exchange running and
- *   announces the request on token_state_channel, unless another confirmation is pending. The
- *   outcome of the application runs the command, or answers it with "security-related issue".
- *   token_release() of its transport and leaving Run withdraw the request.
+ * - **User presence.** A command that waits for a confirmation of the user (a key whose user
+ *   interaction flag is on, or TERMINATE DF) keeps its exchange running and announces the request
+ *   on token_state_channel, unless another confirmation is pending. The outcome of the
+ *   application runs the command, or answers it with "security-related issue". token_release()
+ *   of its transport and leaving Run withdraw the request.
+ * - **Life cycle.** When the token becomes available, it finishes a factory reset that a power
+ *   loss cut (token_lifecycle.h).
  */
 
 #include <errno.h>
@@ -57,6 +60,7 @@
 
 #include "token_apdu.h"
 #include "token_area.h"
+#include "token_lifecycle.h"
 #include "token_openpgp.h"
 #include "token_pin.h"
 #include "token_store.h"
@@ -162,10 +166,12 @@ struct token_module_request {
 	struct token_setup_state setup_state;
 };
 
-/** The command that waits for a confirmation of the user: its user interaction flag is on. */
+/** The command that waits for a confirmation of the user. */
 struct token_module_presence {
 	/** A command waits for its confirmation. Changed on the module queue only. */
 	bool pending;
+	/** Request announced for the command. */
+	enum application_confirmation_request request;
 	/**
 	 * The command. Its data stay in the exchange, or in the chain of its session, which nothing
 	 * touches until the exchange ends.
@@ -416,12 +422,14 @@ static void token_module_complete(struct token_module_exchange *exchange)
  * @param session Session of the transport.
  * @param exchange Exchange of the command.
  * @param command The command, kept until the outcome.
+ * @param request Request to announce.
  *
  * @return true when the command waits for the user; false when it is answered.
  */
 static bool token_module_ask_presence(struct token_module_session *session,
 				      struct token_module_exchange *exchange,
-				      const struct token_apdu_command *command)
+				      const struct token_apdu_command *command,
+				      enum application_confirmation_request request)
 {
 	struct application_state_message application_state = {
 		.confirmation_requester = APPLICATION_CONFIRMATION_REQUESTER_NONE,
@@ -437,11 +445,27 @@ static bool token_module_ask_presence(struct token_module_session *session,
 	}
 
 	token_module_presence.command = *command;
+	token_module_presence.request = request;
 	token_module_presence.pending = true;
-	token_module_announce(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
-	LOG_INF("User presence asked");
+	token_module_announce(request);
+	LOG_INF("User presence asked (%d)", (int)request);
 
 	return true;
+}
+
+/**
+ * @brief The request that the application shows for a confirmation of a command.
+ *
+ * @param confirmation What the command waits for the user to confirm.
+ *
+ * @return Request: the user presence for the use of a key, the token reset for TERMINATE DF.
+ */
+static enum application_confirmation_request
+token_module_confirmation_request(enum token_openpgp_confirmation confirmation)
+{
+	return (confirmation == TOKEN_OPENPGP_CONFIRMATION_FACTORY_RESET)
+		       ? APPLICATION_CONFIRMATION_REQUEST_TOKEN_RESET
+		       : APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE;
 }
 
 /**
@@ -471,8 +495,10 @@ static bool token_module_run_command(struct token_module_session *session,
 	token_openpgp_handle(&session->openpgp, &command, &response);
 	token_module_apply_health(response.health);
 
-	if (response.waits_for_user) {
-		return token_module_ask_presence(session, exchange, &command);
+	if (response.confirmation != TOKEN_OPENPGP_CONFIRMATION_NONE) {
+		return token_module_ask_presence(
+			session, exchange, &command,
+			token_module_confirmation_request(response.confirmation));
 	}
 
 	token_module_respond(session, exchange, &command, response.status_word, response.length);
@@ -653,8 +679,9 @@ static void token_module_finish_setup(void)
  * @brief Follow the lifecycle state of the application: the token is available in Run only.
  *
  * Leaving Run ends a command that waits for the user with "security-related issue", closes every
- * session, cancels a setup that waits for the user, and drops the copy of the OpenPGP area. Each
- * change is published on token_state_channel.
+ * session, cancels a setup that waits for the user, and drops the copy of the OpenPGP area.
+ * Entering Run finishes a factory reset that a power loss cut. Each change is published on
+ * token_state_channel.
  *
  * @param message State of the application.
  */
@@ -686,6 +713,10 @@ static void token_module_on_application_state(const struct application_state_mes
 	state = token_module_state;
 	state.available = available;
 	token_module_set_state(&state);
+
+	if (available && (token_module_note_result(token_lifecycle_resume()) != 0)) {
+		LOG_ERR("Factory reset not finished");
+	}
 }
 
 /**
@@ -757,7 +788,7 @@ static void token_module_on_application_event(const struct application_event_mes
 	}
 
 	if (token_module_presence.pending &&
-	    (message->confirmation_request == APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE)) {
+	    (message->confirmation_request == token_module_presence.request)) {
 		token_module_on_presence_outcome(message->type);
 	} else if (token_module_setup.pending && (message->confirmation_request ==
 						  APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP)) {

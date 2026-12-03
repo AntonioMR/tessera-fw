@@ -14,8 +14,10 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
+#include "fake_crypto.h"
 #include "token_apdu.h"
 #include "token_openpgp.h"
+#include "token_store.h"
 
 /* Instruction of the application that the tests send after SELECT: GET DATA. */
 #define TEST_INSTRUCTION_GET_DATA 0xCAU
@@ -92,6 +94,9 @@ static void openpgp_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
+	/* A card in its factory state, whatever an earlier suite left. */
+	fake_crypto_reset();
+	token_store_forget();
 	token_openpgp_set_serial_number(test_serial_number);
 	token_openpgp_reset(&test_session);
 }

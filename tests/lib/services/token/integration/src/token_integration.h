@@ -103,6 +103,15 @@ void token_integration_publish_outcome(enum application_event_type type);
 void token_integration_publish_presence_outcome(enum application_event_type type);
 
 /**
+ * @brief Publish the outcome of a request of the token, as the application does.
+ *
+ * @param request Request.
+ * @param type Outcome.
+ */
+void token_integration_publish_request_outcome(enum application_confirmation_request request,
+					       enum application_event_type type);
+
+/**
  * @brief Give the token a new secure element, in its factory state, and the application in Run.
  *
  * @param paired The unit is paired with it: host keys in it and in the provisioning data.

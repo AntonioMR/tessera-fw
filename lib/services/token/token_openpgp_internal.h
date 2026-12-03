@@ -217,7 +217,7 @@ uint16_t token_openpgp_get_challenge(const struct token_apdu_command *command,
  * @param session Application of the session.
  * @param command PERFORM SECURITY OPERATION.
  * @param confirmed The user confirmed the command: it runs whatever its user interaction flag.
- * @param response Response of the command: waits_for_user when the user must confirm first.
+ * @param response Response of the command: its confirmation when the user must confirm first.
  *
  * @return Status word.
  */
@@ -234,7 +234,7 @@ uint16_t token_openpgp_perform_security_operation(struct token_openpgp_session *
  * @param session Application of the session.
  * @param command INTERNAL AUTHENTICATE, P1 P2 0000.
  * @param confirmed The user confirmed the command: it runs whatever its user interaction flag.
- * @param response Response of the command: waits_for_user when the user must confirm first.
+ * @param response Response of the command: its confirmation when the user must confirm first.
  *
  * @return Status word.
  */

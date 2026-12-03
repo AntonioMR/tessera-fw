@@ -29,8 +29,14 @@
  *   PSO:DECIPHER after PW1 (82). PW1 (81) lasts for one signature unless the first byte of the PW
  *   status bytes is 01.
  * - **User interaction.** With the user interaction flag of its key on, such a command waits for
- *   a confirmation of the user after its checks: token_openpgp_handle() runs nothing and sets
- *   waits_for_user, and token_openpgp_handle_confirmed() runs the command once the user confirms.
+ *   a confirmation of the user after its checks: token_openpgp_handle() runs nothing and names
+ *   the confirmation in the response, and token_openpgp_handle_confirmed() runs the command once
+ *   the user confirms. TERMINATE DF always waits for one.
+ * - **Life cycle** (token_lifecycle.h). TERMINATE DF, after PW3 or with PW3 blocked, terminates
+ *   the card and erases the token. A terminated card answers SELECT with "selected file in
+ *   termination state", still selecting the application, and every other command but ACTIVATE
+ *   FILE with "conditions of use not satisfied". ACTIVATE FILE brings back the factory state; on
+ *   a card that is not terminated, it does nothing.
  * - **Verified PINs.** Each session keeps its own: PW1 for a signature (81), PW1 for the other
  *   commands (82), PW3 (83). VERIFY with P1 FF and the end of the session clear them.
  * - **Health.** Each response tells whether the secure element worked or failed for the command,
@@ -99,6 +105,12 @@
 
 /** Instruction INTERNAL AUTHENTICATE. */
 #define TOKEN_OPENPGP_INSTRUCTION_INTERNAL_AUTHENTICATE 0x88U
+
+/** Instruction TERMINATE DF: the factory reset of the card. */
+#define TOKEN_OPENPGP_INSTRUCTION_TERMINATE_DF 0xE6U
+
+/** Instruction ACTIVATE FILE: a terminated card back to its factory state. */
+#define TOKEN_OPENPGP_INSTRUCTION_ACTIVATE_FILE 0x44U
 
 /** P1 P2 of PSO: COMPUTE DIGITAL SIGNATURE, a hash in, a signature out. */
 #define TOKEN_OPENPGP_PSO_COMPUTE_DIGITAL_SIGNATURE 0x9E9AU
@@ -181,6 +193,16 @@ enum token_openpgp_health {
 	TOKEN_OPENPGP_HEALTH_FAULTY,
 };
 
+/** What a command waits for the user to confirm on a button. */
+enum token_openpgp_confirmation {
+	/** Nothing: the command ran. */
+	TOKEN_OPENPGP_CONFIRMATION_NONE,
+	/** The use of a key whose user interaction flag is on. */
+	TOKEN_OPENPGP_CONFIRMATION_KEY_USE,
+	/** The factory reset of TERMINATE DF. */
+	TOKEN_OPENPGP_CONFIRMATION_FACTORY_RESET,
+};
+
 /** Response of the application to a whole command. */
 struct token_openpgp_response {
 	/** Buffer for the response data. */
@@ -194,10 +216,11 @@ struct token_openpgp_response {
 	/** Health of the secure element seen by the command. */
 	enum token_openpgp_health health;
 	/**
-	 * The command waits for a confirmation of the user: nothing ran, and there is no status
-	 * word. token_openpgp_handle_confirmed() runs it once the user confirms.
+	 * What the command waits for the user to confirm. Unless TOKEN_OPENPGP_CONFIRMATION_NONE,
+	 * nothing ran and there is no status word: token_openpgp_handle_confirmed() runs the
+	 * command once the user confirms.
 	 */
-	bool waits_for_user;
+	enum token_openpgp_confirmation confirmation;
 };
 
 /**
@@ -258,7 +281,7 @@ void token_openpgp_reset(struct token_openpgp_session *session);
  * @param session Application of the session.
  * @param command The command.
  * @param[in,out] response Buffer of the response, then its length, status word and health, or
- *                waits_for_user.
+ *                confirmation.
  */
 void token_openpgp_handle(struct token_openpgp_session *session,
 			  const struct token_apdu_command *command,

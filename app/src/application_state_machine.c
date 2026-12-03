@@ -464,6 +464,8 @@ application_state_machine_request_name(enum application_confirmation_request req
 		return "user presence";
 	case APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP:
 		return "token setup";
+	case APPLICATION_CONFIRMATION_REQUEST_TOKEN_RESET:
+		return "token reset";
 	default:
 		return "unknown";
 	}
