@@ -6,9 +6,9 @@
  * Tessera badge — flash layout for the NSIB (b0) -> MCUboot -> app boot chain
  * (devicetree partitions; NCS Partition Manager is not used).
  *
- * FROZEN (#46): b0 is immutable and hard-codes the S0/S1 addresses, so this
- * layout cannot change once devices are in the field. Rationale and footprint
- * budget: DOC-04 (docs/004_firmware-architecture.md), "Flash layout".
+ * FROZEN: b0 is immutable and hard-codes the S0/S1 addresses, so this layout
+ * cannot change once devices are in the field. See "Flash layout" in
+ * README.md.
  *
  * 0x0000_0000  b0 (NSIB)                   ( 28 KB)
  * 0x0000_7000  b0 provision data           (  4 KB)

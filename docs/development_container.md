@@ -102,7 +102,7 @@ or switch `devcontainer.json` from `"image"` to the commented `"build"` entry.
 ## 4. Create the workspace
 
 Clone the repository as in [step 3 of the native setup](dev_environment_setup.md#3-create-the-workspace)
-(standalone or inside the Tessera project repository). Then, the first time only, initialise the
+(standalone or inside a parent repository). Then, the first time only, initialise the
 workspace from inside the container (§5), at the workspace root:
 
 ```bash

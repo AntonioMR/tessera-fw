@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Tessera badge — pin control.
- * Pin map: tessera DOC-04 "Board pin assignment" (source: tessera-hw netlist).
+ * Pin map: "GPIO and peripheral map" in README.md (source: tessera-hw netlist).
  */
 
 &pinctrl {

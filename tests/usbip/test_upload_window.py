@@ -27,7 +27,7 @@ from boot_button import multiple_press_boot, press_boot
 pytestmark = pytest.mark.usb_powered
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-# imgtool of the MCUboot of the west workspace: next to Zephyr, or in deps/ of the meta repository.
+# imgtool of the MCUboot of the west workspace: next to Zephyr, or in deps/ of the workspace root.
 IMGTOOL_LOCATIONS = [
     Path(os.environ.get("ZEPHYR_BASE", "/nonexistent")).parent / "bootloader" / "mcuboot",
     REPOSITORY_ROOT.parent / "deps" / "bootloader" / "mcuboot",

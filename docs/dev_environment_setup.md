@@ -50,9 +50,9 @@ setups:
 
 - **Standalone** (3a): a dedicated directory with only tessera-fw in it.
   This setup needs nothing beyond this repository.
-- **Inside the Tessera project repository** (3b): the project repository
-  already contains tessera-fw as the `firmware/` submodule, so its root
-  becomes the workspace.
+- **Inside a parent repository** (3b): a repository that already contains
+  tessera-fw as the `firmware/` submodule, so its root becomes the
+  workspace.
 
 Both setups produce the same layout and use the same commands from step 4
 onwards.
@@ -165,15 +165,16 @@ The directory name `tessera-ws` is only an example; any name works.
 > If you use the shortcut, skip `west init -l firmware` in step 4 and go
 > straight to `west update`.
 
-### 3b. Inside the Tessera project repository
+### 3b. Inside a parent repository
 
-Use this setup if you have access to the Tessera project repository, which
-contains tessera-fw as the `firmware/` submodule. The project repository
-root becomes the workspace, and git-ignores `.west/` and `deps/`.
+Use this setup if tessera-fw is the `firmware/` submodule of another
+repository, for example a project repository that also holds the hardware.
+The root of that repository becomes the workspace, and must git-ignore
+`.west/` and `deps/`.
 
 ```bash
-git clone --recurse-submodules <tessera-project-repo-url> tessera_badge
-cd tessera_badge
+git clone --recurse-submodules <parent-repository-url> <parent-directory>
+cd <parent-directory>
 ```
 
 ---
@@ -181,7 +182,7 @@ cd tessera_badge
 ## 4. Initialise the west workspace
 
 Run from the **workspace root** (the directory that contains `firmware/`:
-`tessera-ws/` or `tessera_badge/`), inside the toolchain shell:
+`tessera-ws/` or the parent repository), inside the toolchain shell:
 
 ```bash
 west init -l firmware     # register firmware/ as the manifest repository
