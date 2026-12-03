@@ -113,7 +113,7 @@ The absolute targets of each layer (`summarize --enforce-targets`) are not enfor
 
 | Artefact | Job | Contents |
 |----------|-----|----------|
-| `firmware-images-development-keys` | `builds` | For the debug (`tessera/`) and release (`tessera-release/`) builds: the merged hex file of all images (`merged_tessera_nrf52840.hex`), the ELF files of every image, the signed application, MCUboot signed for b0 (`signed_by_*`), b0, the provisioning data and the DFU packages |
+| `firmware-images-development-keys` | `builds` | For the debug (`tessera/`) and release (`tessera-release/`) builds: the merged hex file of all images (`merged_tessera_nrf52840.hex`), the ELF files of every image, the signed application, MCUboot signed for b0 (`signed_by_*`), b0, the provisioning data and the DFU packages; `licenses/`, the licenses and notices of the code in the images (README.md, License) |
 | `footprint-report` | `builds` | `footprint.md` and `.json`, ROM and RAM reports of the application (`<build>-app-rom.json`, `-ram.json`, `-rom-ram.txt`) |
 | `api-documentation` | `documentation`, also on failure | HTML API documentation (`html/index.html`) and the Doxygen warnings (`warnings.log`) |
 | `static-analysis-results` | `static-analysis`, on failure | CodeChecker results |
@@ -144,12 +144,12 @@ pipeline: the linker and imgtool already fail a build that does not fit.
 ## 5. Required check
 
 `ci-result` is the only check to require: a new job is added to its `needs` list, and the rule
-does not change. Branch protection is not available for this repository yet. When it is, create
-a rule for `master` (Settings → Branches, or a ruleset) with:
+does not change. A ruleset on `master` blocks force pushes and deletion. While the project has a
+single maintainer, changes are pushed to `master` directly. When other people contribute, extend
+the ruleset (Settings → Rules → Rulesets) with:
 
 - require a pull request before merging
 - require the status check `ci-result`, and branches up to date before merging
-- block force pushes and deletion
 
 From then on, changes reach `master` through pull requests only, and `coverage-gate` runs on
 every change.

@@ -1,11 +1,38 @@
 # tessera-fw
 
-Firmware for the Tessera badge (Nordic nRF52840 / Insight SiP ISP1807), built
-on Zephyr RTOS through the **nRF Connect SDK v3.4.1**.
+Firmware for the Tessera badge, an open-hardware cryptographic identity badge in credit-card
+format: a Nordic nRF52840 (Insight SiP ISP1807 module), an STMicroelectronics ST25DV NFC tag and
+an STMicroelectronics STSAFE-A120 secure element, with USB-C, two buttons and LEDs. The firmware is
+built on Zephyr RTOS through the **nRF Connect SDK v3.4.1**. The hardware design is in
+[tessera-hw](https://github.com/AntonioMR/tessera-hw).
+
+> **Status: work in progress.** No badge prototype exists yet: the firmware runs on emulated
+> hardware only (`native_sim`, Renode, USB/IP). It has not been audited, the keys of `keys/dev/`
+> are public, and it must not be used to protect real credentials. See [SECURITY.md](SECURITY.md).
 
 This repository is a west **manifest repository** (T2 topology) and a
 **Zephyr module**: out-of-tree boards, drivers and devicetree bindings live
 here, and the SDK is pulled in by `west.yml` at a pinned release.
+
+## Features
+
+- **Security key:** FIDO2 / CTAP2 authenticator over USB HID, with the hmac-secret extension.
+- **OpenPGP card:** smart card over USB CCID (PC/SC), for GnuPG: signature, decryption and
+  authentication keys, PINs and the touch confirmation of the user interaction flag.
+- **Password keyboard:** stored passwords typed as a USB HID keyboard on a button gesture.
+- **NFC business card:** a vCard in the NDEF message of the ST25DV tag, read by phones.
+- **Management:** SMP (MCUmgr) over USB CDC ACM, with a plugin for `smpmgr`
+  ([scripts/smpmgr/](scripts/smpmgr)); firmware images are accepted only while an upload window,
+  opened on the badge, is open.
+- **Crypto service:** one PSA-shaped interface for every key, held in the STSAFE-A120 (over its
+  secure channel) or in the nRF52840.
+- **Secure boot:** b0 (NSIB) → MCUboot → application, ECDSA P-256 signatures, MCUboot hardened
+  against fault injection.
+- **Tests:** unit and integration suites on `native_sim`, the complete image on Renode, and the
+  USB functions end to end through USB/IP with the host stacks
+  ([tests/README.md](tests/README.md)).
+
+Bluetooth LE is not implemented yet.
 
 ## Getting started
 
@@ -22,10 +49,25 @@ nrfutil sdk-manager toolchain launch --ncs-version v3.4.1 --shell
 west init -m https://github.com/AntonioMR/tessera-fw tessera-ws
 cd tessera-ws
 west update
+west patch apply
+west zephyr-export
 cd firmware
 west build -b tessera/nrf52840 -d build/tessera    app
 west build -b native_sim       -d build/native_sim app
 ```
+
+## Documentation
+
+| Document | Contents |
+|----------|----------|
+| [docs/dev_environment_setup.md](docs/dev_environment_setup.md) | Host tools, NCS toolchain, west workspace, build, flash |
+| [docs/development_container.md](docs/development_container.md) | The development and CI container image |
+| [docs/coding_standard.md](docs/coding_standard.md) | Code and commit rules, how they are checked, documented deviations |
+| [docs/continuous_integration.md](docs/continuous_integration.md) | CI jobs, artefacts and the local command of each job |
+| [tests/README.md](tests/README.md) | Test levels, how to run and write the suites |
+| [docs/renode_platform.md](docs/renode_platform.md) | The emulated nRF52840 platform and its limits |
+| [docs/requirements.md](docs/requirements.md) | Product and firmware requirements, traced to the tests |
+| [docs/led_indication_scheme.md](docs/led_indication_scheme.md) | LED patterns and their priorities |
 
 ## Coding standard
 
@@ -74,10 +116,10 @@ nets must update the table and the board devicetree
 
 - **Boot chain:** the board enables NSIB (b0) and MCUboot by default
   (`boards/tessera/Kconfig.sysbuild`), so a plain `west build` produces all
-  images. Flash `build/tessera/merged_tessera_nrf52840.hex`. The images are
-  signed with the development keys of `keys/dev/`. MCUboot verifies the
-  application (ECDSA P-256) on every boot with the crypto functions of b0, and
-  is hardened against fault injection (`app/sysbuild/mcuboot.conf`).
+  images. Flash `build/tessera/merged_tessera_nrf52840.hex`. b0 verifies
+  MCUboot, and MCUboot verifies the application (ECDSA P-256) on every boot
+  with the crypto functions of b0; MCUboot is hardened against fault injection
+  (`app/sysbuild/mcuboot.conf`).
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads
@@ -99,9 +141,11 @@ nets must update the table and the board devicetree
   | `0x94000` | Application, secondary slot | 400 KB |
   | `0xF8000` | Settings storage | 32 KB |
 
-- **Signing keys:** builds use the NCS/MCUboot **debug keys** and print a
-  warning; they are not secure. Production signing keys are kept offline and
-  are never committed.
+- **Signing keys:** every build is signed with **development keys**, which are
+  public and not secure: b0 verifies MCUboot with the keys of `keys/dev/`, and
+  MCUboot verifies the application with the development key of MCUboot in the
+  SDK (`deps/bootloader/mcuboot/root-ec-p256.pem`; the build prints a
+  warning). Production signing keys are kept offline and are never committed.
 - **Console:** UART on the J3 debug header (pin 7 = TX, pin 8 = RX,
   115200 8N1). RTT over SWD is also available.
 - **Flashing / debugging:** SEGGER J-Link on J3 (default runner):
@@ -167,11 +211,11 @@ All other GPIOs are unconnected.
 | `boards/` | Out-of-tree board definitions (Tessera badge) |
 | `drivers/` | Out-of-tree device drivers, one directory per class (`crypto/stsafe_a120/`, `nfc/st25dv/`, `provisioning_data/`, …), each with its `native_sim` emulator or emulated backend |
 | `dts/bindings/` | Devicetree bindings for out-of-tree drivers |
-| `lib/` | Kconfig-gated libraries: `platform/` (platform services), `services/` (domain services), `transport/` (USB, BLE) |
+| `lib/` | Kconfig-gated libraries: `platform/` (platform services), `services/` (domain services), `transport/` (USB; BLE is a placeholder) |
 | `include/tessera/` | Public headers, one per module |
 | `tests/` | Test suites, mirroring `lib/` and `drivers/`. How to run and write them: [tests/README.md](tests/README.md) |
 | `renode/` | Renode platform, peripheral models and scripts. See [docs/renode_platform.md](docs/renode_platform.md) |
-| `scripts/` | Helper scripts: coverage, traceability, static checks; `gitlint/` holds the commit message rules |
+| `scripts/` | Helper scripts: static checks and the commit message rules (`gitlint/`), coverage, traceability, footprint report, the Renode and USB/IP test runners, and host clients of the USB functions (`fido2_client.py`, `pcsc_client.py`, the `smpmgr/` plugin) |
 | `app/sysbuild.conf`, `app/sysbuild/` | Sysbuild configuration of the application (signing keys) and configuration fragments of the bootloader images; board defaults are in `boards/tessera/Kconfig.sysbuild` |
 | `keys/dev/` | **Development-only, insecure** keys: signing keys, and the STSAFE-A120 host keys of the development units. See [keys/dev/README.md](keys/dev/README.md). Production keys are never committed |
 | `docs/` | Firmware documentation |
@@ -179,11 +223,32 @@ All other GPIOs are unconnected.
 The repository is self-contained: building it needs only this repository
 and the projects fetched by `west.yml`.
 
+## Security
+
+Do not report vulnerabilities in public issues: see [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+Issues and pull requests are welcome. The project has a single maintainer, so answers can take a
+while. Before opening a pull request, install the commit hooks (`pre-commit install`), follow the
+[coding standard](docs/coding_standard.md), commit messages included, and check that the CI
+passes. Contributions are accepted under the license of the repository.
+
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE). Each file states its license with an SPDX identifier
 (docs/coding_standard.md, P9).
 
-The projects in `deps/` keep their own licenses. STSELib, built into the application, is under the
-BSD-3-Clause license: a binary distribution reproduces its copyright notice, conditions and
-disclaimer (`deps/modules/crypto/stselib/LICENSE.txt`) in its documentation.
+The projects in `deps/`, fetched by `west.yml`, keep their own licenses. A binary distribution of
+the images carries the licenses of the code they contain; the image artefact of the CI does it in
+its `licenses/` folder:
+
+- **Apache-2.0**: this firmware, Zephyr, MCUboot and zcbor. The license text, and the `NOTICE`
+  file of MCUboot (`deps/bootloader/mcuboot/NOTICE`).
+- **BSD-3-Clause**: STSELib (STMicroelectronics), built into the application. Its copyright
+  notice, conditions and disclaimer (`deps/modules/crypto/stselib/LICENSE.txt`).
+- **LicenseRef-Nordic-5-Clause**: Nordic Semiconductor code of the nRF Connect SDK and nrfxlib
+  (`deps/nrf/LICENSE`), including b0 and binary libraries linked into the images: `nrf_oberon`
+  (b0, MCUboot and the application) and `nrf_cc310_platform` (b0 and MCUboot). The images may be
+  used only with a Nordic Semiconductor integrated circuit. A binary distribution other than the
+  badge itself or an update for it reproduces the license in its documentation.

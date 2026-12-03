@@ -64,19 +64,7 @@ The NCS toolchain, nrfutil and the host packages of the native setup are **not**
 
 ### 3a. Pull the published image (default)
 
-The image is private, like this repository. Log in to the GitHub container registry once with a
-personal access token:
-
-1. GitHub → **Settings** → **Developer settings** → **Personal access tokens** →
-   **Tokens (classic)** → **Generate new token (classic)**.
-2. Select only the scope **`read:packages`**, and generate the token.
-3. Log in with it (Docker stores the credential):
-
-   ```bash
-   echo <token> | docker login ghcr.io -u <github-user> --password-stdin
-   ```
-
-Then pull the image:
+The image is public, like this repository: pulling it needs no login.
 
 ```bash
 docker pull ghcr.io/antoniomr/tessera-fw-dev:v3.4.1-8
@@ -230,7 +218,7 @@ To update the nRF Connect SDK: change the base image tag and digest, set `NCS_VE
 
 | Symptom | Cause / fix |
 |---------|-------------|
-| `denied` or `unauthorized` on `docker pull` | Not logged in to `ghcr.io`, or the token lacks `read:packages` (§3a). |
+| `denied` or `unauthorized` on `docker pull` | The tag does not exist (compare it with `devcontainer.json`), or Docker holds an expired credential for `ghcr.io`: `docker logout ghcr.io` (§3a). |
 | `ModuleNotFoundError` when running a repository script | The script ran with `python3` (toolchain). Use `test-python` (§6). |
 | Files in the workspace owned by root | The container ran as root. Use `--user "$(id -u):$(id -g)"` (§5.2) or the dev container. |
 | `west: unknown command "build"` | The workspace is not initialised, or the container was started outside the workspace root (§4). |

@@ -231,12 +231,25 @@ jobs:
       - name: Write job summary
         run: cat firmware/build/static-checks/footprint/footprint.md >> "$GITHUB_STEP_SUMMARY"
 
-      # The images are signed with the development keys of the SDK: never for a product.
+      # A binary distribution of the images carries the licenses of the code they contain
+      # (README.md, License).
+      - name: Collect the licenses of the images
+        run: |
+          licenses=firmware/build/static-checks/licenses
+          mkdir -p "${licenses}"
+          cp firmware/LICENSE "${licenses}/LICENSE-Apache-2.0.txt"
+          cp deps/bootloader/mcuboot/NOTICE "${licenses}/NOTICE-MCUboot.txt"
+          cp deps/modules/crypto/stselib/LICENSE.txt "${licenses}/LICENSE-STSELib.txt"
+          cp deps/nrf/LICENSE "${licenses}/LICENSE-Nordic-5-Clause.txt"
+
+      # The images are signed with development keys (keys/dev/ and the MCUboot key of the SDK):
+      # never for a product.
       - name: Upload images
         uses: actions/upload-artifact@v4
         with:
           name: firmware-images-development-keys
           path: |
+            firmware/build/static-checks/licenses/
             firmware/build/static-checks/tessera*/merged_tessera_nrf52840.hex
             firmware/build/static-checks/tessera*/app/zephyr/zephyr.elf
             firmware/build/static-checks/tessera*/app/zephyr/zephyr.signed.bin
