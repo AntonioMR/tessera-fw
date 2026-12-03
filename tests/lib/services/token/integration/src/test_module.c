@@ -34,6 +34,9 @@
 
 MODULE_RUNTIME_DECLARE(token);
 
+/* Longest device ID of the targets, as the token reads it. */
+#define TEST_DEVICE_ID_SIZE_MAX 16U
+
 /* SELECT of the OpenPGP application by its DF name. */
 static const uint8_t test_select[] = {0x00, 0xA4, 0x04, 0x00, 0x06, 0xD2,
 				      0x76, 0x00, 0x01, 0x24, 0x01, 0x00};
@@ -111,17 +114,20 @@ ZTEST(token_module, test_commands_of_a_session_are_answered)
 /** @verifies FR-04 */
 ZTEST(token_module, test_aid_carries_a_serial_number)
 {
-	uint8_t device_id[TOKEN_OPENPGP_SERIAL_NUMBER_SIZE];
+	uint8_t device_id[TEST_DEVICE_ID_SIZE_MAX];
 	uint8_t select[5U + TOKEN_OPENPGP_AID_SIZE] = {0x00, 0xA4, 0x04, 0x00,
 						       TOKEN_OPENPGP_AID_SIZE};
+	ssize_t length;
 
 	/*
-	 * The test board has no provisioning data: the serial number is the low 32 bits of the
-	 * device ID, all of it on native_sim.
+	 * The test board has no product serial number: the serial number is the low 32 bits of the
+	 * device ID, its last bytes (all of it on native_sim, half of it on the nRF52840).
 	 */
-	zassert_equal(hwinfo_get_device_id(device_id, sizeof(device_id)), sizeof(device_id));
-	zassert_mem_equal(&token_openpgp_aid()[TOKEN_OPENPGP_AID_SERIAL_NUMBER_OFFSET], device_id,
-			  sizeof(device_id));
+	length = hwinfo_get_device_id(device_id, sizeof(device_id));
+	zassert_true(length >= (ssize_t)TOKEN_OPENPGP_SERIAL_NUMBER_SIZE);
+	zassert_mem_equal(&token_openpgp_aid()[TOKEN_OPENPGP_AID_SERIAL_NUMBER_OFFSET],
+			  &device_id[length - (ssize_t)TOKEN_OPENPGP_SERIAL_NUMBER_SIZE],
+			  TOKEN_OPENPGP_SERIAL_NUMBER_SIZE);
 
 	(void)memcpy(&select[5], token_openpgp_aid(), TOKEN_OPENPGP_AID_SIZE);
 	zassert_ok(token_integration_run(TOKEN_OPERATION_POWER_ON, NULL, 0U));

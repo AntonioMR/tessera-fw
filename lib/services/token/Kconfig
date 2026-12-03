@@ -61,7 +61,11 @@ config TESSERA_TOKEN_QUEUE_STACK_SIZE
 	default 4096
 	help
 	  Stack size of the work queue of the token service, in bytes. The
-	  local operations of the decryption key on NIST P-521 take the most.
+	  local cryptography of the decryption key (its wrapping, HKDF and
+	  ECDH on the PSA engine) runs on it. The integration tests on the
+	  badge target use at most 2596 bytes, NIST P-521 included
+	  (tests/system/token/), so the default keeps a margin of 30 % over
+	  that peak.
 
 config TESSERA_TOKEN_TEST_SHELL
 	bool "Shell command that delays the token, for the tests"

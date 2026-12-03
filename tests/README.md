@@ -119,7 +119,11 @@ badge plugged into a USB port.
   `scripts/pcsc_client.py` (pyscard, run with `test-python`, JSON output) reads the ATR and sends
   command APDUs, with the card powered again in between. A command that the token delays with the
   shell command `token latency <milliseconds>` (`CONFIG_TESSERA_TOKEN_TEST_SHELL`) is answered
-  after the time extensions of the reader. In the Error state the reader has no card.
+  after the time extensions of the reader. In the Error state the reader has no card. Then the
+  OpenPGP card from its first use to its factory reset: the PINs set with `smpmgr ... tessera
+  token setup` and a press of BOOT, the keys generated and used, with the signatures and the ECDH
+  secrets checked by the `cryptography` package of the Python of the tests, the user interaction
+  flag confirmed and rejected on BOOT, and the factory reset as GnuPG sends it.
 - The scenario `tessera.application.usbip.usb_powered` adds `app/native_sim_shell.conf`, so that
   the tests press BOOT, and `app/usbip_usb_powered.conf`: the application starts on USB power,
   the secure element is paired with test host keys and configured at start-up, and the user
@@ -267,7 +271,9 @@ an upper bound. `system/security_key/security_key_queue_stack.robot` does the sa
 Security key queue, with the integration tests of the security key service
 (`lib/services/security_key/integration/boards/`); they wait for timers of up to 30 s, so the
 virtual time jumps ahead while the processor sleeps, and the test of the 10-minute token life is
-skipped on the board. `scripts/run_renode_tests.sh` builds the images the
+skipped on the board. `system/token/token_queue_stack.robot` does the same for the Token queue,
+with the integration tests of the token service (`lib/services/token/integration/boards/`).
+`scripts/run_renode_tests.sh` builds the images the
 selected suites need (incrementally), runs every suite except the `needs-hw` tests and writes
 the results to `build/renode-tests/`; CI runs the same script:
 

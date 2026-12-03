@@ -38,8 +38,11 @@
 #define TEST_DECRYPTION     0xB8U
 #define TEST_AUTHENTICATION 0xA4U
 
-/* Longest shared secret of the tests: the x coordinate on NIST P-256. */
-#define TEST_SECRET_SIZE_MAX 32U
+/* Longest shared secret of the tests: the x coordinate on NIST P-521. */
+#define TEST_SECRET_SIZE_MAX 66U
+
+/* Algorithm attributes of NIST P-521 for the decryption key. */
+static const uint8_t test_ecdh_p521[] = {0x12, 0x2B, 0x81, 0x04, 0x00, 0x23};
 
 /* Algorithm attributes of Curve25519 for the decryption key. */
 static const uint8_t test_ecdh_curve25519[] = {0x12, 0x2B, 0x06, 0x01, 0x04, 0x01,
@@ -189,6 +192,26 @@ static void test_put_data(uint8_t tag, const uint8_t *value, size_t length)
 }
 
 /**
+ * @brief Read a length of a data object in the answer: one byte up to 7F, or 81 and one byte.
+ *
+ * @param[in,out] offset Offset of the length, then of the value.
+ *
+ * @return Length.
+ */
+static size_t test_answer_length(size_t *offset)
+{
+	size_t length = token_integration_answer[*offset];
+
+	(*offset)++;
+	if (length == 0x81U) {
+		length = token_integration_answer[*offset];
+		(*offset)++;
+	}
+
+	return length;
+}
+
+/**
  * @brief Generate a key and keep its public key.
  *
  * @param reference Tag of the control reference template.
@@ -207,13 +230,12 @@ static void test_generate(uint8_t reference)
 
 	zassert_equal(test_transmit(command, sizeof(command)), TOKEN_APDU_STATUS_SUCCESS);
 
-	/* 7F49 L 86 L Q, each length in one byte here. */
+	/* 7F49 L 86 L Q. */
 	zassert_equal(sys_get_be16(token_integration_answer), 0x7F49U);
-	offset++;
+	(void)test_answer_length(&offset);
 	zassert_equal(token_integration_answer[offset], 0x86U);
 	offset++;
-	test_public_length = token_integration_answer[offset];
-	offset++;
+	test_public_length = test_answer_length(&offset);
 	(void)memcpy(test_public, &token_integration_answer[offset], test_public_length);
 }
 
@@ -288,6 +310,44 @@ static void test_no_answer(int take)
 }
 
 /**
+ * @brief Size of the header of a data object.
+ *
+ * @param tag Tag, of one or two bytes.
+ * @param length Length of the value.
+ *
+ * @return Bytes of the tag and of the length.
+ */
+static size_t test_header_size(uint16_t tag, size_t length)
+{
+	return ((tag > UINT8_MAX) ? 2U : 1U) + ((length > 0x7FU) ? 2U : 1U);
+}
+
+/**
+ * @brief Write the header of a data object: its tag, then its length, short or 81 and one byte.
+ *
+ * @param[out] buffer Buffer.
+ * @param tag Tag, of one or two bytes.
+ * @param length Length of the value.
+ *
+ * @return Bytes written.
+ */
+static size_t test_put_header(uint8_t *buffer, uint16_t tag, size_t length)
+{
+	size_t offset = 0U;
+
+	if (tag > UINT8_MAX) {
+		buffer[offset++] = (uint8_t)(tag >> 8);
+	}
+	buffer[offset++] = (uint8_t)tag;
+	if (length > 0x7FU) {
+		buffer[offset++] = 0x81U;
+	}
+	buffer[offset++] = (uint8_t)length;
+
+	return offset;
+}
+
+/**
  * @brief PSO:DECIPHER with a new key pair of a peer, checked against the shared secret that the
  * peer computes on the local PSA engine.
  *
@@ -297,13 +357,15 @@ static void test_no_answer(int take)
 static void test_decipher(psa_key_type_t type, size_t bits)
 {
 	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-	uint8_t expected[TEST_SECRET_SIZE_MAX + 1U];
-	uint8_t peer[65];
-	uint8_t cipher[3U + 3U + 2U + sizeof(peer)];
+	uint8_t expected[TEST_SECRET_SIZE_MAX];
+	uint8_t peer[TOKEN_AREA_PUBLIC_KEY_SIZE_MAX];
+	uint8_t cipher[TOKEN_APDU_SHORT_DATA_SIZE_MAX];
 	uint8_t command[TOKEN_COMMAND_SIZE_MAX];
 	psa_key_id_t key = PSA_KEY_ID_NULL;
 	size_t expected_length = 0U;
+	size_t template_length;
 	size_t peer_length = 0U;
+	size_t offset;
 
 	psa_set_key_type(&attributes, type);
 	psa_set_key_bits(&attributes, bits);
@@ -316,22 +378,20 @@ static void test_decipher(psa_key_type_t type, size_t bits)
 		      PSA_SUCCESS);
 	zassert_equal(psa_destroy_key(key), PSA_SUCCESS);
 
-	/* A6 L 7F49 L 86 L and the point, each length in one byte. */
-	cipher[0] = 0xA6U;
-	cipher[1] = (uint8_t)(3U + 2U + peer_length);
-	cipher[2] = 0x7FU;
-	cipher[3] = 0x49U;
-	cipher[4] = (uint8_t)(2U + peer_length);
-	cipher[5] = 0x86U;
-	cipher[6] = (uint8_t)peer_length;
-	(void)memcpy(&cipher[7], peer, peer_length);
+	/* A6 L 7F49 L 86 L and the point. */
+	template_length = test_header_size(0x86U, peer_length) + peer_length;
+	offset = test_put_header(cipher, 0xA6U,
+				 test_header_size(0x7F49U, template_length) + template_length);
+	offset += test_put_header(&cipher[offset], 0x7F49U, template_length);
+	offset += test_put_header(&cipher[offset], 0x86U, peer_length);
+	(void)memcpy(&cipher[offset], peer, peer_length);
+	offset += peer_length;
 
-	zassert_equal(
-		test_transmit(command,
-			      test_build(command,
-					 TOKEN_OPENPGP_INSTRUCTION_PERFORM_SECURITY_OPERATION,
-					 TOKEN_OPENPGP_PSO_DECIPHER, cipher, 7U + peer_length)),
-		TOKEN_APDU_STATUS_SUCCESS);
+	zassert_equal(test_transmit(command,
+				    test_build(command,
+					       TOKEN_OPENPGP_INSTRUCTION_PERFORM_SECURITY_OPERATION,
+					       TOKEN_OPENPGP_PSO_DECIPHER, cipher, offset)),
+		      TOKEN_APDU_STATUS_SUCCESS);
 	zassert_equal(token_integration_answer_length,
 		      expected_length + TOKEN_APDU_STATUS_WORD_SIZE);
 	zassert_mem_equal(token_integration_answer, expected, expected_length);
@@ -508,9 +568,14 @@ ZTEST(token_key_use, test_keys_are_used_on_the_secure_element)
 	test_check_signature(sizeof(test_hash));
 	zassert_equal(test_signature_counter(), 1U);
 
-	/* PSO:DECIPHER with a generated decryption key: NIST P-256, then Curve25519. */
+	/* PSO:DECIPHER with a generated decryption key: NIST P-256 and P-521, then Curve25519. On
+	 * NIST P-521, the local operations of the decryption key take the most of the Token queue.
+	 */
 	test_generate(TEST_DECRYPTION);
 	test_decipher(PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1), 256U);
+	test_put_data(0xC2U, test_ecdh_p521, sizeof(test_ecdh_p521));
+	test_generate(TEST_DECRYPTION);
+	test_decipher(PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1), 521U);
 	test_put_data(0xC2U, test_ecdh_curve25519, sizeof(test_ecdh_curve25519));
 	test_generate(TEST_DECRYPTION);
 	test_decipher(PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_MONTGOMERY), 255U);

@@ -18,8 +18,16 @@ card through pcscd.
 
 pcscd of the container sees every USB device of the host: while it runs, it also takes the other
 smart card readers plugged into the host.
+
+The OpenPGP card from its first use to its factory reset, as a host uses it: the PINs set
+through the management interface with smpmgr, the keys generated and used with command APDUs,
+the user interaction flag and TERMINATE DF confirmed on BOOT through the shell. The host checks
+the signatures and the shared secrets with the cryptography package of the Python of the tests.
+These tests run after those of the factory state, in their order, and leave the card in its
+factory state.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -28,6 +36,12 @@ import time
 from pathlib import Path
 
 import pytest
+from boot_button import multiple_press_boot, press_boot
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import Prehashed, encode_dss_signature
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PCSC_CLIENT = REPOSITORY_ROOT / "scripts" / "pcsc_client.py"
@@ -57,6 +71,48 @@ APPLICATION_RELATED_DATA_SIZE = 255
 LONG_LATENCY_MS = 5000
 # Logged by the shell command of the token when it sets a latency.
 LATENCY_SET = "Token latency {} ms"
+
+# PINs of the tests, and the wrong PIN with which GnuPG blocks PW1 and PW3 before a factory reset.
+USER_PIN = b"123456"
+ADMIN_PIN = b"12345678"
+GNUPG_WRONG_PIN = b"\x40" * 32
+PIN_RETRIES = 3
+# Logged by the application when the token asks the user for a confirmation.
+SETUP_PENDING = r"application: Confirmation pending: token setup"
+USER_PRESENCE_PENDING = r"application: Confirmation pending: user presence"
+TOKEN_RESET_PENDING = r"application: Confirmation pending: token reset"
+# Text of `smpmgr ... tessera token state` for each state of the card.
+STATE_OPERATIONAL = "PINs set"
+STATE_FACTORY = "factory state"
+STATE_TIMEOUT = 20.0  # seconds
+# Command headers (CLA INS P1 P2) and data of the OpenPGP card.
+VERIFY_SIGNATURE_PIN = "00200081"
+VERIFY_USER_PIN = "00200082"
+VERIFY_ADMIN_PIN = "00200083"
+GENERATE = "00478000"
+READ_PUBLIC_KEY = "00478100"
+SIGN = "002a9e9a"
+DECIPHER = "002a8086"
+AUTHENTICATE = "00880000"
+PUT_DATA = "00da00"
+TERMINATE_DF = "00e60000"
+ACTIVATE_FILE = "00440000"
+SIGNATURE_KEY = bytes.fromhex("b600")
+DECRYPTION_KEY = bytes.fromhex("b800")
+AUTHENTICATION_KEY = bytes.fromhex("a400")
+ATTRIBUTES_DECRYPTION = "c2"
+CURVE25519_ATTRIBUTES = bytes.fromhex("122b060104019755010501")
+USER_INTERACTION_SIGNATURE = "d6"
+USER_INTERACTION_ON = bytes.fromhex("0120")
+# Status words of the card.
+SECURITY_STATUS_NOT_SATISFIED = "6982"
+AUTHENTICATION_BLOCKED = "6983"
+CONDITIONS_NOT_SATISFIED = "6985"
+NOT_CONFIRMED = "6600"
+# Hash that the tests sign: SHA-256, as GnuPG sends it for a NIST P-256 key.
+MESSAGE = b"Tessera OpenPGP card"
+DIGEST = hashlib.sha256(MESSAGE).digest()
+P256_COORDINATE_SIZE = 32
 
 # Log of the pcscd of the tests, which the fixture sets: the failure messages show it, as libccid
 # writes there why a transaction failed.
@@ -210,3 +266,241 @@ def test_reader_has_no_card_in_the_error_state(pcscd):
     status, output = pcsc_client("--reader", READER_NAME, "transmit", SELECT_OPENPGP)
     assert status == 1
     assert output == {"error": "no card"}
+
+
+def apdu(header: str, data: bytes = b"", response: bool = False) -> str:
+    """A short command APDU in hexadecimal: the header, then Lc and the data, then Le 00 for a
+    command that answers data."""
+    body = f"{len(data):02x}{data.hex()}" if data else ""
+    return header + body + ("00" if response else "")
+
+
+def statuses(output: dict) -> list[str]:
+    """The status words of the responses of a transmission."""
+    return [response["status"] for response in output["responses"]]
+
+
+def answer_on_boot(dut, pending: str, answer, *apdus: str) -> dict:
+    """Send command APDUs, one of which waits for the user: once the application asks for the
+    confirmation, answer it on BOOT; return the result of pcsc_client.py."""
+    process = subprocess.Popen(
+        [TEST_PYTHON, str(PCSC_CLIENT), "--reader", READER_NAME, "transmit", *apdus],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        dut.readlines_until(regex=pending, timeout=LOG_TIMEOUT)
+        answer(dut)
+        stdout, stderr = process.communicate(timeout=CLIENT_TIMEOUT)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    assert process.returncode == 0, f"{stdout}{stderr}"
+    return json.loads(stdout)
+
+
+def public_key_of(response: dict) -> bytes:
+    """The public key of the template 7F49 86 that GENERATE ASYMMETRIC KEY PAIR answers, each
+    length in one byte for the keys of the tests."""
+    data = bytes.fromhex(response["data"])
+    assert data[:2] == bytes.fromhex("7f49") and data[3] == 0x86, response
+    return data[5 : 5 + data[4]]
+
+
+def check_signature(public_point: bytes, signature: str) -> None:
+    """Verify the ECDSA signature r and s of DIGEST with a NIST P-256 public key: 04, X and Y."""
+    key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), public_point)
+    raw = bytes.fromhex(signature)
+    assert len(raw) == 2 * P256_COORDINATE_SIZE
+    encoded = encode_dss_signature(
+        int.from_bytes(raw[:P256_COORDINATE_SIZE], "big"),
+        int.from_bytes(raw[P256_COORDINATE_SIZE:], "big"),
+    )
+    key.verify(encoded, DIGEST, ec.ECDSA(Prehashed(hashes.SHA256())))
+
+
+def cipher_data_object(point: bytes) -> bytes:
+    """The cipher DO of PSO:DECIPHER: A6, 7F49, 86 and the public key of the host."""
+    template = bytes([0x86, len(point)]) + point
+    public_key = bytes.fromhex("7f49") + bytes([len(template)]) + template
+    return bytes([0xA6, len(public_key)]) + public_key
+
+
+def card_state(management) -> str:
+    """The state of the card, as `smpmgr ... tessera token state` shows it."""
+    result = management("tessera", "token", "state")
+    assert result.returncode == 0, f"smpmgr failed: {result.stdout}{result.stderr}"
+    return result.stdout
+
+
+def wait_for_card_state(management, text: str) -> None:
+    """Wait until the state of the card shows the text."""
+    deadline = time.monotonic() + STATE_TIMEOUT
+    while text not in (state := card_state(management)):
+        if time.monotonic() > deadline:
+            pytest.fail(f"the card is not in the expected state: {state}")
+        time.sleep(POLL_INTERVAL)
+
+
+def factory_reset(dut) -> list[str]:
+    """The factory reset of GnuPG (`factory-reset` in gpg --card-edit): PW1 and PW3 blocked with
+    wrong PINs, TERMINATE DF confirmed with a short press of BOOT, ACTIVATE FILE. Returns the
+    status words."""
+    wrong_signature_pin = apdu(VERIFY_SIGNATURE_PIN, GNUPG_WRONG_PIN)
+    wrong_admin_pin = apdu(VERIFY_ADMIN_PIN, GNUPG_WRONG_PIN)
+    output = answer_on_boot(
+        dut,
+        TOKEN_RESET_PENDING,
+        press_boot,
+        SELECT_OPENPGP,
+        *[wrong_signature_pin] * (PIN_RETRIES + 1),
+        *[wrong_admin_pin] * (PIN_RETRIES + 1),
+        TERMINATE_DF,
+        ACTIVATE_FILE,
+    )
+    return statuses(output)
+
+
+@pytest.fixture(scope="module")
+def operational_card(pcscd, management, dut):
+    """The card with the PINs of the tests, set through the management interface and confirmed
+    with a short press of BOOT; back to its factory state at the end of the module."""
+    result = management(
+        "tessera",
+        "token",
+        "setup",
+        "--stdin",
+        "--no-wait",
+        standard_input=f"{USER_PIN.decode()}\n{ADMIN_PIN.decode()}\n",
+    )
+    assert result.returncode == 0, f"smpmgr failed: {result.stdout}{result.stderr}"
+    dut.readlines_until(regex=SETUP_PENDING, timeout=LOG_TIMEOUT)
+    press_boot(dut)
+    wait_for_card_state(management, STATE_OPERATIONAL)
+    yield
+    if STATE_FACTORY not in card_state(management):
+        factory_reset(dut)
+
+
+@pytest.mark.usb_powered
+@pytest.mark.verifies("SW-06", "REG-08")
+def test_first_pins_are_set_through_the_management_interface(operational_card, management):
+    assert "last setup request: done" in card_state(management)
+
+    output = transmit(
+        SELECT_OPENPGP,
+        apdu(VERIFY_SIGNATURE_PIN, USER_PIN),
+        apdu(VERIFY_ADMIN_PIN, ADMIN_PIN),
+        apdu(VERIFY_USER_PIN),
+    )
+
+    # PW1 for the other commands is not verified yet: 3 retries left.
+    assert statuses(output) == [SUCCESS, SUCCESS, SUCCESS, f"63c{PIN_RETRIES}"]
+
+
+@pytest.mark.usb_powered
+@pytest.mark.verifies("FR-04", "SW-06")
+def test_signatures_are_verified_by_the_host(operational_card):
+    output = transmit(
+        SELECT_OPENPGP,
+        apdu(VERIFY_ADMIN_PIN, ADMIN_PIN),
+        apdu(GENERATE, SIGNATURE_KEY, response=True),
+        apdu(GENERATE, AUTHENTICATION_KEY, response=True),
+        apdu(VERIFY_SIGNATURE_PIN, USER_PIN),
+        apdu(SIGN, DIGEST, response=True),
+        apdu(SIGN, DIGEST, response=True),
+        apdu(VERIFY_USER_PIN, USER_PIN),
+        apdu(AUTHENTICATE, DIGEST, response=True),
+    )
+
+    # PW1 for a signature lasts for one signature.
+    assert statuses(output) == [SUCCESS] * 6 + [SECURITY_STATUS_NOT_SATISFIED] + [SUCCESS] * 2
+    responses = output["responses"]
+    check_signature(public_key_of(responses[2]), responses[5]["data"])
+    check_signature(public_key_of(responses[3]), responses[8]["data"])
+
+
+@pytest.mark.usb_powered
+@pytest.mark.verifies("FR-04")
+def test_shared_secrets_agree_with_the_host(operational_card):
+    # NIST P-256: the x coordinate of the shared point.
+    output = transmit(
+        SELECT_OPENPGP,
+        apdu(VERIFY_ADMIN_PIN, ADMIN_PIN),
+        apdu(GENERATE, DECRYPTION_KEY, response=True),
+    )
+    assert statuses(output) == [SUCCESS] * 3
+    card_key = ec.EllipticCurvePublicKey.from_encoded_point(
+        ec.SECP256R1(), public_key_of(output["responses"][2])
+    )
+    host_key = ec.generate_private_key(ec.SECP256R1())
+    host_point = host_key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    output = transmit(
+        SELECT_OPENPGP,
+        apdu(VERIFY_USER_PIN, USER_PIN),
+        apdu(DECIPHER, cipher_data_object(host_point), response=True),
+    )
+    assert statuses(output) == [SUCCESS] * 3
+    assert output["responses"][2]["data"] == host_key.exchange(ec.ECDH(), card_key).hex()
+
+    # Curve25519: the secret of X25519.
+    output = transmit(
+        SELECT_OPENPGP,
+        apdu(VERIFY_ADMIN_PIN, ADMIN_PIN),
+        apdu(PUT_DATA + ATTRIBUTES_DECRYPTION, CURVE25519_ATTRIBUTES),
+        apdu(GENERATE, DECRYPTION_KEY, response=True),
+    )
+    assert statuses(output) == [SUCCESS] * 4
+    card_x25519 = X25519PublicKey.from_public_bytes(public_key_of(output["responses"][3]))
+    host_x25519 = X25519PrivateKey.generate()
+    host_raw = host_x25519.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    output = transmit(
+        SELECT_OPENPGP,
+        apdu(VERIFY_USER_PIN, USER_PIN),
+        apdu(DECIPHER, cipher_data_object(host_raw), response=True),
+    )
+    assert statuses(output) == [SUCCESS] * 3
+    assert output["responses"][2]["data"] == host_x25519.exchange(card_x25519).hex()
+
+
+@pytest.mark.usb_powered
+@pytest.mark.verifies("FR-04")
+def test_user_interaction_flag_waits_for_boot(operational_card, dut):
+    output = transmit(
+        SELECT_OPENPGP,
+        apdu(VERIFY_ADMIN_PIN, ADMIN_PIN),
+        apdu(PUT_DATA + USER_INTERACTION_SIGNATURE, USER_INTERACTION_ON),
+        apdu(READ_PUBLIC_KEY, SIGNATURE_KEY, response=True),
+    )
+    assert statuses(output) == [SUCCESS] * 4
+    public_point = public_key_of(output["responses"][3])
+    signature = (
+        SELECT_OPENPGP,
+        apdu(VERIFY_SIGNATURE_PIN, USER_PIN),
+        apdu(SIGN, DIGEST, response=True),
+    )
+
+    # A short press: the card signs.
+    output = answer_on_boot(dut, USER_PRESENCE_PENDING, press_boot, *signature)
+    assert statuses(output) == [SUCCESS] * 3
+    check_signature(public_point, output["responses"][2]["data"])
+
+    # A multiple press rejects: nothing is signed.
+    output = answer_on_boot(dut, USER_PRESENCE_PENDING, multiple_press_boot, *signature)
+    assert statuses(output) == [SUCCESS, SUCCESS, NOT_CONFIRMED]
+    assert output["responses"][2]["data"] == ""
+
+
+@pytest.mark.usb_powered
+@pytest.mark.verifies("REG-08")
+def test_factory_reset_as_gnupg_sends_it(operational_card, management, dut):
+    blocked = [SECURITY_STATUS_NOT_SATISFIED] * PIN_RETRIES + [AUTHENTICATION_BLOCKED]
+
+    assert factory_reset(dut) == [SUCCESS, *blocked, *blocked, SUCCESS, SUCCESS]
+
+    assert STATE_FACTORY in card_state(management)
+    output = transmit(SELECT_OPENPGP, apdu(VERIFY_USER_PIN, USER_PIN), GET_DATA)
+    assert statuses(output) == [SUCCESS, CONDITIONS_NOT_SATISFIED, SUCCESS]
+    assert len(bytes.fromhex(output["responses"][2]["data"])) == APPLICATION_RELATED_DATA_SIZE

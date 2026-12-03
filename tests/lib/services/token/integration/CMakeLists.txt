@@ -27,3 +27,5 @@ target_sources(app PRIVATE
   src/token_integration.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )
+# On the badge target (Renode), the tests end with the stack use of the Token queue.
+target_sources_ifdef(CONFIG_BOARD_TESSERA app PRIVATE src/token_stack_report.c)
