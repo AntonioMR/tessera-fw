@@ -28,6 +28,10 @@
  *   PINs. The copy of the PINs is erased after any outcome.
  * - **Health.** Each command and each setup tells whether the secure element worked or failed:
  *   the module publishes the health of the service on token_state_channel.
+ * - **User presence.** A command whose user interaction flag is on keeps its exchange running and
+ *   announces the request on token_state_channel, unless another confirmation is pending. The
+ *   outcome of the application runs the command, or answers it with "security-related issue".
+ *   token_release() of its transport and leaving Run withdraw the request.
  */
 
 #include <errno.h>
@@ -158,6 +162,17 @@ struct token_module_request {
 	struct token_setup_state setup_state;
 };
 
+/** The command that waits for a confirmation of the user: its user interaction flag is on. */
+struct token_module_presence {
+	/** A command waits for its confirmation. Changed on the module queue only. */
+	bool pending;
+	/**
+	 * The command. Its data stay in the exchange, or in the chain of its session, which nothing
+	 * touches until the exchange ends.
+	 */
+	struct token_apdu_command command;
+};
+
 /** The setup that waits for the user. */
 struct token_module_setup {
 	/** A setup waits for the outcome of its confirmation. Changed on the module queue only. */
@@ -207,6 +222,9 @@ static uint8_t token_module_request_pins[TOKEN_PIN_COUNT][TOKEN_PIN_SIZE_MAX];
 
 /** The setup that waits for the user, and the status of the last one. */
 static struct token_module_setup token_module_setup;
+
+/** The command that waits for a confirmation of the user. */
+static struct token_module_presence token_module_presence;
 
 #ifdef CONFIG_TESSERA_TOKEN_TEST_SHELL
 /** Delay of every command APDU, in milliseconds, set by the shell command of the test images. */
@@ -343,12 +361,99 @@ static void token_module_set_session(struct token_module_session *session, bool 
 }
 
 /**
+ * @brief Write the response APDU of a whole command into the exchange.
+ *
+ * @param session Session of the transport.
+ * @param exchange Exchange of the command.
+ * @param command The command.
+ * @param status_word Status word.
+ * @param length Length of the response data in the buffer of the session.
+ */
+static void token_module_respond(struct token_module_session *session,
+				 struct token_module_exchange *exchange,
+				 const struct token_apdu_command *command, uint16_t status_word,
+				 size_t length)
+{
+	exchange->answer_length = token_apdu_respond(&session->apdu, command, status_word, length,
+						     exchange->answer, sizeof(exchange->answer));
+}
+
+/**
+ * @brief End the operation of the exchange: erase its command, which may carry a PIN, then
+ * announce its answer, unless its transport gave the operation up.
+ *
+ * @param exchange Exchange of the operation.
+ */
+static void token_module_complete(struct token_module_exchange *exchange)
+{
+	struct token_event_message event = {
+		.type = TOKEN_EVENT_TYPE_ANSWERED,
+		.transport = exchange->transport,
+	};
+	int result;
+
+	(void)memset(exchange->command, 0, exchange->command_length);
+	exchange->command_length = 0U;
+
+	if (!atomic_cas(&exchange->state, TOKEN_MODULE_EXCHANGE_RUNNING,
+			TOKEN_MODULE_EXCHANGE_ANSWERED)) {
+		atomic_set(&exchange->state, TOKEN_MODULE_EXCHANGE_IDLE);
+		return;
+	}
+
+	result = zbus_chan_pub(&token_event_channel, &event, TOKEN_MODULE_CHANNEL_TIMEOUT);
+	if (result != 0) {
+		LOG_ERR("Answer of transport %d not announced (%d)", (int)event.transport, result);
+	}
+}
+
+/**
+ * @brief Ask the application for the confirmation of the user of a command.
+ *
+ * A confirmation of another requester already pending ends the command at once with
+ * "security-related issue".
+ *
+ * @param session Session of the transport.
+ * @param exchange Exchange of the command.
+ * @param command The command, kept until the outcome.
+ *
+ * @return true when the command waits for the user; false when it is answered.
+ */
+static bool token_module_ask_presence(struct token_module_session *session,
+				      struct token_module_exchange *exchange,
+				      const struct token_apdu_command *command)
+{
+	struct application_state_message application_state = {
+		.confirmation_requester = APPLICATION_CONFIRMATION_REQUESTER_NONE,
+	};
+
+	(void)zbus_chan_read(&application_state_channel, &application_state,
+			     TOKEN_MODULE_CHANNEL_TIMEOUT);
+	if (application_state.confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_NONE) {
+		LOG_INF("User presence busy: another confirmation is pending");
+		token_module_respond(session, exchange, command, TOKEN_APDU_STATUS_SECURITY_ISSUE,
+				     0U);
+		return false;
+	}
+
+	token_module_presence.command = *command;
+	token_module_presence.pending = true;
+	token_module_announce(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	LOG_INF("User presence asked");
+
+	return true;
+}
+
+/**
  * @brief Run a command APDU of an open session: the APDU level, then the application.
  *
  * @param session Session of the transport.
  * @param exchange Exchange of the command, which receives the response APDU.
+ *
+ * @return true when the command waits for a confirmation of the user: its answer comes with the
+ *         outcome.
  */
-static void token_module_run_command(struct token_module_session *session,
+static bool token_module_run_command(struct token_module_session *session,
 				     struct token_module_exchange *exchange)
 {
 	struct token_apdu_command command;
@@ -360,27 +465,32 @@ static void token_module_run_command(struct token_module_session *session,
 	if (token_apdu_receive(&session->apdu, exchange->command, exchange->command_length,
 			       &command, exchange->answer, sizeof(exchange->answer),
 			       &exchange->answer_length) == TOKEN_APDU_RECEPTION_ANSWERED) {
-		return;
+		return false;
 	}
 
 	token_openpgp_handle(&session->openpgp, &command, &response);
 	token_module_apply_health(response.health);
 
-	exchange->answer_length =
-		token_apdu_respond(&session->apdu, &command, response.status_word, response.length,
-				   exchange->answer, sizeof(exchange->answer));
+	if (response.waits_for_user) {
+		return token_module_ask_presence(session, exchange, &command);
+	}
+
+	token_module_respond(session, exchange, &command, response.status_word, response.length);
+
+	return false;
 }
 
 /**
  * @brief Run an operation and keep its result and its answer in the exchange.
  *
- * The command is erased once it has run: it may carry a PIN.
- *
  * @param exchange Exchange of the operation.
+ *
+ * @return true when a command waits for a confirmation of the user: the exchange stays running.
  */
-static void token_module_run(struct token_module_exchange *exchange)
+static bool token_module_run(struct token_module_exchange *exchange)
 {
 	struct token_module_session *session = &token_module_sessions[exchange->transport];
+	bool waits = false;
 
 	exchange->result = 0;
 	exchange->answer_length = 0U;
@@ -404,7 +514,7 @@ static void token_module_run(struct token_module_exchange *exchange)
 				exchange->result = -EPERM;
 				break;
 			}
-			token_module_run_command(session, exchange);
+			waits = token_module_run_command(session, exchange);
 			break;
 		default:
 			exchange->result = -EINVAL;
@@ -412,15 +522,14 @@ static void token_module_run(struct token_module_exchange *exchange)
 		}
 	}
 
-	(void)memset(exchange->command, 0, exchange->command_length);
-	exchange->command_length = 0U;
+	return waits;
 }
 
 /**
  * @brief Run the operation of the exchange and announce its answer. Handler of its work item.
  *
  * An operation given up before it starts does not run. One given up while it runs is not
- * announced.
+ * announced. A command that waits for the user is answered with the outcome.
  *
  * @param work work member of the exchange.
  */
@@ -428,17 +537,10 @@ static void token_module_on_exchange(struct module_runtime_work *work)
 {
 	struct token_module_exchange *exchange =
 		CONTAINER_OF(work, struct token_module_exchange, work);
-	struct token_event_message event = {
-		.type = TOKEN_EVENT_TYPE_ANSWERED,
-		.transport = exchange->transport,
-	};
-	int result;
 
 	if (atomic_get(&exchange->state) == TOKEN_MODULE_EXCHANGE_ABANDONED) {
 		/* Erased before the exchange is free for the next operation. */
-		(void)memset(exchange->command, 0, exchange->command_length);
-		exchange->command_length = 0U;
-		atomic_set(&exchange->state, TOKEN_MODULE_EXCHANGE_IDLE);
+		token_module_complete(exchange);
 		return;
 	}
 
@@ -448,18 +550,44 @@ static void token_module_on_exchange(struct module_runtime_work *work)
 	}
 #endif
 
-	token_module_run(exchange);
-
-	if (!atomic_cas(&exchange->state, TOKEN_MODULE_EXCHANGE_RUNNING,
-			TOKEN_MODULE_EXCHANGE_ANSWERED)) {
-		atomic_set(&exchange->state, TOKEN_MODULE_EXCHANGE_IDLE);
+	if (token_module_run(exchange)) {
 		return;
 	}
 
-	result = zbus_chan_pub(&token_event_channel, &event, TOKEN_MODULE_CHANNEL_TIMEOUT);
-	if (result != 0) {
-		LOG_ERR("Answer of transport %d not announced (%d)", (int)event.transport, result);
+	token_module_complete(exchange);
+}
+
+/**
+ * @brief Answer the command that waited for the user, and end its exchange.
+ *
+ * A confirmed command runs, unless its transport gave it up meanwhile. Any other outcome ends it
+ * with "security-related issue", without running it.
+ *
+ * @param confirmed The user confirmed the command.
+ */
+static void token_module_finish_presence(bool confirmed)
+{
+	struct token_module_exchange *exchange = &token_module_exchange;
+	struct token_module_session *session = &token_module_sessions[exchange->transport];
+	struct token_openpgp_response response = {
+		.data = token_apdu_response_buffer(&session->apdu),
+		.size = TOKEN_APDU_DATA_SIZE_MAX,
+		.status_word = TOKEN_APDU_STATUS_SECURITY_ISSUE,
+	};
+
+	token_module_presence.pending = false;
+	token_module_announce(APPLICATION_CONFIRMATION_REQUEST_NONE);
+
+	if (confirmed && (atomic_get(&exchange->state) == TOKEN_MODULE_EXCHANGE_RUNNING)) {
+		token_openpgp_handle_confirmed(&session->openpgp, &token_module_presence.command,
+					       &response);
+		token_module_apply_health(response.health);
 	}
+
+	token_module_respond(session, exchange, &token_module_presence.command,
+			     response.status_word, response.length);
+	(void)memset(&token_module_presence.command, 0, sizeof(token_module_presence.command));
+	token_module_complete(exchange);
 }
 
 /**
@@ -471,6 +599,12 @@ static void token_module_on_release(struct module_runtime_work *work)
 {
 	struct token_module_session *session =
 		CONTAINER_OF(work, struct token_module_session, release_work);
+
+	if (token_module_presence.pending &&
+	    (token_module_exchange.transport == session->transport)) {
+		LOG_INF("User presence withdrawn: the transport gave the command up");
+		token_module_finish_presence(false);
+	}
 
 	token_module_set_session(session, false);
 	LOG_DBG("Session %d released", (int)session->transport);
@@ -518,8 +652,9 @@ static void token_module_finish_setup(void)
 /**
  * @brief Follow the lifecycle state of the application: the token is available in Run only.
  *
- * Leaving Run closes every session, cancels a setup that waits for the user, and drops the copy
- * of the OpenPGP area. Each change is published on token_state_channel.
+ * Leaving Run ends a command that waits for the user with "security-related issue", closes every
+ * session, cancels a setup that waits for the user, and drops the copy of the OpenPGP area. Each
+ * change is published on token_state_channel.
  *
  * @param message State of the application.
  */
@@ -534,6 +669,9 @@ static void token_module_on_application_state(const struct application_state_mes
 
 	atomic_set(&token_module_available, available ? 1 : 0);
 	if (!available) {
+		if (token_module_presence.pending) {
+			token_module_finish_presence(false);
+		}
 		for (size_t index = 0; index < ARRAY_SIZE(token_module_sessions); index++) {
 			token_module_set_session(&token_module_sessions[index], false);
 		}
@@ -551,19 +689,37 @@ static void token_module_on_application_state(const struct application_state_mes
 }
 
 /**
- * @brief Handle an event of the application: the outcome of the setup that waits for the user.
+ * @brief Apply the outcome of the confirmation of the command that waits for the user.
  *
- * @param message Event of application_event_channel.
+ * @param type Outcome.
  */
-static void token_module_on_application_event(const struct application_event_message *message)
+static void token_module_on_presence_outcome(enum application_event_type type)
 {
-	if (!token_module_setup.pending ||
-	    (message->confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_TOKEN) ||
-	    (message->confirmation_request != APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP)) {
-		return;
+	switch (type) {
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED:
+		LOG_INF("User presence confirmed");
+		token_module_finish_presence(true);
+		break;
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED:
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_TIMED_OUT:
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED:
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY:
+		LOG_INF("User presence not confirmed (%d)", (int)type);
+		token_module_finish_presence(false);
+		break;
+	default:
+		break;
 	}
+}
 
-	switch (message->type) {
+/**
+ * @brief Apply the outcome of the confirmation of the setup that waits for the user.
+ *
+ * @param type Outcome.
+ */
+static void token_module_on_setup_outcome(enum application_event_type type)
+{
+	switch (type) {
 	case APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED:
 		token_module_finish_setup();
 		break;
@@ -585,6 +741,29 @@ static void token_module_on_application_event(const struct application_event_mes
 		break;
 	default:
 		break;
+	}
+}
+
+/**
+ * @brief Handle an event of the application: the outcome of the command or of the setup that
+ * waits for the user.
+ *
+ * @param message Event of application_event_channel.
+ */
+static void token_module_on_application_event(const struct application_event_message *message)
+{
+	if (message->confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_TOKEN) {
+		return;
+	}
+
+	if (token_module_presence.pending &&
+	    (message->confirmation_request == APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE)) {
+		token_module_on_presence_outcome(message->type);
+	} else if (token_module_setup.pending && (message->confirmation_request ==
+						  APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP)) {
+		token_module_on_setup_outcome(message->type);
+	} else {
+		/* An outcome of a request already ended. */
 	}
 }
 

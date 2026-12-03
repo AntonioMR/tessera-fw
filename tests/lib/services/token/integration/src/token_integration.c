@@ -198,16 +198,35 @@ bool token_integration_wait_for_health(bool healthy)
 	return false;
 }
 
-void token_integration_publish_outcome(enum application_event_type type)
+/**
+ * @brief Publish the outcome of a request of the token, as the application does.
+ *
+ * @param request Request.
+ * @param type Outcome.
+ */
+static void token_integration_publish_request_outcome(enum application_confirmation_request request,
+						      enum application_event_type type)
 {
 	const struct application_event_message message = {
 		.type = type,
 		.confirmation_requester = APPLICATION_CONFIRMATION_REQUESTER_TOKEN,
-		.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP,
+		.confirmation_request = request,
 	};
 
 	zassert_ok(zbus_chan_pub(&application_event_channel, &message,
 				 TOKEN_INTEGRATION_CHANNEL_TIMEOUT));
+}
+
+void token_integration_publish_outcome(enum application_event_type type)
+{
+	token_integration_publish_request_outcome(APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP,
+						  type);
+}
+
+void token_integration_publish_presence_outcome(enum application_event_type type)
+{
+	token_integration_publish_request_outcome(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE,
+						  type);
 }
 
 /**

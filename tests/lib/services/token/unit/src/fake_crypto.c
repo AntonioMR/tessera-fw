@@ -26,6 +26,9 @@
 /* Size of the nonce of AES-GCM in a symmetric key slot. */
 #define FAKE_CRYPTO_GCM_NONCE_SIZE 12U
 
+/* Longest hash that a key of the secure element signs, as the interface says. */
+#define FAKE_CRYPTO_HASH_SIZE_MAX 64U
+
 struct fake_crypto fake_crypto;
 
 /**
@@ -284,7 +287,11 @@ psa_status_t tessera_crypto_import_key(const psa_key_attributes_t *attributes, c
 	psa_status_t status;
 
 	if (psa_get_key_lifetime(attributes) != TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120) {
-		return psa_import_key(attributes, data, data_length, key);
+		status = psa_import_key(attributes, data, data_length, key);
+		if (status == PSA_SUCCESS) {
+			fake_crypto.local_keys++;
+		}
+		return status;
 	}
 
 	status = fake_crypto_call(FAKE_CRYPTO_CALL_IMPORT, id, data_length, 0U);
@@ -374,7 +381,11 @@ psa_status_t tessera_crypto_destroy_key(psa_key_id_t key)
 	psa_status_t status;
 
 	if (!fake_crypto_is_secure_element_key(key)) {
-		return psa_destroy_key(key);
+		status = psa_destroy_key(key);
+		if (status == PSA_SUCCESS) {
+			fake_crypto.local_keys--;
+		}
+		return status;
 	}
 
 	status = fake_crypto_call(FAKE_CRYPTO_CALL_DESTROY, key, 0U, 0U);
@@ -550,4 +561,60 @@ psa_status_t tessera_crypto_hash_compute(psa_algorithm_t alg, const uint8_t *inp
 					 size_t *hash_length)
 {
 	return psa_hash_compute(alg, input, input_length, hash, hash_size, hash_length);
+}
+
+psa_status_t tessera_crypto_sign_hash(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *hash,
+				      size_t hash_length, uint8_t *signature, size_t signature_size,
+				      size_t *signature_length)
+{
+	const struct fake_crypto_slot *slot;
+	psa_algorithm_t hash_alg;
+	psa_status_t status;
+
+	if (!fake_crypto_is_secure_element_key(key)) {
+		return psa_sign_hash(key, alg, hash, hash_length, signature, signature_size,
+				     signature_length);
+	}
+
+	status = fake_crypto_call(FAKE_CRYPTO_CALL_SIGN, key, hash_length, 0U);
+	slot = fake_crypto_private_slot(key);
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+	if (slot == NULL) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+	if (!fake_crypto.paired) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+	if (!slot->present) {
+		return PSA_ERROR_INVALID_HANDLE;
+	}
+
+	/* The rules of the interface for the keys of the secure element: randomized ECDSA. */
+	if (!PSA_ALG_IS_RANDOMIZED_ECDSA(alg)) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
+	hash_alg = PSA_ALG_SIGN_GET_HASH(alg);
+	if ((hash_alg == PSA_ALG_ANY_HASH) || (hash == NULL) || (hash_length == 0U) ||
+	    (hash_length > FAKE_CRYPTO_HASH_SIZE_MAX) ||
+	    ((hash_alg != PSA_ALG_NONE) && (hash_length != PSA_HASH_LENGTH(hash_alg)))) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+
+	return psa_sign_hash(slot->key, alg, hash, hash_length, signature, signature_size,
+			     signature_length);
+}
+
+psa_status_t tessera_crypto_raw_key_agreement(psa_algorithm_t alg, psa_key_id_t private_key,
+					      const uint8_t *peer_key, size_t peer_key_length,
+					      uint8_t *output, size_t output_size,
+					      size_t *output_length)
+{
+	if (fake_crypto_is_secure_element_key(private_key)) {
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+
+	return psa_raw_key_agreement(alg, private_key, peer_key, peer_key_length, output,
+				     output_size, output_length);
 }

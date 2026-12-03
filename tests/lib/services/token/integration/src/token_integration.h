@@ -96,6 +96,13 @@ bool token_integration_wait_for_health(bool healthy);
 void token_integration_publish_outcome(enum application_event_type type);
 
 /**
+ * @brief Publish the outcome of the user presence of a command, as the application does.
+ *
+ * @param type Outcome.
+ */
+void token_integration_publish_presence_outcome(enum application_event_type type);
+
+/**
  * @brief Give the token a new secure element, in its factory state, and the application in Run.
  *
  * @param paired The unit is paired with it: host keys in it and in the provisioning data.

@@ -91,6 +91,9 @@
 /** Status word: memory failure, the secure element did not store the data. */
 #define TOKEN_APDU_STATUS_MEMORY_FAILURE 0x6581U
 
+/** Status word: security-related issue, the user did not confirm the command on the button. */
+#define TOKEN_APDU_STATUS_SECURITY_ISSUE 0x6600U
+
 /** Status word: wrong length. */
 #define TOKEN_APDU_STATUS_WRONG_LENGTH 0x6700U
 

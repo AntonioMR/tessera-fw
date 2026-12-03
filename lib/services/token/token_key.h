@@ -19,6 +19,9 @@
  *   element. The key reference and the algorithm attributes of the key are its additional data.
  * - **Key information.** The header of the area tells which keys exist, generated or imported.
  *   A key is written first and announced last; it is withdrawn first and erased last.
+ * - **Use.** The signature and authentication keys sign a hash with ECDSA in the secure element.
+ *   The decryption key computes an ECDH shared secret on the local engine, as a volatile key that
+ *   lives for this one agreement.
  *
  * Errors: those of token_store.h, with -EPERM for a generation or an import in the factory state
  * too; -ENOENT for a key that does not exist; -EINVAL for key material that the curve does not
@@ -47,6 +50,18 @@
 
 /** Key reference of the decryption key, first byte of the additional data of its wrapping. */
 #define TOKEN_KEY_REFERENCE_DECRYPTION 2U
+
+/** Longest hash that the keys of the secure element sign: SHA-512. */
+#define TOKEN_KEY_HASH_SIZE_MAX 64U
+
+/** Longest signature: r and s on NIST P-521. */
+#define TOKEN_KEY_SIGNATURE_SIZE_MAX (2U * TOKEN_AREA_PRIVATE_KEY_SIZE_MAX)
+
+/** Longest ECDH shared secret: the x coordinate on NIST P-521. */
+#define TOKEN_KEY_SHARED_SECRET_SIZE_MAX TOKEN_AREA_PRIVATE_KEY_SIZE_MAX
+
+/** Largest value of the signature counter (3 bytes), where it stays. */
+#define TOKEN_KEY_SIGNATURE_COUNTER_MAX 0xFFFFFFU
 
 /** A key of the card, in the order of the key references minus 1. */
 enum token_key {
@@ -149,5 +164,47 @@ int token_key_delete(enum token_key key);
  *         erases the private key after its use.
  */
 int token_key_unwrap_decryption(uint8_t *private_key, size_t size, size_t *length);
+
+/**
+ * @brief Sign a hash with the signature or the authentication key, in the secure element.
+ *
+ * Randomized ECDSA: a hash longer than the curve is truncated to it, as ECDSA does. Signing with
+ * the signature key counts the signature first, so that a power loss never leaves a signature that
+ * the counter misses. The counter stays at TOKEN_KEY_SIGNATURE_COUNTER_MAX once there.
+ *
+ * @param key TOKEN_KEY_SIGNATURE or TOKEN_KEY_AUTHENTICATION.
+ * @param hash Hash.
+ * @param hash_length Length of the hash, 1 to TOKEN_KEY_HASH_SIZE_MAX.
+ * @param[out] signature r and s, each of the size of the curve.
+ * @param size Size of the buffer: TOKEN_KEY_SIGNATURE_SIZE_MAX holds every signature.
+ * @param[out] length Length of the signature.
+ *
+ * @return 0, -EINVAL for the decryption key or a hash of another length, -ENOENT for a key that
+ *         does not exist, or an error of the top of this file: -ENOSPC when the counter is not
+ *         stored, and nothing is signed.
+ */
+int token_key_sign(enum token_key key, const uint8_t *hash, size_t hash_length, uint8_t *signature,
+		   size_t size, size_t *length);
+
+/**
+ * @brief Compute the ECDH shared secret of the decryption key and a public key of the peer.
+ *
+ * The private key is decrypted by the wrapping key, imported into the local engine as a volatile
+ * key for this one agreement, then destroyed; its copy is erased.
+ *
+ * @param peer_key Public key of the peer: 04, X and Y on the NIST curves, the 32 bytes of the key
+ *                 on Curve25519.
+ * @param peer_length Length of the public key of the peer.
+ * @param[out] secret Shared secret: the x coordinate on the NIST curves, the secret of X25519 on
+ *             Curve25519.
+ * @param size Size of the buffer: TOKEN_KEY_SHARED_SECRET_SIZE_MAX holds every secret.
+ * @param[out] length Length of the shared secret.
+ *
+ * @return 0, -ENOENT without a decryption key, -EINVAL for a public key of another length or not
+ *         on the curve, or an error of the top of this file: the buffer of the secret is then
+ *         erased and the length is 0. The caller erases the secret after its use.
+ */
+int token_key_agree(const uint8_t *peer_key, size_t peer_length, uint8_t *secret, size_t size,
+		    size_t *length);
 
 #endif /* TESSERA_TOKEN_KEY_H_ */

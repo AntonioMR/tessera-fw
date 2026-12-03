@@ -9,8 +9,9 @@
  * @ingroup token
  * @brief Token service: the commands of the keys of the OpenPGP application.
  *
- * GENERATE ASYMMETRIC KEY PAIR, the key import, PUT DATA of the algorithm attributes and GET
- * CHALLENGE. See token_openpgp_internal.h. Runs on the queue of the token only.
+ * GENERATE ASYMMETRIC KEY PAIR, the key import, PUT DATA of the algorithm attributes, GET
+ * CHALLENGE, and the commands that use the keys: PSO:COMPUTE DIGITAL SIGNATURE, PSO:DECIPHER and
+ * INTERNAL AUTHENTICATE. See token_openpgp_internal.h. Runs on the queue of the token only.
  */
 
 #include <errno.h>
@@ -94,6 +95,15 @@
 
 /** Longest GET CHALLENGE: the largest Ne of a short APDU but 256. */
 #define TOKEN_OPENPGP_KEY_CHALLENGE_SIZE_MAX 255U
+
+/** Tag of the cipher DO of PSO:DECIPHER. */
+#define TOKEN_OPENPGP_KEY_TAG_CIPHER 0xA6U
+
+/** First byte of the PW status bytes: PW1 (81) stays verified for several signatures. */
+#define TOKEN_OPENPGP_KEY_SEVERAL_SIGNATURES 0x01U
+
+/** User interaction flag of a key: off, the factory value. */
+#define TOKEN_OPENPGP_KEY_USER_INTERACTION_OFF 0x00U
 
 BUILD_ASSERT((TOKEN_OPENPGP_KEY_TWO_BYTES + 1U + TOKEN_AREA_PUBLIC_KEY_SIZE_MAX) <= UINT8_MAX,
 	     "The length of the public key template fits in one byte after 81");
@@ -577,4 +587,231 @@ uint16_t token_openpgp_get_challenge(const struct token_apdu_command *command,
 	response->length = command->expected_length;
 
 	return TOKEN_APDU_STATUS_SUCCESS;
+}
+
+/**
+ * @brief The last checks before the use of a key: the key exists, and the user confirmed the
+ * command when the user interaction flag of the key is on.
+ *
+ * @param area Area of an operational card.
+ * @param key Key.
+ * @param confirmed The user confirmed the command.
+ * @param response Response of the command: waits_for_user when the user must confirm first.
+ * @param[out] status_word Status word that ends the command: data not found without the key. Not
+ *             written when the command waits for the user.
+ *
+ * @return true if the key may be used now.
+ */
+static bool token_openpgp_key_is_ready(const uint8_t *area, enum token_key key, bool confirmed,
+				       struct token_openpgp_response *response,
+				       uint16_t *status_word)
+{
+	if (area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_KEY_INFORMATION_OFFSET + (size_t)key] ==
+	    TOKEN_AREA_KEY_ABSENT) {
+		*status_word = TOKEN_APDU_STATUS_DATA_NOT_FOUND;
+		return false;
+	}
+
+	if (!confirmed &&
+	    (area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_USER_INTERACTION_OFFSET + (size_t)key] !=
+	     TOKEN_OPENPGP_KEY_USER_INTERACTION_OFF)) {
+		response->waits_for_user = true;
+		return false;
+	}
+
+	return true;
+}
+
+/**
+ * @brief Sign the hash of the data field with the signature or the authentication key.
+ *
+ * @param session Application of the session: PW1 (81) is no longer verified after a signature
+ *                with the signature key, unless the first byte of the PW status bytes is 01.
+ * @param key TOKEN_KEY_SIGNATURE or TOKEN_KEY_AUTHENTICATION.
+ * @param verified The PIN that the command needs is verified.
+ * @param command The command, with the hash in its data field.
+ * @param confirmed The user confirmed the command.
+ * @param response Response of the command: r and s, or waits_for_user.
+ *
+ * @return Status word.
+ */
+static uint16_t token_openpgp_key_sign_hash(struct token_openpgp_session *session,
+					    enum token_key key, bool verified,
+					    const struct token_apdu_command *command,
+					    bool confirmed, struct token_openpgp_response *response)
+{
+	uint16_t status_word = TOKEN_APDU_STATUS_SUCCESS;
+	const uint8_t *area;
+	size_t length = 0U;
+	int result;
+
+	area = token_openpgp_operational_area(response, &status_word);
+	if (area == NULL) {
+		return status_word;
+	}
+
+	if (!verified) {
+		return TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED;
+	}
+
+	if ((command->data_length < TOKEN_OPENPGP_HASH_SIZE_MIN) ||
+	    (command->data_length > TOKEN_KEY_HASH_SIZE_MAX)) {
+		return TOKEN_APDU_STATUS_WRONG_LENGTH;
+	}
+
+	if (!token_openpgp_key_is_ready(area, key, confirmed, response, &status_word)) {
+		return status_word;
+	}
+
+	/* PW1 (81) is used up by the signature that the card tries now. */
+	if ((key == TOKEN_KEY_SIGNATURE) &&
+	    (area[TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_PW_STATUS_OFFSET] !=
+	     TOKEN_OPENPGP_KEY_SEVERAL_SIGNATURES)) {
+		session->user_pin_signature_verified = false;
+	}
+
+	result = token_openpgp_track(response,
+				     token_key_sign(key, command->data, command->data_length,
+						    response->data, response->size, &length));
+	if (result != 0) {
+		return token_openpgp_error_status_word(result);
+	}
+
+	response->length = length;
+
+	return TOKEN_APDU_STATUS_SUCCESS;
+}
+
+/**
+ * @brief PSO:DECIPHER: the ECDH shared secret of the decryption key and the public key of the
+ * cipher DO A6 7F49 86.
+ *
+ * @param session Application of the session.
+ * @param command The command, with the cipher DO in its data field.
+ * @param confirmed The user confirmed the command.
+ * @param response Response of the command: the shared secret, or waits_for_user.
+ *
+ * @return Status word.
+ */
+static uint16_t token_openpgp_key_decipher(const struct token_openpgp_session *session,
+					   const struct token_apdu_command *command, bool confirmed,
+					   struct token_openpgp_response *response)
+{
+	struct token_openpgp_key_reader reader = {command->data, command->data_length, 0U};
+	struct token_openpgp_key_reader template_reader;
+	struct token_openpgp_key_reader cipher_reader;
+	uint16_t status_word = TOKEN_APDU_STATUS_SUCCESS;
+	const uint8_t *template_value = NULL;
+	const uint8_t *cipher_value = NULL;
+	const uint8_t *point = NULL;
+	size_t template_length = 0U;
+	size_t cipher_length = 0U;
+	size_t point_length = 0U;
+	const uint8_t *area;
+	size_t length = 0U;
+	int result;
+
+	area = token_openpgp_operational_area(response, &status_word);
+	if (area == NULL) {
+		return status_word;
+	}
+
+	if (!session->user_pin_verified) {
+		return TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED;
+	}
+
+	if (!token_openpgp_key_read_value(&reader, TOKEN_OPENPGP_KEY_TAG_CIPHER, &cipher_value,
+					  &cipher_length) ||
+	    (reader.offset != reader.length)) {
+		return TOKEN_APDU_STATUS_WRONG_DATA;
+	}
+
+	cipher_reader = (struct token_openpgp_key_reader){cipher_value, cipher_length, 0U};
+	if (!token_openpgp_key_read_value(&cipher_reader, TOKEN_OPENPGP_KEY_TAG_PUBLIC_KEY_TEMPLATE,
+					  &template_value, &template_length) ||
+	    (cipher_reader.offset != cipher_reader.length)) {
+		return TOKEN_APDU_STATUS_WRONG_DATA;
+	}
+
+	template_reader = (struct token_openpgp_key_reader){template_value, template_length, 0U};
+	if (!token_openpgp_key_read_value(&template_reader, TOKEN_OPENPGP_KEY_TAG_POINT, &point,
+					  &point_length) ||
+	    (template_reader.offset != template_reader.length)) {
+		return TOKEN_APDU_STATUS_WRONG_DATA;
+	}
+
+	if (!token_openpgp_key_is_ready(area, TOKEN_KEY_DECRYPTION, confirmed, response,
+					&status_word)) {
+		return status_word;
+	}
+
+	result = token_openpgp_track(response, token_key_agree(point, point_length, response->data,
+							       response->size, &length));
+	if (result != 0) {
+		return token_openpgp_error_status_word(result);
+	}
+
+	response->length = length;
+
+	return TOKEN_APDU_STATUS_SUCCESS;
+}
+
+/**
+ * @brief PERFORM SECURITY OPERATION: COMPUTE DIGITAL SIGNATURE (P1 P2 9E9A) after PW1 (81), or
+ * DECIPHER (P1 P2 8086) after PW1 (82).
+ *
+ * The signature takes a hash of TOKEN_OPENPGP_HASH_SIZE_MIN to TOKEN_KEY_HASH_SIZE_MAX bytes and
+ * answers r and s; it ends the verification of PW1 (81) unless the first byte of the PW status
+ * bytes is 01. The decipher takes the cipher DO A6 7F49 86 with the public key of the peer, and
+ * answers the ECDH shared secret.
+ *
+ * @param session Application of the session.
+ * @param command PERFORM SECURITY OPERATION.
+ * @param confirmed The user confirmed the command: it runs whatever its user interaction flag.
+ * @param response Response of the command: waits_for_user when the user must confirm first.
+ *
+ * @return Status word.
+ */
+uint16_t token_openpgp_perform_security_operation(struct token_openpgp_session *session,
+						  const struct token_apdu_command *command,
+						  bool confirmed,
+						  struct token_openpgp_response *response)
+{
+	switch ((uint16_t)(((uint16_t)command->parameter_1 << TOKEN_OPENPGP_KEY_BITS_PER_BYTE) |
+			   command->parameter_2)) {
+	case TOKEN_OPENPGP_PSO_COMPUTE_DIGITAL_SIGNATURE:
+		return token_openpgp_key_sign_hash(session, TOKEN_KEY_SIGNATURE,
+						   session->user_pin_signature_verified, command,
+						   confirmed, response);
+	case TOKEN_OPENPGP_PSO_DECIPHER:
+		return token_openpgp_key_decipher(session, command, confirmed, response);
+	default:
+		return TOKEN_APDU_STATUS_WRONG_PARAMETERS;
+	}
+}
+
+/**
+ * @brief INTERNAL AUTHENTICATE: sign a hash with the authentication key, after PW1 (82).
+ *
+ * The hash has TOKEN_OPENPGP_HASH_SIZE_MIN to TOKEN_KEY_HASH_SIZE_MAX bytes; the answer is r and s.
+ *
+ * @param session Application of the session.
+ * @param command INTERNAL AUTHENTICATE, P1 P2 0000.
+ * @param confirmed The user confirmed the command: it runs whatever its user interaction flag.
+ * @param response Response of the command: waits_for_user when the user must confirm first.
+ *
+ * @return Status word.
+ */
+uint16_t token_openpgp_internal_authenticate(struct token_openpgp_session *session,
+					     const struct token_apdu_command *command,
+					     bool confirmed,
+					     struct token_openpgp_response *response)
+{
+	if ((command->parameter_1 != 0U) || (command->parameter_2 != 0U)) {
+		return TOKEN_APDU_STATUS_WRONG_PARAMETERS;
+	}
+
+	return token_openpgp_key_sign_hash(session, TOKEN_KEY_AUTHENTICATION,
+					   session->user_pin_verified, command, confirmed,
+					   response);
 }

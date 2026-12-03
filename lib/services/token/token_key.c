@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
 #include <psa/crypto.h>
@@ -752,4 +753,150 @@ int token_key_unwrap_decryption(uint8_t *private_key, size_t size, size_t *lengt
 	}
 
 	return token_crypto_error(status);
+}
+
+/**
+ * @brief Count a signature: the signature counter plus one, unless it is at its largest value.
+ *
+ * @return 0, or an error of token_store.h.
+ */
+static int token_key_count_signature(void)
+{
+	const size_t offset = TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_SIGNATURE_COUNTER_OFFSET;
+	const uint32_t count = sys_get_be24(&token_store_area()[offset]);
+	uint8_t next[TOKEN_AREA_SIGNATURE_COUNTER_SIZE];
+
+	if (count >= TOKEN_KEY_SIGNATURE_COUNTER_MAX) {
+		return 0;
+	}
+
+	sys_put_be24(count + 1U, next);
+
+	return token_store_update(offset, next, sizeof(next));
+}
+
+/**
+ * @brief Sign a hash with the signature or the authentication key, in the secure element.
+ *
+ * Randomized ECDSA: a hash longer than the curve is truncated to it, as ECDSA does. Signing with
+ * the signature key counts the signature first, so that a power loss never leaves a signature that
+ * the counter misses. The counter stays at TOKEN_KEY_SIGNATURE_COUNTER_MAX once there.
+ *
+ * @param key TOKEN_KEY_SIGNATURE or TOKEN_KEY_AUTHENTICATION.
+ * @param hash Hash.
+ * @param hash_length Length of the hash, 1 to TOKEN_KEY_HASH_SIZE_MAX.
+ * @param[out] signature r and s, each of the size of the curve.
+ * @param size Size of the buffer: TOKEN_KEY_SIGNATURE_SIZE_MAX holds every signature.
+ * @param[out] length Length of the signature.
+ *
+ * @return 0, -EINVAL for the decryption key or a hash of another length, -ENOENT for a key that
+ *         does not exist, or an error of the top of this file: -ENOSPC when the counter is not
+ *         stored, and nothing is signed.
+ */
+int token_key_sign(enum token_key key, const uint8_t *hash, size_t hash_length, uint8_t *signature,
+		   size_t size, size_t *length)
+{
+	psa_status_t status;
+	int result;
+
+	*length = 0U;
+
+	if (((key != TOKEN_KEY_SIGNATURE) && (key != TOKEN_KEY_AUTHENTICATION)) || (hash == NULL) ||
+	    (hash_length == 0U) || (hash_length > TOKEN_KEY_HASH_SIZE_MAX)) {
+		return -EINVAL;
+	}
+
+	result = token_key_load(-ENOENT);
+	if (result != 0) {
+		return result;
+	}
+
+	if (token_key_information(key) == TOKEN_AREA_KEY_ABSENT) {
+		return -ENOENT;
+	}
+
+	if (key == TOKEN_KEY_SIGNATURE) {
+		result = token_key_count_signature();
+		if (result != 0) {
+			return result;
+		}
+	}
+
+	status = tessera_crypto_sign_hash(token_key_secure_element_id(key), PSA_ALG_ECDSA_ANY, hash,
+					  hash_length, signature, size, length);
+
+	return (status == PSA_ERROR_INVALID_HANDLE) ? -ENOENT : token_crypto_error(status);
+}
+
+/**
+ * @brief Compute the ECDH shared secret of the decryption key and a public key of the peer.
+ *
+ * The private key is decrypted by the wrapping key, imported into the local engine as a volatile
+ * key for this one agreement, then destroyed; its copy is erased.
+ *
+ * @param peer_key Public key of the peer: 04, X and Y on the NIST curves, the 32 bytes of the key
+ *                 on Curve25519.
+ * @param peer_length Length of the public key of the peer.
+ * @param[out] secret Shared secret: the x coordinate on the NIST curves, the secret of X25519 on
+ *             Curve25519.
+ * @param size Size of the buffer: TOKEN_KEY_SHARED_SECRET_SIZE_MAX holds every secret.
+ * @param[out] length Length of the shared secret.
+ *
+ * @return 0, -ENOENT without a decryption key, -EINVAL for a public key of another length or not
+ *         on the curve, or an error of the top of this file: the buffer of the secret is then
+ *         erased and the length is 0. The caller erases the secret after its use.
+ */
+int token_key_agree(const uint8_t *peer_key, size_t peer_length, uint8_t *secret, size_t size,
+		    size_t *length)
+{
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	uint8_t private_key[TOKEN_AREA_PRIVATE_KEY_SIZE_MAX];
+	const struct token_key_curve *curve;
+	psa_key_id_t local = PSA_KEY_ID_NULL;
+	size_t private_length = 0U;
+	psa_status_t status;
+	int result;
+
+	*length = 0U;
+
+	result = token_key_load(-ENOENT);
+	if (result != 0) {
+		return result;
+	}
+
+	if (token_key_information(TOKEN_KEY_DECRYPTION) == TOKEN_AREA_KEY_ABSENT) {
+		return -ENOENT;
+	}
+
+	/* A point of another curve is refused before the secure element decrypts the key. */
+	curve = token_key_curve(TOKEN_KEY_DECRYPTION);
+	if ((peer_key == NULL) || (peer_length != curve->public_size)) {
+		return -EINVAL;
+	}
+
+	result = token_key_unwrap_decryption(private_key, sizeof(private_key), &private_length);
+	if (result == 0) {
+		psa_set_key_type(&attributes, curve->type);
+		psa_set_key_bits(&attributes, curve->bits);
+		psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DERIVE);
+		psa_set_key_algorithm(&attributes, PSA_ALG_ECDH);
+		status =
+			tessera_crypto_import_key(&attributes, private_key, private_length, &local);
+		if (status == PSA_SUCCESS) {
+			status = tessera_crypto_raw_key_agreement(
+				PSA_ALG_ECDH, local, peer_key, peer_length, secret, size, length);
+			(void)tessera_crypto_destroy_key(local);
+		}
+		result = (status == PSA_ERROR_INVALID_ARGUMENT) ? -EINVAL
+								: token_crypto_error(status);
+	}
+	token_key_erase(private_key, sizeof(private_key));
+
+	if (result != 0) {
+		/* PSA may fill the buffer on a failure: no part of a secret is left there. */
+		token_key_erase(secret, MIN(size, TOKEN_KEY_SHARED_SECRET_SIZE_MAX));
+		*length = 0U;
+	}
+
+	return result;
 }

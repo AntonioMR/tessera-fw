@@ -25,6 +25,12 @@
  *   and of the cardholder certificates, whose occurrence SELECT DATA and GET NEXT DATA choose.
  * - **Keys.** GENERATE ASYMMETRIC KEY PAIR, the import of the decryption key, and PUT DATA of the
  *   algorithm attributes, of token_key.h. GET CHALLENGE gives random bytes.
+ * - **Use of the keys.** PSO:COMPUTE DIGITAL SIGNATURE after PW1 (81), INTERNAL AUTHENTICATE and
+ *   PSO:DECIPHER after PW1 (82). PW1 (81) lasts for one signature unless the first byte of the PW
+ *   status bytes is 01.
+ * - **User interaction.** With the user interaction flag of its key on, such a command waits for
+ *   a confirmation of the user after its checks: token_openpgp_handle() runs nothing and sets
+ *   waits_for_user, and token_openpgp_handle_confirmed() runs the command once the user confirms.
  * - **Verified PINs.** Each session keeps its own: PW1 for a signature (81), PW1 for the other
  *   commands (82), PW3 (83). VERIFY with P1 FF and the end of the session clear them.
  * - **Health.** Each response tells whether the secure element worked or failed for the command,
@@ -87,6 +93,21 @@
 
 /** Instruction GET CHALLENGE. */
 #define TOKEN_OPENPGP_INSTRUCTION_GET_CHALLENGE 0x84U
+
+/** Instruction PERFORM SECURITY OPERATION (PSO). */
+#define TOKEN_OPENPGP_INSTRUCTION_PERFORM_SECURITY_OPERATION 0x2AU
+
+/** Instruction INTERNAL AUTHENTICATE. */
+#define TOKEN_OPENPGP_INSTRUCTION_INTERNAL_AUTHENTICATE 0x88U
+
+/** P1 P2 of PSO: COMPUTE DIGITAL SIGNATURE, a hash in, a signature out. */
+#define TOKEN_OPENPGP_PSO_COMPUTE_DIGITAL_SIGNATURE 0x9E9AU
+
+/** P1 P2 of PSO: DECIPHER, a cipher DO in, a shared secret out. */
+#define TOKEN_OPENPGP_PSO_DECIPHER 0x8086U
+
+/** Shortest hash of a signature or an authentication: SHA-224. */
+#define TOKEN_OPENPGP_HASH_SIZE_MIN 28U
 
 /** P1 of GENERATE ASYMMETRIC KEY PAIR: generate a key, which replaces the key that existed. */
 #define TOKEN_OPENPGP_GENERATE_NEW 0x80U
@@ -172,6 +193,11 @@ struct token_openpgp_response {
 	uint16_t status_word;
 	/** Health of the secure element seen by the command. */
 	enum token_openpgp_health health;
+	/**
+	 * The command waits for a confirmation of the user: nothing ran, and there is no status
+	 * word. token_openpgp_handle_confirmed() runs it once the user confirms.
+	 */
+	bool waits_for_user;
 };
 
 /**
@@ -231,10 +257,24 @@ void token_openpgp_reset(struct token_openpgp_session *session);
  *
  * @param session Application of the session.
  * @param command The command.
- * @param[in,out] response Buffer of the response, then its length, status word and health.
+ * @param[in,out] response Buffer of the response, then its length, status word and health, or
+ *                waits_for_user.
  */
 void token_openpgp_handle(struct token_openpgp_session *session,
 			  const struct token_apdu_command *command,
 			  struct token_openpgp_response *response);
+
+/**
+ * @brief Run the command that waited for the user, who confirmed it.
+ *
+ * The command goes through its checks again, then runs without waiting.
+ *
+ * @param session Application of the session.
+ * @param command The command given to token_openpgp_handle(), with its data.
+ * @param[in,out] response Buffer of the response, then its length, status word and health.
+ */
+void token_openpgp_handle_confirmed(struct token_openpgp_session *session,
+				    const struct token_apdu_command *command,
+				    struct token_openpgp_response *response);
 
 #endif /* TESSERA_TOKEN_OPENPGP_H_ */

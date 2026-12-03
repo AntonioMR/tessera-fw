@@ -10,12 +10,14 @@
  * @brief Token service, internal to the OpenPGP application: what its source files share.
  *
  * token_openpgp.c holds the dispatcher, the selection and the PIN commands; token_openpgp_data.c
- * holds the commands of the data objects; token_openpgp_key.c holds the commands of the keys.
+ * holds the commands of the data objects; token_openpgp_key.c holds the commands of the keys and
+ * of their use.
  */
 
 #ifndef TESSERA_TOKEN_OPENPGP_INTERNAL_H_
 #define TESSERA_TOKEN_OPENPGP_INTERNAL_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -202,5 +204,43 @@ uint16_t token_openpgp_put_attributes(const struct token_openpgp_session *sessio
  */
 uint16_t token_openpgp_get_challenge(const struct token_apdu_command *command,
 				     struct token_openpgp_response *response);
+
+/**
+ * @brief PERFORM SECURITY OPERATION: COMPUTE DIGITAL SIGNATURE (P1 P2 9E9A) after PW1 (81), or
+ * DECIPHER (P1 P2 8086) after PW1 (82).
+ *
+ * The signature takes a hash of TOKEN_OPENPGP_HASH_SIZE_MIN to TOKEN_KEY_HASH_SIZE_MAX bytes and
+ * answers r and s; it ends the verification of PW1 (81) unless the first byte of the PW status
+ * bytes is 01. The decipher takes the cipher DO A6 7F49 86 with the public key of the peer, and
+ * answers the ECDH shared secret.
+ *
+ * @param session Application of the session.
+ * @param command PERFORM SECURITY OPERATION.
+ * @param confirmed The user confirmed the command: it runs whatever its user interaction flag.
+ * @param response Response of the command: waits_for_user when the user must confirm first.
+ *
+ * @return Status word.
+ */
+uint16_t token_openpgp_perform_security_operation(struct token_openpgp_session *session,
+						  const struct token_apdu_command *command,
+						  bool confirmed,
+						  struct token_openpgp_response *response);
+
+/**
+ * @brief INTERNAL AUTHENTICATE: sign a hash with the authentication key, after PW1 (82).
+ *
+ * The hash has TOKEN_OPENPGP_HASH_SIZE_MIN to TOKEN_KEY_HASH_SIZE_MAX bytes; the answer is r and s.
+ *
+ * @param session Application of the session.
+ * @param command INTERNAL AUTHENTICATE, P1 P2 0000.
+ * @param confirmed The user confirmed the command: it runs whatever its user interaction flag.
+ * @param response Response of the command: waits_for_user when the user must confirm first.
+ *
+ * @return Status word.
+ */
+uint16_t token_openpgp_internal_authenticate(struct token_openpgp_session *session,
+					     const struct token_apdu_command *command,
+					     bool confirmed,
+					     struct token_openpgp_response *response);
 
 #endif /* TESSERA_TOKEN_OPENPGP_INTERNAL_H_ */

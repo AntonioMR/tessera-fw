@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -25,6 +26,18 @@
 #include "token_key.h"
 #include "token_pin.h"
 #include "token_store.h"
+
+/* Offset of the signature counter in the data zone of the secure element. */
+#define TEST_SIGNATURE_COUNTER                                                                     \
+	(TOKEN_AREA_ZONE_OFFSET + TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_SIGNATURE_COUNTER_OFFSET)
+
+/* A hash of the longest length that the keys sign; shorter hashes are its first bytes. */
+static const uint8_t test_hash[TOKEN_KEY_HASH_SIZE_MAX] = {
+	0x5D, 0x1B, 0x0F, 0x3A, 0x88, 0x6C, 0xE2, 0x47, 0x90, 0x13, 0xAB, 0x5F, 0x72,
+	0xC4, 0x09, 0x3E, 0xD6, 0x21, 0x8B, 0x64, 0xF0, 0x37, 0x4A, 0x9D, 0x15, 0xB8,
+	0x6E, 0xC3, 0x02, 0x7F, 0x59, 0xA1, 0x44, 0xE8, 0x1C, 0x93, 0x6A, 0xD0, 0x27,
+	0xBE, 0x58, 0x0D, 0xF4, 0x81, 0x36, 0xCB, 0x7A, 0x12, 0xE5, 0x4F, 0x98, 0x2D,
+	0xB3, 0x60, 0x0A, 0xC7, 0x75, 0x1E, 0x9B, 0x43, 0xD9, 0x26, 0x8F, 0x31};
 
 /* PINs of the tests. */
 #define TEST_USER_PIN  "123456"
@@ -726,4 +739,292 @@ ZTEST(token_key, test_faults_of_the_generation)
 	zassert_equal(token_key_generate(TOKEN_KEY_DECRYPTION, test_public, sizeof(test_public),
 					 &test_public_length),
 		      -EBADMSG);
+}
+
+/**
+ * @brief The signature counter, as the secure element keeps it.
+ *
+ * @return Counter.
+ */
+static uint32_t test_signature_counter(void)
+{
+	return sys_get_be24(&fake_crypto.zone_0[TEST_SIGNATURE_COUNTER]);
+}
+
+/**
+ * @brief Verify a signature with the key of the private key slot of a key.
+ *
+ * @param key TOKEN_KEY_SIGNATURE or TOKEN_KEY_AUTHENTICATION.
+ * @param hash_length Length of the signed hash: the first bytes of test_hash.
+ * @param signature Signature, r and s.
+ * @param length Length of the signature.
+ */
+static void test_verify_signature(enum token_key key, size_t hash_length, const uint8_t *signature,
+				  size_t length)
+{
+	const size_t slot = (key == TOKEN_KEY_SIGNATURE) ? TOKEN_KEY_SLOT_SIGNATURE
+							 : TOKEN_KEY_SLOT_AUTHENTICATION;
+
+	zassert_equal(psa_verify_hash(fake_crypto.private_key[slot].key, PSA_ALG_ECDSA_ANY,
+				      test_hash, hash_length, signature, length),
+		      PSA_SUCCESS);
+}
+
+/** @verifies FR-04 */
+ZTEST(token_key, test_signature_is_counted_before_it_is_made)
+{
+	static const size_t hash_lengths[] = {28U, 32U, 48U, TOKEN_KEY_HASH_SIZE_MAX};
+	static const uint8_t almost_full[TOKEN_AREA_SIGNATURE_COUNTER_SIZE] = {0xFF, 0xFF, 0xFE};
+	uint8_t signature[TOKEN_KEY_SIGNATURE_SIZE_MAX];
+	size_t length = 0U;
+
+	zassert_ok(token_key_generate(TOKEN_KEY_SIGNATURE, test_public, sizeof(test_public),
+				      &test_public_length));
+	fake_crypto_clear_log();
+
+	/* The counter is written first, then the secure element signs. */
+	zassert_ok(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, 32U, signature, sizeof(signature),
+				  &length));
+	zassert_equal(length, 64U);
+	test_verify_signature(TOKEN_KEY_SIGNATURE, 32U, signature, length);
+	zassert_equal(test_signature_counter(), 1U);
+	zassert_equal(fake_crypto.log_count, 2U);
+	zassert_equal(fake_crypto.log[0].call, FAKE_CRYPTO_CALL_UPDATE);
+	zassert_equal(fake_crypto.log[0].offset, TEST_SIGNATURE_COUNTER);
+	zassert_equal(fake_crypto.log[1].call, FAKE_CRYPTO_CALL_SIGN);
+
+	/* Every hash of the profile, each counted. */
+	for (size_t index = 0U; index < ARRAY_SIZE(hash_lengths); index++) {
+		zassert_ok(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, hash_lengths[index],
+					  signature, sizeof(signature), &length));
+		test_verify_signature(TOKEN_KEY_SIGNATURE, hash_lengths[index], signature, length);
+	}
+	zassert_equal(test_signature_counter(), 1U + ARRAY_SIZE(hash_lengths));
+
+	/* The counter stops at its largest value, without a write. */
+	zassert_ok(
+		token_store_update(TOKEN_AREA_HEADER_OFFSET + TOKEN_AREA_SIGNATURE_COUNTER_OFFSET,
+				   almost_full, sizeof(almost_full)));
+	zassert_ok(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, 32U, signature, sizeof(signature),
+				  &length));
+	zassert_equal(test_signature_counter(), TOKEN_KEY_SIGNATURE_COUNTER_MAX);
+	fake_crypto_clear_log();
+	zassert_ok(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, 32U, signature, sizeof(signature),
+				  &length));
+	zassert_equal(test_signature_counter(), TOKEN_KEY_SIGNATURE_COUNTER_MAX);
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_UPDATE], 0U);
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_SIGN], 1U);
+
+	/* A counter that is not stored: no signature. */
+	zassert_ok(token_key_generate(TOKEN_KEY_SIGNATURE, test_public, sizeof(test_public),
+				      &test_public_length));
+	fake_crypto_clear_log();
+	fake_crypto_fail(FAKE_CRYPTO_CALL_UPDATE, PSA_ERROR_COMMUNICATION_FAILURE, 0U);
+	zassert_equal(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, 32U, signature,
+				     sizeof(signature), &length),
+		      -ENOSPC);
+	zassert_equal(length, 0U);
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_SIGN], 0U);
+	fake_crypto_fail(FAKE_CRYPTO_CALL_UPDATE, PSA_SUCCESS, 0U);
+	zassert_equal(test_signature_counter(), 0U);
+}
+
+/** @verifies FR-04 */
+ZTEST(token_key, test_authentication_key_signs_without_counting)
+{
+	uint8_t signature[TOKEN_KEY_SIGNATURE_SIZE_MAX];
+	size_t length = 0U;
+
+	test_set_attributes(TOKEN_KEY_AUTHENTICATION, test_ecdsa_p384, sizeof(test_ecdsa_p384));
+	zassert_ok(token_key_generate(TOKEN_KEY_AUTHENTICATION, test_public, sizeof(test_public),
+				      &test_public_length));
+	fake_crypto_clear_log();
+
+	zassert_ok(token_key_sign(TOKEN_KEY_AUTHENTICATION, test_hash, 48U, signature,
+				  sizeof(signature), &length));
+	zassert_equal(length, 96U);
+	test_verify_signature(TOKEN_KEY_AUTHENTICATION, 48U, signature, length);
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_UPDATE], 0U);
+	zassert_equal(fake_crypto.log[0].offset,
+		      TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(TOKEN_KEY_SLOT_AUTHENTICATION));
+	zassert_equal(test_signature_counter(), 0U);
+}
+
+/** @verifies FR-04 */
+ZTEST(token_key, test_signature_needs_its_key)
+{
+	uint8_t signature[TOKEN_KEY_SIGNATURE_SIZE_MAX];
+	size_t length = 0U;
+
+	/* No key yet: nothing counted, nothing signed. */
+	zassert_equal(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, 32U, signature,
+				     sizeof(signature), &length),
+		      -ENOENT);
+	zassert_equal(token_key_sign(TOKEN_KEY_AUTHENTICATION, test_hash, 32U, signature,
+				     sizeof(signature), &length),
+		      -ENOENT);
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_UPDATE], 0U);
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_SIGN], 0U);
+
+	/* The decryption key does not sign; a hash of another length is refused. */
+	zassert_ok(token_key_generate(TOKEN_KEY_SIGNATURE, test_public, sizeof(test_public),
+				      &test_public_length));
+	fake_crypto_clear_log();
+	zassert_equal(token_key_sign(TOKEN_KEY_DECRYPTION, test_hash, 32U, signature,
+				     sizeof(signature), &length),
+		      -EINVAL);
+	zassert_equal(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, 0U, signature,
+				     sizeof(signature), &length),
+		      -EINVAL);
+	zassert_equal(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, TOKEN_KEY_HASH_SIZE_MAX + 1U,
+				     signature, sizeof(signature), &length),
+		      -EINVAL);
+	zassert_equal(token_key_sign(TOKEN_KEY_SIGNATURE, NULL, 32U, signature, sizeof(signature),
+				     &length),
+		      -EINVAL);
+	zassert_equal(fake_crypto.log_count, 0U);
+
+	/* The secure element fails, or lost the key that the area announces. */
+	fake_crypto_fail(FAKE_CRYPTO_CALL_SIGN, PSA_ERROR_COMMUNICATION_FAILURE, 0U);
+	zassert_equal(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, 32U, signature,
+				     sizeof(signature), &length),
+		      -EIO);
+	fake_crypto_fail(FAKE_CRYPTO_CALL_SIGN, PSA_SUCCESS, 0U);
+	zassert_ok(tessera_crypto_destroy_key(
+		TESSERA_CRYPTO_KEY_ID_PRIVATE_SLOT(TOKEN_KEY_SLOT_SIGNATURE)));
+	zassert_equal(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, 32U, signature,
+				     sizeof(signature), &length),
+		      -ENOENT);
+
+	/* The factory state has no key. */
+	fake_crypto_reset();
+	token_store_forget();
+	zassert_equal(token_key_sign(TOKEN_KEY_SIGNATURE, test_hash, 32U, signature,
+				     sizeof(signature), &length),
+		      -ENOENT);
+}
+
+/**
+ * @brief Compute the shared secret of a new key pair of a peer and a public key of the card, on
+ * the local PSA engine.
+ *
+ * @param type Type of the key pair of the peer.
+ * @param bits Bits of the key pair.
+ * @param card_public Public key of the card.
+ * @param card_length Length of the public key of the card.
+ * @param[out] peer_public Public key of the peer, TOKEN_AREA_PUBLIC_KEY_SIZE_MAX bytes.
+ * @param[out] peer_length Length of the public key of the peer.
+ * @param[out] secret Shared secret, TOKEN_KEY_SHARED_SECRET_SIZE_MAX bytes.
+ *
+ * @return Length of the shared secret.
+ */
+static size_t test_peer_agreement(psa_key_type_t type, size_t bits, const uint8_t *card_public,
+				  size_t card_length, uint8_t *peer_public, size_t *peer_length,
+				  uint8_t *secret)
+{
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	psa_key_id_t key = PSA_KEY_ID_NULL;
+	size_t length = 0U;
+
+	psa_set_key_type(&attributes, type);
+	psa_set_key_bits(&attributes, bits);
+	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DERIVE);
+	psa_set_key_algorithm(&attributes, PSA_ALG_ECDH);
+	zassert_equal(psa_generate_key(&attributes, &key), PSA_SUCCESS);
+	zassert_equal(psa_export_public_key(key, peer_public, TOKEN_AREA_PUBLIC_KEY_SIZE_MAX,
+					    peer_length),
+		      PSA_SUCCESS);
+	zassert_equal(psa_raw_key_agreement(PSA_ALG_ECDH, key, card_public, card_length, secret,
+					    TOKEN_KEY_SHARED_SECRET_SIZE_MAX, &length),
+		      PSA_SUCCESS);
+	zassert_equal(psa_destroy_key(key), PSA_SUCCESS);
+
+	return length;
+}
+
+/** @verifies FR-04 */
+ZTEST(token_key, test_shared_secret_of_the_decryption_key)
+{
+	uint8_t expected[TOKEN_KEY_SHARED_SECRET_SIZE_MAX];
+	uint8_t secret[TOKEN_KEY_SHARED_SECRET_SIZE_MAX];
+	uint8_t peer[TOKEN_AREA_PUBLIC_KEY_SIZE_MAX];
+	size_t expected_length;
+	size_t peer_length = 0U;
+	size_t length = 0U;
+
+	/* NIST P-256: the x coordinate. */
+	zassert_ok(token_key_import_decryption(test_p256_private, sizeof(test_p256_private), NULL,
+					       0U));
+	zassert_ok(token_key_read_public(TOKEN_KEY_DECRYPTION, test_public, sizeof(test_public),
+					 &test_public_length));
+	expected_length =
+		test_peer_agreement(PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1), 256U,
+				    test_public, test_public_length, peer, &peer_length, expected);
+	fake_crypto_clear_log();
+	zassert_ok(token_key_agree(peer, peer_length, secret, sizeof(secret), &length));
+	zassert_equal(length, 32U);
+	zassert_equal(length, expected_length);
+	zassert_mem_equal(secret, expected, length);
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_AEAD_DECRYPT], 1U);
+	zassert_equal(fake_crypto.local_keys, 0);
+
+	/* Curve25519: the secret of X25519. */
+	test_set_attributes(TOKEN_KEY_DECRYPTION, test_ecdh_curve25519,
+			    sizeof(test_ecdh_curve25519));
+	zassert_ok(token_key_generate(TOKEN_KEY_DECRYPTION, test_public, sizeof(test_public),
+				      &test_public_length));
+	expected_length =
+		test_peer_agreement(PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_MONTGOMERY), 255U,
+				    test_public, test_public_length, peer, &peer_length, expected);
+	zassert_ok(token_key_agree(peer, peer_length, secret, sizeof(secret), &length));
+	zassert_equal(length, 32U);
+	zassert_equal(length, expected_length);
+	zassert_mem_equal(secret, expected, length);
+	zassert_equal(fake_crypto.local_keys, 0);
+}
+
+/** @verifies FR-04 */
+ZTEST(token_key, test_shared_secret_refuses_wrong_points)
+{
+	uint8_t secret[TOKEN_KEY_SHARED_SECRET_SIZE_MAX];
+	uint8_t point[TOKEN_AREA_PUBLIC_KEY_SIZE_MAX];
+	size_t length = 0U;
+	uint8_t byte;
+
+	/* No decryption key, whatever the point. */
+	(void)memset(point, 0x01, sizeof(point));
+	point[0] = 0x04U;
+	zassert_equal(token_key_agree(point, 65U, secret, sizeof(secret), &length), -ENOENT);
+	zassert_equal(token_key_agree(point, 64U, secret, sizeof(secret), &length), -ENOENT);
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_AEAD_DECRYPT], 0U);
+
+	/* A point of another length is refused before the key is decrypted. */
+	zassert_ok(token_key_import_decryption(test_p256_private, sizeof(test_p256_private), NULL,
+					       0U));
+	fake_crypto_clear_log();
+	zassert_equal(token_key_agree(point, 64U, secret, sizeof(secret), &length), -EINVAL);
+	zassert_equal(token_key_agree(point, 66U, secret, sizeof(secret), &length), -EINVAL);
+	zassert_equal(token_key_agree(NULL, 65U, secret, sizeof(secret), &length), -EINVAL);
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_AEAD_DECRYPT], 0U);
+
+	/* A point of the right length, not on the curve: nothing is left in the buffer. */
+	(void)memset(secret, 0xEE, sizeof(secret));
+	zassert_equal(token_key_agree(point, 65U, secret, sizeof(secret), &length), -EINVAL);
+	zassert_equal(length, 0U);
+	for (size_t index = 0U; index < sizeof(secret); index++) {
+		zassert_equal(secret[index], 0U);
+	}
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_AEAD_DECRYPT], 1U);
+	zassert_equal(fake_crypto.local_keys, 0);
+
+	/* The secure element does not decrypt the key, or the record was changed. */
+	zassert_ok(token_key_read_public(TOKEN_KEY_DECRYPTION, point, sizeof(point), &length));
+	fake_crypto_fail(FAKE_CRYPTO_CALL_AEAD_DECRYPT, PSA_ERROR_COMMUNICATION_FAILURE, 0U);
+	zassert_equal(token_key_agree(point, 65U, secret, sizeof(secret), &length), -EIO);
+	fake_crypto_fail(FAKE_CRYPTO_CALL_AEAD_DECRYPT, PSA_SUCCESS, 0U);
+	byte = test_decryption_record()[TOKEN_AREA_DECRYPTION_TAG_OFFSET] ^ 0x01U;
+	zassert_ok(token_store_update(
+		TOKEN_AREA_DECRYPTION_KEY_OFFSET + TOKEN_AREA_DECRYPTION_TAG_OFFSET, &byte, 1U));
+	zassert_equal(token_key_agree(point, 65U, secret, sizeof(secret), &length), -EBADMSG);
+	zassert_equal(fake_crypto.local_keys, 0);
 }

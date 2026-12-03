@@ -503,18 +503,21 @@ static uint16_t token_openpgp_reset_retry_counter(const struct token_openpgp_ses
 }
 
 /**
- * @brief Run a whole command.
+ * @brief Run a whole command, before or after the confirmation of the user.
  *
  * @param session Application of the session.
  * @param command The command.
- * @param[in,out] response Buffer of the response, then its length, status word and health.
+ * @param confirmed The user confirmed the command.
+ * @param[in,out] response Buffer of the response, then its length, status word and health, or
+ *                waits_for_user.
  */
-void token_openpgp_handle(struct token_openpgp_session *session,
-			  const struct token_apdu_command *command,
-			  struct token_openpgp_response *response)
+static void token_openpgp_dispatch(struct token_openpgp_session *session,
+				   const struct token_apdu_command *command, bool confirmed,
+				   struct token_openpgp_response *response)
 {
 	response->length = 0U;
 	response->health = TOKEN_OPENPGP_HEALTH_UNCHANGED;
+	response->waits_for_user = false;
 
 	if (command->instruction == TOKEN_OPENPGP_INSTRUCTION_SELECT) {
 		response->status_word = token_openpgp_select(session, command);
@@ -558,8 +561,47 @@ void token_openpgp_handle(struct token_openpgp_session *session,
 	case TOKEN_OPENPGP_INSTRUCTION_GET_CHALLENGE:
 		response->status_word = token_openpgp_get_challenge(command, response);
 		break;
+	case TOKEN_OPENPGP_INSTRUCTION_PERFORM_SECURITY_OPERATION:
+		response->status_word = token_openpgp_perform_security_operation(
+			session, command, confirmed, response);
+		break;
+	case TOKEN_OPENPGP_INSTRUCTION_INTERNAL_AUTHENTICATE:
+		response->status_word =
+			token_openpgp_internal_authenticate(session, command, confirmed, response);
+		break;
 	default:
 		response->status_word = TOKEN_APDU_STATUS_INSTRUCTION_NOT_SUPPORTED;
 		break;
 	}
+}
+
+/**
+ * @brief Run a whole command.
+ *
+ * @param session Application of the session.
+ * @param command The command.
+ * @param[in,out] response Buffer of the response, then its length, status word and health, or
+ *                waits_for_user.
+ */
+void token_openpgp_handle(struct token_openpgp_session *session,
+			  const struct token_apdu_command *command,
+			  struct token_openpgp_response *response)
+{
+	token_openpgp_dispatch(session, command, false, response);
+}
+
+/**
+ * @brief Run the command that waited for the user, who confirmed it.
+ *
+ * The command goes through its checks again, then runs without waiting.
+ *
+ * @param session Application of the session.
+ * @param command The command given to token_openpgp_handle(), with its data.
+ * @param[in,out] response Buffer of the response, then its length, status word and health.
+ */
+void token_openpgp_handle_confirmed(struct token_openpgp_session *session,
+				    const struct token_apdu_command *command,
+				    struct token_openpgp_response *response)
+{
+	token_openpgp_dispatch(session, command, true, response);
 }

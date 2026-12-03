@@ -21,6 +21,7 @@ target_sources(app PRIVATE
   src/test_key.c
   src/test_openpgp.c
   src/test_openpgp_data.c
+  src/test_openpgp_key_use.c
   src/test_openpgp_keys.c
   src/test_openpgp_pins.c
   src/test_pin.c

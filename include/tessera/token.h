@@ -42,6 +42,12 @@ extern "C" {
  * transport. A transport that ends its session meanwhile, for example when its interface is
  * disabled, gives its operation up with token_release().
  *
+ * A signature, a decryption or an authentication with the user interaction flag of its key on
+ * waits for a confirmation of the user on a button before its answer: the token announces
+ * APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE on token_state_channel, and the answer comes with
+ * the outcome, at most the confirmation timeout of the application later. The transport keeps the
+ * host waiting meanwhile.
+ *
  * The token is available only while the application is in Run (token_state_channel). Outside
  * Run it refuses the operations, and every session ends.
  *
@@ -166,6 +172,7 @@ struct token_state_message {
 	/**
 	 * Request that waits for a confirmation of the user:
 	 * APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP while a setup request waits,
+	 * APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE while a command waits,
 	 * APPLICATION_CONFIRMATION_REQUEST_NONE otherwise. Announced NONE after each outcome, and
 	 * to withdraw the request.
 	 */

@@ -44,6 +44,8 @@ enum fake_crypto_call {
 	FAKE_CRYPTO_CALL_AEAD_ENCRYPT,
 	/* tessera_crypto_aead_decrypt(). */
 	FAKE_CRYPTO_CALL_AEAD_DECRYPT,
+	/* tessera_crypto_sign_hash() with a key of the secure element. */
+	FAKE_CRYPTO_CALL_SIGN,
 	/* Number of calls. */
 	FAKE_CRYPTO_CALL_COUNT,
 };
@@ -108,6 +110,8 @@ struct fake_crypto {
 	struct fake_crypto_log_entry log[FAKE_CRYPTO_LOG_SIZE];
 	/* Number of calls in the log. */
 	size_t log_count;
+	/* Local keys imported and not destroyed yet: a volatile key left behind shows here. */
+	int local_keys;
 };
 
 /* The fake. */
