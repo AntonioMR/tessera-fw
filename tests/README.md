@@ -19,8 +19,9 @@ test.
 ```
 tests/
 ├── common/                         shared test support (FFF globals, fakes), not a suite
-│   └── mocks/                      fake GPIO and I2C controllers and fake drivers, with their
-│                                   own unit suite
+│   ├── mocks/                      fake GPIO and I2C controllers and fake drivers, with their
+│   │                               own unit suite
+│   └── device_vectors/             replay of the device vectors on an I2C bus
 ├── lib/
 │   ├── platform/<module>/
 │   │   ├── unit/                   L1
@@ -30,7 +31,10 @@ tests/
 ├── drivers/<class>/<driver>/
 │   ├── unit/                       L1
 │   ├── integration/                L2, the driver against its emulator
+│   ├── vectors/                    L2, the device vectors against the emulator (and the same
+│   │                               suite on Renode and on the prototype)
 │   └── hardware/                   L4, the driver on the prototype (needs-hw)
+├── vectors/<device>/               device vectors, YAML (tests/vectors/README.md)
 ├── integration/                    L2, scenarios spanning several modules
 ├── usbip/                          L2, the USB device of the application on the Linux USB stack
 │                                   over USB/IP (pytest harness of tessera.application.usbip)
@@ -368,6 +372,7 @@ A test name states the expected behaviour, not the function it calls. No ad-hoc 
 | `unit` or `integration` | Test level |
 | `<module>` | Module under test, for example `input` or `st25dv` |
 | `usbip` | Needs USB/IP on the runner |
+| `vectors` | Replays the device vectors of `tests/vectors/` |
 | `needs-hw` | Runs on the prototype only. The scenario also sets `platform_allow: tessera/nrf52840` |
 
 ### Requirement annotation
@@ -514,6 +519,33 @@ stack of the caller.
 An emulator that checks a sequence also has tests that break the sequence on purpose and expect
 the emulator to report it, so that a passing driver test proves something: see
 `tests/drivers/crypto/stsafe_a120/integration/src/test_emulator.c`.
+
+### Device vectors
+
+The vectors of a device (`tests/vectors/<device>/`, YAML, format in
+[tests/vectors/README.md](vectors/README.md)) describe how it answers on its bus: acknowledged
+and refused transfers, returned bytes, datasheet maximum times. One Ztest suite per device replays
+them, `tests/drivers/<class>/<driver>/vectors/`, without the driver: transfers through the I2C
+driver of the target, control lines through its GPIO driver. The same suite runs against the
+emulator on `native_sim`, against the Renode model of the device as a test image, and against the
+device on a prototype, so that the three cannot drift apart.
+
+The suite has a CMakeLists.txt that generates the tests from the vector files, and a source file
+that names the device under test, its bus and lines in the devicetree
+(`tests/drivers/nfc/st25dv/vectors/`):
+
+```cmake
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../../../common/device_vectors/device_vectors.cmake)
+tessera_device_vectors(st25dv st25dv_vectors)
+```
+
+The tests are generated at build time (`scripts/generate_device_vectors.py`, tested in
+`tests/host/device_vectors/`), one per vector, named after it. No suite resets the device between
+vectors: each vector leaves the device as it found it, and the setup steps wait until the device
+is ready. Vectors that expect the factory state are skipped with
+`CONFIG_TESSERA_DEVICE_VECTORS_FACTORY_STATE=n`, for a configured device on a prototype.
+
+Vector suites: ST25DV (`tests/drivers/nfc/st25dv/vectors/`).
 
 ### Emulated provisioning data
 

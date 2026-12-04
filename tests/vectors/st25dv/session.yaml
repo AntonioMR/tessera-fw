@@ -1,0 +1,36 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Present password command, to the system area: password address 0x0900, the 8 bytes of the
+# password, validation code 0x09, the password again. It opens the I2C security session when the
+# password is right and closes it otherwise, with no write cycle. I2C_SSO (dynamic register
+# 0x2004) reads 0x01 while the session is open.
+
+vectors:
+  - name: wrong_password_leaves_the_session_closed
+    description: >
+      A present password command with a password that is not the one of the device (a fixed
+      pattern) is acknowledged, starts no write cycle, and leaves the session closed.
+    steps:
+      - write:
+          address: system
+          data: "09 00 5A 5A 5A 5A 5A 5A 5A 5A 09 5A 5A 5A 5A 5A 5A 5A 5A"
+      - probe: {address: system}
+      - write_read: {address: user, write: "20 04", read: "00"}
+
+  - name: factory_password_opens_the_session
+    description: >
+      The factory password, eight 0x00 bytes, opens the session. Presenting another password
+      closes it again.
+    factory_state: true
+    steps:
+      - write:
+          address: system
+          data: "09 00 00 00 00 00 00 00 00 00 09 00 00 00 00 00 00 00 00"
+      - probe: {address: system}
+      - write_read: {address: user, write: "20 04", read: "01"}
+      - write:
+          address: system
+          data: "09 00 FF FF FF FF FF FF FF FF 09 FF FF FF FF FF FF FF FF"
+      - write_read: {address: user, write: "20 04", read: "00"}

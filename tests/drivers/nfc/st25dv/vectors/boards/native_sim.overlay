@@ -1,0 +1,22 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * ST25DV emulator on the I2C emulation controller, with the GPO and low-power-down lines of the
+ * tessera/nrf52840 board on the GPIO emulator.
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+&i2c0 {
+	clock-frequency = <I2C_BITRATE_FAST>;
+
+	st25dv: st25dv@53 {
+		compatible = "st,st25dv";
+		reg = <0x53>;
+		gpo-gpios = <&gpio0 31 GPIO_ACTIVE_HIGH>;
+		lpd-gpios = <&gpio0 15 GPIO_ACTIVE_HIGH>;
+	};
+};

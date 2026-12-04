@@ -1,0 +1,49 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The vectors write the last row of the smallest variant, 0x01F0, and erase it again to 0x00, its
+# factory value.
+
+vectors:
+  - name: user_memory_row_written_in_one_write_cycle
+    description: >
+      A row of 16 bytes written to the user memory is programmed in one write cycle. During the
+      cycle the device acknowledges neither device select; after tW it reads the row back.
+    factory_state: true
+    steps:
+      - write:
+          address: user
+          data: "01 F0 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF"
+      - probe: {address: user, acknowledged: false}
+      - probe: {address: system, acknowledged: false}
+      - wait: write_cycle_per_row_us
+      - probe: {address: user}
+      - write_read:
+          address: user
+          write: "01 F0"
+          read: "00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF"
+      - write:
+          address: user
+          data: "01 F0 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      - wait: write_cycle_per_row_us
+      - write_read:
+          address: user
+          write: "01 F0"
+          read: "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+
+  - name: write_across_two_rows_takes_two_write_cycles
+    description: >
+      A write of 4 bytes across the border of two rows (0x01EE to 0x01F1) programs both rows: the
+      device acknowledges again after two write cycles at most.
+    factory_state: true
+    steps:
+      - write: {address: user, data: "01 EE A1 A2 A3 A4"}
+      - probe: {address: user, acknowledged: false}
+      - wait: write_cycle_per_row_us
+      - wait: write_cycle_per_row_us
+      - write_read: {address: user, write: "01 EE", read: "A1 A2 A3 A4"}
+      - write: {address: user, data: "01 EE 00 00 00 00"}
+      - wait: write_cycle_per_row_us
+      - wait: write_cycle_per_row_us
+      - write_read: {address: user, write: "01 EE", read: "00 00 00 00"}

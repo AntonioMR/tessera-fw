@@ -1,0 +1,32 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+device: ST25DV64KC
+description: >
+  Dynamic NFC tag of the badge (ST25DV64KC-JF6D3), I2C side, as datasheet DS13519 rev 8
+  describes it.
+
+addresses:
+  # Device select with E2 = 0: user memory, dynamic registers and mailbox
+  user: 0x53
+  # Device select with E2 = 1: system configuration area
+  system: 0x57
+
+lines:
+  low_power_down: LPD input, active high. While it is active the device is off
+
+timings:
+  # tW: EEPROM write time of one row of 16 bytes, maximum up to 85 °C
+  write_cycle_per_row_us: 5000
+  # tboot_LPD: boot time after LPD goes low, maximum
+  boot_after_low_power_down_us: 600
+  # Write cycle of the longest sequential write, 256 bytes: 16 rows of tW
+  longest_write_cycle_us: 80000
+
+# Every vector starts from a powered, booted and idle device, even after a vector that failed in
+# the middle of a write cycle.
+setup:
+  - line: {name: low_power_down, active: false}
+  - wait: boot_after_low_power_down_us
+  - ready: {address: user, within: longest_write_cycle_us}

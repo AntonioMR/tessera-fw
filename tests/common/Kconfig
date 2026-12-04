@@ -14,6 +14,16 @@ config TESSERA_TEST_COMMON
 	  Defines the FFF globals once for every suite and resets the shared
 	  fakes before each test. Suites must not use DEFINE_FFF_GLOBALS.
 
+config TESSERA_DEVICE_VECTORS_FACTORY_STATE
+	bool "Device of the vector suites in its factory state"
+	default y
+	help
+	  Runs the device vectors that expect the device in its factory
+	  state: configuration, password and memory content
+	  (tests/common/device_vectors/). Emulators and Renode models start
+	  in it. Disable it for a device on a prototype that has been
+	  configured: those vectors are then skipped.
+
 rsource "mocks/Kconfig"
 
 endmenu

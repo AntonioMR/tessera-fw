@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+vectors:
+  - name: identification_of_the_bom_variant
+    description: >
+      Identification registers of the ST25DV64KC, MEM_SIZE to IC_REV: 2048 blocks (0x07FF, least
+      significant byte first) of 4 bytes (BLK_SIZE 3), IC reference 0x51, then the UID (least
+      significant byte first) with the product code 0x53 of the 16KC and 64KC, the ST manufacturer
+      code 0x02 and the ISO/IEC 15693 allocation class 0xE0. The serial number and the IC revision
+      vary from part to part.
+    steps:
+      - write_read:
+          address: system
+          write: "00 14"
+          read: "FF 07 03 51 ?? ?? ?? ?? ?? 53 02 E0 ??"

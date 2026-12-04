@@ -1,0 +1,51 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+vectors:
+  - name: static_registers_in_factory_state
+    description: >
+      Factory values of the writable static registers, GPO1 to LOCK_CFG: GPO enabled on RF field
+      change (GPO1 0x11), IT_TIME 3 (GPO2 0x0C), energy harvesting on demand (EH_MODE 0x01), RF
+      interface enabled, no RF or I2C protection, every area ending at the end of the memory
+      (ENDAn 0xFF), I2C device code 1010b with E0 = 1 (I2C_CFG 0x1A), configuration not locked.
+    factory_state: true
+    steps:
+      - write_read:
+          address: system
+          write: "00 00"
+          read: "11 0C 01 00 00 FF 00 FF 00 FF 00 00 00 00 1A 00"
+
+  - name: dynamic_registers_at_power_up
+    description: >
+      Dynamic registers loaded at power-up from the factory static registers: GPO output enabled
+      (GPO_CTRL_Dyn 0x01); EH_CTRL_Dyn with VCC_ON only, without an RF field and without energy
+      harvesting (EH_MODE on demand); RF interface enabled (RF_MNGT_Dyn 0); I2C security session
+      closed (I2C_SSO 0).
+    factory_state: true
+    steps:
+      - write_read: {address: user, write: "20 00", read: "01"}
+      - write_read: {address: user, write: "20 02", read: "08 00 00"}
+
+  - name: dynamic_register_write_takes_effect_at_once
+    description: >
+      A write to GPO_CTRL_Dyn needs no security session and no write cycle: the device answers at
+      once and reads the new value. The register is set back to its value at power-up.
+    factory_state: true
+    steps:
+      - write: {address: user, data: "20 00 00"}
+      - probe: {address: user}
+      - write_read: {address: user, write: "20 00", read: "00"}
+      - write: {address: user, data: "20 00 01"}
+      - probe: {address: user}
+      - write_read: {address: user, write: "20 00", read: "01"}
+
+  - name: static_register_write_needs_the_session
+    description: >
+      Without the I2C security session the device does not acknowledge a static register write
+      and starts no write cycle: it answers at once and the register keeps its value.
+    factory_state: true
+    steps:
+      - write: {address: system, data: "00 00 11", acknowledged: false}
+      - probe: {address: system}
+      - write_read: {address: system, write: "00 00", read: "11"}

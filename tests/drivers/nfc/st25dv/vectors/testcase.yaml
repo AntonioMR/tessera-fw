@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  # The vectors of tests/vectors/st25dv/ against the ST25DV emulator.
+  tessera.drivers.nfc.st25dv.vectors:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - integration
+      - st25dv
+      - vectors
