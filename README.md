@@ -68,6 +68,7 @@ west build -b native_sim       -d build/native_sim app
 | [docs/renode_platform.md](docs/renode_platform.md) | The emulated nRF52840 platform and its limits |
 | [docs/requirements.md](docs/requirements.md) | Product and firmware requirements, traced to the tests |
 | [docs/led_indication_scheme.md](docs/led_indication_scheme.md) | LED patterns and their priorities |
+| [API reference](https://antoniomr.github.io/tessera-fw/) | Modules, files and functions, generated with Doxygen from `master` |
 
 ## Coding standard
 
@@ -85,10 +86,13 @@ development container. Its jobs, artefacts and the local command of each job:
 
 ## API documentation
 
+The reference of `master` is published at **<https://antoniomr.github.io/tessera-fw/>**.
+
 The modules, files and functions of the firmware are documented with Doxygen comments in the code
 (rule P11 of the [coding standard](docs/coding_standard.md)). The `documentation` job of the CI
 generates the HTML reference, fails on any undocumented symbol, and publishes the reference as the
-`api-documentation` artefact. To generate it locally, in the
+`api-documentation` artefact; after a green run on `master`, the `pages` job deploys it on GitHub
+Pages. To generate it locally, in the
 [development container](docs/development_container.md):
 
 ```bash

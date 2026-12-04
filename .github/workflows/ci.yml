@@ -19,6 +19,7 @@ name: CI
 # - traceability: host script tests and the requirement -> test matrix
 # - coverage-gate: coverage per layer against the latest green run on master
 # - ci-result: one result for the whole pipeline, the check to require for merging
+# - pages: on master, after a green ci-result, publishes the API documentation on GitHub Pages
 
 on:
   push:
@@ -597,3 +598,39 @@ jobs:
             echo "::error::Failed jobs: $(tr '\n' ' ' <<< "${failed}")"
             exit 1
           fi
+
+  # The site shows master: only a green run on master deploys it, a push or a manual run. A pull
+  # request keeps the HTML in its api-documentation artefact.
+  pages:
+    needs: ci-result
+    if: ${{ github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # pages: write to deploy, id-token: write for the token that deploy-pages requests
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One deployment at a time, never cancelled half-way.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+
+    steps:
+      - name: Download API documentation
+        uses: actions/download-artifact@v4
+        with:
+          name: api-documentation
+          path: api-documentation
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: api-documentation/html
+
+      - name: Deploy the site
+        id: deployment
+        uses: actions/deploy-pages@v5

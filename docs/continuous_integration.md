@@ -44,6 +44,7 @@ The image of the development container is built by its own workflow, `container.
 | `traceability` | Host script tests, requirement tag validation, requirement → test matrix with the Twister, Renode and host test results | see below |
 | `coverage-gate` | Coverage per layer against the latest green run on `master` (§3) | see below |
 | `ci-result` | Result of the whole pipeline | — |
+| `pages` | Runs on `master` only, a push or a manual run, after a green `ci-result`: publishes the HTML of `api-documentation` on GitHub Pages, <https://antoniomr.github.io/tessera-fw/> | — |
 
 `traceability` waits for `twister` and `renode`, and `coverage-gate` for `twister`. The other
 jobs run in parallel. `traceability` runs even when the tests fail: the matrix shows which
@@ -120,6 +121,7 @@ The absolute targets of each layer (`summarize --enforce-targets`) are not enfor
 | `firmware-images-development-keys` | `builds` | For the debug (`tessera/`) and release (`tessera-release/`) builds: the merged hex file of all images (`merged_tessera_nrf52840.hex`), the ELF files of every image, the signed application, MCUboot signed for b0 (`signed_by_*`), b0, the provisioning data and the DFU packages; `licenses/`, the licenses and notices of the code in the images (README.md, License) |
 | `footprint-report` | `builds` | `footprint.md` and `.json`, ROM and RAM reports of the application (`<build>-app-rom.json`, `-ram.json`, `-rom-ram.txt`) |
 | `api-documentation` | `documentation`, also on failure | HTML API documentation (`html/index.html`) and the Doxygen warnings (`warnings.log`) |
+| `github-pages` | `pages` | The `html/` folder of `api-documentation`, as deployed on GitHub Pages |
 | `static-analysis-results` | `static-analysis`, on failure | CodeChecker results |
 | `twister-report` | `twister` | `twister.json`, `twister.xml`, `twister.log`, the JUnit `report.xml` of the pytest scenarios (USB/IP tests) |
 | `coverage-report` | `twister` | gcovr report, `coverage_summary.json`, coverage per layer |
