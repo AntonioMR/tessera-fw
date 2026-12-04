@@ -52,6 +52,28 @@ ${USBD_EVENTCAUSE_READY}    0x800
 ${UICR_PSELRESET0}          0x10001200
 ${UICR_PSELRESET1}          0x10001204
 ${UICR_NFCPINS}             0x1000120C
+${TWIM1_TASKS_STARTTX}      0x40004008
+${TWIM1_TASKS_STOP}         0x40004014
+${TWIM1_EVENTS_STOPPED}     0x40004104
+${TWIM1_EVENTS_ERROR}       0x40004124
+${TWIM1_SHORTS}             0x40004200
+${TWIM1_INTENSET}           0x40004304
+${TWIM1_ERRORSRC}           0x400044C4
+${TWIM1_ENABLE}             0x40004500
+${TWIM1_FREQUENCY}          0x40004524
+${TWIM1_TXD_PTR}            0x40004544
+${TWIM1_TXD_MAXCNT}         0x40004548
+${TWIM1_TXD_AMOUNT}         0x4000454C
+${TWIM1_ADDRESS}            0x40004588
+${TWIM_ENABLED}             6
+${TWIM_FREQUENCY_400K}      0x06400000
+${TWIM_SHORT_LASTTX_STOP}   0x200
+${TWIM_INT_STOPPED_ERROR}   0x202
+${TWIM_ERRORSRC_ANACK}      2
+${TWIM1_IRQ}                4
+${RAM_BUFFER}               0x20000000
+# I2C address with no device on either bus
+${ABSENT_I2C_ADDRESS}       0x30
 
 # Board pins (P0.x)
 ${SYS_LED_PIN}              23
@@ -155,6 +177,32 @@ USBD Ends The Enable Wait Of The Zephyr Driver
     Execute Command    sysbus WriteDoubleWord ${USBD_ENABLE} 1
     Register Should Be    ${USBD_EVENTCAUSE}    ${USBD_EVENTCAUSE_READY}
 
+TWIM Reports An Address Without A Device
+    [Documentation]    The TWIM model (EasyDMA) sends the address byte in the time of the bus,
+    ...    then reports ANACK and holds the bus until STOP, as the Zephyr driver expects.
+    Create Tessera Machine
+    Halt The Firmware
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_ENABLE} ${TWIM_ENABLED}
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_FREQUENCY} ${TWIM_FREQUENCY_400K}
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_ADDRESS} ${ABSENT_I2C_ADDRESS}
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_TXD_PTR} ${RAM_BUFFER}
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_TXD_MAXCNT} 1
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_SHORTS} ${TWIM_SHORT_LASTTX_STOP}
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_INTENSET} ${TWIM_INT_STOPPED_ERROR}
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_TASKS_STARTTX} 1
+    # The address byte is still on the bus
+    Register Should Be    ${TWIM1_EVENTS_ERROR}    0
+    Run Emulation Briefly
+    Register Should Be    ${TWIM1_EVENTS_ERROR}    1
+    Register Should Be    ${TWIM1_ERRORSRC}    ${TWIM_ERRORSRC_ANACK}
+    Register Should Be    ${TWIM1_EVENTS_STOPPED}    0
+    Bit Should Be    ${NVIC_ISPR0}    ${TWIM1_IRQ}    1
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_TASKS_STOP} 1
+    Register Should Be    ${TWIM1_EVENTS_STOPPED}    1
+    Register Should Be    ${TWIM1_TXD_AMOUNT}    0
+    Execute Command    sysbus WriteDoubleWord ${TWIM1_ERRORSRC} ${TWIM_ERRORSRC_ANACK}
+    Register Should Be    ${TWIM1_ERRORSRC}    0
+
 General Purpose Retention Register Survives A Reset
     Create Tessera Machine
     Execute Command    sysbus WriteDoubleWord ${POWER_GPREGRET} 0x5A
@@ -218,6 +266,11 @@ Run Emulation Briefly
     [Documentation]    Input changes from the monitor take effect at the next synchronisation
     ...    point of the emulation.
     Execute Command    emulation RunFor "0.001"
+
+Halt The Firmware
+    [Documentation]    Stops the CPU, so that the monitor drives a peripheral alone while the
+    ...    emulation runs.
+    Execute Command    cpu IsHalted true
 
 Read Register
     [Arguments]    ${address}

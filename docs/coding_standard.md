@@ -20,6 +20,7 @@ the deviations from them. It applies from the first line of code: a rule is not 
 | Product code: `app/`, `lib/`, `drivers/`, `boards/`, `include/` | All rules |
 | Test code: `tests/` (Ztest suites, shared mocks) | Style, formatting and the project rules except P3 and P11. Static analysis and the P3 check are not applied: Ztest and FFF macros break the guidelines by design, and test code does not ship |
 | Python: `scripts/`, `tests/host/`, `renode/` | Python style (§4.3) |
+| C#: the Renode peripheral models, `renode/models/*/*.cs` | C# style (§4.5) |
 | Configuration: Kconfig, devicetree, CMake, YAML | Zephyr style for each language (§4.4) |
 | Third-party code: everything under `deps/` (Zephyr, NCS, MCUboot, modules) | None. It keeps its own rules and is excluded from every check |
 
@@ -284,7 +285,8 @@ by `scripts/check_definition_comments.py`.
 ### 4.2 Editor settings
 
 `.editorconfig`, a copy of Zephyr's: tabs for C, Kconfig and devicetree, spaces for CMake, Python
-and YAML, UTF-8, LF line endings, final newline, no trailing whitespace, 100-column lines.
+and YAML, UTF-8, LF line endings, final newline, no trailing whitespace, 100-column lines. It adds
+4 spaces for C# (§4.5).
 
 ### 4.3 Python
 
@@ -296,6 +298,31 @@ IronPython 2.7 engine, with globals injected by Renode, so ruff can neither pars
 
 Zephyr style for each language (`doc/contribute/style/` of the reference version). YAML files are
 checked with yamllint, using a copy of Zephyr's `.yamllint`.
+
+### 4.5 C#
+
+The Renode peripheral models that need a bus interface or precise virtual time are written in C#
+(`renode/models/<model>/<Model>.cs`). Renode compiles them when a script includes them
+(`renode/tessera_platform.resc`); they extend Renode's framework, so they follow the style of
+Renode's own models:
+
+- 4-space indentation, braces on their own line, 100-column lines.
+- `PascalCase` for types, methods, properties and constants, `camelCase` for fields and local
+  variables, interfaces prefixed with `I`.
+- Registers listed in a private `Registers` enum, named in words (`TransmitPointer`, not
+  `TXD_PTR`) with their offsets as values, and defined with the register framework; the field
+  names keep the names of the datasheet.
+- Namespace `Antmicro.Renode.Peripherals.<class>` (for example `I2C`): a platform description
+  finds peripheral types in that namespace only.
+- A comment before each type and each method says what it does; the file starts with the license
+  (P9) and a description of the model.
+- Each model has a `README.md` next to it that states what it models, its sources, its timing and
+  its deviations from the device.
+
+No formatter or analyser runs on C#: the container has the Renode runtime, not a .NET SDK. A
+compile error shows when Renode first includes the file, so the platform self-test
+(`renode/tests/tessera_platform.robot`) is run after a change. checkpatch checks the files as text
+(spelling, line length).
 
 ## 5. Enforcement
 

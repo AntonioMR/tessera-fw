@@ -10,7 +10,7 @@ does not model.
 | Renode | 1.17.0, installed in the [development container](development_container.md) |
 | Platform | `renode/tessera.repl`, built on Renode's `platforms/cpus/nrf52840.repl`; `renode/tessera_boot_chain.repl` for the signed boot chain |
 | Scripts | `renode/tessera_platform.resc` (machine), `renode/tessera_application.resc` (application image), `renode/tessera_boot_chain.resc` (merged image: b0, MCUboot, application) |
-| Peripheral models | `renode/models/` (Python) |
+| Peripheral models | `renode/models/` (Python and C#) |
 | Platform self-test | `renode/tests/tessera_platform.robot` |
 
 ---
@@ -19,19 +19,30 @@ does not model.
 
 | File | Contents |
 |------|----------|
-| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the USBD model, the flash split at the settings partition, the LEDs and the board inputs |
+| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the USBD model, the TWIM models in place of the TWI ones, the flash split at the settings partition, the LEDs and the board inputs |
 | `renode/tessera_boot_chain.repl` | `tessera.repl` with the flash also split at the b0 provision data page |
-| `renode/tessera_platform.resc` | Creates the machine, adds the Python peripheral models and the FICR values, loads the flash state and defines the board macros. Included by the image scripts |
+| `renode/tessera_platform.resc` | Compiles the C# peripheral models, creates the machine, adds the Python peripheral models and the FICR values, loads the flash state and defines the board macros. Included by the image scripts |
 | `renode/tessera_application.resc` | Programs an application built without bootloaders (`--no-sysbuild`) |
 | `renode/tessera_boot_chain.resc` | Programs the merged image of a sysbuild build: b0, provision data, MCUboot S0 and S1, signed application |
 | `renode/models/nrf52840_power.py` | POWER peripheral model (VBUS, retention registers) |
 | `renode/models/nrf52840_nvmc.py` | NVMC peripheral model (page erase) |
 | `renode/models/nrf52840_flash_nor.py` | Flash model of the data partitions: a write only clears bits |
+| `renode/models/nrf52840_twim/` | TWIM model (C#): the I2C master with EasyDMA, and its fidelity sheet (`README.md`) |
 | `renode/flash_state.py` | Monitor commands that keep the flash and the UICR in files, and erase flash pages |
 | `renode/board_inputs.py` | Monitor commands that drive the external inputs and keep them across resets |
 | `renode/tests/tessera_platform.robot` | Self-test of the platform: wiring, models and flash files |
 
-The Python files run in Renode's IronPython 2.7 engine, not in the host Python.
+The Python files run in Renode's IronPython 2.7 engine, not in the host Python. A Python
+peripheral is a memory-mapped peripheral only: the models that sit on a bus, such as I2C, or that
+need precise virtual time are written in C# instead (`docs/coding_standard.md` §4.5).
+
+The C# models are compiled by Renode when `tessera_platform.resc` includes them, before it loads
+the platform description that names their types. Renode keeps the compiled assembly, so including
+them again, as each test of a suite does when it creates its machine, costs nothing. Their types
+are in the namespace `Antmicro.Renode.Peripherals.<class>` (`I2C.NRF52840_TWIM`): a platform
+description finds peripheral types under `Antmicro.Renode.Peripherals` only. Their timing runs in
+scheduled actions of the machine, which see the exact virtual time: a register access made by the
+CPU sees the time of the last synchronisation point, up to one quantum (100 µs) earlier.
 
 ## 2. Running
 
@@ -164,9 +175,10 @@ badge does after its first programming. The boot banner therefore appears after 
 
 ## 5. Peripheral models
 
-Renode's nRF52840 platform models the CPU, RAM, flash, UARTE, TWIM, SPI, GPIO, GPIOTE, RTC, TIMER,
-WDT, RADIO, ECB, RNG, PPI, EGU, I2S and PDM. The Tessera platform adds the models below, some
-FICR values (§5.5) and Renode's own USBD model, which its nRF52840 platform leaves out (§5.6).
+Renode's nRF52840 platform models the CPU, RAM, flash, UARTE, the legacy TWI (without EasyDMA),
+SPI, GPIO, GPIOTE, RTC, TIMER, WDT, RADIO, ECB, RNG, PPI, EGU, I2S and PDM. The Tessera platform
+adds the models below, some FICR values (§5.5) and Renode's own USBD model, which its nRF52840
+platform leaves out (§5.6).
 
 ### 5.1 UICR
 
@@ -266,6 +278,24 @@ present.
 | `ENABLE`, `USBPULLUP`, `EVENTCAUSE` | Read back what was written: the driver can enable the USBD and connect its pull-up |
 | Bus events (reset, suspend, resume, setup packets) | Never raised: no host |
 
+### 5.7 TWIM (`nrf52840_twim/`, C#)
+
+The Zephyr I2C driver of both buses uses the TWIM, the I2C master with EasyDMA. Renode 1.17 models
+only the legacy TWI (`I2C.NRF52840_I2C`), whose data go through the `TXD` and `RXD` registers:
+with the TWIM driver every transfer that carried data waited for events that never came, and the
+driver gave up after its 500 ms timeout. `tessera.repl` moves `twi0` and `twi1` to free addresses
+and registers the TWIM model in their place: `twim0` (`0x40003000`, IRQ 3, ST25DV bus) and `twim1`
+(`0x40004000`, IRQ 4, STSAFE-A120 bus).
+
+| Function | Behaviour |
+|----------|-----------|
+| Transfers | The tasks, events and shortcuts that nrfx uses, data read from and written to RAM by EasyDMA, `TXD.AMOUNT` and `RXD.AMOUNT` |
+| Acknowledgment | An address without a device, or one that a device model refuses, is not acknowledged (`ERRORSRC.ANACK`); a data byte that a device model refuses gives `ERRORSRC.DNACK`. The device models answer through the interface `II2CPeripheralWithAcknowledge` of the TWIM model |
+| Timing | Each byte takes 9 bit times at the bit rate of `FREQUENCY`, in virtual time; the device models see the address and the data at the end of their bytes |
+
+The complete list, the sources and the deviations are in the fidelity sheet,
+`renode/models/nrf52840_twim/README.md`.
+
 ## 6. Gaps and workarounds
 
 | Feature | Renode 1.17 | Workaround | Effect on the tests |
@@ -281,7 +311,7 @@ present.
 | Brown-out, sleep events | Not raised | None | Not tested virtually |
 | CryptoCell CC310 | Not modelled (`0x5002A000` unmapped). An image that initialises it fails its start-up and resets in a loop | The application keeps the CryptoCell driver off (`CONFIG_HW_CC3XX=n` in `app/boards/tessera_nrf52840.conf`) and takes its system entropy from the RNG peripheral, which Renode models. b0 verifies MCUboot with the Oberon software backend (`boards/tessera/Kconfig.sysbuild`), so Renode runs the same b0 as the badge, and MCUboot verifies the application with the functions of b0. Build without CryptoCell acceleration for Renode if a test needs crypto (to be decided with the crypto service and the MCUboot image decryption) | Crypto latency measured on Renode, including the boot verification, is not representative of the hardware |
 | USBD | Not in the nRF52840 platform. Renode's `NRF_USBD` model has no host attached | `tessera.repl` adds `NRF_USBD` (§5.6). The USB functions are tested on `native_sim`, where the Zephyr USB host stack enumerates the device on the virtual host controller | On Renode the device goes on the bus when VBUS arrives and off when it goes (`tests/system/usb/usb_power.robot`), and is never enumerated. Enumeration by a real host is tested on hardware (`needs-hw`) |
-| I2C devices | `NRF52840_I2C` models the TWIM controller, without the ST25DV and STSAFE-A120. A transfer to an address without a device never ends, so the Zephyr driver gives up after its 500 ms timeout. A transfer without data (address only) ends without error, where the chip reports a NACK | None until the peripheral models are added | The NFC content service finds no tag: about 1 s after start-up it reports a tag fault, and the application runs degraded with error code 5. The ST25DV driver reports the missing device as a refused transfer (`-EIO`), not as a busy device (`-EBUSY`). The application does not use the STSAFE-A120 yet: its supply stays off and its driver does no transfer |
+| I2C | `NRF52840_I2C` models the legacy TWI, without EasyDMA. With the TWIM driver of Zephyr every transfer that carries data never ends and the driver gives up after its 500 ms timeout; an address-only transfer ends without error. No ST25DV or STSAFE-A120 model | TWIM model (§5.7). No device model yet: their addresses are not acknowledged | The ST25DV driver finds the tag busy (`-EBUSY`) and the NFC content service leaves its configuration unchecked, without a fault. The STSAFE-A120 driver retries the identification for about 1 s, then fails it (`-ENODEV`): the Crypto service reports a fault and the application runs degraded with error code 1 |
 | GPIOTE event channel, toggle polarity | The model takes the previous level of the pin as low when the channel is configured. The first falling edge after that is not reported: for BOOT, active low and high when released, the first press after every start of the firmware is lost. Later edges are reported | The test keywords prime the button before each press (`Prime Button`): a pulse of 1 ms ends with a rising edge, which the model reports, and the gpio-keys debounce then reads the button released, as before, so the pulse gives no input event | None with the keywords. A test that drives `boot_button` with `board_input` must prime it the same way. A press held at power-up is not affected: its first edge is the release, which is reported |
 | GPIO sense, PORT event | Not raised: a pin configured for edge detection through the sense mechanism (`sense-edge-mask` of the GPIO node) gives no event | None: the board uses a GPIOTE event channel for BOOT | If the board moves BOOT to the sense mechanism, for example to lower the idle current, the buttons stop working on Renode until a model is added |
 | Hardware watchdog | Renode has a WDT model (`NRF52840_Watchdog`) | — | To be validated when the supervisor feeds the watchdog; until then watchdog expiry tests are `needs-hw` |
@@ -308,5 +338,10 @@ update:
 3. Check whether the nRF52840 platform now adds a USBD model at `0x40027000`, which would replace
    the one of `tessera.repl` (§5.6). The platform self-test checks that `NRF_USBD` still ends the
    enable wait of the Zephyr driver.
-4. Run the platform self-test, the boot chain suite and the USB power suite (§2).
-5. Review the gaps of §6.
+4. Check whether the nRF52840 platform now models the TWIM (EasyDMA) at `0x40003000` and
+   `0x40004000`: a native model with acknowledgment from its devices would replace
+   `models/nrf52840_twim/` (§5.7). The platform self-test checks the address NACK of the model.
+   The C# models are compiled against the new Renode at the first run: a changed framework API
+   shows there.
+5. Run the platform self-test, the boot chain suite and the USB power suite (§2).
+6. Review the gaps of §6.

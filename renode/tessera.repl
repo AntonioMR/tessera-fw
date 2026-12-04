@@ -6,9 +6,10 @@
 // devices of boards/tessera/tessera_nrf52840.dts. Pin numbers must follow the board devicetree.
 // Gaps and workarounds: docs/renode_platform.md.
 //
-// Load it with tessera_platform.resc, which also adds the Python models of the NVMC
-// (0x4001E000) and POWER (0x40000000) peripherals and of the data partitions of the flash: a
-// platform description cannot locate their scripts relative to this directory.
+// Load it with tessera_platform.resc, which first compiles the C# models of models/ that this
+// description uses (TWIM), and then adds the Python models of the NVMC (0x4001E000) and POWER
+// (0x40000000) peripherals and of the data partitions of the flash: a platform description
+// cannot locate their scripts relative to this directory.
 
 using "platforms/cpus/nrf52840.repl"
 
@@ -47,6 +48,19 @@ clock: @ sysbus 0x4F000000
 // the model it never does. No host is attached and nothing enumerates the device.
 usbd: USB.NRF_USBD @ sysbus 0x40027000
     -> nvic@39
+
+// I2C masters: the TWIM, with EasyDMA, that the Zephyr driver uses (models/nrf52840_twim/).
+// Renode's twi0 and twi1 model the legacy TWI, which that driver cannot use: they move to free
+// addresses and stay unused.
+twi0: @ sysbus 0x4F003000
+
+twi1: @ sysbus 0x4F004000
+
+twim0: I2C.NRF52840_TWIM @ sysbus 0x40003000
+    -> nvic@3
+
+twim1: I2C.NRF52840_TWIM @ sysbus 0x40004000
+    -> nvic@4
 
 // ── Board devices ─────────────────────────────────────────────────────────────────────────────
 
