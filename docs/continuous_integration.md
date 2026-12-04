@@ -42,7 +42,7 @@ The image of the development container is built by its own workflow, `container.
 | `twister` | L1 and L2 Ztest suites and the USB/IP tests (L2) on `native_sim` with coverage, coverage per layer | see below |
 | `renode` | L3 Robot Framework suites on the Renode platform: debug application without bootloaders, and the signed boot chain (debug and release sysbuild builds, boot test images) | `scripts/run_renode_tests.sh` |
 | `traceability` | Host script tests, requirement tag validation, requirement → test matrix with the Twister, Renode and host test results | see below |
-| `coverage-gate` | Pull requests only: coverage per layer against `master` (§3) | see below |
+| `coverage-gate` | Coverage per layer against the latest green run on `master` (§3) | see below |
 | `ci-result` | Result of the whole pipeline | — |
 
 `traceability` waits for `twister` and `renode`, and `coverage-gate` for `twister`. The other
@@ -87,13 +87,17 @@ In the development container, the repository scripts run with `test-python` inst
 
 During firmware development the coverage of a layer may not drop by more than
 `max_drop_points` (0.5 points, `scripts/coverage_layers.yaml`) compared with `master`, in lines or
-in branches. On a pull request, `coverage-gate`:
+in branches. On every run, pull requests and pushes to `master` alike, `coverage-gate`:
 
 1. Downloads the `coverage-report` artefact of the `twister` job of the same run.
 2. Finds the latest successful run of `ci.yml` on `master` (a push) and downloads its
    `coverage-report` artefact: the baseline.
 3. Runs `summarize_coverage.py compare` on the two `coverage_by_layer.json` files and writes the
    comparison to the job summary. A drop beyond the tolerance fails the job.
+
+On a push to `master` the baseline is the previous green run, since the run in progress is not a
+success yet. A drop is then already in `master`: the run fails, and the next pushes compare with
+the same baseline until the coverage is back within the tolerance.
 
 Without a successful run on `master` there is no baseline: the job warns and passes. The baseline
 is only as old as the artefact retention of the repository (90 days by default), which every push
@@ -151,8 +155,8 @@ the ruleset (Settings → Rules → Rulesets) with:
 - require a pull request before merging
 - require the status check `ci-result`, and branches up to date before merging
 
-From then on, changes reach `master` through pull requests only, and `coverage-gate` runs on
-every change.
+From then on, changes reach `master` through pull requests only, and `coverage-gate` stops a
+coverage drop before it reaches `master`.
 
 ## 6. Caches
 

@@ -643,5 +643,6 @@ pipeline is described in [docs/continuous_integration.md](../docs/continuous_int
 3. **traceability**: the host script tests, the tag validation and the traceability matrix with
    the Twister, Renode and host test results. Uploads the `traceability-matrix` artefact and
    writes the matrix to the job summary.
-4. **coverage-gate**, on pull requests: compares the coverage per layer with the latest green
-   run on `master` (`summarize_coverage.py compare`) and fails on a drop beyond the tolerance.
+4. **coverage-gate**, on pull requests and pushes to `master`: compares the coverage per layer
+   with the latest green run on `master` (`summarize_coverage.py compare`) and fails on a drop
+   beyond the tolerance.

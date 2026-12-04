@@ -17,7 +17,7 @@ name: CI
 # - twister: Ztest suites (L1, L2) and the USB/IP tests (L2) on native_sim with coverage per layer
 # - renode: Robot Framework suites on the Renode platform (L3)
 # - traceability: host script tests and the requirement -> test matrix
-# - coverage-gate (pull requests): coverage per layer against the latest green run on master
+# - coverage-gate: coverage per layer against the latest green run on master
 # - ci-result: one result for the whole pipeline, the check to require for merging
 
 on:
@@ -500,9 +500,10 @@ jobs:
             build/traceability/traceability_matrix.md
             build/traceability/traceability_matrix.json
 
+  # On a push to master the baseline is the previous green run: the run in progress is not a
+  # success yet.
   coverage-gate:
     needs: twister
-    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # actions: read, to download the artefact of another run
@@ -578,8 +579,8 @@ jobs:
       - renode
       - traceability
       - coverage-gate
-    # Runs even when a job fails, which is when its result matters. coverage-gate is skipped on
-    # pushes; any job that fails or is cancelled fails the pipeline.
+    # Runs even when a job fails, which is when its result matters. Any job that fails or is
+    # cancelled fails the pipeline.
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
