@@ -20,6 +20,9 @@
 /** Bytes read by the running step. */
 static uint8_t device_vectors_read_buffer[DEVICE_VECTORS_READ_SIZE_MAX];
 
+/** Bytes written by the running step, copied to RAM (see DEVICE_VECTORS_WRITE_SIZE_MAX). */
+static uint8_t device_vectors_write_buffer[DEVICE_VECTORS_WRITE_SIZE_MAX];
+
 /** Buffer of the address-only transfers, which send no byte of it. */
 static const uint8_t device_vectors_no_data;
 
@@ -145,10 +148,16 @@ static void device_vectors_run_step(const struct device_vector *vector, size_t i
 
 	zassert_true(step->read_length <= sizeof(device_vectors_read_buffer),
 		     "%s, step %zu: read of %zu bytes", vector->name, index, step->read_length);
+	zassert_true(step->write_length <= sizeof(device_vectors_write_buffer),
+		     "%s, step %zu: write of %zu bytes", vector->name, index, step->write_length);
+	if (step->write_length > 0U) {
+		memcpy(device_vectors_write_buffer, step->write_data, step->write_length);
+	}
 
 	switch (step->type) {
 	case DEVICE_VECTOR_STEP_WRITE:
-		result = i2c_write(bus, step->write_data, step->write_length, step->address);
+		result = i2c_write(bus, device_vectors_write_buffer, step->write_length,
+				   step->address);
 		device_vectors_check_outcome(vector, index, result);
 		break;
 	case DEVICE_VECTOR_STEP_READ:
@@ -160,8 +169,9 @@ static void device_vectors_run_step(const struct device_vector *vector, size_t i
 		}
 		break;
 	case DEVICE_VECTOR_STEP_WRITE_READ:
-		result = i2c_write_read(bus, step->address, step->write_data, step->write_length,
-					device_vectors_read_buffer, step->read_length);
+		result = i2c_write_read(bus, step->address, device_vectors_write_buffer,
+					step->write_length, device_vectors_read_buffer,
+					step->read_length);
 		device_vectors_check_outcome(vector, index, result);
 		if (result == 0) {
 			device_vectors_check_data(vector, index);

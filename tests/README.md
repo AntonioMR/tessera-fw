@@ -277,6 +277,17 @@ Security key queue, with the integration tests of the security key service
 virtual time jumps ahead while the processor sleeps, and the test of the 10-minute token life is
 skipped on the board. `system/token/token_queue_stack.robot` does the same for the Token queue,
 with the integration tests of the token service (`lib/services/token/integration/boards/`).
+`system/nfc/st25dv_vectors.robot` runs the vector suite of the ST25DV built for the board against
+the Renode model of the tag (see [Device vectors](#device-vectors)), and
+`system/nfc/nfc_field.robot` brings an NFC reader near the badge while the application runs.
+A suite that runs a test image names it in its settings, and `scripts/run_renode_tests.sh` builds
+it for the board without bootloaders:
+
+```robotframework
+Metadata            Test image    tests/drivers/nfc/st25dv/vectors
+Metadata            Test image build    build/renode-st25dv-vectors
+```
+
 `scripts/run_renode_tests.sh` builds the images the
 selected suites need (incrementally), runs every suite except the `needs-hw` tests and writes
 the results to `build/renode-tests/`; CI runs the same script:
@@ -545,7 +556,12 @@ vectors: each vector leaves the device as it found it, and the setup steps wait 
 is ready. Vectors that expect the factory state are skipped with
 `CONFIG_TESSERA_DEVICE_VECTORS_FACTORY_STATE=n`, for a configured device on a prototype.
 
-Vector suites: ST25DV (`tests/drivers/nfc/st25dv/vectors/`).
+On the board the bytes of a write are copied to RAM before the transfer: the EasyDMA of the TWIM
+reads RAM only, and the I2C driver would otherwise copy them to its small concatenation buffer
+and refuse a long write (`-ENOSPC`). The Renode run of the ST25DV vectors found it.
+
+Vector suites: ST25DV (`tests/drivers/nfc/st25dv/vectors/`, on Renode
+`tests/system/nfc/st25dv_vectors.robot`, against `renode/models/st25dv/`).
 
 ### Emulated provisioning data
 

@@ -19,6 +19,8 @@ Run on Renode from the repository root, after building the test image:
 
 
 *** Settings ***
+Metadata            Test image    tests/lib/services/security_key/integration
+Metadata            Test image build    build/renode-security-key-stack
 Resource            ../resources/badge.resource
 
 Suite Setup         Start The Test Bench

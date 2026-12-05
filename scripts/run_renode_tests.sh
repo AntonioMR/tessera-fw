@@ -10,9 +10,9 @@
 # (build/renode) and, for the suites that run the signed boot chain, the debug and release
 # sysbuild builds (build/renode-boot-chain, build/renode-boot-chain-release) with the MCUboot
 # test images of scripts/make_boot_test_images.py, and for the suites that run a test image, the
-# integration tests of the crypto service, of the security key service or of the token service
-# built for the board (build/renode-crypto-stack, build/renode-security-key-stack,
-# build/renode-token-stack), each when a suite names it.
+# Ztest suite that each one names in its settings, built for the board without bootloaders:
+#   Metadata    Test image          <source directory>, e.g. tests/lib/services/crypto/integration
+#   Metadata    Test image build    <build directory>, e.g. build/renode-crypto-stack
 # Builds are incremental: an unchanged image is not rebuilt, and a failed build is repeated once
 # from scratch.
 #
@@ -41,16 +41,16 @@ cd "${repository_root}"
 application_build=build/renode
 boot_chain_build=build/renode-boot-chain
 boot_chain_release_build=build/renode-boot-chain-release
-crypto_test_build=build/renode-crypto-stack
-security_key_test_build=build/renode-security-key-stack
-token_test_build=build/renode-token-stack
 results_directory=build/renode-tests
 application_elf="${application_build}/zephyr/zephyr.elf"
 merged_hex=merged_tessera_nrf52840.hex
 # A suite that sets up the badge with this keyword runs the signed boot chain.
 boot_chain_keyword="Prepare The Badge With The Boot Chain"
-# A suite that sets up the badge with this keyword runs a test image.
+# A suite that sets up the badge with this keyword runs a test image, named by its metadata.
 test_image_keyword="Prepare The Badge With A Test Image"
+metadata_value='[[:space:]]+([^[:space:]]+)[[:space:]]*$'
+test_image_source_metadata="^Metadata[[:space:]]+Test image${metadata_value}"
+test_image_build_metadata="^Metadata[[:space:]]+Test image build${metadata_value}"
 build=true
 jobs=1
 run_timeout=900
@@ -114,21 +114,19 @@ fi
 
 needs_application=false
 needs_boot_chain=false
-needs_crypto_test_image=false
-needs_security_key_test_image=false
-needs_token_test_image=false
+# Test images to build: build directory -> source directory
+declare -A test_images=()
 for suite in "${suites[@]}"; do
 	if grep -q "${boot_chain_keyword}" "${suite}"; then
 		needs_boot_chain=true
 	elif grep -q "${test_image_keyword}" "${suite}"; then
-		# The suite names the build directory of its test image.
-		if grep -q "${security_key_test_build}" "${suite}"; then
-			needs_security_key_test_image=true
-		elif grep -q "${token_test_build}" "${suite}"; then
-			needs_token_test_image=true
-		else
-			needs_crypto_test_image=true
+		test_source="$(sed -n -E "s/${test_image_source_metadata}/\\1/p" "${suite}")"
+		test_build="$(sed -n -E "s/${test_image_build_metadata}/\\1/p" "${suite}")"
+		if [[ -z "${test_source}" || -z "${test_build}" ]]; then
+			echo "${suite}: no 'Test image' and 'Test image build' metadata" >&2
+			exit 2
 		fi
+		test_images["${test_build}"]="${test_source}"
 	else
 		needs_application=true
 	fi
@@ -147,21 +145,11 @@ if [[ "${build}" == true ]]; then
 		echo "=== MCUboot test images"
 		python3 scripts/make_boot_test_images.py "${boot_chain_build}"
 	fi
-	if [[ "${needs_crypto_test_image}" == true ]]; then
-		echo "=== build: integration tests of the crypto service for the board"
-		west_build -b tessera/nrf52840 --no-sysbuild -d "${crypto_test_build}" \
-			tests/lib/services/crypto/integration
-	fi
-	if [[ "${needs_security_key_test_image}" == true ]]; then
-		echo "=== build: integration tests of the security key service for the board"
-		west_build -b tessera/nrf52840 --no-sysbuild -d "${security_key_test_build}" \
-			tests/lib/services/security_key/integration
-	fi
-	if [[ "${needs_token_test_image}" == true ]]; then
-		echo "=== build: integration tests of the token service for the board"
-		west_build -b tessera/nrf52840 --no-sysbuild -d "${token_test_build}" \
-			tests/lib/services/token/integration
-	fi
+	for test_build in "${!test_images[@]}"; do
+		echo "=== build: test image ${test_images[${test_build}]} for the board"
+		west_build -b tessera/nrf52840 --no-sysbuild -d "${test_build}" \
+			"${test_images[${test_build}]}"
+	done
 fi
 
 # Without an image Renode runs from an erased flash forever and ignores SIGTERM.
@@ -174,15 +162,9 @@ if [[ "${needs_boot_chain}" == true ]]; then
 		"${boot_chain_release_build}/${merged_hex}"
 		"${boot_chain_build}/boot-test-images/s1_erased.hex")
 fi
-if [[ "${needs_crypto_test_image}" == true ]]; then
-	required_images+=("${crypto_test_build}/zephyr/zephyr.elf")
-fi
-if [[ "${needs_security_key_test_image}" == true ]]; then
-	required_images+=("${security_key_test_build}/zephyr/zephyr.elf")
-fi
-if [[ "${needs_token_test_image}" == true ]]; then
-	required_images+=("${token_test_build}/zephyr/zephyr.elf")
-fi
+for test_build in "${!test_images[@]}"; do
+	required_images+=("${test_build}/zephyr/zephyr.elf")
+done
 for image in "${required_images[@]}"; do
 	if [[ ! -f "${image}" ]]; then
 		echo "No image: ${image}" >&2

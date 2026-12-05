@@ -190,6 +190,25 @@ def test_duplicate_vector_names(generator, vector_directory):
     assert "vector twice defined twice" in error
 
 
+@pytest.mark.parametrize(
+    ("step", "message"),
+    [
+        ('write: {{address: main, data: "{}"}}', "write of 1025 bytes, at most 1024"),
+        ('read: {{address: main, read: "{}"}}', "read of 1025 bytes, at most 1024"),
+    ],
+)
+def test_transfer_size_limits(generator, vector_directory, step, message):
+    data = " ".join(["00"] * 1025)
+    vectors = (
+        "vectors:\n  - name: long\n    description: Long.\n    steps:\n"
+        f"      - {step.format(data)}\n"
+    )
+
+    error = error_of(generator, vector_directory(vectors=vectors))
+
+    assert message in error
+
+
 def test_device_file_required(generator, tmp_path):
     error = error_of(generator, tmp_path)
 

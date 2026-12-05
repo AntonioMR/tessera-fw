@@ -28,8 +28,9 @@ DEVICE_FILE = "device.yaml"
 NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 HEX_BYTE_PATTERN = re.compile(r"^[0-9A-Fa-f]{2}$")
 ANY_BYTE = "??"
-# Same limit as DEVICE_VECTORS_READ_SIZE_MAX of device_vectors.h
+# Same limits as DEVICE_VECTORS_READ_SIZE_MAX and DEVICE_VECTORS_WRITE_SIZE_MAX of device_vectors.h
 READ_SIZE_MAX = 1024
+WRITE_SIZE_MAX = 1024
 STEP_TYPES = ("write", "read", "write_read", "probe", "ready", "wait", "line")
 
 
@@ -224,6 +225,10 @@ def parse_step(entry: object, device: Device, where: str) -> Step:
         step.write_data, _ = parse_bytes(arguments["data"], where, allow_any=False)
     elif step_type == "write_read":
         step.write_data, _ = parse_bytes(arguments["write"], where, allow_any=False)
+    if len(step.write_data) > WRITE_SIZE_MAX:
+        raise VectorError(
+            f"{where}: write of {len(step.write_data)} bytes, at most {WRITE_SIZE_MAX}"
+        )
     if step_type in ("read", "write_read"):
         parse_read(arguments, step, where)
     return step

@@ -45,6 +45,9 @@ ${ACL_REGION_STRIDE}            0x10
 ${ACL_REGION_COUNT}             8
 ${ACL_PERMISSION_WRITE_DISABLE}    0x2
 
+# ST25DV model (renode/models/st25dv/), monitor path
+${NFC_TAG}                      sysbus.twim0.st25dv
+
 
 *** Keywords ***
 Start The Test Bench
@@ -192,6 +195,47 @@ Prime Button
     Execute Command    emulation RunFor "${BUTTON_PRIME_PULSE}"
     Execute Command    board_input "${input}" "released"
     Execute Command    emulation RunFor "${BUTTON_PRIME_SETTLE}"
+
+Bring An NFC Reader Near The Badge
+    [Documentation]    The field of an NFC reader appears at the antenna of the tag.
+    Act On The NFC Tag    SetRfField true
+
+Take The NFC Reader Away
+    [Documentation]    The field of the NFC reader disappears.
+    Act On The NFC Tag    SetRfField false
+
+Write The Tag Over NFC
+    [Documentation]    The NFC reader writes one to four 4-byte blocks of the user memory of the
+    ...    tag at the offset: data in hexadecimal. The reader must be near. Fails if the tag
+    ...    refuses the write.
+    [Arguments]    ${offset}    ${data}
+    ${written}=    Act On The NFC Tag    WriteOverRf ${offset} "${data}"
+    Should Be Equal    ${written}    True    The tag refused the NFC write at ${offset}
+
+Read The Tag Over NFC
+    [Documentation]    The NFC reader reads bytes of the user memory of the tag: returns them in
+    ...    hexadecimal, separated by spaces. The model reads them as a reader without password
+    ...    protection would.
+    [Arguments]    ${offset}    ${length}
+    ${data}=    Execute Command    ${NFC_TAG} ReadMemory ${offset} ${length}
+    RETURN    ${data.strip()}
+
+NFC Interrupt Should Have Pulsed
+    [Documentation]    The tag has pulsed its interrupt output (GPO, NFC_INT) this number of
+    ...    times since the badge was prepared.
+    [Arguments]    ${count}
+    ${pulses}=    Execute Command    ${NFC_TAG} GpoPulses
+    Should Be Equal As Integers    ${pulses.strip()}    ${count}    NFC_INT pulses
+
+Act On The NFC Tag
+    [Documentation]    Calls a method of the ST25DV model with the emulation paused, so that it
+    ...    takes effect at one instant of virtual time, and resumes a powered badge. Returns the
+    ...    output of the call.
+    [Arguments]    ${call}
+    IF    ${BADGE_POWERED}    Execute Command    pause
+    ${output}=    Execute Command    ${NFC_TAG} ${call}
+    IF    ${BADGE_POWERED}    Start Emulation
+    RETURN    ${output.strip()}
 
 Log Should Show
     [Documentation]    Waits for the next log line that contains the text, on the console UART.

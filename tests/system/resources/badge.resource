@@ -32,6 +32,12 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 one call. The application must have started
 ...                 - Hold Button, Release Button: a button kept pressed until its release;
 ...                 before power-up, pressed when the badge starts
+...                 - Bring An NFC Reader Near The Badge, Take The NFC Reader Away: the field of
+...                 an NFC reader at the antenna of the tag
+...                 - Write The Tag Over NFC, Read The Tag Over NFC: blocks of the user memory of
+...                 the tag written and read by the reader, bytes in hexadecimal
+...                 - NFC Interrupt Should Have Pulsed: number of pulses of the tag on NFC_INT
+...                 since the badge was prepared
 ...                 - Log Should Show: a line of the debug image log, in order
 ...                 - Log Line Values: the values that a regular expression captures from the next
 ...                 log line that it matches

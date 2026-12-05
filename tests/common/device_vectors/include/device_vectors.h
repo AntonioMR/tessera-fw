@@ -33,6 +33,13 @@
 /** Largest number of bytes that one step reads. */
 #define DEVICE_VECTORS_READ_SIZE_MAX 1024U
 
+/**
+ * Largest number of bytes that one step writes. The bytes are copied to RAM before the transfer:
+ * the EasyDMA of the nRF52840 TWIM reads RAM only, and the I2C driver copies a buffer held in
+ * flash to its concatenation buffer, which is much smaller.
+ */
+#define DEVICE_VECTORS_WRITE_SIZE_MAX 1024U
+
 /** Interval between the address-only transfers of a ready step. */
 #define DEVICE_VECTORS_READY_POLL_INTERVAL_US 100U
 
@@ -65,7 +72,7 @@ struct device_vector_step {
 	uint16_t address;
 	/** Bytes to write. */
 	const uint8_t *write_data;
-	/** Number of bytes to write. */
+	/** Number of bytes to write, at most DEVICE_VECTORS_WRITE_SIZE_MAX. */
 	size_t write_length;
 	/** Expected bytes of a read. */
 	const uint8_t *expected_data;
