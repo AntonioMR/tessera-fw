@@ -52,6 +52,21 @@ ${USBD_EVENTCAUSE_READY}    0x800
 ${UICR_PSELRESET0}          0x10001200
 ${UICR_PSELRESET1}          0x10001204
 ${UICR_NFCPINS}             0x1000120C
+${TWIM0_TASKS_STARTTX}      0x40003008
+${TWIM0_EVENTS_STOPPED}     0x40003104
+${TWIM0_SHORTS}             0x40003200
+${TWIM0_ERRORSRC}           0x400034C4
+${TWIM0_ENABLE}             0x40003500
+${TWIM0_FREQUENCY}          0x40003524
+${TWIM0_RXD_PTR}            0x40003534
+${TWIM0_RXD_MAXCNT}         0x40003538
+${TWIM0_RXD_AMOUNT}         0x4000353C
+${TWIM0_TXD_PTR}            0x40003544
+${TWIM0_TXD_MAXCNT}         0x40003548
+${TWIM0_TXD_AMOUNT}         0x4000354C
+${TWIM0_ADDRESS}            0x40003588
+# LASTTX_STARTRX and LASTRX_STOP: write, repeated start, read, stop
+${TWIM_SHORTS_WRITE_READ}   0x1080
 ${TWIM1_TASKS_STARTTX}      0x40004008
 ${TWIM1_TASKS_STOP}         0x40004014
 ${TWIM1_EVENTS_STOPPED}     0x40004104
@@ -72,8 +87,18 @@ ${TWIM_INT_STOPPED_ERROR}   0x202
 ${TWIM_ERRORSRC_ANACK}      2
 ${TWIM1_IRQ}                4
 ${RAM_BUFFER}               0x20000000
+${RAM_RECEIVE_BUFFER}       0x20000100
 # I2C address with no device on either bus
 ${ABSENT_I2C_ADDRESS}       0x30
+# ST25DV: system area device select, address of its identification registers (bytes 00 14 in
+# RAM order), the first identification bytes of the ST25DV64KC (MEM_SIZE FF 07, BLK_SIZE 03,
+# IC_REF 51) and UID bytes 4 to 7 (serial 98, product code 53, ST 02, class E0)
+${ST25DV_SYSTEM_AREA}       0x57
+${ST25DV_IDENTIFICATION_ADDRESS}    0x1400
+${ST25DV_IDENTIFICATION_START}      0x510307FF
+${ST25DV_UID_END}           0xE0025398
+${ST25DV_LOW_POWER_DOWN_PIN}    15
+${ST25DV_GPO_PIN}           31
 
 # Board pins (P0.x)
 ${SYS_LED_PIN}              23
@@ -202,6 +227,53 @@ TWIM Reports An Address Without A Device
     Register Should Be    ${TWIM1_TXD_AMOUNT}    0
     Execute Command    sysbus WriteDoubleWord ${TWIM1_ERRORSRC} ${TWIM_ERRORSRC_ANACK}
     Register Should Be    ${TWIM1_ERRORSRC}    0
+
+TWIM Reads The Identification Of The ST25DV
+    [Documentation]    A write of the register address, then a read after a repeated start,
+    ...    with the shortcuts of nrfx: the bytes reach RAM after the time of the bus.
+    Create Tessera Machine
+    Halt The Firmware
+    # The tag boots within 0.6 ms of the power-up of the board
+    Run Emulation Briefly
+    Execute Command    sysbus WriteDoubleWord ${RAM_BUFFER} ${ST25DV_IDENTIFICATION_ADDRESS}
+    Execute Command    sysbus WriteDoubleWord ${TWIM0_ENABLE} ${TWIM_ENABLED}
+    Execute Command    sysbus WriteDoubleWord ${TWIM0_FREQUENCY} ${TWIM_FREQUENCY_400K}
+    Execute Command    sysbus WriteDoubleWord ${TWIM0_ADDRESS} ${ST25DV_SYSTEM_AREA}
+    Execute Command    sysbus WriteDoubleWord ${TWIM0_TXD_PTR} ${RAM_BUFFER}
+    Execute Command    sysbus WriteDoubleWord ${TWIM0_TXD_MAXCNT} 2
+    Execute Command    sysbus WriteDoubleWord ${TWIM0_RXD_PTR} ${RAM_RECEIVE_BUFFER}
+    Execute Command    sysbus WriteDoubleWord ${TWIM0_RXD_MAXCNT} 13
+    Execute Command    sysbus WriteDoubleWord ${TWIM0_SHORTS} ${TWIM_SHORTS_WRITE_READ}
+    Execute Command    sysbus WriteDoubleWord ${TWIM0_TASKS_STARTTX} 1
+    # 17 bytes of 9 bits at 400 kbps: about 0.4 ms
+    Register Should Be    ${TWIM0_EVENTS_STOPPED}    0
+    Run Emulation Briefly
+    Register Should Be    ${TWIM0_EVENTS_STOPPED}    1
+    Register Should Be    ${TWIM0_ERRORSRC}    0
+    Register Should Be    ${TWIM0_TXD_AMOUNT}    2
+    Register Should Be    ${TWIM0_RXD_AMOUNT}    13
+    Register Should Be    ${RAM_RECEIVE_BUFFER}    ${ST25DV_IDENTIFICATION_START}
+    ${uid_end}=    Evaluate    ${RAM_RECEIVE_BUFFER} + 8
+    Register Should Be    ${uid_end}    ${ST25DV_UID_END}
+
+ST25DV Follows Its Low-Power-Down Line And Drives Its GPO
+    [Documentation]    NFC_LOW_PWR (P0.15) high puts the tag in low power down; an RF field
+    ...    pulses NFC_INT (P0.31) for the IT_TIME of GPO2 (188 µs at the factory value).
+    Create Tessera Machine
+    Halt The Firmware
+    Run Emulation Briefly
+    ${state}=    Execute Command    sysbus.twim0.st25dv LowPowerDown
+    Should Be Equal    ${state.strip()}    False
+    ${mask}=    Evaluate    hex(1 << ${ST25DV_LOW_POWER_DOWN_PIN})
+    Execute Command    sysbus WriteDoubleWord ${GPIO0_DIR_SET} ${mask}
+    Execute Command    sysbus WriteDoubleWord ${GPIO0_OUT_SET} ${mask}
+    Run Emulation Briefly
+    ${state}=    Execute Command    sysbus.twim0.st25dv LowPowerDown
+    Should Be Equal    ${state.strip()}    True
+    Execute Command    sysbus.twim0.st25dv SetRfField true
+    Input Pin Should Be After Run    ${ST25DV_GPO_PIN}    0
+    ${pulses}=    Execute Command    sysbus.twim0.st25dv GpoPulses
+    Should Be Equal As Integers    ${pulses.strip()}    1
 
 General Purpose Retention Register Survives A Reset
     Create Tessera Machine

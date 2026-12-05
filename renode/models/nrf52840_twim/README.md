@@ -37,7 +37,9 @@ address.
 
 A device model that implements `II2CPeripheralWithAcknowledge` (declared in this file) answers the
 acknowledge bits: `AcknowledgesAddress` for the address byte of each start and repeated start,
-`WriteAcknowledged` for the data bytes of a write. A Renode device with only `II2CPeripheral`
+`WriteAcknowledged` for the data bytes of a write. `AcknowledgesAddress` receives the address, so
+that a model registered at several addresses (the ST25DV) knows which one the transfers that
+follow use. A Renode device with only `II2CPeripheral`
 acknowledges everything. An address without a device is not acknowledged (`ANACK`).
 
 ### Timing

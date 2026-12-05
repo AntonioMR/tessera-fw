@@ -28,6 +28,7 @@ does not model.
 | `renode/models/nrf52840_nvmc.py` | NVMC peripheral model (page erase) |
 | `renode/models/nrf52840_flash_nor.py` | Flash model of the data partitions: a write only clears bits |
 | `renode/models/nrf52840_twim/` | TWIM model (C#): the I2C master with EasyDMA, and its fidelity sheet (`README.md`) |
+| `renode/models/st25dv/` | ST25DV model (C#): the NFC tag on the I2C bus A, and its fidelity sheet (`README.md`) |
 | `renode/flash_state.py` | Monitor commands that keep the flash and the UICR in files, and erase flash pages |
 | `renode/board_inputs.py` | Monitor commands that drive the external inputs and keep them across resets |
 | `renode/tests/tessera_platform.robot` | Self-test of the platform: wiring, models and flash files |
@@ -109,6 +110,8 @@ must be applied to `renode/tessera.repl` and to the pin variables of
 | HW_VER_0, HW_VER_1, HW_VER_2 | P0.29, P0.28, P0.30 | `sysbus.gpio0.hardware_version_0` … `_2`, low by default (revision 0) | `board_input "hardware_version_<n>"` |
 | VBUS | — | POWER model | `board_input "vbus"` |
 | Debug UART | P0.22 TX, P0.20 RX | `sysbus.uart0` | Firmware, monitor |
+| NFC_LOW_PWR (ST25DV LPD) | P0.15 | `sysbus.twim0.st25dv` reads it: low power down while high | Firmware |
+| NFC_INT (ST25DV GPO) | P0.31 | Driven by `sysbus.twim0.st25dv`, active high pulses | NFC reader keywords (§5.8) |
 
 The charger outputs, the straps and the switch have no Renode device model: they use the Button
 model, which drives a GPIO input with two levels.
@@ -296,6 +299,24 @@ and registers the TWIM model in their place: `twim0` (`0x40003000`, IRQ 3, ST25D
 The complete list, the sources and the deviations are in the fidelity sheet,
 `renode/models/nrf52840_twim/README.md`.
 
+### 5.8 ST25DV (`st25dv/`, C#)
+
+The NFC tag of the board, ST25DV64KC, at both device selects on `twim0`: 0x53 (user memory and
+dynamic registers) and 0x57 (system configuration area). It behaves as the `native_sim` emulator
+of the driver, and the device vectors of `tests/vectors/st25dv/` check both
+(`tests/system/nfc/st25dv_vectors.robot` on Renode).
+
+| Function | Behaviour |
+|----------|-----------|
+| I2C | Identification, factory registers, user memory and areas, I2C password and security session, static and dynamic registers, write cycles of 5 ms per row and boot after low power down (0.6 ms) during which no transfer is acknowledged |
+| NFC_LOW_PWR | Low power down while the line is driven high; an undriven line reads low (pull-down of the tag) |
+| RF side | Field of a reader, RF block writes, RF busy: monitor methods of `sysbus.twim0.st25dv`, used by the keywords `Bring An NFC Reader Near The Badge`, `Take The NFC Reader Away`, `Write The Tag Over NFC`, `Read The Tag Over NFC`, `NFC Interrupt Should Have Pulsed` |
+| NFC_INT | Pulses of the IT_TIME of GPO2 on the RF events enabled in GPO1 |
+| Reset of the nRF52840 | The EEPROM of the tag (memory, registers, password) is kept; a new machine starts with a factory-new tag |
+
+The differences from the emulator, the sources and the monitor interface are in its fidelity
+sheet, `renode/models/st25dv/README.md`.
+
 ## 6. Gaps and workarounds
 
 | Feature | Renode 1.17 | Workaround | Effect on the tests |
@@ -311,7 +332,8 @@ The complete list, the sources and the deviations are in the fidelity sheet,
 | Brown-out, sleep events | Not raised | None | Not tested virtually |
 | CryptoCell CC310 | Not modelled (`0x5002A000` unmapped). An image that initialises it fails its start-up and resets in a loop | The application keeps the CryptoCell driver off (`CONFIG_HW_CC3XX=n` in `app/boards/tessera_nrf52840.conf`) and takes its system entropy from the RNG peripheral, which Renode models. b0 verifies MCUboot with the Oberon software backend (`boards/tessera/Kconfig.sysbuild`), so Renode runs the same b0 as the badge, and MCUboot verifies the application with the functions of b0. Build without CryptoCell acceleration for Renode if a test needs crypto (to be decided with the crypto service and the MCUboot image decryption) | Crypto latency measured on Renode, including the boot verification, is not representative of the hardware |
 | USBD | Not in the nRF52840 platform. Renode's `NRF_USBD` model has no host attached | `tessera.repl` adds `NRF_USBD` (§5.6). The USB functions are tested on `native_sim`, where the Zephyr USB host stack enumerates the device on the virtual host controller | On Renode the device goes on the bus when VBUS arrives and off when it goes (`tests/system/usb/usb_power.robot`), and is never enumerated. Enumeration by a real host is tested on hardware (`needs-hw`) |
-| I2C | `NRF52840_I2C` models the legacy TWI, without EasyDMA. With the TWIM driver of Zephyr every transfer that carries data never ends and the driver gives up after its 500 ms timeout; an address-only transfer ends without error. No ST25DV or STSAFE-A120 model | TWIM model (§5.7). No device model yet: their addresses are not acknowledged | The ST25DV driver finds the tag busy (`-EBUSY`) and the NFC content service leaves its configuration unchecked, without a fault. The STSAFE-A120 driver retries the identification for about 1 s, then fails it (`-ENODEV`): the Crypto service reports a fault and the application runs degraded with error code 1 |
+| I2C | `NRF52840_I2C` models the legacy TWI, without EasyDMA. With the TWIM driver of Zephyr every transfer that carries data never ends and the driver gives up after its 500 ms timeout; an address-only transfer ends without error. No ST25DV or STSAFE-A120 model | TWIM model (§5.7) and ST25DV model (§5.8). No STSAFE-A120 model yet: its address is not acknowledged | The NFC content service finds a factory-new tag and, without an ST25DV password in the provisioning data of the board, leaves it unconfigured, without a fault. The STSAFE-A120 driver retries the identification for about 1 s, then fails it (`-ENODEV`): the Crypto service reports a fault and the application runs degraded with error code 1 |
+| NFC_INT edges | The GPIOTE row below applies to NFC_INT too: the first edge of the pin after its event channel is configured may be lost | None yet: no firmware handles the RF events of NFC_INT | `nfc_field.robot` counts the pulses of the tag model, not the interrupts that the firmware sees |
 | GPIOTE event channel, toggle polarity | The model takes the previous level of the pin as low when the channel is configured. The first falling edge after that is not reported: for BOOT, active low and high when released, the first press after every start of the firmware is lost. Later edges are reported | The test keywords prime the button before each press (`Prime Button`): a pulse of 1 ms ends with a rising edge, which the model reports, and the gpio-keys debounce then reads the button released, as before, so the pulse gives no input event | None with the keywords. A test that drives `boot_button` with `board_input` must prime it the same way. A press held at power-up is not affected: its first edge is the release, which is reported |
 | GPIO sense, PORT event | Not raised: a pin configured for edge detection through the sense mechanism (`sense-edge-mask` of the GPIO node) gives no event | None: the board uses a GPIOTE event channel for BOOT | If the board moves BOOT to the sense mechanism, for example to lower the idle current, the buttons stop working on Renode until a model is added |
 | Hardware watchdog | Renode has a WDT model (`NRF52840_Watchdog`) | — | To be validated when the supervisor feeds the watchdog; until then watchdog expiry tests are `needs-hw` |

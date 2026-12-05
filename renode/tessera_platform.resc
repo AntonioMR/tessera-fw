@@ -25,6 +25,7 @@ include $ORIGIN/board_inputs.py
 # C# models used by the platform description: compiled before it is loaded, so that it can name
 # their types. Renode keeps the compiled assembly: including them again costs nothing.
 include $ORIGIN/models/nrf52840_twim/NRF52840_TWIM.cs
+include $ORIGIN/models/st25dv/ST25DV.cs
 
 # Absolute path: Python resolves relative paths against the Renode installation directory
 $state_directory?=$ORIGIN/../build/renode-state

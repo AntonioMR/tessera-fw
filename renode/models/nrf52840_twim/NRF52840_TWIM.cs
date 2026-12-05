@@ -26,9 +26,10 @@ namespace Antmicro.Renode.Peripherals.I2C
     // methods at the end of the bus phase they belong to, in virtual time.
     public interface II2CPeripheralWithAcknowledge : II2CPeripheral
     {
-        // Address byte of a start or repeated start; read is the R/W bit. Returns false to
-        // leave the address unacknowledged (NACK).
-        bool AcknowledgesAddress(bool read);
+        // Address byte of a start or repeated start: the 7-bit address, which tells a device
+        // registered at several addresses which one is selected until the next start, and the
+        // R/W bit. Returns false to leave the address unacknowledged (NACK).
+        bool AcknowledgesAddress(int address, bool read);
 
         // Data bytes of a write. Returns how many the device acknowledged: when fewer than
         // data.Length, the byte at that index was not acknowledged and the master sends no more.
@@ -346,7 +347,8 @@ namespace Antmicro.Renode.Peripherals.I2C
         {
             RunBusPhase(1, () =>
             {
-                if(!TryGetByAddress(target, out var device) || !AddressAcknowledged(device, read))
+                if(!TryGetByAddress(target, out var device)
+                    || !AddressAcknowledged(device, target, read))
                 {
                     this.Log(LogLevel.Debug, "Address 0x{0:X2} ({1}) not acknowledged", target,
                         read ? "read" : "write");
@@ -505,12 +507,12 @@ namespace Antmicro.Renode.Peripherals.I2C
             transactionDevices.Clear();
         }
 
-        // Asks a device whether it acknowledges its address. A device without
+        // Asks a device whether it acknowledges the address it is registered at. A device without
         // II2CPeripheralWithAcknowledge always does.
-        private static bool AddressAcknowledged(II2CPeripheral device, bool read)
+        private static bool AddressAcknowledged(II2CPeripheral device, int address, bool read)
         {
             var acknowledging = device as II2CPeripheralWithAcknowledge;
-            return acknowledging == null || acknowledging.AcknowledgesAddress(read);
+            return acknowledging == null || acknowledging.AcknowledgesAddress(address, read);
         }
 
         // Writes data to a device. Returns the number of acknowledged bytes: all of them for a

@@ -69,9 +69,22 @@ sys_led: Miscellaneous.LED @ gpio0 23
 
 usb_led: Miscellaneous.LED @ gpio0 19
 
+// ST25DV64KC NFC tag on the I2C bus A (models/st25dv/): user memory at 0x53, system
+// configuration area at 0x57. It reads its low-power-down input NFC_LOW_PWR (P0.15) on the GPIO
+// port and drives the interrupt input NFC_INT (P0.31) with its GPO.
+st25dv: I2C.ST25DV @ {
+        twim0 0x53;
+        twim0 0x57
+    }
+    gpio: gpio0
+    lowPowerDownPin: 15
+    variant: "ST25DV64KC"
+    GPO -> gpio0@31
+
 gpio0:
     23 -> sys_led@0
     19 -> usb_led@0
+    15 -> st25dv@0
 
 // BOOT microswitch SW2 (P0.25) to GND with an external pull-up: high when released
 boot_button: Miscellaneous.Button @ gpio0 25
