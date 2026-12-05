@@ -2345,7 +2345,10 @@ static int stsafe_a120_emulator_transfer(const struct emul *target, struct i2c_m
 		size_t copied;
 
 		if ((message->flags & I2C_MSG_READ) == 0U) {
-			stsafe_a120_emulator_process(data, message->buf, message->len, now);
+			/* A write without data (address only) is not a command frame. */
+			if (message->len != 0U) {
+				stsafe_a120_emulator_process(data, message->buf, message->len, now);
+			}
 			continue;
 		}
 

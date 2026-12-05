@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  # The vectors of tests/vectors/stsafe_a120/ against the STSAFE-A120 emulator.
+  tessera.drivers.crypto.stsafe_a120.vectors:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - integration
+      - stsafe_a120
+      - vectors

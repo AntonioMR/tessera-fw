@@ -1,0 +1,36 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Command frame: command code, data, CRC. Response frame: status, length of the data and the CRC
+# (2 bytes), data, CRC. CRC-16/X-25 of the code or status and of the data, most significant byte
+# first; the length field is not covered.
+
+vectors:
+  - name: echo_returns_the_data_of_the_command
+    description: >
+      Echo (0x00) answers the data of the command in a response frame: status 0x00, length 6,
+      the four bytes and the CRC.
+    steps:
+      - write: {address: secure_element, data: "00 01 02 03 04 0A 38"}
+      - wait: echo_us
+      - read: {address: secure_element, read: "00 00 06 01 02 03 04 0A 38"}
+
+  - name: response_is_read_again_from_its_start
+    description: >
+      Each read returns the response from its first byte: the host reads the status and the
+      length first, then the whole response, as STSELib does.
+    steps:
+      - write: {address: secure_element, data: "00 01 02 03 04 0A 38"}
+      - wait: echo_us
+      - read: {address: secure_element, read: "00 00 06"}
+      - read: {address: secure_element, read: "00 00 06 01 02 03 04 0A 38"}
+
+  - name: frame_with_a_wrong_crc_is_refused
+    description: >
+      An Echo frame whose CRC has one wrong bit is answered with the communication error status
+      (0x01), without data.
+    steps:
+      - write: {address: secure_element, data: "00 01 02 03 04 0A 39"}
+      - wait: echo_us
+      - read: {address: secure_element, read: "01 00 02 E1 F1"}

@@ -19,6 +19,7 @@ driver of the target, the control lines through its GPIO driver (`device_vectors
 | Device | Vectors |
 |--------|---------|
 | ST25DV (NFC tag) | [st25dv/](st25dv/) |
+| STSAFE-A120 (secure element) | [stsafe_a120/](stsafe_a120/) |
 
 ## Rules
 

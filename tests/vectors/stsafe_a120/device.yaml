@@ -1,0 +1,38 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+device: STSAFE-A120 (STSAFA120DFSPL05)
+description: >
+  Secure element of the badge, SPL05 profile, on its switched supply. Supply, RESET and
+  tI2C_READY as datasheet DS14609 describes them; frames, commands and processing times as
+  STSELib v1.1.11 encodes them (the datasheet does not describe the command set).
+
+addresses:
+  secure_element: 0x20
+
+lines:
+  supply: Supply switch control (SEC_PW_CTRL), active low. Active is the supply switched on
+  reset: RESET input (SEC_RST), active low. Active is the device held in reset
+
+timings:
+  # tI2C_READY: from the release of RESET to the first acknowledged transfer, maximum
+  ready_after_reset_us: 20000
+  # VCC back below 0.3 V after the supply is switched off: off-on-delay-us of the power domain
+  # of the board
+  discharge_us: 50000
+  # Processing times that STSELib waits for on the STSAFE-A120
+  echo_us: 2000
+  random_us: 4000
+  query_us: 5000
+  read_us: 23000
+  update_us: 22000
+
+# Every vector starts from a device just out of a warm reset: no response in progress, whatever
+# the vector before left. RESET is held low while the supply is switched on, as the power
+# sequence requires.
+setup:
+  - line: {name: reset, active: true}
+  - line: {name: supply, active: true}
+  - line: {name: reset, active: false}
+  - wait: ready_after_reset_us

@@ -1,0 +1,34 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+vectors:
+  - name: device_answers_after_leaving_reset
+    description: >
+      Held in reset, the device acknowledges nothing. After RESET is released it acknowledges
+      nothing at once (tI2C_READY: 4.5 ms typical), and answers within tI2C_READY.
+    steps:
+      - line: {name: reset, active: true}
+      - probe: {address: secure_element, acknowledged: false}
+      - line: {name: reset, active: false}
+      - probe: {address: secure_element, acknowledged: false}
+      - wait: ready_after_reset_us
+      - probe: {address: secure_element}
+      - write: {address: secure_element, data: "00 01 02 03 04 0A 38"}
+      - wait: echo_us
+      - read: {address: secure_element, read: "00 00 06 01 02 03 04 0A 38"}
+
+  - name: unpowered_device_answers_no_transfer
+    description: >
+      With its supply switched off, RESET held low first, the device acknowledges nothing. It is
+      powered again once VCC has fallen, RESET still low, and answers within tI2C_READY of the
+      release of RESET.
+    steps:
+      - line: {name: reset, active: true}
+      - line: {name: supply, active: false}
+      - probe: {address: secure_element, acknowledged: false}
+      - wait: discharge_us
+      - line: {name: supply, active: true}
+      - line: {name: reset, active: false}
+      - wait: ready_after_reset_us
+      - probe: {address: secure_element}

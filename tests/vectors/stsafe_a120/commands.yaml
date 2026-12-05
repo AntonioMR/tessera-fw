@@ -1,0 +1,55 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Commands that the driver sends when it identifies the device and reads its data zones. Each
+# response is read after the processing time that STSELib waits for.
+
+vectors:
+  - name: product_data_holds_the_mask_identification
+    description: >
+      Query (0x14) of the product data (tag 0x11) starts with the mask identification entry:
+      sub-tag 0x01, length 3, then the mask, whose last two bytes STSELib reads as the mask
+      number. Its value and the entries after it vary with the part.
+    steps:
+      - write: {address: secure_element, data: "14 11 FC BE"}
+      - wait: query_us
+      - read: {address: secure_element, read: "00 ?? ?? 01 03 ?? ?? ??"}
+
+  - name: data_partition_of_the_spl05_profile
+    description: >
+      Query of the data partition (tag 0x12): 12 zones, the first one the certificate zone 0, a
+      data zone (type 0x00) of 1000 bytes, read always and update never, without change right
+      (access condition byte 0x07).
+    steps:
+      - write: {address: secure_element, data: "14 12 CE 25"}
+      - wait: query_us
+      - read: {address: secure_element, read: "00 ?? ?? 0C 00 00 07 03 E8"}
+
+  - name: certificate_zone_starts_with_a_der_sequence
+    description: >
+      Read (0x05) of zone 0, offset 0, 2 bytes: the device certificate starts with an X.509
+      SEQUENCE with a two-byte length (30 82).
+    steps:
+      - write: {address: secure_element, data: "05 00 00 00 00 00 02 5F C1"}
+      - wait: read_us
+      - read: {address: secure_element, read: "00 00 04 30 82 D7 74"}
+
+  - name: certificate_zone_is_never_updated
+    description: >
+      Update (0x06) of zone 0 is refused: access condition not satisfied (0x11). The byte
+      written is the one already there (0x30), so a device that took it would not change.
+    steps:
+      - write: {address: secure_element, data: "06 00 00 00 00 30 DE F6"}
+      - wait: update_us
+      - read: {address: secure_element, read: "11 00 02 F1 70"}
+
+  - name: random_bytes_of_the_length_asked
+    description: >
+      Generate Random (0x02), subject 0x00, 16 bytes: answers 16 bytes of any value.
+    steps:
+      - write: {address: secure_element, data: "02 00 10 63 F5"}
+      - wait: random_us
+      - read:
+          address: secure_element
+          read: "00 00 12 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ??"

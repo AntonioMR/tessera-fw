@@ -45,6 +45,7 @@ real device can reveal it (see [Validation](#validation-against-the-real-device)
 | Response frame | Status, length of the data and CRC (2 bytes), data and CRC. At most 752 bytes of status and data |
 | CRC | CRC-16/X-25 (polynomial 0x1021 reflected, seed and final XOR 0xFFFF) of the code or status and of the data, most significant byte first. The length field is not covered |
 | Invalid frame | A frame shorter than a code and a CRC, longer than the longest frame, or with a wrong CRC is answered with status 0x01, without data |
+| Address only | A write without data is acknowledged, when the device answers, and is no command: the response in progress stays |
 | Processing | A command is processed when its frame is written. Until the end of its processing time, the device acknowledges no transfer: neither the read of the response nor a new command |
 | Response | Kept until the next command, or until the device leaves reset. Each read returns it from its first byte; bytes read beyond its end are 0x00. A read with no response to return is not acknowledged |
 
@@ -228,6 +229,7 @@ expects, or are conventions of the emulator.
 | No acknowledge while a command is processed | STSELib polls the response: it retries a read that is not acknowledged |
 | Each read returns the response from its first byte | STSELib reads the first bytes of the response to learn its length, then the whole response |
 | Read with no response not acknowledged | Convention |
+| Write without data is no command | No frame reaches the device; the device vectors probe the address this way |
 | Bytes beyond the response are 0x00 | Convention |
 | Status of each error case | The names of the STSELib status codes. The datasheet does not give the status of each case: refused Write host key (0x11), C-MAC without host keys (0x0A), blocked key (0x0B) are guesses |
 | Processing times | The execution times that STSELib waits for on the STSAFE-A120 when it does not poll: Echo and Reset 2 ms, Generate Random 4 ms, Query 5 ms, Update 22 ms, Read 23 ms, Generate MAC and Verify MAC 23 ms, Generate Key 32 ms, Generate Signature 37 ms, whatever the curve; 2 ms for an invalid frame or a command not modelled. STSELib gives none for Write host key: 22 ms, like Update |

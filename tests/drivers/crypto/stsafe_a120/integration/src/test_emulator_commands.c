@@ -223,6 +223,19 @@ ZTEST(stsafe_a120_emulator_commands, test_invalid_frames_get_a_communication_err
 	zassert_equal(statistics.invalid_frames, 2);
 }
 
+ZTEST(stsafe_a120_emulator_commands, test_address_only_write_is_no_command)
+{
+	static const uint8_t no_data;
+	struct stsafe_a120_emulator_statistics statistics;
+
+	zassert_ok(i2c_write_dt(&stsafe_a120_test_bus, &no_data, 0));
+
+	/* No frame was processed, so there is no response to read and no processing time. */
+	stsafe_a120_emulator_get_statistics(stsafe_a120_test_emulator, &statistics);
+	zassert_equal(statistics.commands, 0);
+	zassert_equal(i2c_read_dt(&stsafe_a120_test_bus, test_frame, 5), -EIO);
+}
+
 ZTEST(stsafe_a120_emulator_commands, test_commands_not_modelled_are_not_supported)
 {
 	const uint8_t unknown_tag = 0x0a;
