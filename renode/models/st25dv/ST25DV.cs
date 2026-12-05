@@ -268,7 +268,17 @@ namespace Antmicro.Renode.Peripherals.I2C
         public int RefusedTransfers { get; private set; }
         public int ProgrammedRows { get; private set; }
         public bool SessionOpen => sessionOpen;
-        public bool LowPowerDown => lowPowerDown;
+        // Low power down now: the line is read again first, since a pin that only changes its
+        // direction sends no GPIO event
+        public bool LowPowerDown
+        {
+            get
+            {
+                UpdatePower();
+                return lowPowerDown;
+            }
+        }
+
         public bool RfField => rfField;
 
         // Sets the factory state of a variant: registers at their datasheet values, user memory

@@ -81,10 +81,20 @@ st25dv: I2C.ST25DV @ {
     variant: "ST25DV64KC"
     GPO -> gpio0@31
 
+// STSAFE-A120 secure element on the I2C bus B (models/stsafe_a120/), at 0x20. It reads its supply
+// switch control SEC_PW_CTRL (P0.17, active low, gate pull-up) and its RESET line SEC_RST (P0.08,
+// pull-down) on the GPIO port.
+stsafe: I2C.STSAFE_A120 @ twim1 0x20
+    gpio: gpio0
+    supplyControlPin: 17
+    resetPin: 8
+
 gpio0:
     23 -> sys_led@0
     19 -> usb_led@0
     15 -> st25dv@0
+    17 -> stsafe@0
+    8 -> stsafe@1
 
 // BOOT microswitch SW2 (P0.25) to GND with an external pull-up: high when released
 boot_button: Miscellaneous.Button @ gpio0 25

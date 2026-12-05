@@ -277,8 +277,9 @@ Security key queue, with the integration tests of the security key service
 virtual time jumps ahead while the processor sleeps, and the test of the 10-minute token life is
 skipped on the board. `system/token/token_queue_stack.robot` does the same for the Token queue,
 with the integration tests of the token service (`lib/services/token/integration/boards/`).
-`system/nfc/st25dv_vectors.robot` runs the vector suite of the ST25DV built for the board against
-the Renode model of the tag (see [Device vectors](#device-vectors)), and
+`system/nfc/st25dv_vectors.robot` and `system/crypto/stsafe_a120_vectors.robot` run the vector
+suites of the ST25DV and of the STSAFE-A120 built for the board against the Renode models of the
+devices (see [Device vectors](#device-vectors)), and
 `system/nfc/nfc_field.robot` brings an NFC reader near the badge while the application runs.
 A suite that runs a test image names it in its settings, and `scripts/run_renode_tests.sh` builds
 it for the board without bootloaders:
@@ -561,7 +562,9 @@ reads RAM only, and the I2C driver would otherwise copy them to its small concat
 and refuse a long write (`-ENOSPC`). The Renode run of the ST25DV vectors found it.
 
 Vector suites: ST25DV (`tests/drivers/nfc/st25dv/vectors/`, on Renode
-`tests/system/nfc/st25dv_vectors.robot`, against `renode/models/st25dv/`).
+`tests/system/nfc/st25dv_vectors.robot`, against `renode/models/st25dv/`) and STSAFE-A120
+(`tests/drivers/crypto/stsafe_a120/vectors/`, on Renode
+`tests/system/crypto/stsafe_a120_vectors.robot`, against `renode/models/stsafe_a120/`).
 
 ### Emulated provisioning data
 

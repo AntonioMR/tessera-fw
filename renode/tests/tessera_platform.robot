@@ -99,6 +99,9 @@ ${ST25DV_IDENTIFICATION_START}      0x510307FF
 ${ST25DV_UID_END}           0xE0025398
 ${ST25DV_LOW_POWER_DOWN_PIN}    15
 ${ST25DV_GPO_PIN}           31
+# STSAFE-A120: supply switch control (active low) and RESET (active low)
+${STSAFE_SUPPLY_CONTROL_PIN}    17
+${STSAFE_RESET_PIN}         8
 
 # Board pins (P0.x)
 ${SYS_LED_PIN}              23
@@ -275,6 +278,28 @@ ST25DV Follows Its Low-Power-Down Line And Drives Its GPO
     ${pulses}=    Execute Command    sysbus.twim0.st25dv GpoPulses
     Should Be Equal As Integers    ${pulses.strip()}    1
 
+STSAFE-A120 Follows Its Supply Switch And Reset Lines
+    [Documentation]    Undriven, SEC_PW_CTRL (P0.17) leaves the supply off (gate pull-up) and
+    ...    SEC_RST (P0.08) holds the device in reset (pull-down). P0.17 low switches the supply
+    ...    on, P0.08 high releases RESET.
+    Create Tessera Machine
+    Halt The Firmware
+    Run Emulation Briefly
+    STSAFE-A120 State Should Be    Powered    False
+    STSAFE-A120 State Should Be    InReset    True
+    ${supply}=    Evaluate    hex(1 << ${STSAFE_SUPPLY_CONTROL_PIN})
+    ${reset}=    Evaluate    hex(1 << ${STSAFE_RESET_PIN})
+    Execute Command    sysbus WriteDoubleWord ${GPIO0_OUT_CLEAR} ${supply}
+    Execute Command    sysbus WriteDoubleWord ${GPIO0_DIR_SET} ${supply}
+    Run Emulation Briefly
+    STSAFE-A120 State Should Be    Powered    True
+    Execute Command    sysbus WriteDoubleWord ${GPIO0_OUT_SET} ${reset}
+    Execute Command    sysbus WriteDoubleWord ${GPIO0_DIR_SET} ${reset}
+    Run Emulation Briefly
+    STSAFE-A120 State Should Be    InReset    False
+    ${violations}=    Execute Command    sysbus.twim1.stsafe Violations
+    Should Be Equal As Integers    ${violations.strip()}    0
+
 General Purpose Retention Register Survives A Reset
     Create Tessera Machine
     Execute Command    sysbus WriteDoubleWord ${POWER_GPREGRET} 0x5A
@@ -343,6 +368,12 @@ Halt The Firmware
     [Documentation]    Stops the CPU, so that the monitor drives a peripheral alone while the
     ...    emulation runs.
     Execute Command    cpu IsHalted true
+
+STSAFE-A120 State Should Be
+    [Documentation]    A boolean property of the STSAFE-A120 model.
+    [Arguments]    ${property}    ${expected}
+    ${state}=    Execute Command    sysbus.twim1.stsafe ${property}
+    Should Be Equal    ${state.strip()}    ${expected}    STSAFE-A120 ${property}
 
 Read Register
     [Arguments]    ${address}
