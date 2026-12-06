@@ -29,6 +29,10 @@ ${HARDWARE_REVISION_STRAPS}     3
 # Virtual time after which the application has started, from power-up
 ${APPLICATION_START_TIME}       3
 
+# Virtual time that brings the machine to a synchronisation point (see Power Down The Badge): one
+# quantum. A shorter run overflows in Renode 1.17 when the machine was paused inside a quantum.
+${SYNCHRONISATION_TIME}         0.0001
+
 # Pulse that primes a button before it is pressed (see Prime Button), and the time for the
 # debounce of gpio-keys (30 ms) to end after it
 ${BUTTON_PRIME_PULSE}           0.001
@@ -127,8 +131,13 @@ Power Up The Badge
 
 Power Down The Badge
     [Documentation]    Stops the badge and resets the machine: the next power-up boots from the
-    ...    reset vector. The flash and the UICR keep their content.
+    ...    reset vector. The flash and the UICR keep their content. Before the reset the machine
+    ...    runs to its next synchronisation point, so that the actions its peripheral models
+    ...    deferred to that point act on the firmware that asked for them: the UART model of
+    ...    Renode defers the interrupt enables, which would otherwise reach the next firmware
+    ...    (docs/renode_platform.md, section 6).
     Execute Command    pause
+    Execute Command    emulation RunFor "${SYNCHRONISATION_TIME}"
     Execute Command    machine Reset
     Set Test Variable    ${BADGE_POWERED}    ${False}
 
