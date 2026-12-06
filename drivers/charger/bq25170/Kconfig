@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# BQ25170 battery charger driver.
+
+config TESSERA_BQ25170
+	bool "BQ25170 battery charger driver"
+	default y
+	depends on DT_HAS_TI_BQ25170_ENABLED
+	depends on CHARGER
+	depends on GPIO
+	help
+	  Driver for the status outputs of the Texas Instruments BQ25170
+	  linear battery charger, on the charger API of Zephyr. Enabled when
+	  the devicetree has a "ti,bq25170" node and the charger drivers are
+	  enabled (CONFIG_CHARGER). The bootloaders share the devicetree of
+	  the board but do not enable CONFIG_CHARGER.
+
+if TESSERA_BQ25170
+
+module = TESSERA_BQ25170
+module-str = BQ25170
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_BQ25170

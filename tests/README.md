@@ -517,6 +517,11 @@ Emulators:
   `app/boards/native_sim.overlay`). What it models and infers is in its fidelity sheet,
   `drivers/crypto/stsafe_a120/emulator/README.md`.
 
+A device whose interface is only GPIO lines needs no emulator of its own: its suite drives the
+lines on the GPIO emulator of `native_sim` (`gpio_emul_input_set_dt()`). This is the case of the
+BQ25170 charger (`tests/drivers/charger/bq25170/integration/`), whose status outputs are read
+through the charger API of Zephyr.
+
 An emulator that answers commands also has self-tests that send command frames on the bus
 directly, without the driver: see
 `tests/drivers/crypto/stsafe_a120/integration/src/test_emulator_commands.c`.

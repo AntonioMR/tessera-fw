@@ -1,0 +1,32 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Texas Instruments BQ25170 stand-alone linear battery charger (status outputs).
+
+  The charger has no digital interface: the driver reads its two open-drain status outputs and
+  reports their levels at the time of the call on the charger API. STAT blinks at 1 Hz on a
+  fault, so a single reading cannot tell a fault from a charge state: the caller reads the
+  outputs over time to detect it.
+
+  The charge current and the charge voltage are set by resistors (ISET, VSET), and the charge
+  cannot be stopped from the firmware.
+
+compatible: "ti,bq25170"
+
+properties:
+  stat-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      STAT output (open drain, active low with a pull-up). Asserted while a charge is in
+      progress, including an automatic recharge. Not asserted when the charge is complete or
+      disabled, or without input supply. Blinks at 1 Hz on a fault.
+
+  pg-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      PG output (open drain, active low with a pull-up). Asserted while the input supply is
+      good: above VIN_LOWV, above the output voltage plus VSLEEPZ, and below VIN_OV.

@@ -169,8 +169,8 @@ nets must update the table and the board devicetree
 | USB_LED | P0.19 | 45 | LED-3 via Q2 N-MOSFET (populate option) | Active high; 510 kΩ gate pull-down | `usb_led` (`led1`) |
 | USR_PB | P0.25 | 41 | BOOT microswitch SW2 to GND | Active low; R37 510 kΩ pull-up | `boot_button` (`sw0`, `mcuboot-button0`) |
 | RST_PB | P0.18 | 13 | RESET microswitch SW1, J3.10 | nRESET | `&uicr` `gpio-as-nreset` |
-| CHG_STAT | P0.04 | 35 | BQ25170 STAT | Open drain, active low; R44 100 kΩ pull-up | `zephyr,user` `chg-stat-gpios` |
-| CHG_PG | P0.13 | 29 | BQ25170 /PG | Open drain, active low; R45 100 kΩ pull-up | `zephyr,user` `chg-pg-gpios` |
+| CHG_STAT | P0.04 | 35 | BQ25170 STAT | Open drain, active low; R44 100 kΩ pull-up | `charger` `stat-gpios` |
+| CHG_PG | P0.13 | 29 | BQ25170 /PG | Open drain, active low; R45 100 kΩ pull-up | `charger` `pg-gpios` |
 | HW_VER_0 / 1 / 2 | P0.29 / P0.28 / P0.30 | 46 / 48 / 44 | Revision straps | 510 kΩ pull-down fitted, pull-up DNP → revision 0 = `0b000` | `zephyr,user` `hw-ver-gpios` |
 | UART_TX / UART_RX | P0.22 / P0.20 | 17 / 15 | J3.7 / J3.8 | Debug UART, 115200 Bd; RX internal pull-up | `&uart0`, `zephyr,console` |
 | VBUS_nRF | VBUS | 12 | USB VBUS via R30 | VBUS detection by the POWER/USBD peripheral (no GPIO) | — |

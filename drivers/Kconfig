@@ -4,6 +4,7 @@
 #
 # Out-of-tree drivers. Add one rsource per driver class.
 
+rsource "charger/Kconfig"
 rsource "crypto/Kconfig"
 rsource "nfc/Kconfig"
 rsource "provisioning_data/Kconfig"

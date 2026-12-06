@@ -5,6 +5,7 @@
 # Out-of-tree drivers. Add one add_subdirectory() per driver class. Each class adds its drivers
 # with add_subdirectory_ifdef().
 
+add_subdirectory(charger)
 add_subdirectory(crypto)
 add_subdirectory(nfc)
 add_subdirectory(provisioning_data)
