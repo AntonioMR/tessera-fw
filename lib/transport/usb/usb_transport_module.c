@@ -19,7 +19,8 @@
  *
  * - VBUS ready puts the device on the bus, and VBUS removed takes it off. A controller that does
  *   not detect VBUS (the virtual controller of native_sim) has the device on the bus from the
- *   start-up.
+ *   start-up. Each VBUS event is also reported to the power service, which publishes the power
+ *   source: the USB device stack is the only receiver of the VBUS events of the controller.
  * - The state published on usb_transport_state_channel follows from four facts: the device is
  *   on the bus, the host configured it, the host suspended the bus, and the host has the card of
  *   the CCID interface powered on (a token session).
@@ -38,6 +39,7 @@
 #include <zephyr/zbus/zbus.h>
 
 #include <tessera/module_runtime.h>
+#include <tessera/power.h>
 #include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
@@ -245,6 +247,24 @@ static void usb_transport_module_disable(void)
 }
 
 /**
+ * @brief Report a VBUS event to the power service, when the application has it.
+ *
+ * @param present True when VBUS arrived, false when it went.
+ */
+static void usb_transport_module_report_vbus(bool present)
+{
+#ifdef CONFIG_TESSERA_POWER_MODULE
+	int result = power_report_vbus(present);
+
+	if (result != 0) {
+		LOG_ERR("VBUS report lost (%d)", result);
+	}
+#else
+	ARG_UNUSED(present);
+#endif
+}
+
+/**
  * @brief Update the facts about the device after an event of the USB device stack, then publish
  * the state.
  *
@@ -255,9 +275,11 @@ usb_transport_module_on_device_event(const struct usb_transport_device_event_mes
 {
 	switch (event->type) {
 	case USBD_MSG_VBUS_READY:
+		usb_transport_module_report_vbus(true);
 		usb_transport_module_enable();
 		break;
 	case USBD_MSG_VBUS_REMOVED:
+		usb_transport_module_report_vbus(false);
 		usb_transport_module_disable();
 		break;
 	case USBD_MSG_RESET:

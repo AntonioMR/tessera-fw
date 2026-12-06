@@ -10,7 +10,7 @@
  * device. The tests send the messages of the device stack to the callback that the module
  * registered, as the device stack would, and usbd_enable(), usbd_disable() and
  * usbd_can_detect_vbus() are fakes (linker wrap): the controller reports VBUS, as the nRF52840
- * USBD does.
+ * USBD does. power_report_vbus(), the VBUS report to the power service, is a fake too.
  */
 
 #include <errno.h>
@@ -26,6 +26,7 @@
 #include <zephyr/ztest.h>
 
 #include <tessera/module_runtime.h>
+#include <tessera/power.h>
 #include <tessera/usb_transport.h>
 
 MODULE_RUNTIME_DECLARE(usb_transport);
@@ -39,6 +40,7 @@ MODULE_RUNTIME_DECLARE(usb_transport);
 FAKE_VALUE_FUNC(int, __wrap_usbd_enable, struct usbd_context *);
 FAKE_VALUE_FUNC(int, __wrap_usbd_disable, struct usbd_context *);
 FAKE_VALUE_FUNC(bool, __wrap_usbd_can_detect_vbus, struct usbd_context *);
+FAKE_VALUE_FUNC(int, __wrap_power_report_vbus, bool);
 
 int __real_usbd_msg_register_cb(struct usbd_context *const context, const usbd_msg_cb_t callback);
 int __wrap_usbd_msg_register_cb(struct usbd_context *const context, const usbd_msg_cb_t callback);
@@ -214,6 +216,7 @@ static void usb_transport_test_before(void *fixture)
 
 	RESET_FAKE(__wrap_usbd_enable);
 	RESET_FAKE(__wrap_usbd_disable);
+	RESET_FAKE(__wrap_power_report_vbus);
 	(void)atomic_set(&usb_transport_test_publications, 0);
 }
 
@@ -340,6 +343,41 @@ ZTEST(usb_transport_module, test_already_enabled_device_is_on_the_bus)
 	usb_transport_test_handle(USBD_MSG_VBUS_READY, 0);
 
 	zassert_equal(usb_transport_test_read_state(), USB_TRANSPORT_STATE_ATTACHED);
+}
+
+ZTEST(usb_transport_module, test_vbus_events_are_reported_to_the_power_service)
+{
+	usb_transport_test_handle(USBD_MSG_VBUS_READY, 0);
+
+	zassert_equal(__wrap_power_report_vbus_fake.call_count, 1);
+	zassert_true(__wrap_power_report_vbus_fake.arg0_val);
+
+	usb_transport_test_handle(USBD_MSG_VBUS_REMOVED, 0);
+
+	zassert_equal(__wrap_power_report_vbus_fake.call_count, 2);
+	zassert_false(__wrap_power_report_vbus_fake.arg0_val);
+}
+
+ZTEST(usb_transport_module, test_vbus_is_reported_when_the_device_cannot_go_on_the_bus)
+{
+	/* The power source does not depend on the USB device: VBUS is reported anyway. */
+	__wrap_usbd_enable_fake.return_val = -EIO;
+
+	usb_transport_test_handle(USBD_MSG_VBUS_READY, 0);
+
+	zassert_equal(usb_transport_test_read_state(), USB_TRANSPORT_STATE_DETACHED);
+	zassert_equal(__wrap_power_report_vbus_fake.call_count, 1);
+	zassert_true(__wrap_power_report_vbus_fake.arg0_val);
+}
+
+ZTEST(usb_transport_module, test_other_events_are_not_reported_to_the_power_service)
+{
+	usb_transport_test_configure();
+	usb_transport_test_handle(USBD_MSG_SUSPEND, 0);
+	usb_transport_test_handle(USBD_MSG_RESUME, 0);
+
+	/* Only the VBUS ready of the configuration. */
+	zassert_equal(__wrap_power_report_vbus_fake.call_count, 1);
 }
 
 ZTEST(usb_transport_module, test_failed_disable_still_leaves_the_device_detached)
