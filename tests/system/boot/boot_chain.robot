@@ -4,11 +4,14 @@
 
 *** Comments ***
 Signed boot chain: b0 boots the newest valid MCUboot of slots S0 and S1, and refuses an MCUboot
-image that is unsigned, tampered or signed with a key that is not provisioned or was revoked.
-The provision data holds the development keys of keys/dev/: signing key, reserve keys 1 and 2.
+image that is unsigned, tampered, signed with a key that is not provisioned or was revoked, or
+older than an MCUboot it has booted. The provision data holds the development keys of keys/dev/
+(signing key, reserve keys 1 and 2) and the monotonic counter where b0 keeps the highest firmware
+version it has booted.
 
 The badge runs the merged image of a sysbuild build. The other MCUboot images come from
-scripts/make_boot_test_images.py; each covers its whole slot. The checks read the log of the
+scripts/make_boot_test_images.py; each covers its whole slot. The MCUboot update goes in the
+secondary slot of the application, and MCUboot installs it in S1. The checks read the log of the
 debug image (b0, MCUboot and application), except for the release test, which checks that no
 image of the release build writes on the console.
 
@@ -38,6 +41,9 @@ ${B0_START}                 0x0
 ${B0_SIZE}                  0x7000
 ${PROVISION_START}          0x7000
 ${PROVISION_SIZE}           0x1000
+# Firmware versions that b0 reads in MCUboot: the build, and the MCUboot update (one above)
+${MCUBOOT_FIRMWARE_VERSION}    1
+${MCUBOOT_UPDATE_FIRMWARE_VERSION}    2
 # Time for b0 to boot after the refusal, if it wrongly went on
 ${NO_BOOT_TIME}             2
 # Time for the release boot chain to reach the application
@@ -105,7 +111,7 @@ MCUboot Signed With A Key That Is Not Provisioned Is Refused
 MCUboot Signed With A Reserve Key Revokes The Signing Key
     [Documentation]    An image verified with reserve key 1 boots and revokes key 0. After
     ...    that, the MCUboot of S1, signed with key 0, is refused.
-    [Tags]    debug-image
+    [Tags]    debug-image    verifies:FR-10
     Program Boot Test Image    mcuboot_s0_reserve_key_1.hex
     Power Up The Badge
     Log Should Show    Verifying signature against key 1.
@@ -117,6 +123,27 @@ MCUboot Signed With A Reserve Key Revokes The Signing Key
     Power Up The Badge
     Log Should Show    Attempting to boot slot 1.
     Log Should Show    Key 0 has been invalidated, try next.
+    Log Should Show    No bootable image found. Aborting boot.
+    Log Should Not Show    Booting MCUboot    ${NO_BOOT_TIME}
+
+MCUboot Older Than The Monotonic Counter Is Refused
+    [Documentation]    MCUboot installs the MCUboot update in S1, and b0 boots it and raises its
+    ...    monotonic counter to the firmware version of the update. With S1 erased, the MCUboot of
+    ...    S0, one version older, is refused.
+    [Tags]    debug-image    verifies:SW-04
+    Program Boot Test Image    mcuboot_update.hex
+    Power Up The Badge
+    Log Should Show    Attempting to boot slot 1.
+    Log Should Show    Firmware version ${MCUBOOT_UPDATE_FIRMWARE_VERSION}
+    Log Should Show    State: Init -> Run.Battery
+    Power Down The Badge
+    Program Boot Test Image    s1_erased.hex
+    Power Up The Badge
+    Log Should Show    Attempting to boot slot 0.
+    ${refusal}=    Catenate    Firmware version (${MCUBOOT_FIRMWARE_VERSION}) is smaller than
+    ...    monotonic counter (${MCUBOOT_UPDATE_FIRMWARE_VERSION}).
+    Log Should Show    ${refusal}
+    Log Should Show    Failed to validate, permanently invalidating!
     Log Should Show    No bootable image found. Aborting boot.
     Log Should Not Show    Booting MCUboot    ${NO_BOOT_TIME}
 

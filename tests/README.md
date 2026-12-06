@@ -265,7 +265,8 @@ Renode suites (L3): the self-test of the Renode platform (`renode/tests/`, detai
 run the debug application built without bootloaders. The signed boot chain suites run the merged
 image of the debug and release sysbuild builds and the test images of
 `scripts/make_boot_test_images.py`: `system/boot/boot_chain.robot` (b0 and the MCUboot images:
-tampered, unsigned, signed with an unprovisioned or a reserve key) and `system/boot/mcuboot.robot`
+tampered, unsigned, signed with an unprovisioned or a reserve key, older than the monotonic
+counter) and `system/boot/mcuboot.robot`
 (MCUboot and the application images in the primary slot, application and MCUboot updates in the
 secondary slot). `system/crypto/crypto_queue_stack.robot` runs a test image instead: the
 integration tests of the crypto service built for the board, with the STSAFE-A120 emulator on an
