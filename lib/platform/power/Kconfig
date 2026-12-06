@@ -13,13 +13,69 @@ config TESSERA_POWER
 	  Power source and charger status. Defines the zbus channels of
 	  the module; it runs on the module runtime.
 
+if TESSERA_POWER
+
+config TESSERA_POWER_MODULE
+	bool "Power service module"
+	default y
+	help
+	  Work queue of the power service. It publishes the power source
+	  from the VBUS reports of the USB transport and, when the
+	  devicetree has a charger (node label "charger") and the charger
+	  drivers are enabled (CONFIG_CHARGER), the charge state from the
+	  status outputs of the charger. Without it only the zbus channels
+	  and the charge state decoder of the service are built.
+
+if TESSERA_POWER_MODULE
+
+config TESSERA_POWER_QUEUE_PRIORITY
+	int "Priority of the power service queue"
+	default 7
+	help
+	  Priority of the work queue of the power service. Below the
+	  application and the domain services: the power source changes
+	  seldom and nothing waits for it.
+
+config TESSERA_POWER_QUEUE_STACK_SIZE
+	int "Stack size of the power service queue"
+	default 1024
+	help
+	  Stack size of the work queue of the power service, in bytes.
+
+config TESSERA_POWER_CHARGER_SAMPLE_PERIOD_MS
+	int "Sample period of the charger status outputs (ms)"
+	default 250
+	range 50 400
+	help
+	  While VBUS is present the service reads the status outputs of
+	  the charger at this period. The charger blinks its status output
+	  at 1 Hz on a fault, a change every 500 ms: the period must stay
+	  well below it so that no change is missed.
+
+config TESSERA_POWER_CHARGER_SETTLE_MS
+	int "Settle time of the charger status outputs (ms)"
+	default 1500
+	range 1100 10000
+	help
+	  A status output must stay unchanged this long before the
+	  service publishes its charge state. Three changes of the status
+	  output within this time are a fault: the 1 Hz blink of the
+	  charger takes 1 s for three changes, so the time must be above
+	  1 s.
+
+module = TESSERA_POWER
+module-str = Power service
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_POWER_MODULE
+
 config TESSERA_POWER_SOURCE_USB_AT_START
 	bool "Start on USB power (native_sim test images)"
-	depends on TESSERA_POWER
 	depends on BOARD_NATIVE_SIM
 	help
-	  power_state_channel starts with the USB power source instead of
-	  the battery, as if VBUS were present, so that the application
-	  enters Run on USB power. For the native_sim test images that need
-	  it: native_sim has no VBUS, and nothing publishes the power source
-	  yet.
+	  The power source starts as USB instead of the battery, as if
+	  VBUS were present, so that the application enters Run on USB
+	  power. For the native_sim test images that need it: the virtual
+	  USB controller of native_sim reports no VBUS.
+
+endif # TESSERA_POWER

@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Kconfig of the integration tests of the power service: the charger outputs at the start and
+# Zephyr.
+
+config POWER_TEST_POWER_GOOD_AT_START
+	bool "Charger power good and charging when the power service starts"
+	help
+	  The suite asserts the power good and the status outputs of the
+	  charger before it starts the power service, as on a badge that
+	  boots with the USB cable plugged in and the battery charging.
+
+source "Kconfig.zephyr"

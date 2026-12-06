@@ -1,0 +1,19 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - integration
+    - power
+
+tests:
+  tessera.platform.power.integration: {}
+  # The badge boots with the USB cable plugged in.
+  tessera.platform.power.integration.power_good_at_start:
+    extra_configs:
+      - CONFIG_POWER_TEST_POWER_GOOD_AT_START=y

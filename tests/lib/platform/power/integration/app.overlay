@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * BQ25170 with the status outputs of the tessera/nrf52840 board on the GPIO emulator.
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	charger: charger {
+		compatible = "ti,bq25170";
+		stat-gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
+		pg-gpios = <&gpio0 13 GPIO_ACTIVE_LOW>;
+	};
+};

@@ -10,6 +10,8 @@
  * - BOOT button on the GPIO emulator, active high so that it reads released at start (the
  *   emulated inputs read 0). Nothing drives the pin: the tests press the button with the
  *   `input report` shell command, which reports its key code to the input subsystem.
+ * - BQ25170 charger status outputs on the GPIO emulator, active high so that they read not
+ *   asserted at start: no input supply, no charge.
  * - ST25DV NFC tag on the I2C emulation controller, with its GPO and low-power-down lines.
  * - STSAFE-A120 secure element on the same controller (a dedicated bus on the badge), with its
  *   supply switch and RESET line, and the supply timing of the badge.
@@ -86,6 +88,12 @@
 			label = "BOOT microswitch";
 			zephyr,code = <INPUT_KEY_0>;
 		};
+	};
+
+	charger: charger {
+		compatible = "ti,bq25170";
+		stat-gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
+		pg-gpios = <&gpio0 13 GPIO_ACTIVE_HIGH>;
 	};
 
 	zephyr,user {

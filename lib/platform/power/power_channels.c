@@ -24,8 +24,8 @@ BUILD_ASSERT(sizeof(struct power_state_message) <=
 	     "power_state_message larger than a zbus message buffer");
 
 /**
- * Power source until the service reads VBUS: the battery, or USB in the native_sim test images
- * that need Run on USB power (CONFIG_TESSERA_POWER_SOURCE_USB_AT_START).
+ * Power source until the service starts: the battery, or USB in the native_sim test images that
+ * need Run on USB power (CONFIG_TESSERA_POWER_SOURCE_USB_AT_START).
  */
 #define POWER_SOURCE_AT_START                                                                      \
 	(IS_ENABLED(CONFIG_TESSERA_POWER_SOURCE_USB_AT_START) ? POWER_SOURCE_USB                   \
