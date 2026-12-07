@@ -46,11 +46,7 @@ Double Press On Battery Enters Deep Sleep
     Log Should Show    State: Run.Battery -> SystemOff
 
 Extra-Long Press With USB Power Enters The Bootloader
-    [Documentation]    Skipped until the power service publishes the power source: until then the
-    ...    application runs on battery whatever VBUS is. The bootloader request of the gesture
-    ...    with USB power is tested by the unit tests of the application.
     [Tags]    verifies:SW-10    verifies:FR-09
-    Skip    The power service does not publish the power source yet
     Connect USB Power
     Power Up The Badge
     Log Should Show    State: Init -> Run.UsbPowered

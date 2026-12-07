@@ -23,7 +23,13 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 power-up
 ...                 - Connect USB Power, Disconnect USB Power: plug and unplug the USB cable,
 ...                 before power-up or while the badge runs
+...                 - Start Charging, Finish Charging: the charger reports a charge in progress,
+...                 or the charge complete; meaningful with USB power
+...                 - Make The Charger Report A Fault: the charger blinks its status output at
+...                 1 Hz, as on a fault, for the given seconds of badge time, then reports the
+...                 charge complete
 ...                 - Power Up The Badge, Power Down The Badge
+...                 - Let The Badge Run: the badge runs for the given seconds of badge time
 ...                 - Skip The Time While The Badge Sleeps: while the processor sleeps, the
 ...                 time jumps to its next timer, for the tests that wait for long timers. Set
 ...                 before power-up; nothing on a backend that runs in real time
@@ -44,6 +50,10 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Log Should Not Show: no such line within the given time
 ...                 - Console Should Stay Silent: nothing written on the console within the time
 ...                 - Application Should Be Running: the application runs, checked without the log
+...                 - NFC Tag Should Be In Low Power Down, Secure Element Should Be Powered Off:
+...                 the idle state of the I2C devices
+...                 - Wake-Up Sources Should Be Armed For System OFF: the badge is in System OFF,
+...                 with BOOT and NFC_INT armed to wake it
 ...                 - Flash Region Should Be Write Protected: start address and size, in bytes
 Resource            ../backends/${BACKEND}/${BACKEND}.resource
 

@@ -52,6 +52,24 @@ ${ACL_PERMISSION_WRITE_DISABLE}    0x2
 # ST25DV model (renode/models/st25dv/), monitor path
 ${NFC_TAG}                      sysbus.twim0.st25dv
 
+# STSAFE-A120 model (renode/models/stsafe_a120/), monitor path
+${SECURE_ELEMENT}               sysbus.twim1.stsafe
+
+# Half period of the 1 Hz blink of the charger status output on a fault (BQ25170)
+${CHARGER_FAULT_BLINK_HALF_PERIOD}    0.5
+
+# System OFF: POWER.SYSTEMOFF, and the PIN_CNF registers of P0 with their SENSE field
+${POWER_SYSTEMOFF}              0x40000500
+${GPIO0_PIN_CNF}                0x50000700
+${PIN_CNF_STRIDE}               4
+${PIN_CNF_SENSE_SHIFT}          16
+${PIN_CNF_SENSE_MASK}           0x3
+${PIN_CNF_SENSE_HIGH}           2
+${PIN_CNF_SENSE_LOW}            3
+# Wake-up lines: BOOT (P0.25, active low) and NFC_INT (P0.31, active high)
+${BOOT_PIN}                     25
+${NFC_INTERRUPT_PIN}            31
+
 
 *** Keywords ***
 Start The Test Bench
@@ -125,6 +143,30 @@ Disconnect USB Power
     [Documentation]    Unplugs the USB cable.
     Execute Command    runMacro $usb_disconnect
 
+Start Charging
+    [Documentation]    The charger asserts its status output (CHG_STAT): a charge in progress.
+    Execute Command    runMacro $charger_charging
+
+Finish Charging
+    [Documentation]    The charger releases its status output: the charge is complete.
+    Execute Command    runMacro $charger_not_charging
+
+Make The Charger Report A Fault
+    [Documentation]    The charger blinks its status output at 1 Hz, as on a fault, for the
+    ...    given seconds of badge time, then leaves it released: the charge complete. The badge
+    ...    must be powered up. The firmware samples the output, so no GPIO event is involved.
+    [Arguments]    ${seconds}=3
+    Should Be True    ${BADGE_POWERED}    Power up the badge before the charger fault
+    ${changes}=    Evaluate    int(${seconds} / ${CHARGER_FAULT_BLINK_HALF_PERIOD})
+    Execute Command    pause
+    FOR    ${index}    IN RANGE    ${changes}
+        ${level}=    Set Variable If    ${index} % 2 == 0    asserted    released
+        Execute Command    board_input "charger_status" "${level}"
+        Execute Command    emulation RunFor "${CHARGER_FAULT_BLINK_HALF_PERIOD}"
+    END
+    Execute Command    board_input "charger_status" "released"
+    Start Emulation
+
 Power Up The Badge
     Start Emulation
     Set Test Variable    ${BADGE_POWERED}    ${True}
@@ -140,6 +182,15 @@ Power Down The Badge
     Execute Command    emulation RunFor "${SYNCHRONISATION_TIME}"
     Execute Command    machine Reset
     Set Test Variable    ${BADGE_POWERED}    ${False}
+
+Let The Badge Run
+    [Documentation]    The badge runs for the given seconds of virtual time. The badge must be
+    ...    powered up.
+    [Arguments]    ${seconds}
+    Should Be True    ${BADGE_POWERED}    Power up the badge before letting it run
+    Execute Command    pause
+    Execute Command    emulation RunFor "${seconds}"
+    Start Emulation
 
 Skip The Time While The Badge Sleeps
     [Documentation]    While the processor sleeps (WFI), the virtual time advances at once to
@@ -279,6 +330,35 @@ Application Should Be Running
     ${pc}=    Convert To Integer    ${pc.strip()}
     Should Be True    ${APPLICATION_SLOT_START} <= ${pc} < ${APPLICATION_SLOT_END}
     ...    The CPU executes at ${pc}, outside the application slot
+
+NFC Tag Should Be In Low Power Down
+    [Documentation]    The ST25DV model sees its low-power-down input high.
+    ${state}=    Execute Command    ${NFC_TAG} LowPowerDown
+    Should Be Equal    ${state.strip()}    True    The NFC tag is not in low power down
+
+Secure Element Should Be Powered Off
+    [Documentation]    The STSAFE-A120 model sees its supply switched off.
+    ${state}=    Execute Command    ${SECURE_ELEMENT} Powered
+    Should Be Equal    ${state.strip()}    False    The secure element is powered
+
+Wake-Up Sources Should Be Armed For System OFF
+    [Documentation]    The firmware wrote POWER.SYSTEMOFF (Renode stores it, the CPU keeps
+    ...    running), with the sense mechanism of BOOT armed at its low level and that of NFC_INT
+    ...    at its high level (PIN_CNF.SENSE). The machine runs to a synchronisation point first,
+    ...    so that the firmware has written them.
+    Execute Command    pause
+    Execute Command    emulation RunFor "${SYNCHRONISATION_TIME}"
+    ${system_off}=    Read Register    ${POWER_SYSTEMOFF}
+    Should Be Equal As Integers    ${system_off}    1    The badge is not in System OFF
+    Pin Should Sense    ${BOOT_PIN}    ${PIN_CNF_SENSE_LOW}    BOOT
+    Pin Should Sense    ${NFC_INTERRUPT_PIN}    ${PIN_CNF_SENSE_HIGH}    NFC_INT
+
+Pin Should Sense
+    [Documentation]    The SENSE field of the PIN_CNF register of a P0 pin has the value.
+    [Arguments]    ${pin}    ${sense}    ${name}
+    ${configuration}=    Read Register    ${GPIO0_PIN_CNF} + ${PIN_CNF_STRIDE} * ${pin}
+    ${field}=    Evaluate    (${configuration} >> ${PIN_CNF_SENSE_SHIFT}) & ${PIN_CNF_SENSE_MASK}
+    Should Be Equal As Integers    ${field}    ${sense}    ${name} is not armed to wake the badge
 
 Flash Region Should Be Write Protected
     [Documentation]    Checks that an ACL region covers exactly the flash region and disables

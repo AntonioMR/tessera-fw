@@ -282,6 +282,8 @@ with the integration tests of the token service (`lib/services/token/integration
 suites of the ST25DV and of the STSAFE-A120 built for the board against the Renode models of the
 devices (see [Device vectors](#device-vectors)), and
 `system/nfc/nfc_field.robot` brings an NFC reader near the badge while the application runs.
+`system/power/power_source.robot` plugs and unplugs the USB cable, drives the charger outputs,
+checks the low-power state of the idle badge on battery and the wake-up lines armed for System OFF.
 A suite that runs a test image names it in its settings, and `scripts/run_renode_tests.sh` builds
 it for the board without bootloaders:
 
