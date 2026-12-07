@@ -745,6 +745,7 @@ static void application_state_machine_shutdown_complete(void)
 		return;
 	}
 
+	LOG_INF("Entering System OFF");
 	application_platform_power_off();
 }
 
