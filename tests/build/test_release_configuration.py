@@ -32,3 +32,8 @@ def test_application_has_no_heap(application_configuration):
 )
 def test_release_has_no_console_output_logging_or_assertions(application_configuration, symbol):
     assert symbol not in application_configuration, f"{symbol} is enabled in the release image"
+
+
+def test_release_has_no_uart_driver(application_configuration):
+    """The debug UART is not initialised: no current in its peripheral, no interface on J3."""
+    assert "CONFIG_UART_NRFX" not in application_configuration, "the UART driver is built"
