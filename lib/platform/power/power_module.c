@@ -14,11 +14,11 @@
  * - VBUS: the USB transport calls power_report_vbus() on each VBUS event of the USB device stack.
  *   The call only publishes the report on power_vbus_report_channel, a channel of this module
  *   alone: the module listener handles it on the module queue.
- * - Start-up: the module init takes the power source from the power-good output of the charger,
- *   read at once, and publishes it before the application reads it at the end of the start of
- *   the modules. The first VBUS report comes later, after the start of the USB transport. Without
- *   a charger the power source starts as the battery, or as USB in the native_sim test images
- *   built with CONFIG_TESSERA_POWER_SOURCE_USB_AT_START.
+ * - Start-up: the module init takes the power source from the charger, read at once (a good
+ *   input supply is USB), and publishes it before the application reads it at the end of the
+ *   start of the modules. The first VBUS report comes later, after the start of the USB
+ *   transport. Without a charger the power source starts as the battery, or as USB in the
+ *   native_sim test images built with CONFIG_TESSERA_POWER_SOURCE_USB_AT_START.
  * - Charger: while VBUS is present a delayable work item reads the charger outputs every
  *   CONFIG_TESSERA_POWER_CHARGER_SAMPLE_PERIOD_MS and passes them to the charge state decoder.
  *   Without VBUS nothing is sampled and no interrupt is armed.
@@ -86,7 +86,21 @@ ZBUS_CHAN_DEFINE(power_vbus_report_channel, struct power_vbus_report_message, NU
 #if POWER_MODULE_HAS_CHARGER
 /** The charger. */
 static const struct device *const power_module_charger = DEVICE_DT_GET(POWER_MODULE_CHARGER_NODE);
+#else
+/** No charger. */
+static const struct device *const power_module_charger;
 #endif
+
+/** Names of the charge states, for the log. */
+static const char *const power_module_charge_names[] = {
+	[POWER_CHARGE_STATE_NONE] = "none",
+	[POWER_CHARGE_STATE_CHARGING] = "charging",
+	[POWER_CHARGE_STATE_COMPLETE] = "complete",
+	[POWER_CHARGE_STATE_FAULT] = "fault",
+};
+
+BUILD_ASSERT(ARRAY_SIZE(power_module_charge_names) == (POWER_CHARGE_STATE_FAULT + 1),
+	     "a charge state has no name");
 
 /** Last published state, changed on the module queue only. */
 static struct power_state_message power_module_state;
@@ -109,14 +123,7 @@ static struct module_runtime_delayable_work power_module_sample_work;
  */
 static const char *power_module_source_name(enum power_source source)
 {
-	switch (source) {
-	case POWER_SOURCE_BATTERY:
-		return "battery";
-	case POWER_SOURCE_USB:
-		return "USB";
-	default:
-		return "unknown";
-	}
+	return (source == POWER_SOURCE_USB) ? "USB" : "battery";
 }
 
 /**
@@ -128,17 +135,17 @@ static const char *power_module_source_name(enum power_source source)
  */
 static const char *power_module_charge_name(enum power_charge_state charge)
 {
-	switch (charge) {
-	case POWER_CHARGE_STATE_NONE:
-		return "none";
-	case POWER_CHARGE_STATE_CHARGING:
-		return "charging";
-	case POWER_CHARGE_STATE_COMPLETE:
-		return "complete";
-	case POWER_CHARGE_STATE_FAULT:
-		return "fault";
-	default:
-		return "unknown";
+	return power_module_charge_names[charge];
+}
+
+/** @brief Publish the state on power_state_channel. */
+static void power_module_publish(void)
+{
+	int result = zbus_chan_pub(&power_state_channel, &power_module_state,
+				   POWER_MODULE_CHANNEL_TIMEOUT);
+
+	if (result != 0) {
+		LOG_ERR("Power state lost (%d)", result);
 	}
 }
 
@@ -150,8 +157,6 @@ static const char *power_module_charge_name(enum power_charge_state charge)
  */
 static void power_module_set_state(enum power_source source, enum power_charge_state charge)
 {
-	int result;
-
 	if ((source == power_module_state.source) && (charge == power_module_state.charge)) {
 		return;
 	}
@@ -166,16 +171,12 @@ static void power_module_set_state(enum power_source source, enum power_charge_s
 
 	power_module_state.source = source;
 	power_module_state.charge = charge;
-
-	result = zbus_chan_pub(&power_state_channel, &power_module_state,
-			       POWER_MODULE_CHANNEL_TIMEOUT);
-	if (result != 0) {
-		LOG_ERR("Power state lost (%d)", result);
-	}
+	power_module_publish();
 }
 
 /**
- * @brief Read the outputs of the charger.
+ * @brief Read the charge status of the charger. The charger reports DISCHARGING without a good
+ * input supply: the system then runs on the battery.
  *
  * @param power_good Set to true if the charger has a good input supply.
  * @param charging Set to true if the charger reports a charge in progress.
@@ -186,36 +187,29 @@ static void power_module_set_state(enum power_source source, enum power_charge_s
  */
 static int power_module_read_charger(bool *power_good, bool *charging)
 {
-#if POWER_MODULE_HAS_CHARGER
 	union charger_propval value;
 	int result;
 
-	result = charger_get_prop(power_module_charger, CHARGER_PROP_ONLINE, &value);
-	if (result < 0) {
-		return result;
+	if (power_module_charger == NULL) {
+		return -ENODEV;
 	}
-
-	*power_good = (value.online != CHARGER_ONLINE_OFFLINE);
 
 	result = charger_get_prop(power_module_charger, CHARGER_PROP_STATUS, &value);
 	if (result < 0) {
 		return result;
 	}
 
+	*power_good = (value.status == CHARGER_STATUS_CHARGING) ||
+		      (value.status == CHARGER_STATUS_NOT_CHARGING) ||
+		      (value.status == CHARGER_STATUS_FULL);
 	*charging = (value.status == CHARGER_STATUS_CHARGING);
 
 	return 0;
-#else
-	ARG_UNUSED(power_good);
-	ARG_UNUSED(charging);
-
-	return -ENODEV;
-#endif
 }
 
 /**
  * @brief Sample the charger outputs, publish the charge state, and schedule the next sample.
- * Does nothing without VBUS or without a charger.
+ * Runs while VBUS is present, on a board with a charger.
  */
 static void power_module_sample_charger(void)
 {
@@ -223,10 +217,6 @@ static void power_module_sample_charger(void)
 	bool charging = false;
 	enum power_charge_state charge;
 	int result;
-
-	if (!POWER_MODULE_HAS_CHARGER || !power_module_vbus_present) {
-		return;
-	}
 
 	result = power_module_read_charger(&power_good, &charging);
 	if (result < 0) {
@@ -269,7 +259,9 @@ static void power_module_set_vbus(bool present)
 
 	if (present) {
 		power_module_set_state(POWER_SOURCE_USB, POWER_CHARGE_STATE_NONE);
-		power_module_sample_charger();
+		if (power_module_charger != NULL) {
+			power_module_sample_charger();
+		}
 	} else {
 		(void)module_runtime_delayable_work_cancel(&power_module_sample_work);
 		power_module_set_state(POWER_SOURCE_BATTERY, POWER_CHARGE_STATE_NONE);
@@ -291,18 +283,16 @@ static void power_module_on_vbus_report(const struct power_vbus_report_message *
 }
 
 /**
- * @brief Listener of the observed channels.
+ * @brief Listener of the observed channel: power_vbus_report_channel only.
  *
- * @param channel Channel of the message.
+ * @param channel Channel of the message (unused: there is one).
  * @param message Copy of the message.
  */
 static void power_module_on_message(const struct zbus_channel *channel, const void *message)
 {
-	if (channel == &power_vbus_report_channel) {
-		power_module_on_vbus_report(message);
-	} else {
-		LOG_WRN("Message of an unexpected channel");
-	}
+	ARG_UNUSED(channel);
+
+	power_module_on_vbus_report(message);
 }
 
 /** Listener of the VBUS reports, on the queue of the module. */
@@ -331,8 +321,9 @@ int power_report_vbus(bool present)
 }
 
 /**
- * @brief Power source at the start: USB in the native_sim test images that ask for it, else the
- * power-good output of the charger, else the battery.
+ * @brief Power source at the start: USB in the native_sim test images that ask for it, else USB
+ * if the charger has a good input supply, else the battery (also without a charger, or if it
+ * cannot be read: a VBUS report corrects it).
  *
  * @return Power source.
  */
@@ -340,19 +331,12 @@ static enum power_source power_module_source_at_start(void)
 {
 	bool power_good = false;
 	bool charging = false;
-	int result;
 
 	if (IS_ENABLED(CONFIG_TESSERA_POWER_SOURCE_USB_AT_START)) {
 		return POWER_SOURCE_USB;
 	}
 
-	if (!POWER_MODULE_HAS_CHARGER) {
-		return POWER_SOURCE_BATTERY;
-	}
-
-	result = power_module_read_charger(&power_good, &charging);
-	if (result < 0) {
-		LOG_WRN("Charger not read (%d): power source battery", result);
+	if (power_module_read_charger(&power_good, &charging) < 0) {
 		return POWER_SOURCE_BATTERY;
 	}
 
@@ -360,41 +344,34 @@ static enum power_source power_module_source_at_start(void)
 }
 
 /**
- * @brief Init of the power module: power source at the start, and the sampling of the charger
- * if it is USB.
+ * @brief Init of the power module: publish the power source at the start, and start the sampling
+ * of the charger if it is USB.
  *
  * @retval 0       Success.
  * @retval -ENODEV The charger is not ready.
- * @retval <0      The channel cannot be read.
  */
 static int power_module_init(void)
 {
-	enum power_source source;
-	int result;
-
 	power_charger_decoder_init(&power_module_decoder, CONFIG_TESSERA_POWER_CHARGER_SETTLE_MS);
 	module_runtime_delayable_work_init(&power_module_sample_work, MODULE_RUNTIME_GET(power),
 					   power_module_on_sample);
 
-#if POWER_MODULE_HAS_CHARGER
-	if (!device_is_ready(power_module_charger)) {
+	if ((power_module_charger != NULL) && !device_is_ready(power_module_charger)) {
 		LOG_ERR("Charger not ready");
 		return -ENODEV;
 	}
-#endif
 
-	/* The initial value of the channel: the state that the application reads until a change. */
-	result = zbus_chan_read(&power_state_channel, &power_module_state,
-				POWER_MODULE_CHANNEL_TIMEOUT);
-	if (result != 0) {
-		LOG_ERR("Power state not read (%d)", result);
-		return result;
+	power_module_state.source = power_module_source_at_start();
+	power_module_state.charge = POWER_CHARGE_STATE_NONE;
+	power_module_vbus_present = (power_module_state.source == POWER_SOURCE_USB);
+
+	/* Published even if it matches the initial value of the channel. */
+	LOG_INF("Power source: %s", power_module_source_name(power_module_state.source));
+	power_module_publish();
+
+	if (power_module_vbus_present && (power_module_charger != NULL)) {
+		power_module_sample_charger();
 	}
-
-	source = power_module_source_at_start();
-	LOG_INF("Power source at start: %s", power_module_source_name(source));
-
-	power_module_set_vbus(source == POWER_SOURCE_USB);
 
 	return 0;
 }

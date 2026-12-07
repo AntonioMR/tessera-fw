@@ -8,8 +8,9 @@
  *
  * The suite setup drives the outputs, starts the module and keeps the state that it published at
  * its start: not asserted in the default scenario (the badge boots on battery), power good and
- * charging with CONFIG_POWER_TEST_POWER_GOOD_AT_START (it boots with the cable plugged in). The
- * tests report VBUS as the USB transport does, drive the outputs and read power_state_channel.
+ * charging with CONFIG_POWER_TEST_POWER_GOOD_AT_START (it boots with the cable plugged in). With
+ * CONFIG_CHARGER=n the board has no charger for the service: the outputs are not read. The tests
+ * report VBUS as the USB transport does, drive the outputs and read power_state_channel.
  * Timings: the Kconfig defaults of the service, sample period 250 ms and settle time 1.5 s.
  */
 
@@ -148,6 +149,13 @@ static void *test_setup(void)
 {
 	bool at_start = IS_ENABLED(CONFIG_POWER_TEST_POWER_GOOD_AT_START);
 
+	/*
+	 * The GPIO emulator sets input pins only. The charger driver configures them, but without
+	 * it (CONFIG_CHARGER=n) nothing does.
+	 */
+	zassert_ok(gpio_pin_configure_dt(&test_status, GPIO_INPUT));
+	zassert_ok(gpio_pin_configure_dt(&test_power_good, GPIO_INPUT));
+
 	test_set_charger(at_start, at_start);
 
 	zassert_ok(module_runtime_prepare(MODULE_RUNTIME_GET(power)));
@@ -223,6 +231,8 @@ ZTEST(power, test_repeated_vbus_report_changes_nothing)
 /** @verifies FR-12 */
 ZTEST(power, test_charging_is_published_once_settled)
 {
+	Z_TEST_SKIP_IFNDEF(CONFIG_CHARGER);
+
 	test_set_charger(true, true);
 	test_report_vbus(true);
 
@@ -236,6 +246,8 @@ ZTEST(power, test_charging_is_published_once_settled)
 /** @verifies FR-12 */
 ZTEST(power, test_end_of_charge_is_published)
 {
+	Z_TEST_SKIP_IFNDEF(CONFIG_CHARGER);
+
 	test_set_charger(true, true);
 	test_report_vbus(true);
 	k_sleep(K_MSEC(TEST_SETTLED_MS));
@@ -249,6 +261,8 @@ ZTEST(power, test_end_of_charge_is_published)
 /** @verifies FR-12 */
 ZTEST(power, test_blinking_status_is_published_as_a_fault)
 {
+	Z_TEST_SKIP_IFNDEF(CONFIG_CHARGER);
+
 	bool charging = true;
 
 	test_set_charger(true, charging);
@@ -267,6 +281,8 @@ ZTEST(power, test_blinking_status_is_published_as_a_fault)
 
 ZTEST(power, test_vbus_removed_ends_the_charge)
 {
+	Z_TEST_SKIP_IFNDEF(CONFIG_CHARGER);
+
 	test_set_charger(true, true);
 	test_report_vbus(true);
 	k_sleep(K_MSEC(TEST_SETTLED_MS));
@@ -308,4 +324,18 @@ ZTEST(power, test_vbus_without_power_good_has_no_charge)
 	k_sleep(K_MSEC(TEST_SETTLED_MS));
 
 	test_expect_state(POWER_SOURCE_USB, POWER_CHARGE_STATE_NONE);
+}
+
+ZTEST(power, test_without_charger_the_power_source_follows_vbus)
+{
+	Z_TEST_SKIP_IFDEF(CONFIG_CHARGER);
+
+	/* The outputs say charging, but the service has no charger to read. */
+	test_set_charger(true, true);
+	test_report_vbus(true);
+	k_sleep(K_MSEC(TEST_SETTLED_MS));
+	test_expect_state(POWER_SOURCE_USB, POWER_CHARGE_STATE_NONE);
+
+	test_report_vbus(false);
+	test_expect_state(POWER_SOURCE_BATTERY, POWER_CHARGE_STATE_NONE);
 }

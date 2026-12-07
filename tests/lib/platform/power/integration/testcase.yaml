@@ -17,3 +17,7 @@ tests:
   tessera.platform.power.integration.power_good_at_start:
     extra_configs:
       - CONFIG_POWER_TEST_POWER_GOOD_AT_START=y
+  # A board without a charger: the power source follows VBUS, no charge state.
+  tessera.platform.power.integration.no_charger:
+    extra_configs:
+      - CONFIG_CHARGER=n
