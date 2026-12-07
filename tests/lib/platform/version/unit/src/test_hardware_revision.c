@@ -62,18 +62,50 @@ ZTEST(version_hardware_revision, test_all_straps_high_read_as_revision_seven)
 	zassert_equal(revision, 7);
 }
 
-ZTEST(version_hardware_revision, test_straps_are_configured_as_inputs)
+/**
+ * @brief Check that a configuration call disconnected a strap pin.
+ *
+ * @param call Index of the call of the pin configuration fake.
+ * @param pin Expected pin.
+ */
+static void test_expect_disconnected(size_t call, gpio_pin_t pin)
+{
+	zassert_equal(fake_gpio_pin_configure_fake.arg1_history[call], pin, "call %zu", call);
+	zassert_equal(fake_gpio_pin_configure_fake.arg2_history[call] & (GPIO_INPUT | GPIO_OUTPUT),
+		      0, "call %zu: pin %u not disconnected", call, pin);
+}
+
+ZTEST(version_hardware_revision, test_straps_are_inputs_only_while_read)
 {
 	const gpio_pin_t expected_pins[] = {HW_VER_0_PIN, HW_VER_1_PIN, HW_VER_2_PIN};
+	const size_t count = ARRAY_SIZE(expected_pins);
 	uint8_t revision;
 
 	zassert_ok(version_hardware_revision_read(&revision));
 
-	zassert_equal(fake_gpio_pin_configure_fake.call_count, ARRAY_SIZE(expected_pins));
-	for (size_t index = 0; index < ARRAY_SIZE(expected_pins); index++) {
+	/* Each strap an input for the read, then each disconnected. */
+	zassert_equal(fake_gpio_pin_configure_fake.call_count, 2 * count);
+	for (size_t index = 0; index < count; index++) {
 		zassert_equal(fake_gpio_pin_configure_fake.arg1_history[index],
 			      expected_pins[index]);
 		zassert_true(fake_gpio_pin_configure_fake.arg2_history[index] & GPIO_INPUT);
+		test_expect_disconnected(count + index, expected_pins[index]);
+	}
+}
+
+ZTEST(version_hardware_revision, test_straps_are_disconnected_after_a_read_error)
+{
+	const gpio_pin_t expected_pins[] = {HW_VER_0_PIN, HW_VER_1_PIN, HW_VER_2_PIN};
+	uint8_t revision;
+
+	fake_gpio_port_get_raw_fake.return_val = -EIO;
+
+	zassert_equal(version_hardware_revision_read(&revision), -EIO);
+
+	/* HW_VER_0 an input, its read failed, then every strap disconnected. */
+	zassert_equal(fake_gpio_pin_configure_fake.call_count, 1 + ARRAY_SIZE(expected_pins));
+	for (size_t index = 0; index < ARRAY_SIZE(expected_pins); index++) {
+		test_expect_disconnected(1 + index, expected_pins[index]);
 	}
 }
 

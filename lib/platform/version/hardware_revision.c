@@ -36,19 +36,17 @@ BUILD_ASSERT(ARRAY_SIZE(version_straps) == VERSION_HARDWARE_REVISION_STRAP_COUNT
 	     "hw-ver-gpios must list exactly the HW_VER[2:0] straps");
 
 /**
- * @brief Read the hardware revision from the HW_VER[2:0] straps.
+ * @brief Read the straps, each configured as an input first.
  *
- * @param[out] revision Strap value, HW_VER_0 in bit 0.
+ * @param[out] value Strap value, HW_VER_0 in bit 0.
  *
  * @retval 0       Success.
  * @retval -ENODEV A strap GPIO controller is not ready.
  * @retval <0      Error from the GPIO driver.
  */
-int version_hardware_revision_read(uint8_t *revision)
+static int version_read_straps(uint8_t *value)
 {
-	uint8_t value = 0;
-
-	__ASSERT_NO_MSG(revision != NULL);
+	*value = 0;
 
 	for (size_t index = 0; index < ARRAY_SIZE(version_straps); index++) {
 		int result;
@@ -67,7 +65,48 @@ int version_hardware_revision_read(uint8_t *revision)
 			return result;
 		}
 
-		value |= (uint8_t)(result << index);
+		*value |= (uint8_t)(result << index);
+	}
+
+	return 0;
+}
+
+/**
+ * @brief Disconnect the straps: input buffers off. A strap that cannot be disconnected only
+ * keeps its input buffer, so errors are ignored.
+ */
+static void version_disconnect_straps(void)
+{
+	for (size_t index = 0; index < ARRAY_SIZE(version_straps); index++) {
+		if (gpio_is_ready_dt(&version_straps[index])) {
+			(void)gpio_pin_configure_dt(&version_straps[index], GPIO_DISCONNECTED);
+		}
+	}
+}
+
+/**
+ * @brief Read the hardware revision from the HW_VER[2:0] straps.
+ *
+ * The straps are inputs only during the read: they are disconnected afterwards, also on error,
+ * so that their input buffers stay off.
+ *
+ * @param[out] revision Strap value, HW_VER_0 in bit 0.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV A strap GPIO controller is not ready.
+ * @retval <0      Error from the GPIO driver.
+ */
+int version_hardware_revision_read(uint8_t *revision)
+{
+	uint8_t value;
+	int result;
+
+	__ASSERT_NO_MSG(revision != NULL);
+
+	result = version_read_straps(&value);
+	version_disconnect_straps();
+	if (result < 0) {
+		return result;
 	}
 
 	*revision = value;

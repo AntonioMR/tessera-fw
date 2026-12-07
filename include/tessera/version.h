@@ -36,6 +36,9 @@ extern "C" {
 /**
  * @brief Read the hardware revision from the HW_VER[2:0] straps.
  *
+ * The straps are inputs only during the read: they are disconnected afterwards, also on error,
+ * so that their input buffers stay off.
+ *
  * @param[out] revision Strap value, HW_VER_0 in bit 0.
  *
  * @retval 0       Success.
