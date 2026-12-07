@@ -85,6 +85,21 @@ ZBUS_CHAN_DECLARE(power_state_channel);
  */
 int power_report_vbus(bool present);
 
+/**
+ * @brief Arm the wake-up sources of System OFF, once they are inactive.
+ *
+ * Called by the application right before System OFF, once the services are quiesced. Waits for
+ * the wake-up lines of the board (devicetree node label "system_off_wake_up") to become inactive,
+ * at most CONFIG_TESSERA_POWER_WAKE_UP_RELEASE_TIMEOUT_MS, then arms them: a button held when
+ * System OFF is entered would wake the system at once. VBUS detection wakes the system without
+ * preparation. Without wake-up lines there is nothing to arm.
+ *
+ * @retval 0 The wake-up sources are armed.
+ * @retval -EBUSY A wake-up line stayed active: nothing is armed, System OFF must not be entered.
+ * @retval -errno A wake-up line cannot be armed.
+ */
+int power_prepare_system_off(void);
+
 /** @} */
 
 #ifdef __cplusplus

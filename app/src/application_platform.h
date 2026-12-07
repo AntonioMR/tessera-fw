@@ -69,6 +69,15 @@ uint32_t application_platform_quarantined_modules(void);
 void application_platform_reboot(enum application_platform_reboot_target target);
 
 /**
+ * @brief Prepare System OFF: arm the wake-up sources, once they are inactive.
+ *
+ * @retval 0  System OFF can be entered.
+ * @retval <0 A wake-up source stayed active, or could not be armed: System OFF must not be
+ *            entered, it would end at once or never.
+ */
+int application_platform_prepare_power_off(void);
+
+/**
  * @brief Enter System OFF.
  *
  * Does not return on a real target.

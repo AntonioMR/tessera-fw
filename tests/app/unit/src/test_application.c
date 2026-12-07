@@ -64,6 +64,7 @@ FAKE_VALUE_FUNC(bool, application_platform_image_is_confirmed);
 FAKE_VALUE_FUNC(int, application_platform_image_confirm);
 FAKE_VALUE_FUNC(uint32_t, application_platform_quarantined_modules);
 FAKE_VOID_FUNC(application_platform_reboot, enum application_platform_reboot_target);
+FAKE_VALUE_FUNC(int, application_platform_prepare_power_off);
 FAKE_VOID_FUNC(application_platform_power_off);
 FAKE_VOID_FUNC(application_platform_quiesce_failed);
 
@@ -422,6 +423,7 @@ static void test_reset_platform_fakes(void)
 	RESET_FAKE(application_platform_image_confirm);
 	RESET_FAKE(application_platform_quarantined_modules);
 	RESET_FAKE(application_platform_reboot);
+	RESET_FAKE(application_platform_prepare_power_off);
 	RESET_FAKE(application_platform_power_off);
 	RESET_FAKE(application_platform_quiesce_failed);
 	application_platform_image_is_confirmed_fake.return_val = true;
@@ -980,8 +982,32 @@ ZTEST(application, test_double_press_on_battery_quiesces_then_powers_off)
 	zassert_equal(application_platform_power_off_fake.call_count, 0, "off before quiesce");
 
 	test_publish_services(true, true);
+	zassert_equal(application_platform_prepare_power_off_fake.call_count, 1);
 	zassert_equal(application_platform_power_off_fake.call_count, 1);
 	zassert_equal(application_platform_reboot_fake.call_count, 0);
+}
+
+/** @verifies FW-10 */
+ZTEST(application, test_system_off_is_aborted_when_a_wake_up_source_stays_active)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	application_platform_prepare_power_off_fake.return_val = -EBUSY;
+	test_restart(&startup);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_publish_services(true, true);
+
+	zassert_equal(application_platform_prepare_power_off_fake.call_count, 1);
+	zassert_equal(application_platform_power_off_fake.call_count, 0);
+	zassert_equal(application_platform_quiesce_failed_fake.call_count, 0);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+
+	/* The next attempt, with the wake-up sources armed, powers off. */
+	application_platform_prepare_power_off_fake.return_val = 0;
+	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_publish_services(true, true);
+	zassert_equal(application_platform_power_off_fake.call_count, 1);
 }
 
 /** @verifies FW-09 */
@@ -1092,6 +1118,22 @@ ZTEST(application, test_error_on_battery_enters_system_off_after_inactivity)
 
 	/* Not quiesced: System OFF is aborted and the device stays in Error. */
 	test_sleep(TEST_AFTER_QUIESCE_TIMEOUT);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+ZTEST(application, test_error_stays_when_the_wake_up_sources_cannot_be_armed)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	application_platform_prepare_power_off_fake.return_val = -EBUSY;
+	startup.self_test_result = -EIO;
+	test_restart(&startup);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+	test_assert_state_published(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF);
+
+	test_publish_services(true, true);
+
+	zassert_equal(application_platform_power_off_fake.call_count, 0);
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
 }
 

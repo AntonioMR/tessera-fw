@@ -69,6 +69,16 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # TESSERA_POWER_MODULE
 
+config TESSERA_POWER_WAKE_UP_RELEASE_TIMEOUT_MS
+	int "Longest wait for the wake-up lines before System OFF (ms)"
+	default 1000
+	range 0 10000
+	help
+	  Before System OFF the service waits at most this long for the
+	  wake-up lines to become inactive (a button released), then
+	  arms them. A line that stays active aborts System OFF: it
+	  would wake the system at once.
+
 config TESSERA_POWER_SOURCE_USB_AT_START
 	bool "Start on USB power (native_sim test images)"
 	depends on BOARD_NATIVE_SIM

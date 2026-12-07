@@ -3,7 +3,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * BQ25170 with the status outputs of the tessera/nrf52840 board on the GPIO emulator.
+ * BQ25170 with the status outputs of the tessera/nrf52840 board on the GPIO emulator, and the
+ * System OFF wake-up lines of the board (BOOT, GPO of the ST25DV).
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
@@ -13,5 +14,10 @@
 		compatible = "ti,bq25170";
 		stat-gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
 		pg-gpios = <&gpio0 13 GPIO_ACTIVE_LOW>;
+	};
+
+	system_off_wake_up: system-off-wake-up {
+		compatible = "tessera,system-off-wake-up";
+		wake-up-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>, <&gpio0 31 GPIO_ACTIVE_HIGH>;
 	};
 };

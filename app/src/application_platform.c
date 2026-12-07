@@ -24,6 +24,7 @@
 #include <zephyr/sys/poweroff.h>
 #include <zephyr/sys/reboot.h>
 
+#include <tessera/power.h>
 #include <tessera/version.h>
 
 #include "application_platform.h"
@@ -115,6 +116,18 @@ void application_platform_reboot(enum application_platform_reboot_target target)
 
 	LOG_PANIC();
 	sys_reboot(SYS_REBOOT_COLD);
+}
+
+/**
+ * @brief Prepare System OFF: arm the wake-up sources, once they are inactive.
+ *
+ * @retval 0  System OFF can be entered.
+ * @retval <0 A wake-up source stayed active, or could not be armed: System OFF must not be
+ *            entered, it would end at once or never.
+ */
+int application_platform_prepare_power_off(void)
+{
+	return power_prepare_system_off();
 }
 
 /**

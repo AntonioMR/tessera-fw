@@ -717,9 +717,14 @@ static bool application_state_machine_all_quiesced(void)
 
 /**
  * @brief End the transient state: power off in SystemOff, reboot in the others.
+ *
+ * System OFF is aborted, as on a quiesce timeout, when its wake-up sources cannot be armed: a
+ * button still held would wake the system at once.
  */
 static void application_state_machine_shutdown_complete(void)
 {
+	int result;
+
 	if (application_context.shutdown_completed) {
 		return;
 	}
@@ -727,11 +732,20 @@ static void application_state_machine_shutdown_complete(void)
 	application_context.shutdown_completed = true;
 	(void)module_runtime_delayable_work_cancel(&application_quiesce_work);
 
-	if (application_context.lifecycle_state == APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF) {
-		application_platform_power_off();
-	} else {
+	if (application_context.lifecycle_state != APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF) {
 		application_platform_reboot(application_context.reboot_target);
+		return;
 	}
+
+	result = application_platform_prepare_power_off();
+	if (result < 0) {
+		LOG_WRN("System OFF aborted: wake-up sources not armed (%d)", result);
+		application_state_machine_transition(&application_context,
+						     application_context.system_off_return_state);
+		return;
+	}
+
+	application_platform_power_off();
 }
 
 /**

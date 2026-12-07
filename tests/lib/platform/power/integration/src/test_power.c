@@ -11,6 +11,9 @@
  * charging with CONFIG_POWER_TEST_POWER_GOOD_AT_START (it boots with the cable plugged in). With
  * CONFIG_CHARGER=n the board has no charger for the service: the outputs are not read. The tests
  * report VBUS as the USB transport does, drive the outputs and read power_state_channel.
+ *
+ * The System OFF tests hold the BOOT wake-up line and call power_prepare_system_off(). Without
+ * CONFIG_TESSERA_SYSTEM_OFF_WAKE_UP the board has no wake-up lines for the service.
  * Timings: the Kconfig defaults of the service, sample period 250 ms and settle time 1.5 s.
  */
 
@@ -30,6 +33,7 @@
 #include <tessera/power.h>
 
 #define TEST_CHARGER_NODE DT_NODELABEL(charger)
+#define TEST_WAKE_UP_NODE DT_NODELABEL(system_off_wake_up)
 
 #define TEST_PERIOD_MS CONFIG_TESSERA_POWER_CHARGER_SAMPLE_PERIOD_MS
 #define TEST_SETTLE_MS CONFIG_TESSERA_POWER_CHARGER_SETTLE_MS
@@ -43,6 +47,15 @@
 /** Time after which a settled charge state is published: the settle time and two samples. */
 #define TEST_SETTLED_MS (TEST_SETTLE_MS + 2 * TEST_PERIOD_MS)
 
+/** Longest wait for the wake-up lines before System OFF. */
+#define TEST_RELEASE_TIMEOUT_MS CONFIG_TESSERA_POWER_WAKE_UP_RELEASE_TIMEOUT_MS
+
+/** Time after which the BOOT line is released in the waiting test. */
+#define TEST_RELEASE_AFTER_MS 100
+
+/** Margin on the times of System OFF preparation: the retry interval of the service and a tick. */
+#define TEST_RELEASE_MARGIN_MS 20
+
 MODULE_RUNTIME_DECLARE(power);
 
 /** STAT output of the charger. */
@@ -50,6 +63,14 @@ static const struct gpio_dt_spec test_status = GPIO_DT_SPEC_GET(TEST_CHARGER_NOD
 
 /** PG output of the charger. */
 static const struct gpio_dt_spec test_power_good = GPIO_DT_SPEC_GET(TEST_CHARGER_NODE, pg_gpios);
+
+/** BOOT wake-up line. */
+static const struct gpio_dt_spec test_boot =
+	GPIO_DT_SPEC_GET_BY_IDX(TEST_WAKE_UP_NODE, wake_up_gpios, 0);
+
+/** GPO wake-up line of the ST25DV. */
+static const struct gpio_dt_spec test_gpo =
+	GPIO_DT_SPEC_GET_BY_IDX(TEST_WAKE_UP_NODE, wake_up_gpios, 1);
 
 /** State on power_state_channel right after the start of the module. */
 static struct power_state_message test_state_at_start;
@@ -88,6 +109,21 @@ static void test_drive(const struct gpio_dt_spec *output, bool asserted)
 
 	zassert_ok(gpio_emul_input_set_dt(output, (asserted != active_low) ? 1 : 0));
 }
+
+/**
+ * @brief Release the BOOT wake-up line. Runs on the system work queue.
+ *
+ * @param work Release work (unused: there is one).
+ */
+static void test_release_boot(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	test_drive(&test_boot, false);
+}
+
+/** Releases the BOOT line while the service waits for it. */
+static K_WORK_DELAYABLE_DEFINE(test_release_boot_work, test_release_boot);
 
 /**
  * @brief Drive both status outputs of the emulated charger.
@@ -155,6 +191,8 @@ static void *test_setup(void)
 	 */
 	zassert_ok(gpio_pin_configure_dt(&test_status, GPIO_INPUT));
 	zassert_ok(gpio_pin_configure_dt(&test_power_good, GPIO_INPUT));
+	zassert_ok(gpio_pin_configure_dt(&test_boot, GPIO_INPUT));
+	zassert_ok(gpio_pin_configure_dt(&test_gpo, GPIO_INPUT));
 
 	test_set_charger(at_start, at_start);
 
@@ -182,6 +220,11 @@ static void test_before(void *fixture)
 	test_set_charger(false, false);
 	test_expect_state(POWER_SOURCE_BATTERY, POWER_CHARGE_STATE_NONE);
 	(void)atomic_set(&test_publications, 0);
+
+	zassert_ok(gpio_pin_interrupt_configure_dt(&test_boot, GPIO_INT_DISABLE));
+	zassert_ok(gpio_pin_interrupt_configure_dt(&test_gpo, GPIO_INT_DISABLE));
+	test_drive(&test_boot, false);
+	test_drive(&test_gpo, false);
 }
 
 ZTEST_SUITE(power, NULL, test_setup, test_before, NULL, NULL);
@@ -338,4 +381,62 @@ ZTEST(power, test_without_charger_the_power_source_follows_vbus)
 
 	test_report_vbus(false);
 	test_expect_state(POWER_SOURCE_BATTERY, POWER_CHARGE_STATE_NONE);
+}
+
+/** @verifies FW-10 */
+ZTEST(power, test_system_off_is_prepared_at_once_with_the_lines_inactive)
+{
+	const int64_t start_ms = k_uptime_get();
+
+	zassert_ok(power_prepare_system_off());
+	zassert_true((k_uptime_get() - start_ms) < TEST_RELEASE_MARGIN_MS, "waited");
+}
+
+/** @verifies FW-10 */
+ZTEST(power, test_system_off_waits_for_the_release_of_a_button)
+{
+	int64_t start_ms;
+	int64_t elapsed_ms;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TESSERA_SYSTEM_OFF_WAKE_UP);
+
+	test_drive(&test_boot, true);
+	zassert_true(k_work_schedule(&test_release_boot_work, K_MSEC(TEST_RELEASE_AFTER_MS)) >= 0);
+
+	start_ms = k_uptime_get();
+	zassert_ok(power_prepare_system_off());
+	elapsed_ms = k_uptime_get() - start_ms;
+
+	zassert_true(elapsed_ms >= TEST_RELEASE_AFTER_MS, "armed after %lld ms", elapsed_ms);
+	zassert_true(elapsed_ms < (TEST_RELEASE_AFTER_MS + TEST_RELEASE_MARGIN_MS),
+		     "armed after %lld ms", elapsed_ms);
+}
+
+/** @verifies FW-10 */
+ZTEST(power, test_system_off_is_refused_while_a_button_stays_held)
+{
+	int64_t start_ms;
+	int64_t elapsed_ms;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TESSERA_SYSTEM_OFF_WAKE_UP);
+
+	test_drive(&test_boot, true);
+
+	start_ms = k_uptime_get();
+	zassert_equal(power_prepare_system_off(), -EBUSY);
+	elapsed_ms = k_uptime_get() - start_ms;
+
+	zassert_true(elapsed_ms >= TEST_RELEASE_TIMEOUT_MS, "gave up after %lld ms", elapsed_ms);
+	zassert_true(elapsed_ms < (TEST_RELEASE_TIMEOUT_MS + TEST_RELEASE_MARGIN_MS),
+		     "gave up after %lld ms", elapsed_ms);
+}
+
+ZTEST(power, test_system_off_without_wake_up_lines_arms_nothing)
+{
+	Z_TEST_SKIP_IFDEF(CONFIG_TESSERA_SYSTEM_OFF_WAKE_UP);
+
+	/* A held line does not matter: the board has no wake-up lines for the service. */
+	test_drive(&test_boot, true);
+
+	zassert_ok(power_prepare_system_off());
 }

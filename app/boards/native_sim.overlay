@@ -12,6 +12,7 @@
  *   `input report` shell command, which reports its key code to the input subsystem.
  * - BQ25170 charger status outputs on the GPIO emulator, active high so that they read not
  *   asserted at start: no input supply, no charge.
+ * - System OFF wake-up lines: BOOT and the GPO of the ST25DV, with their flags here.
  * - ST25DV NFC tag on the I2C emulation controller, with its GPO and low-power-down lines.
  * - STSAFE-A120 secure element on the same controller (a dedicated bus on the badge), with its
  *   supply switch and RESET line, and the supply timing of the badge.
@@ -94,6 +95,11 @@
 		compatible = "ti,bq25170";
 		stat-gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
 		pg-gpios = <&gpio0 13 GPIO_ACTIVE_HIGH>;
+	};
+
+	system_off_wake_up: system-off-wake-up {
+		compatible = "tessera,system-off-wake-up";
+		wake-up-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>, <&gpio0 31 GPIO_ACTIVE_HIGH>;
 	};
 
 	zephyr,user {
