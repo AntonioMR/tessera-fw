@@ -159,6 +159,8 @@
 	pinctrl-0 = <&i2c0_default>;
 	pinctrl-1 = <&i2c0_sleep>;
 	pinctrl-names = "default", "sleep";
+	/* TWIM disabled, pins in the sleep state, except during each transfer */
+	zephyr,pm-device-runtime-auto;
 
 	/* User memory / dynamic registers (E2 = 0); system area at 0x57. */
 	st25dv: st25dv@53 {
@@ -184,6 +186,8 @@
 	pinctrl-0 = <&i2c1_default>;
 	pinctrl-1 = <&i2c1_sleep>;
 	pinctrl-names = "default", "sleep";
+	/* TWIM disabled, pins in the sleep state, except during each transfer */
+	zephyr,pm-device-runtime-auto;
 
 	stsafe: stsafe-a120@20 {
 		compatible = "st,stsafe-a120";
