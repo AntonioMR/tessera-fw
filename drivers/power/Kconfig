@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# System power drivers.
+
+rsource "system_off_wake_up/Kconfig"

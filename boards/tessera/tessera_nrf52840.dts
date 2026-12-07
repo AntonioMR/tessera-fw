@@ -77,6 +77,16 @@
 		pg-gpios = <&gpio0 13 GPIO_ACTIVE_LOW>;
 	};
 
+	/*
+	 * Wake-up lines of System OFF, with the flags of their owners: the BOOT button and the GPO
+	 * of the ST25DV (RF field). The power service arms them right before System OFF. VBUS
+	 * detection wakes the chip by itself.
+	 */
+	system_off_wake_up: system-off-wake-up {
+		compatible = "tessera,system-off-wake-up";
+		wake-up-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>, <&gpio0 31 GPIO_ACTIVE_HIGH>;
+	};
+
 	/* Board signals without a dedicated driver binding */
 	zephyr,user {
 		/* Hardware revision straps HW_VER_0..2 (510k pull-down fitted = 0) */

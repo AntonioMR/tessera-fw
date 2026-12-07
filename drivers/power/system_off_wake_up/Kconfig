@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# System OFF wake-up driver.
+
+config TESSERA_SYSTEM_OFF_WAKE_UP
+	bool "System OFF wake-up driver"
+	default y if TESSERA_POWER
+	depends on DT_HAS_TESSERA_SYSTEM_OFF_WAKE_UP_ENABLED
+	depends on GPIO
+	help
+	  Driver of the lines that wake the system from System OFF, armed
+	  by the power service right before System OFF. Enabled with the
+	  power service when the devicetree has a
+	  "tessera,system-off-wake-up" node. The bootloaders share the
+	  devicetree of the board but have no power service.

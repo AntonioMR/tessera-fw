@@ -8,4 +8,5 @@
 add_subdirectory(charger)
 add_subdirectory(crypto)
 add_subdirectory(nfc)
+add_subdirectory(power)
 add_subdirectory(provisioning_data)

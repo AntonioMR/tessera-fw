@@ -7,4 +7,5 @@
 rsource "charger/Kconfig"
 rsource "crypto/Kconfig"
 rsource "nfc/Kconfig"
+rsource "power/Kconfig"
 rsource "provisioning_data/Kconfig"

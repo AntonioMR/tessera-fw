@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Wake-up lines of System OFF.
+
+  The lines that wake the system from System OFF, each at its active level. Their devices own
+  them while the system runs: the node only repeats them, so that the driver can arm them all
+  right before System OFF, once their owners are quiesced. Arming makes each line an input with
+  a level interrupt at its active level, which the nRF52840 implements with the sense mechanism
+  of its GPIO port: the DETECT signal wakes the chip from System OFF.
+
+compatible: "tessera,system-off-wake-up"
+
+properties:
+  wake-up-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      Wake-up lines, with the flags of their owners (active level, pulls).

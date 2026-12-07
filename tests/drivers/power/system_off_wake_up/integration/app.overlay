@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * System OFF wake-up lines of the tessera/nrf52840 board on the GPIO emulator: BOOT (active low)
+ * and the GPO of the ST25DV (active high).
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	system_off_wake_up: system-off-wake-up {
+		compatible = "tessera,system-off-wake-up";
+		wake-up-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>, <&gpio0 31 GPIO_ACTIVE_HIGH>;
+	};
+};

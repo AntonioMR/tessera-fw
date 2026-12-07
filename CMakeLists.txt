@@ -12,6 +12,7 @@ zephyr_include_directories(include)
 zephyr_syscall_header(include/tessera/drivers/provisioning_data.h)
 zephyr_syscall_header(include/tessera/drivers/st25dv.h)
 zephyr_syscall_header(include/tessera/drivers/stsafe_a120.h)
+zephyr_syscall_header(include/tessera/drivers/system_off_wake_up.h)
 
 add_subdirectory(drivers)
 add_subdirectory(lib)

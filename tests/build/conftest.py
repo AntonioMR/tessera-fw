@@ -10,12 +10,15 @@ the suite can be collected with the host tests. scripts/run_static_checks.sh (bu
 release image and runs them.
 """
 
+import pickle
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
 CONFIG_LINE = re.compile(r"^(CONFIG_\w+)=(.*)$")
+ZEPHYR_BASE_LINE = re.compile(r"^ZEPHYR_BASE:PATH=(.*)$", re.MULTILINE)
 
 
 def pytest_addoption(parser):
@@ -76,3 +79,23 @@ def mcuboot_configuration(request, release_build) -> dict[str, str]:
     if not path.is_file():
         pytest.fail(f"{path} not found: the release build has no {request.param} image")
     return read_configuration(path)
+
+
+@pytest.fixture(scope="session")
+def application_devicetree(release_build):
+    """Devicetree of the application image of the release build (an edtlib EDT).
+
+    The pickle of the build is read with the edtlib of the Zephyr tree that wrote it, found in the
+    CMake cache of the build.
+    """
+    cache = release_build / "app" / "CMakeCache.txt"
+    if not cache.is_file():
+        pytest.fail(f"{cache} not found: not a sysbuild build of app/")
+    match = ZEPHYR_BASE_LINE.search(cache.read_text(encoding="utf-8"))
+    if match is None:
+        pytest.fail(f"no ZEPHYR_BASE in {cache}")
+    edtlib_directory = Path(match.group(1)) / "scripts" / "dts" / "python-devicetree" / "src"
+    if str(edtlib_directory) not in sys.path:
+        sys.path.insert(0, str(edtlib_directory))
+    with (release_build / "app" / "zephyr" / "edt.pickle").open("rb") as pickle_file:
+        return pickle.load(pickle_file)

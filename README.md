@@ -163,11 +163,11 @@ nets must update the table and the board devicetree
 | SCL2 / SDA2 | P0.05 / P0.02 | 36 / 40 | STSAFE-A120 (U7) via R12/R8 (0 Ω) | 10 kΩ pull-ups to switched VCC_SEC (R3/R4). Shared-bus option R9/R5 is DNP | `&i2c1`, 400 kHz |
 | SEC_PW_CTRL | P0.17 | 27 | Q1 P-MOSFET gate (STSAFE load switch) | Active low; R27 100 kΩ pull-up → SE off at reset | `stsafe_power` (`power-domain-gpio`) |
 | SEC_RST | P0.08 | 32 | STSAFE-A120 RESET | Active low; R42 100 kΩ pull-down → SE held in reset while the pin is not driven | `stsafe` `reset-gpios` |
-| NFC_INT | P0.31 | 42 | ST25DV GPO | CMOS output (12-pin package, VDCG supplied): event = high level / positive pulse → active high | `st25dv` `gpo-gpios` |
+| NFC_INT | P0.31 | 42 | ST25DV GPO | CMOS output (12-pin package, VDCG supplied): event = high level / positive pulse → active high | `st25dv` `gpo-gpios`; `system_off_wake_up` |
 | NFC_LOW_PWR | P0.15 | 37 | ST25DV LPD | Active high (low-power-down); no external pull | `st25dv` `lpd-gpios` |
 | SYS_LED | P0.23 | 47 | LED-2 via Q3 N-MOSFET | Active high; 510 kΩ gate pull-down | `sys_led` (`led0`) |
 | USB_LED | P0.19 | 45 | LED-3 via Q2 N-MOSFET (populate option) | Active high; 510 kΩ gate pull-down | `usb_led` (`led1`) |
-| USR_PB | P0.25 | 41 | BOOT microswitch SW2 to GND | Active low; R37 510 kΩ pull-up | `boot_button` (`sw0`, `mcuboot-button0`) |
+| USR_PB | P0.25 | 41 | BOOT microswitch SW2 to GND | Active low; R37 510 kΩ pull-up | `boot_button` (`sw0`, `mcuboot-button0`); `system_off_wake_up` |
 | RST_PB | P0.18 | 13 | RESET microswitch SW1, J3.10 | nRESET | `&uicr` `gpio-as-nreset` |
 | CHG_STAT | P0.04 | 35 | BQ25170 STAT | Open drain, active low; R44 100 kΩ pull-up | `charger` `stat-gpios` |
 | CHG_PG | P0.13 | 29 | BQ25170 /PG | Open drain, active low; R45 100 kΩ pull-up | `charger` `pg-gpios` |
