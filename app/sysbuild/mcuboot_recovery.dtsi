@@ -1,0 +1,22 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Recovery mode of MCUboot, included by mcuboot.overlay and mcuboot_release.overlay (the release
+ * overlay replaces the other, so both include this file). Serial recovery serves SMP on a USB CDC
+ * ACM interface: the host sees a serial port while MCUboot is in recovery mode.
+ */
+
+/ {
+	chosen {
+		/* SMP of serial recovery on the CDC ACM interface; the console keeps uart0 */
+		zephyr,uart-mcumgr = &recovery_cdc_acm;
+	};
+};
+
+&zephyr_udc0 {
+	recovery_cdc_acm: recovery-cdc-acm {
+		compatible = "zephyr,cdc-acm-uart";
+	};
+};

@@ -28,6 +28,14 @@
  */
 
 /**
+ * @defgroup bootloader_hooks Bootloader hooks
+ * @brief The code built into MCUboot (`lib/bootloader/`), which runs before the application.
+ *
+ * MCUboot calls these hooks as it goes through its steps. They use Zephyr APIs and the drivers
+ * of this repository, like the modules of the application.
+ */
+
+/**
  * @defgroup drivers_layer Drivers layer
  * @brief The device drivers of the board (`drivers/`), and their emulators for the tests on
  * `native_sim`.

@@ -1,0 +1,28 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Recovery hook of MCUboot: built in the MCUboot images only (MCUBOOT is an MCUboot symbol).
+
+config TESSERA_BOOTLOADER_RECOVERY
+	bool "Recovery mode requests checked at the start of MCUboot"
+	default y
+	depends on MCUBOOT
+	depends on MCUBOOT_ACTION_HOOKS
+	depends on BOOT_SERIAL_BOOT_MODE
+	depends on GPIO
+	depends on TESSERA_VBUS_DETECT
+	depends on $(dt_alias_enabled,mcuboot-button0)
+	depends on $(dt_nodelabel_enabled,vbus_detect)
+	help
+	  Status hook of MCUboot (mcuboot_status_change()). When MCUboot
+	  starts, it honours a recovery request only with USB power, read
+	  from the VBUS detection device of the board (node label
+	  vbus_detect):
+	  - the boot mode set by the application: kept with USB power,
+	    cleared without it;
+	  - the BOOT button (devicetree alias mcuboot-button0) held for the
+	    debounce time of its gpio-keys node: sets the boot mode with USB
+	    power, ignored without it.
+	  MCUboot enters serial recovery when it finds the boot mode set,
+	  after it has checked the images, and clears it.

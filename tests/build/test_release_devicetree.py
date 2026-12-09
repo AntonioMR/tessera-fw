@@ -2,10 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build checks of the devicetree of the release application image.
+"""Build checks of the devicetree of the release images.
 
-The System OFF wake-up node repeats lines that other devices own: these checks keep the copies
-in step with their owners.
+The System OFF wake-up node of the application repeats lines that other devices own: these checks
+keep the copies in step with their owners. The release overlay of MCUboot
+(app/sysbuild/mcuboot_release.overlay) replaces the debug one, so its recovery interface and its
+UART are checked too.
 """
 
 import pytest
@@ -32,3 +34,17 @@ def test_system_off_wake_up_lines_are_the_boot_button_and_the_nfc_interrupt(
         gpio_line(nodes["boot_button"], "gpios"),
         gpio_line(nodes["st25dv"], "gpo-gpios"),
     }
+
+
+def test_release_mcuboot_has_no_uart(mcuboot_devicetree):
+    """No console: the UART of the debug header is disabled in the release MCUboot images."""
+    assert mcuboot_devicetree.label2node["uart0"].status == "disabled"
+
+
+@pytest.mark.verifies("SW-13")
+def test_mcuboot_serves_recovery_on_a_usb_cdc_acm_interface(mcuboot_devicetree):
+    interface = mcuboot_devicetree.chosen_node("zephyr,uart-mcumgr")
+
+    assert interface is not None, "no zephyr,uart-mcumgr chosen node"
+    assert "zephyr,cdc-acm-uart" in interface.compats
+    assert interface.parent is mcuboot_devicetree.label2node["zephyr_udc0"]

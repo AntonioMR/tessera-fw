@@ -81,21 +81,32 @@ def mcuboot_configuration(request, release_build) -> dict[str, str]:
     return read_configuration(path)
 
 
-@pytest.fixture(scope="session")
-def application_devicetree(release_build):
-    """Devicetree of the application image of the release build (an edtlib EDT).
+def read_devicetree(release_build: Path, image: str):
+    """Devicetree of an image of the release build (an edtlib EDT).
 
     The pickle of the build is read with the edtlib of the Zephyr tree that wrote it, found in the
-    CMake cache of the build.
+    CMake cache of the image.
     """
-    cache = release_build / "app" / "CMakeCache.txt"
+    cache = release_build / image / "CMakeCache.txt"
     if not cache.is_file():
-        pytest.fail(f"{cache} not found: not a sysbuild build of app/")
+        pytest.fail(f"{cache} not found: the release build has no {image} image")
     match = ZEPHYR_BASE_LINE.search(cache.read_text(encoding="utf-8"))
     if match is None:
         pytest.fail(f"no ZEPHYR_BASE in {cache}")
     edtlib_directory = Path(match.group(1)) / "scripts" / "dts" / "python-devicetree" / "src"
     if str(edtlib_directory) not in sys.path:
         sys.path.insert(0, str(edtlib_directory))
-    with (release_build / "app" / "zephyr" / "edt.pickle").open("rb") as pickle_file:
+    with (release_build / image / "zephyr" / "edt.pickle").open("rb") as pickle_file:
         return pickle.load(pickle_file)
+
+
+@pytest.fixture(scope="session")
+def application_devicetree(release_build):
+    """Devicetree of the application image of the release build."""
+    return read_devicetree(release_build, "app")
+
+
+@pytest.fixture(scope="session", params=["mcuboot", "mcuboot_s1_variant"])
+def mcuboot_devicetree(request, release_build):
+    """Devicetree of each MCUboot image of the release build: slots S0 and S1."""
+    return read_devicetree(release_build, request.param)

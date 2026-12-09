@@ -124,6 +124,15 @@ nets must update the table and the board devicetree
   MCUboot, and MCUboot verifies the application (ECDSA P-256) on every boot
   with the crypto functions of b0; MCUboot is hardened against fault injection
   (`app/sysbuild/mcuboot.conf`).
+- **Recovery mode:** MCUboot serves serial recovery (SMP) on a USB CDC ACM
+  interface (`app/sysbuild/mcuboot_recovery.dtsi`), with LED-2 on. It enters
+  it only with USB power: when BOOT is held at reset, or when the application
+  has set the boot mode (GPREGRET) before rebooting for the bootloader. The
+  recovery hook of MCUboot (`lib/bootloader/recovery`) checks both at
+  start-up, with USB power read from the VBUS detection driver
+  (`drivers/vbus_detect`, one backend per microcontroller family); MCUboot
+  then checks the images and enters recovery mode. A reset leaves it; a reset
+  from the RESET pin alone does not enter it.
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads
@@ -173,7 +182,7 @@ nets must update the table and the board devicetree
 | CHG_PG | P0.13 | 29 | BQ25170 /PG | Open drain, active low; R45 100 kΩ pull-up | `charger` `pg-gpios` |
 | HW_VER_0 / 1 / 2 | P0.29 / P0.28 / P0.30 | 46 / 48 / 44 | Revision straps | 510 kΩ pull-down fitted, pull-up DNP → revision 0 = `0b000` | `zephyr,user` `hw-ver-gpios` |
 | UART_TX / UART_RX | P0.22 / P0.20 | 17 / 15 | J3.7 / J3.8 | Debug UART, 115200 Bd; RX internal pull-up | `&uart0`, `zephyr,console` |
-| VBUS_nRF | VBUS | 12 | USB VBUS via R30 | VBUS detection by the POWER/USBD peripheral (no GPIO) | — |
+| VBUS_nRF | VBUS | 12 | USB VBUS via R30 | VBUS detection by the POWER/USBD peripheral (no GPIO) | `vbus_detect` (MCUboot) |
 | D+ / D- | USB | 8 / 10 | USB-C via USBLC6 ESD | — | `zephyr_udc0: &usbd` |
 | SWDIO / SWDCLK | SWD | 28 / 30 | J3.2 / J3.4 | J-Link (default runner) | — |
 | SWO | P1.00 | 57 | J3.6 | Trace output; logging uses UART or RTT | — |
@@ -215,7 +224,7 @@ All other GPIOs are unconnected.
 | `boards/` | Out-of-tree board definitions (Tessera badge) |
 | `drivers/` | Out-of-tree device drivers, one directory per class (`crypto/stsafe_a120/`, `nfc/st25dv/`, `provisioning_data/`, …), each with its `native_sim` emulator or emulated backend |
 | `dts/bindings/` | Devicetree bindings for out-of-tree drivers |
-| `lib/` | Kconfig-gated libraries: `platform/` (platform services), `services/` (domain services), `transport/` (USB; BLE is a placeholder) |
+| `lib/` | Kconfig-gated libraries: `bootloader/` (hooks built into MCUboot), `platform/` (platform services), `services/` (domain services), `transport/` (USB; BLE is a placeholder) |
 | `include/tessera/` | Public headers, one per module |
 | `tests/` | Test suites, mirroring `lib/` and `drivers/`. How to run and write them: [tests/README.md](tests/README.md) |
 | `renode/` | Renode platform, peripheral models and scripts. See [docs/renode_platform.md](docs/renode_platform.md) |

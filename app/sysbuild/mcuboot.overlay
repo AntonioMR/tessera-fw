@@ -1,0 +1,10 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Devicetree overlay of MCUboot in the debug build type, for both slots (S0, S1). The release build
+ * type reads mcuboot_release.overlay instead of this file.
+ */
+
+#include "mcuboot_recovery.dtsi"

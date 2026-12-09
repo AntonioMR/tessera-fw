@@ -247,7 +247,8 @@ are expected:
 | `Using default MCUboot signing key file` | All | MCUboot signs the application with the NCS development key |
 | `enable CONFIG_DISABLE_FLASH_PATCH in production` | Debug (b0, MCUboot) | The Flash Patch and Breakpoint unit stays on while breakpoints are needed |
 | `LOG_DEFAULT_LEVEL`, `LOG_MODE_MINIMAL`, `SECURE_BOOT_VALIDATION_LOG_LEVEL_INF` (b0), `MCUBOOT_LOG_LEVEL_INF`, `NCS_APPLICATION_BOOT_BANNER_STRING` (MCUboot) | Release (b0, MCUboot) | The NCS configurations of b0 and MCUboot set logging and banner options that have no effect once the release fragment turns logging off. A configuration fragment cannot clear them |
-| `UPDATEABLE_IMAGE_NUMBER`, `MCUBOOT_UPDATE_FOOTER_SIZE` | All (application) | Sysbuild passes these MCUboot settings to the application, which uses them only with the image manager (`CONFIG_IMG_MANAGER`, `CONFIG_MCUBOOT_IMG_MANAGER`). The application does not enable it yet |
+| `Deprecated symbol USB_DEVICE_DRIVER`, `USB_DEVICE_STACK` | All (MCUboot) | The USB CDC ACM interface of serial recovery uses the previous USB device stack of Zephyr: MCUboot selects it on the nRF52840 |
+| `CONFIG_USB_DEVICE_VID has default value`, `CONFIG_USB_DEVICE_PID has default value` | All (MCUboot) | The USB device of the recovery mode still has the test identifiers of Zephyr, until the bootloader gets its own product ID |
 
 Sysbuild is enabled by default in NCS, so the build directory contains one
 sub-directory per image (`build/tessera/app/zephyr/zephyr.elf`, …).

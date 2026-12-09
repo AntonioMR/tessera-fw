@@ -4,6 +4,7 @@
 #
 # Internal libraries. Add one rsource per library.
 
+rsource "bootloader/recovery/Kconfig"
 rsource "platform/module_runtime/Kconfig"
 rsource "platform/power/Kconfig"
 rsource "platform/settings/Kconfig"

@@ -1,0 +1,15 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Devicetree overlay of MCUboot in the release build type (FILE_SUFFIX=release), for both slots
+ * (S0, S1). It is read instead of mcuboot.overlay.
+ */
+
+#include "mcuboot_recovery.dtsi"
+
+/* No console: the UART is never enabled, and its driver is not built. */
+&uart0 {
+	status = "disabled";
+};

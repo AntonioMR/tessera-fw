@@ -99,6 +99,7 @@ PREDEFINED             = "__subsystem=" \
                          "BUILD_ASSERT(...)=" \
                          "LOG_MODULE_REGISTER(...)=" \
                          "LOG_MODULE_DECLARE(...)=" \
+                         "BOOT_LOG_MODULE_DECLARE(...)=" \
                          "ZBUS_CHAN_ADD_OBS(_chan, _obs, _prio)=" \
                          "MODULE_RUNTIME_DECLARE(_name)=" \
                          "INPUT_CALLBACK_DEFINE(_dev, _callback, _user_data)=" \
