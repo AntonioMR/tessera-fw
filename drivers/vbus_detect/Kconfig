@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# VBUS detection drivers: whether the device is powered from USB.
+
+config TESSERA_VBUS_DETECT
+	bool "VBUS detection drivers"
+	help
+	  VBUS detection driver class: whether USB power is present, read
+	  without the USB device stack. The MCUboot images enable it for the
+	  recovery hook. The application learns about USB power from its USB
+	  device stack instead.
+
+if TESSERA_VBUS_DETECT
+
+config TESSERA_VBUS_DETECT_NRF
+	bool "nRF VBUS detection"
+	default y
+	depends on DT_HAS_TESSERA_NRF_VBUS_DETECT_ENABLED
+	help
+	  VBUS detector of the nRF POWER peripheral (USBREGSTATUS register).
+	  Enabled when the devicetree has a "tessera,nrf-vbus-detect" node.
+
+endif # TESSERA_VBUS_DETECT

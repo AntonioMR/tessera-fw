@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  VBUS detector of the nRF POWER peripheral.
+
+  Whether VBUS is present on the USB connector, from the VBUSDETECT field of the USBREGSTATUS
+  register. The detector belongs to the POWER peripheral of the SoC: the node has no properties.
+
+compatible: "tessera,nrf-vbus-detect"

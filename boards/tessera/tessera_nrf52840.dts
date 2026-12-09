@@ -87,6 +87,11 @@
 		wake-up-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>, <&gpio0 31 GPIO_ACTIVE_HIGH>;
 	};
 
+	/* VBUS on the USB connector, read by MCUboot without the USB device stack */
+	vbus_detect: vbus-detect {
+		compatible = "tessera,nrf-vbus-detect";
+	};
+
 	/* Board signals without a dedicated driver binding */
 	zephyr,user {
 		/* Hardware revision straps HW_VER_0..2 (510k pull-down fitted = 0) */
