@@ -46,7 +46,9 @@ Double Press On Battery Enters Deep Sleep
     Log Should Show    State: Run.Battery -> SystemOff
 
 Extra-Long Press With USB Power Enters The Bootloader
-    [Tags]    verifies:SW-10    verifies:FR-09
+    [Documentation]    Without bootloaders the application boots again, with the boot mode
+    ...    that MCUboot would read (system/boot/recovery.robot runs the boot chain).
+    [Tags]    verifies:SW-10    verifies:FR-09    verifies:SW-13
     Connect USB Power
     Power Up The Badge
     Log Should Show    State: Init -> Run.UsbPowered
@@ -54,6 +56,8 @@ Extra-Long Press With USB Power Enters The Bootloader
     Log Should Show    Gesture: extra-long press on BOOT
     Log Should Show    Gesture accepted: bootloader
     Log Should Show    State: Run.UsbPowered -> EnterBootloader
+    Log Should Show    Rebooting into the bootloader
+    Boot Mode Should Request The Bootloader
 
 Extra-Long Press On Battery Does Not Enter The Bootloader
     [Tags]    verifies:SW-10    verifies:FR-09
@@ -63,6 +67,7 @@ Extra-Long Press On Battery Does Not Enter The Bootloader
     Log Should Show    Gesture: extra-long press on BOOT
     Release Button    BOOT
     Log Should Not Show    EnterBootloader    ${QUIET_TIME}
+    Boot Mode Should Be Normal
 
 Long Press Is Refused While BLE Advertising Cannot Be Switched
     [Tags]    verifies:SW-10

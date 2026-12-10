@@ -50,6 +50,13 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Log Should Not Show: no such line within the given time
 ...                 - Console Should Stay Silent: nothing written on the console within the time
 ...                 - Application Should Be Running: the application runs, checked without the log
+...                 - Bootloader Should Be Running: MCUboot runs, checked at once, without the log
+...                 - LED-2 Should Be On: LED-2 lit now
+...                 - LED-2 Should Turn On: LED-2 lit within the given seconds of badge time
+...                 - Set The Boot Mode To The Bootloader: the boot mode left by a bootloader
+...                 request of the application, set before power-up
+...                 - Boot Mode Should Request The Bootloader, Boot Mode Should Be Normal: the boot
+...                 mode that MCUboot reads at the next boot
 ...                 - NFC Tag Should Be In Low Power Down, Secure Element Should Be Powered Off:
 ...                 the idle state of the I2C devices
 ...                 - Wake-Up Sources Should Be Armed For System OFF: the badge is in System OFF,

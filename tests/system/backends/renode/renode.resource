@@ -40,6 +40,18 @@ ${BUTTON_PRIME_SETTLE}          0.1
 # Application slot (primary) of the flash layout
 ${APPLICATION_SLOT_START}       0x30000
 ${APPLICATION_SLOT_END}         0x94000
+# MCUboot slots S0 and S1 of the flash layout
+${MCUBOOT_SLOTS_START}          0x8000
+${MCUBOOT_SLOTS_END}            0x30000
+
+# Boot mode shared by the application and MCUboot (zephyr,boot-mode): POWER.GPREGRET[0], kept
+# across resets by the POWER model, and its values (BOOT_MODE_TYPE_* of Zephyr)
+${BOOT_MODE_REGISTER}           0x4000051C
+${BOOT_MODE_NORMAL}             0
+${BOOT_MODE_BOOTLOADER}         1
+
+# Badge time between two reads of an LED that should turn on
+${LED_POLL_STEP}                0.05
 
 # nRF52840 ACL: one region per 16 bytes from ACL[0].ADDR; PERM bit 1 disables writes
 ${ACL_REGION_ADDRESS}           0x4001E800
@@ -330,6 +342,68 @@ Application Should Be Running
     ${pc}=    Convert To Integer    ${pc.strip()}
     Should Be True    ${APPLICATION_SLOT_START} <= ${pc} < ${APPLICATION_SLOT_END}
     ...    The CPU executes at ${pc}, outside the application slot
+
+Bootloader Should Be Running
+    [Documentation]    Checks at once, without running the badge, that the CPU executes from the
+    ...    MCUboot slots. In recovery mode MCUboot polls its USB interface without sleeping, and
+    ...    the badge time advances hundreds of times slower than on the badge
+    ...    (docs/renode_platform.md, section 6).
+    Execute Command    pause
+    ${pc}=    Execute Command    sysbus.cpu PC
+    Start Emulation
+    ${pc}=    Convert To Integer    ${pc.strip()}
+    Should Be True    ${MCUBOOT_SLOTS_START} <= ${pc} < ${MCUBOOT_SLOTS_END}
+    ...    The CPU executes at ${pc}, outside the MCUboot slots
+
+LED-2 Should Be On
+    [Documentation]    LED-2 is lit now.
+    ${lit}=    LED-2 Is Lit
+    Should Be True    ${lit}    LED-2 is off
+
+LED-2 Should Turn On
+    [Documentation]    Runs the badge in steps of ${LED_POLL_STEP} seconds of badge time until
+    ...    LED-2 is lit, for at most the given seconds. For an image without a log: the release
+    ...    build. The badge must be powered up.
+    [Arguments]    ${seconds}
+    Should Be True    ${BADGE_POWERED}    Power up the badge before waiting for LED-2
+    ${steps}=    Evaluate    int(${seconds} / ${LED_POLL_STEP})
+    Execute Command    pause
+    FOR    ${step}    IN RANGE    ${steps}
+        Execute Command    emulation RunFor "${LED_POLL_STEP}"
+        ${state}=    Execute Command    sysbus.gpio0.sys_led State
+        IF    "${state.strip()}" == "True"
+            Start Emulation
+            RETURN
+        END
+    END
+    Start Emulation
+    Fail    LED-2 stayed off for ${seconds} seconds
+
+LED-2 Is Lit
+    [Documentation]    Reads LED-2 with the machine paused, so that the read is at one instant.
+    Execute Command    pause
+    ${state}=    Execute Command    sysbus.gpio0.sys_led State
+    IF    ${BADGE_POWERED}    Start Emulation
+    ${lit}=    Evaluate    $state.strip() == "True"
+    RETURN    ${lit}
+
+Set The Boot Mode To The Bootloader
+    [Documentation]    Sets the boot mode as the application does before it reboots for the
+    ...    bootloader. The badge must be powered off: MCUboot reads it at power-up.
+    Should Not Be True    ${BADGE_POWERED}    Power down the badge before setting the boot mode
+    Execute Command    sysbus WriteDoubleWord ${BOOT_MODE_REGISTER} ${BOOT_MODE_BOOTLOADER}
+
+Boot Mode Should Request The Bootloader
+    [Documentation]    The boot mode asks MCUboot for recovery mode at the next boot.
+    ${mode}=    Read Register    ${BOOT_MODE_REGISTER}
+    Should Be Equal As Integers    ${mode}    ${BOOT_MODE_BOOTLOADER}
+    ...    The boot mode does not request the bootloader
+
+Boot Mode Should Be Normal
+    [Documentation]    The boot mode does not request the bootloader: cleared, or never set.
+    ${mode}=    Read Register    ${BOOT_MODE_REGISTER}
+    Should Be Equal As Integers    ${mode}    ${BOOT_MODE_NORMAL}
+    ...    The boot mode still requests the bootloader
 
 NFC Tag Should Be In Low Power Down
     [Documentation]    The ST25DV model sees its low-power-down input high.

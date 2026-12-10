@@ -268,7 +268,11 @@ image of the debug and release sysbuild builds and the test images of
 tampered, unsigned, signed with an unprovisioned or a reserve key, older than the monotonic
 counter) and `system/boot/mcuboot.robot`
 (MCUboot and the application images in the primary slot, application and MCUboot updates in the
-secondary slot). `system/crypto/crypto_queue_stack.robot` runs a test image instead: the
+secondary slot). `system/boot/recovery.robot` runs the same builds without test images: the entry
+into the recovery mode of MCUboot with BOOT held at reset, with and without USB power, through a
+bootloader request of the application, and its end on a reset. It checks the entry only, at once:
+Renode has no USB host, and the emulation slows down in recovery mode (see
+[docs/renode_platform.md](../docs/renode_platform.md), section 6). `system/crypto/crypto_queue_stack.robot` runs a test image instead: the
 integration tests of the crypto service built for the board, with the STSAFE-A120 emulator on an
 emulated I2C bus (`lib/services/crypto/integration/boards/`), and checks that the peak stack use
 of the Crypto queue keeps a 30 % margin. The emulator runs on that stack too, so the figure is
