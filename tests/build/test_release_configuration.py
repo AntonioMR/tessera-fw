@@ -37,3 +37,9 @@ def test_release_has_no_console_output_logging_or_assertions(application_configu
 def test_release_has_no_uart_driver(application_configuration):
     """The debug UART is not initialised: no current in its peripheral, no interface on J3."""
     assert "CONFIG_UART_NRFX" not in application_configuration, "the UART driver is built"
+
+
+@pytest.mark.verifies("SW-13")
+def test_application_requests_the_bootloader_through_the_boot_mode(application_configuration):
+    """The application sets the boot mode that MCUboot reads to enter recovery mode."""
+    assert application_configuration.get("CONFIG_RETENTION_BOOT_MODE") == "y"

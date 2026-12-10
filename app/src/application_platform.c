@@ -12,8 +12,9 @@
  * See application_platform.h.
  *
  * The image is always reported as confirmed and no module is quarantined until the boot chain
- * and the fault records provide that information. A bootloader request reboots the application
- * until the boot mode for the bootloader is available.
+ * and the fault records provide that information. A bootloader request sets the boot mode that
+ * MCUboot reads at the next boot; a target without a boot mode (native_sim) reboots the
+ * application.
  */
 
 #include <stdbool.h>
@@ -21,6 +22,7 @@
 
 #include <zephyr/logging/log.h>
 #include <zephyr/logging/log_ctrl.h>
+#include <zephyr/retention/bootmode.h>
 #include <zephyr/sys/poweroff.h>
 #include <zephyr/sys/reboot.h>
 
@@ -96,6 +98,37 @@ uint32_t application_platform_quarantined_modules(void)
 	return 0;
 }
 
+/* Two definitions, not IS_ENABLED(): bootmode_set() is not built without the boot mode, and the
+ * coverage builds (-O0) would still link the call.
+ */
+#ifdef CONFIG_RETENTION_BOOT_MODE
+/**
+ * @brief Set the boot mode for the bootloader: MCUboot enters recovery mode at the next boot.
+ *
+ * When the boot mode cannot be written, the application boots again.
+ */
+static void application_platform_request_bootloader(void)
+{
+	int result = bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
+
+	if (result < 0) {
+		LOG_ERR("Boot mode not set (%d): rebooting the application", result);
+		return;
+	}
+
+	LOG_INF("Rebooting into the bootloader");
+}
+#else
+/**
+ * @brief Request the bootloader on a target without a boot mode (native_sim, no bootloader): the
+ * application boots again.
+ */
+static void application_platform_request_bootloader(void)
+{
+	LOG_WRN("Recovery mode not available: rebooting the application");
+}
+#endif
+
 /**
  * @brief Reboot the device.
  *
@@ -104,14 +137,13 @@ uint32_t application_platform_quarantined_modules(void)
  * @param target Image to boot.
  *
  * @internal
- * The bootloader target reboots the application until the boot mode for the bootloader is
- * available.
+ * The bootloader target sets the boot mode first.
  * @endinternal
  */
 void application_platform_reboot(enum application_platform_reboot_target target)
 {
 	if (target == APPLICATION_PLATFORM_REBOOT_TARGET_BOOTLOADER) {
-		LOG_WRN("Recovery mode not available: rebooting the application");
+		application_platform_request_bootloader();
 	}
 
 	LOG_PANIC();
