@@ -32,6 +32,11 @@ layers:
     paths: [lib/platform/]
     targets: {lines: 90, branches: 80}
 
+  # Built into MCUboot only, never for native_sim: verified on Renode (L3), no code to measure.
+  - name: Bootloader hooks
+    paths: [lib/bootloader/]
+    targets: {lines: 90, branches: 80}
+
   - name: "Domain: Crypto, Token"
     paths: [lib/services/crypto/, lib/services/token/]
     targets: {lines: 90, branches: 80}
