@@ -34,7 +34,8 @@ extern "C" {
  */
 
 /**
- * @brief Read whether VBUS is present: implementation of vbus_detect_present().
+ * @brief Read whether VBUS is present: implementation of vbus_detect_present(). It must not
+ * block: callers may run in an interrupt.
  *
  * @param dev VBUS detection device.
  * @param[out] present Whether VBUS is present.
@@ -51,6 +52,8 @@ __subsystem struct vbus_detect_driver_api {
 
 /**
  * @brief Read whether VBUS is present: the device is powered from USB.
+ *
+ * Callable from an interrupt: the backends read their detector without blocking.
  *
  * @param dev VBUS detection device.
  * @param[out] present Whether VBUS is present. Unchanged on an error.

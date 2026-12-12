@@ -20,6 +20,13 @@
  *
  * MCUboot enters serial recovery when it finds the boot mode set, after it has checked the
  * images, and clears it. A reset leaves recovery mode.
+ *
+ * Without a valid application, MCUboot enters serial recovery too (BOOT_SERIAL_NO_APPLICATION).
+ * Without USB power no host can send an image: the hook turns the device off instead (System
+ * OFF), and plugging in USB power wakes it up again.
+ *
+ * In recovery mode the supervision (recovery_supervision.c) resets the device when USB power goes
+ * away and, if the application is valid, after the idle timeout.
  */
 
 #include <stdbool.h>
@@ -29,11 +36,14 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/retention/bootmode.h>
+#include <zephyr/sys/poweroff.h>
 
 #include <bootutil/bootutil_log.h>
 #include <bootutil/mcuboot_status.h>
 
 #include <tessera/drivers/vbus_detect.h>
+
+#include "recovery.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 BOOT_LOG_MODULE_DECLARE(mcuboot);
@@ -61,14 +71,17 @@ static const struct device *const recovery_vbus_detect = DEVICE_DT_GET(RECOVERY_
 static const struct gpio_dt_spec recovery_boot_button =
 	GPIO_DT_SPEC_GET(RECOVERY_BOOT_BUTTON_NODE, gpios);
 
+/** Whether MCUboot found no valid application to boot. */
+static bool recovery_application_missing;
+
 /**
  * @brief Whether the device is powered from USB: VBUS present. A detector that cannot be read
- * counts as no USB power, so that it never leads to recovery mode.
+ * counts as no USB power, so that it never leads to recovery mode. Callable from an interrupt.
  *
  * @retval true  VBUS present.
  * @retval false No VBUS, or the detector cannot be read: the device runs on its battery.
  */
-static bool recovery_usb_power_present(void)
+bool recovery_usb_power_present(void)
 {
 	bool present = false;
 	int result;
@@ -164,13 +177,40 @@ static void recovery_check_requests(void)
 }
 
 /**
+ * @brief No valid application: wait for an image in recovery mode with USB power, or turn the
+ * device off without it. Plugging in USB power wakes the device from System OFF.
+ */
+static void recovery_handle_missing_application(void)
+{
+	recovery_application_missing = true;
+
+	if (recovery_usb_power_present()) {
+		BOOT_LOG_INF("No valid application: waiting for an image");
+		return;
+	}
+
+	BOOT_LOG_INF("No valid application on battery: System OFF until USB power");
+	sys_poweroff();
+}
+
+/**
  * @brief Status hook of MCUboot, called at each of its steps (CONFIG_MCUBOOT_ACTION_HOOKS).
  *
  * @param status Step that MCUboot has reached.
  */
 void mcuboot_status_change(mcuboot_status_type_t status)
 {
-	if (status == MCUBOOT_STATUS_STARTUP) {
+	switch (status) {
+	case MCUBOOT_STATUS_STARTUP:
 		recovery_check_requests();
+		break;
+	case MCUBOOT_STATUS_NO_BOOTABLE_IMAGE_FOUND:
+		recovery_handle_missing_application();
+		break;
+	case MCUBOOT_STATUS_SERIAL_DFU_ENTERED:
+		recovery_supervision_start(!recovery_application_missing);
+		break;
+	default:
+		break;
 	}
 }

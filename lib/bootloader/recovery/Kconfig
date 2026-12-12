@@ -9,7 +9,10 @@ config TESSERA_BOOTLOADER_RECOVERY
 	default y
 	depends on MCUBOOT
 	depends on MCUBOOT_ACTION_HOOKS
+	depends on MCUBOOT_SERIAL
 	depends on BOOT_SERIAL_BOOT_MODE
+	depends on MULTITHREADING
+	depends on POWEROFF
 	depends on GPIO
 	depends on TESSERA_VBUS_DETECT
 	depends on $(dt_alias_enabled,mcuboot-button0)
@@ -26,3 +29,19 @@ config TESSERA_BOOTLOADER_RECOVERY
 	    power, ignored without it.
 	  MCUboot enters serial recovery when it finds the boot mode set,
 	  after it has checked the images, and clears it.
+	  Without a valid application and without USB power, the hook turns
+	  the device off (System OFF): plugging in USB power wakes it up.
+	  In recovery mode, a timer resets the device when USB power goes
+	  away and, with a valid application, after the idle timeout. The
+	  link wraps console_read() of MCUboot to see the lines that serial
+	  recovery reads.
+
+config TESSERA_BOOTLOADER_RECOVERY_IDLE_TIMEOUT_S
+	int "Idle timeout of recovery mode, in seconds"
+	default 300
+	range 1 3600
+	depends on TESSERA_BOOTLOADER_RECOVERY
+	help
+	  Recovery mode ends with a reset after this time without a line
+	  received from the host, and the application starts. Without a
+	  valid application, recovery mode has no timeout.

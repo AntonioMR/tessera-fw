@@ -81,6 +81,15 @@ def mcuboot_configuration(request, release_build) -> dict[str, str]:
     return read_configuration(path)
 
 
+@pytest.fixture(scope="session", params=["mcuboot", "mcuboot_s1_variant"])
+def mcuboot_elf(request, release_build) -> Path:
+    """ELF file of each MCUboot image of the release build: slots S0 and S1."""
+    path = release_build / request.param / "zephyr" / "zephyr.elf"
+    if not path.is_file():
+        pytest.fail(f"{path} not found: the release build has no {request.param} image")
+    return path
+
+
 def read_devicetree(release_build: Path, image: str):
     """Devicetree of an image of the release build (an edtlib EDT).
 

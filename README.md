@@ -131,8 +131,13 @@ nets must update the table and the board devicetree
   recovery hook of MCUboot (`lib/bootloader/recovery`) checks both at
   start-up, with USB power read from the VBUS detection driver
   (`drivers/vbus_detect`, one backend per microcontroller family); MCUboot
-  then checks the images and enters recovery mode. A reset leaves it; a reset
-  from the RESET pin alone does not enter it.
+  then checks the images and enters recovery mode. Without a valid application
+  it waits there for an image, and without USB power it turns the device off
+  until USB power wakes it up. Serial recovery serves image list, image upload
+  and reset only, as a USB device with its own product ID. A reset leaves it,
+  and the hook resets the device after 5 minutes without a command (when the
+  application is valid) or when USB power goes away; a reset from the RESET pin
+  alone does not enter it.
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads

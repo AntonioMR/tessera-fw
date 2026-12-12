@@ -10,7 +10,51 @@ checks pin the boot chain choices of the board (boards/tessera/Kconfig.sysbuild)
 SDK update could change without any error.
 """
 
+import struct
+
 import pytest
+
+# Size of a function pointer in the serial functions of MCUboot (struct boot_uart_funcs)
+POINTER_SIZE = 4
+# Bit 0 of a function address on the Arm Thumb instruction set
+THUMB_BIT = 1
+# Power of the USB device in recovery mode, in units of 2 mA: 100 mA
+RECOVERY_USB_MAX_POWER = "50"
+# Seconds without activity after which recovery mode ends: 5 minutes
+RECOVERY_IDLE_TIMEOUT_SECONDS = "300"
+
+
+def read_symbol_addresses(elf_path, names):
+    """Addresses of the named symbols of an ELF file, without the Thumb bit of functions."""
+    elffile = pytest.importorskip("elftools.elf.elffile")
+    with elf_path.open("rb") as elf_file:
+        symbols = elffile.ELFFile(elf_file).get_section_by_name(".symtab").iter_symbols()
+        return {
+            symbol.name: symbol["st_value"] & ~THUMB_BIT
+            for symbol in symbols
+            if symbol.name in names
+        }
+
+
+def read_first_pointer(elf_path, symbol_name):
+    """First pointer stored in a data object of an ELF file, without its Thumb bit."""
+    elffile = pytest.importorskip("elftools.elf.elffile")
+    constants = pytest.importorskip("elftools.elf.constants")
+    with elf_path.open("rb") as elf_file:
+        elf = elffile.ELFFile(elf_file)
+        symbol = elf.get_section_by_name(".symtab").get_symbol_by_name(symbol_name)
+        assert symbol, f"no symbol {symbol_name} in {elf_path}"
+        address = symbol[0]["st_value"]
+        for section in elf.iter_sections():
+            start = section["sh_addr"]
+            loaded = section["sh_flags"] & constants.SH_FLAGS.SHF_ALLOC
+            has_data = section["sh_type"] != "SHT_NOBITS"
+            if loaded and has_data and start <= address < start + section["sh_size"]:
+                offset = address - start
+                data = section.data()[offset : offset + POINTER_SIZE]
+                (pointer,) = struct.unpack("<I", data)
+                return pointer & ~THUMB_BIT
+    pytest.fail(f"{symbol_name} has no initialised data in {elf_path}")
 
 
 @pytest.mark.parametrize(
@@ -54,6 +98,64 @@ def test_mcuboot_honours_recovery_requests_with_usb_power_only(mcuboot_configura
 @pytest.mark.verifies("FW-18")
 def test_mcuboot_does_not_enter_recovery_on_a_reset_from_the_reset_pin(mcuboot_configuration):
     assert "CONFIG_BOOT_SERIAL_PIN_RESET" not in mcuboot_configuration
+
+
+@pytest.mark.verifies("MU-03")
+def test_mcuboot_waits_for_an_image_without_a_valid_application(mcuboot_configuration):
+    assert mcuboot_configuration.get("CONFIG_BOOT_SERIAL_NO_APPLICATION") == "y"
+    # Without USB power the recovery hook turns the device off, until USB power wakes it up
+    assert mcuboot_configuration.get("CONFIG_POWEROFF") == "y"
+
+
+@pytest.mark.verifies("FR-11")
+@pytest.mark.parametrize(
+    "symbol",
+    [
+        "CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE",
+        "CONFIG_BOOT_SERIAL_IMG_GRP_SLOT_INFO",
+        "CONFIG_BOOT_MGMT_ECHO",
+        "CONFIG_ENABLE_MGMT_PERUSER",
+        "CONFIG_BOOT_MGMT_CUSTOM_STORAGE_ERASE",
+    ],
+)
+def test_serial_recovery_serves_image_list_upload_and_reset_only(mcuboot_configuration, symbol):
+    assert symbol not in mcuboot_configuration, f"{symbol} adds a command to serial recovery"
+
+
+def test_recovery_mode_has_a_usb_product_id_of_its_own(
+    mcuboot_configuration, application_configuration
+):
+    vendor_id = int(mcuboot_configuration["CONFIG_USB_DEVICE_VID"], 16)
+    product_id = int(mcuboot_configuration["CONFIG_USB_DEVICE_PID"], 16)
+    assert vendor_id == int(application_configuration["CONFIG_TESSERA_USB_TRANSPORT_VENDOR_ID"], 16)
+    assert product_id != int(
+        application_configuration["CONFIG_TESSERA_USB_TRANSPORT_PRODUCT_ID"], 16
+    )
+    assert (
+        mcuboot_configuration["CONFIG_USB_DEVICE_MANUFACTURER"]
+        == application_configuration["CONFIG_TESSERA_USB_TRANSPORT_MANUFACTURER"]
+    )
+    assert mcuboot_configuration["CONFIG_USB_DEVICE_PRODUCT"] == '"Tessera Badge Bootloader"'
+    # Bus-powered, at 100 mA
+    assert "CONFIG_USB_SELF_POWERED" not in mcuboot_configuration
+    assert mcuboot_configuration.get("CONFIG_USB_MAX_POWER") == RECOVERY_USB_MAX_POWER
+
+
+@pytest.mark.verifies("FW-18")
+def test_recovery_mode_ends_after_5_minutes_without_activity(mcuboot_configuration):
+    assert (
+        mcuboot_configuration.get("CONFIG_TESSERA_BOOTLOADER_RECOVERY_IDLE_TIMEOUT_S")
+        == RECOVERY_IDLE_TIMEOUT_SECONDS
+    )
+
+
+@pytest.mark.verifies("FW-18")
+def test_serial_recovery_reads_the_host_through_the_supervision(mcuboot_elf):
+    # The link wraps console_read(): the read function in the serial functions of MCUboot
+    # (boot_funcs) must be the wrap, or the idle timeout ends an upload in progress
+    addresses = read_symbol_addresses(mcuboot_elf, {"__wrap_console_read"})
+    assert "__wrap_console_read" in addresses, "the recovery supervision is not linked"
+    assert read_first_pointer(mcuboot_elf, "boot_funcs") == addresses["__wrap_console_read"]
 
 
 def test_mcuboot_lights_led_2_in_recovery(mcuboot_configuration):
