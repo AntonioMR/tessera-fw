@@ -248,7 +248,7 @@ are expected:
 | `enable CONFIG_DISABLE_FLASH_PATCH in production` | Debug (b0, MCUboot) | The Flash Patch and Breakpoint unit stays on while breakpoints are needed |
 | `LOG_DEFAULT_LEVEL`, `LOG_MODE_MINIMAL`, `SECURE_BOOT_VALIDATION_LOG_LEVEL_INF` (b0), `MCUBOOT_LOG_LEVEL_INF`, `NCS_APPLICATION_BOOT_BANNER_STRING` (MCUboot) | Release (b0, MCUboot) | The NCS configurations of b0 and MCUboot set logging and banner options that have no effect once the release fragment turns logging off. A configuration fragment cannot clear them |
 | `Deprecated symbol USB_DEVICE_DRIVER`, `USB_DEVICE_STACK` | All (MCUboot) | The USB CDC ACM interface of serial recovery uses the previous USB device stack of Zephyr: MCUboot selects it on the nRF52840 |
-| `CONFIG_USB_DEVICE_VID has default value`, `CONFIG_USB_DEVICE_PID has default value` | All (MCUboot) | The USB device of the recovery mode still has the test identifiers of Zephyr, until the bootloader gets its own product ID |
+| `USB_DEVICE_VID`, `USB_DEVICE_PID`, `USB_DEVICE_MANUFACTURER`, `USB_DEVICE_PRODUCT`, `USB_MAX_POWER` ... `got the value ''` | Serial recovery build of the Renode tests (MCUboot) | That build serves serial recovery on a UART instead of USB (`tests/system/boot/serial_recovery_uart.conf`): the USB settings of `app/sysbuild/mcuboot.conf` have no USB stack to apply to |
 
 Sysbuild is enabled by default in NCS, so the build directory contains one
 sub-directory per image (`build/tessera/app/zephyr/zephyr.elf`, …).

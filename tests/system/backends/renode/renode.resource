@@ -10,8 +10,10 @@ Documentation       Renode backend of the system-test keywords (see badge.resour
 ...                 test creates the machine with an erased flash state of its own. Run with
 ...                 renode-test, which provides RENODEKEYWORDS.
 ...                 Other images: --variable APPLICATION_ELF:<absolute path>,
-...                 --variable BOOT_CHAIN_BUILD:<absolute path> (and BOOT_CHAIN_RELEASE_BUILD)
+...                 --variable BOOT_CHAIN_BUILD:<absolute path> (and BOOT_CHAIN_RELEASE_BUILD,
+...                 SERIAL_RECOVERY_BUILD)
 Library             OperatingSystem
+Library             Process
 Resource            ${RENODEKEYWORDS}
 
 
@@ -19,6 +21,7 @@ Resource            ${RENODEKEYWORDS}
 ${APPLICATION_ELF}              ${CURDIR}/../../../../build/renode/zephyr/zephyr.elf
 ${BOOT_CHAIN_BUILD}             ${CURDIR}/../../../../build/renode-boot-chain
 ${BOOT_CHAIN_RELEASE_BUILD}     ${CURDIR}/../../../../build/renode-boot-chain-release
+${SERIAL_RECOVERY_BUILD}        ${CURDIR}/../../../../build/renode-serial-recovery
 ${MERGED_HEX}                   merged_tessera_nrf52840.hex
 ${BOOT_TEST_IMAGES}             boot-test-images
 ${RENODE_PLATFORM}              ${CURDIR}/../../../../renode
@@ -43,6 +46,15 @@ ${APPLICATION_SLOT_END}         0x94000
 # MCUboot slots S0 and S1 of the flash layout
 ${MCUBOOT_SLOTS_START}          0x8000
 ${MCUBOOT_SLOTS_END}            0x30000
+
+# Serial recovery of the serial recovery build: on uart1, bridged to this pseudo-terminal of the
+# host. smpmgr waits for each response for the transport timeout, in seconds, and uses as many
+# line buffers as MCUboot has (BOOT_LINE_BUFS), of 128 bytes (BOOT_MAX_LINE_INPUT_LEN).
+${SERIAL_RECOVERY_PORT}         ${TEMPDIR}/tessera-serial-recovery
+${SMPMGR_TRANSPORT_TIMEOUT}     60
+${SERIAL_RECOVERY_LINE_BUFFERS}    8
+# Time limit of one smpmgr command: an upload of the application takes about 20 s
+${SMPMGR_COMMAND_TIMEOUT}       300s
 
 # Boot mode shared by the application and MCUboot (zephyr,boot-mode): POWER.GPREGRET[0], kept
 # across resets by the POWER model, and its values (BOOT_MODE_TYPE_* of Zephyr)
@@ -110,6 +122,38 @@ Prepare The Badge With The Boot Chain
     Execute Command    $hex=@${build}/${MERGED_HEX}
     Execute Command    include @${RENODE_PLATFORM}/tessera_boot_chain.resc
     Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+
+Prepare The Badge For Serial Recovery
+    [Documentation]    Like Prepare The Badge With The Boot Chain, with the serial recovery build:
+    ...    Renode has no USB host for the CDC ACM interface of the product, so the MCUboot of this
+    ...    build serves serial recovery on uart1, bridged to a pseudo-terminal of the host
+    ...    (${SERIAL_RECOVERY_PORT}). The emulation is not started: the badge is powered off.
+    Set Test Variable    ${BOOT_CHAIN}    ${SERIAL_RECOVERY_BUILD}
+    Create The Machine With An Erased Flash State
+    Execute Command    $hex=@${SERIAL_RECOVERY_BUILD}/${MERGED_HEX}
+    Execute Command    include @${RENODE_PLATFORM}/tessera_boot_chain.resc
+    Execute Command
+    ...    emulation CreateUartPtyTerminal "serial_recovery" "${SERIAL_RECOVERY_PORT}" true
+    Execute Command    connector Connect sysbus.uart1 serial_recovery
+    Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+
+Send To Serial Recovery
+    [Documentation]    Runs an smpmgr command against serial recovery, while the badge runs, and
+    ...    returns its output, without colours. smpmgr also ends with status 0 when the badge
+    ...    answers with an SMP error: the callers read the output.
+    [Arguments]    @{command}
+    ${result}=    Run Process    smpmgr    --port    ${SERIAL_RECOVERY_PORT}
+    ...    --timeout    ${SMPMGR_TRANSPORT_TIMEOUT}
+    ...    --line-buffers    ${SERIAL_RECOVERY_LINE_BUFFERS}    @{command}
+    ...    timeout=${SMPMGR_COMMAND_TIMEOUT}    env:NO_COLOR=1    env:TERM=dumb
+    Log    smpmgr @{command}:\n${result.stdout}\n${result.stderr}
+    Should Be Equal As Integers    ${result.rc}    0    smpmgr failed: ${result.stderr}
+    RETURN    ${result.stdout}
+
+Serial Recovery Test Image
+    [Documentation]    Path of an image of make_boot_test_images.py for an upload.
+    [Arguments]    ${image}
+    RETURN    ${BOOT_CHAIN}/${BOOT_TEST_IMAGES}/${image}
 
 Prepare The Badge With A Test Image
     [Documentation]    Creates the machine with a test image built for the board programmed
@@ -345,9 +389,7 @@ Application Should Be Running
 
 Bootloader Should Be Running
     [Documentation]    Checks at once, without running the badge, that the CPU executes from the
-    ...    MCUboot slots. In recovery mode MCUboot polls its USB interface without sleeping, and
-    ...    the badge time advances hundreds of times slower than on the badge
-    ...    (docs/renode_platform.md, section 6).
+    ...    MCUboot slots.
     Execute Command    pause
     ${pc}=    Execute Command    sysbus.cpu PC
     Start Emulation
@@ -415,15 +457,20 @@ Secure Element Should Be Powered Off
     ${state}=    Execute Command    ${SECURE_ELEMENT} Powered
     Should Be Equal    ${state.strip()}    False    The secure element is powered
 
-Wake-Up Sources Should Be Armed For System OFF
+Badge Should Be In System OFF
     [Documentation]    The firmware wrote POWER.SYSTEMOFF (Renode stores it, the CPU keeps
-    ...    running), with the sense mechanism of BOOT armed at its low level and that of NFC_INT
-    ...    at its high level (PIN_CNF.SENSE). The machine runs to a synchronisation point first,
-    ...    so that the firmware has written them.
+    ...    running). The machine runs to a synchronisation point first, so that the firmware has
+    ...    written it.
     Execute Command    pause
     Execute Command    emulation RunFor "${SYNCHRONISATION_TIME}"
     ${system_off}=    Read Register    ${POWER_SYSTEMOFF}
+    Start Emulation
     Should Be Equal As Integers    ${system_off}    1    The badge is not in System OFF
+
+Wake-Up Sources Should Be Armed For System OFF
+    [Documentation]    The badge is in System OFF, with the sense mechanism of BOOT armed at its
+    ...    low level and that of NFC_INT at its high level (PIN_CNF.SENSE).
+    Badge Should Be In System OFF
     Pin Should Sense    ${BOOT_PIN}    ${PIN_CNF_SENSE_LOW}    BOOT
     Pin Should Sense    ${NFC_INTERRUPT_PIN}    ${PIN_CNF_SENSE_HIGH}    NFC_INT
 

@@ -15,6 +15,13 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 powered off in between. Prepare The Badge programs the application alone
 ...                 - Prepare The Badge With The Boot Chain: test setup that programs the merged
 ...                 image of the debug or release build instead: b0, MCUboot and the application
+...                 - Prepare The Badge For Serial Recovery: test setup that programs a boot
+...                 chain whose MCUboot serves serial recovery to the test bench (on Renode, a test
+...                 build over a UART instead of USB)
+...                 - Send To Serial Recovery: an smpmgr command to MCUboot in recovery mode,
+...                 returns its output
+...                 - Serial Recovery Test Image: path of an upload image of
+...                 make_boot_test_images.py
 ...                 - Prepare The Badge With A Test Image: test setup that programs a test image
 ...                 built for the board (Ztest suites) instead of the application
 ...                 - Program Boot Test Image: one of the images of make_boot_test_images.py over
@@ -59,6 +66,7 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 mode that MCUboot reads at the next boot
 ...                 - NFC Tag Should Be In Low Power Down, Secure Element Should Be Powered Off:
 ...                 the idle state of the I2C devices
+...                 - Badge Should Be In System OFF: the firmware turned the badge off
 ...                 - Wake-Up Sources Should Be Armed For System OFF: the badge is in System OFF,
 ...                 with BOOT and NFC_INT armed to wake it
 ...                 - Flash Region Should Be Write Protected: start address and size, in bytes

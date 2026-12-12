@@ -40,7 +40,7 @@ The image of the development container is built by its own workflow, `container.
 | `static-analysis` | CodeChecker on the product code, zero findings ([coding_standard.md](coding_standard.md) §5) | `scripts/run_static_checks.sh static-analysis` |
 | `builds` | `tessera/nrf52840` debug and release (sysbuild), `native_sim`, warnings as errors; build checks of the release image; footprint report (§4) | `scripts/run_static_checks.sh builds` |
 | `twister` | L1 and L2 Ztest suites and the USB/IP tests (L2) on `native_sim` with coverage, coverage per layer | see below |
-| `renode` | L3 Robot Framework suites on the Renode platform: debug application without bootloaders, the signed boot chain (debug and release sysbuild builds, boot test images), and the test images that suites name in their metadata (Ztest suites built for the board) | `scripts/run_renode_tests.sh` |
+| `renode` | L3 Robot Framework suites on the Renode platform: debug application without bootloaders, the signed boot chain (debug and release sysbuild builds, boot test images), the serial recovery build (debug sysbuild build whose MCUboot serves serial recovery on a UART, with its boot test images), and the test images that suites name in their metadata (Ztest suites built for the board) | `scripts/run_renode_tests.sh` |
 | `traceability` | Host script tests, requirement tag validation, requirement → test matrix with the Twister, Renode and host test results | see below |
 | `coverage-gate` | Coverage per layer against the latest green run on `master` (§3) | see below |
 | `ci-result` | Result of the whole pipeline | — |
@@ -181,7 +181,8 @@ analysis build does not use a cache.
 - **New Robot suite:** a `.robot` file under `renode/tests/` or `tests/system/` is picked up by
   `run_renode_tests.sh` without changes to the workflow. A suite that sets up the badge with
   `Prepare The Badge With The Boot Chain` also gets the sysbuild builds and the MCUboot test
-  images.
+  images; one that sets it up with `Prepare The Badge For Serial Recovery`, the serial recovery
+  build and its test images.
 - **New Ztest suite:** picked up by Twister from `tests/` and `app/`.
 - **New USB/IP test:** a `test_*.py` file in `tests/usbip/` runs in the
   `tessera.application.usbip` scenario without changes to the workflow; with the marker

@@ -9,8 +9,11 @@
 # Images, built for the selected suites only: the debug application without bootloaders
 # (build/renode) and, for the suites that run the signed boot chain, the debug and release
 # sysbuild builds (build/renode-boot-chain, build/renode-boot-chain-release) with the MCUboot
-# test images of scripts/make_boot_test_images.py, and for the suites that run a test image, the
-# Ztest suite that each one names in its settings, built for the board without bootloaders:
+# test images of scripts/make_boot_test_images.py, for the suites that run serial recovery, a debug
+# sysbuild build whose MCUboot serves it on a UART (build/renode-serial-recovery, with the files
+# tests/system/boot/serial_recovery_uart.*) and its test images, and for the suites that run a
+# test image, the Ztest suite that each one names in its settings, built for the board without
+# bootloaders:
 #   Metadata    Test image          <source directory>, e.g. tests/lib/services/crypto/integration
 #   Metadata    Test image build    <build directory>, e.g. build/renode-crypto-stack
 # Builds are incremental: an unchanged image is not rebuilt, and a failed build is repeated once
@@ -37,15 +40,21 @@ repository_root="$(git -C "$(dirname "${script_path}")" rev-parse --show-topleve
 cd "${repository_root}"
 
 # The suites load these images by default (APPLICATION_ELF, BOOT_CHAIN_BUILD,
-# BOOT_CHAIN_RELEASE_BUILD).
+# BOOT_CHAIN_RELEASE_BUILD, SERIAL_RECOVERY_BUILD).
 application_build=build/renode
 boot_chain_build=build/renode-boot-chain
 boot_chain_release_build=build/renode-boot-chain-release
+serial_recovery_build=build/renode-serial-recovery
+# MCUboot fragments of the serial recovery build, read after those of app/sysbuild/ (a fragment
+# given on the command line replaces them)
+serial_recovery_files=tests/system/boot/serial_recovery_uart
 results_directory=build/renode-tests
 application_elf="${application_build}/zephyr/zephyr.elf"
 merged_hex=merged_tessera_nrf52840.hex
 # A suite that sets up the badge with this keyword runs the signed boot chain.
 boot_chain_keyword="Prepare The Badge With The Boot Chain"
+# A suite that sets up the badge with this keyword runs serial recovery.
+serial_recovery_keyword="Prepare The Badge For Serial Recovery"
 # A suite that sets up the badge with this keyword runs a test image, named by its metadata.
 test_image_keyword="Prepare The Badge With A Test Image"
 metadata_value='[[:space:]]+([^[:space:]]+)[[:space:]]*$'
@@ -114,11 +123,14 @@ fi
 
 needs_application=false
 needs_boot_chain=false
+needs_serial_recovery=false
 # Test images to build: build directory -> source directory
 declare -A test_images=()
 for suite in "${suites[@]}"; do
 	if grep -q "${boot_chain_keyword}" "${suite}"; then
 		needs_boot_chain=true
+	elif grep -q "${serial_recovery_keyword}" "${suite}"; then
+		needs_serial_recovery=true
 	elif grep -q "${test_image_keyword}" "${suite}"; then
 		test_source="$(sed -n -E "s/${test_image_source_metadata}/\\1/p" "${suite}")"
 		test_build="$(sed -n -E "s/${test_image_build_metadata}/\\1/p" "${suite}")"
@@ -145,6 +157,18 @@ if [[ "${build}" == true ]]; then
 		echo "=== MCUboot test images"
 		python3 scripts/make_boot_test_images.py "${boot_chain_build}"
 	fi
+	if [[ "${needs_serial_recovery}" == true ]]; then
+		echo "=== build: signed boot chain with serial recovery on a UART, debug"
+		product="${repository_root}/app/sysbuild/mcuboot"
+		variant="${repository_root}/${serial_recovery_files}"
+		conf_files="${product}.conf;${variant}.conf"
+		overlay_files="${product}.overlay;${variant}.overlay"
+		west_build -b tessera/nrf52840 -d "${serial_recovery_build}" app -- \
+			"-Dmcuboot_EXTRA_CONF_FILE=${conf_files}" \
+			"-Dmcuboot_EXTRA_DTC_OVERLAY_FILE=${overlay_files}"
+		echo "=== MCUboot test images of the serial recovery build"
+		python3 scripts/make_boot_test_images.py "${serial_recovery_build}"
+	fi
 	for test_build in "${!test_images[@]}"; do
 		echo "=== build: test image ${test_images[${test_build}]} for the board"
 		west_build -b tessera/nrf52840 --no-sysbuild -d "${test_build}" \
@@ -161,6 +185,10 @@ if [[ "${needs_boot_chain}" == true ]]; then
 	required_images+=("${boot_chain_build}/${merged_hex}"
 		"${boot_chain_release_build}/${merged_hex}"
 		"${boot_chain_build}/boot-test-images/s1_erased.hex")
+fi
+if [[ "${needs_serial_recovery}" == true ]]; then
+	required_images+=("${serial_recovery_build}/${merged_hex}"
+		"${serial_recovery_build}/boot-test-images/application_recovery.bin")
 fi
 for test_build in "${!test_images[@]}"; do
 	required_images+=("${test_build}/zephyr/zephyr.elf")

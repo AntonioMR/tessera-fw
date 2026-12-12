@@ -35,6 +35,10 @@ Updates (secondary slot), marked for installation at the next boot (test)
                                    for MCUboot, like an MCUboot update package. b0 boots S0
                                    when both slots hold the same version
 
+Uploads in recovery mode (binary files, written by serial recovery into the primary slot)
+  application_recovery.bin           signed application, revision one above the build
+  application_recovery_wrong_key.bin the same application, signed with a new key
+
 Runs with the Python of the nRF Connect SDK toolchain (intelhex, cryptography), in the
 development container.
 """
@@ -413,14 +417,10 @@ def write_mcuboot_images(
     write(IntelHex(), s1, "s1_erased.hex")
 
 
-def write_application_images(
-    build_directory: Path, unknown_key: Path, work: Path, write: ImageWriter
-) -> None:
-    """The application images that MCUboot verifies, in the primary slot, and the updates."""
+def application_signature(build_directory: Path) -> tuple[MCUbootSignature, ImageHeader]:
+    """How the build signs the application for the primary slot, and the header it wrote."""
     application = build_directory / "app" / "zephyr"
-    unsigned_binary = application / "zephyr.bin"
-    primary, secondary = read_application_slots(build_directory)
-    signed_application = read_hex(application / "zephyr.signed.hex")
+    primary, _ = read_application_slots(build_directory)
     header = read_image_header(read_binary(application / "zephyr.signed.bin"))
     signature = MCUbootSignature(
         tool=imgtool(build_directory),
@@ -430,6 +430,18 @@ def write_application_images(
         slot_size=primary.size,
         load_address=primary.address,
     )
+    return signature, header
+
+
+def write_application_images(
+    build_directory: Path, unknown_key: Path, work: Path, write: ImageWriter
+) -> None:
+    """The application images that MCUboot verifies, in the primary slot, and the updates."""
+    application = build_directory / "app" / "zephyr"
+    unsigned_binary = application / "zephyr.bin"
+    primary, secondary = read_application_slots(build_directory)
+    signed_application = read_hex(application / "zephyr.signed.hex")
+    signature, header = application_signature(build_directory)
     unknown_signature = replace(signature, key=unknown_key)
 
     code_start = primary.address + header.header_size
@@ -455,6 +467,25 @@ def write_application_images(
             update_signature, unsigned_binary, work / f"{name}.bin", pending=True
         )
         write(relocated(update, secondary.address), secondary, f"{name}.hex")
+
+
+def write_recovery_uploads(
+    build_directory: Path, unknown_key: Path, output_directory: Path
+) -> list[Path]:
+    """The application images that a host uploads in recovery mode, returns their paths. Serial
+    recovery writes them into the primary slot as they are: binary files, not padded."""
+    unsigned_binary = build_directory / "app" / "zephyr" / "zephyr.bin"
+    signature, header = application_signature(build_directory)
+    upload_signature = replace(signature, version=header.next_revision())
+    paths = []
+    for key, name in (
+        (signature.key, "application_recovery.bin"),
+        (unknown_key, "application_recovery_wrong_key.bin"),
+    ):
+        path = output_directory / name
+        mcuboot_signed(replace(upload_signature, key=key), unsigned_binary, path, pending=False)
+        paths.append(path)
+    return paths
 
 
 def write_mcuboot_update(build_directory: Path, work: Path, write: ImageWriter) -> None:
@@ -511,6 +542,7 @@ def make_images(build_directory: Path, output_directory: Path) -> list[Path]:
         write_mcuboot_images(build_directory, unknown_key, work, write)
         write_application_images(build_directory, unknown_key, work, write)
         write_mcuboot_update(build_directory, work, write)
+        images.extend(write_recovery_uploads(build_directory, unknown_key, output_directory))
     return images
 
 

@@ -4,14 +4,15 @@
 
 *** Comments ***
 Recovery mode of MCUboot: serial recovery over USB, entered only with USB power, when BOOT is held
-at reset or when the application has requested the bootloader through the boot mode. The recovery
-hook of MCUboot logs the request it honours or ignores; MCUboot then checks the images and enters
-recovery mode, with LED-2 on. A reset leaves it.
+at reset, when the application has requested the bootloader through the boot mode, or when no
+valid application is left. The recovery hook of MCUboot logs the request it honours or ignores;
+MCUboot then checks the images and enters recovery mode, with LED-2 on. A reset leaves it, and the
+hook resets the badge when USB power goes away. Without a valid application and without USB power,
+the hook turns the badge off (System OFF) instead.
 
-Renode has no USB host, so the tests check the entry into recovery mode, not serial recovery. In
-recovery mode MCUboot polls its USB interface without sleeping, and the badge time advances
-hundreds of times slower than on the badge: the tests check the entry at once and never wait in
-recovery mode (docs/renode_platform.md, section 6).
+Renode has no USB host, so the tests check the entry into recovery mode and the ways out, not
+serial recovery: serial_recovery.robot runs serial recovery on a UART instead, with a test build of
+MCUboot. The idle timeout of 5 minutes is checked there, shortened, and in a build check.
 
 The badge runs the merged image of a sysbuild build. The checks read the log of the debug image,
 except for the release test, which checks LED-2 and that nothing is written on the console.
@@ -100,6 +101,48 @@ A Reset Leaves Recovery Mode
     Power Up The Badge
     Log Should Show    Jumping to the first image slot
     Log Should Show    State: Init -> Run.UsbPowered
+
+Removing USB Power Leaves Recovery Mode
+    [Documentation]    The hook checks USB power once per second in recovery mode, and resets the
+    ...    badge without it: the application starts on the battery.
+    [Tags]    debug-image
+    Connect USB Power
+    Hold Button    BOOT
+    Power Up The Badge
+    Log Should Show    Enter the serial recovery mode
+    Release Button    BOOT
+    Disconnect USB Power
+    Log Should Show    USB power removed: leaving recovery mode
+    Log Should Show    Jumping to the first image slot
+    Log Should Show    State: Init -> Run.Battery
+
+No Valid Application With USB Power Enters Recovery Mode
+    [Documentation]    The image in the primary slot is not valid: MCUboot waits for a new image
+    ...    in recovery mode.
+    [Tags]    debug-image    verifies:MU-03
+    Program Boot Test Image    application_tampered.hex
+    Connect USB Power
+    Power Up The Badge
+    Log Should Show    Unable to find bootable image
+    Log Should Show    No valid application: waiting for an image
+    Log Should Show    Enter the serial recovery mode
+    LED-2 Should Be On
+    Bootloader Should Be Running
+
+No Valid Application On Battery Turns The Badge Off
+    [Documentation]    Without USB power no host can send an image: the hook turns the badge off
+    ...    until USB power wakes it up, and the badge then waits in recovery mode.
+    [Tags]    debug-image    verifies:MU-03
+    Program Boot Test Image    application_tampered.hex
+    Power Up The Badge
+    Log Should Show    Unable to find bootable image
+    Log Should Show    No valid application on battery: System OFF until USB power
+    Badge Should Be In System OFF
+    Power Down The Badge
+    Connect USB Power
+    Power Up The Badge
+    Log Should Show    No valid application: waiting for an image
+    Log Should Show    Enter the serial recovery mode
 
 Release Image Enters Recovery Mode Without Console Output
     [Tags]    release-image    verifies:FR-09
