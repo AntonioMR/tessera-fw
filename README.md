@@ -157,7 +157,8 @@ nets must update the table and the board devicetree
   | `0x1C000` | MCUboot (S1) | 80 KB |
   | `0x30000` | Application, primary slot | 400 KB |
   | `0x94000` | Application, secondary slot | 400 KB |
-  | `0xF8000` | Settings storage | 32 KB |
+  | `0xF8000` | Settings storage | 28 KB |
+  | `0xFF000` | Security counter of the application (written by MCUboot only) | 4 KB |
 
 - **Signing keys:** every build is signed with **development keys**, which are
   public and not secure: b0 verifies MCUboot with the keys of `keys/dev/`, and

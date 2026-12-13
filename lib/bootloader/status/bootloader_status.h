@@ -1,0 +1,37 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup bootloader_hooks
+ * @brief Status hook of MCUboot: the bootloader hooks that it passes each step to.
+ */
+
+#ifndef TESSERA_BOOTLOADER_STATUS_H_
+#define TESSERA_BOOTLOADER_STATUS_H_
+
+#include <bootutil/mcuboot_status.h>
+
+/**
+ * @brief Step of MCUboot for the security counter: write-protect the counter page when MCUboot
+ * starts the application or serves serial recovery, after its last write of the counter.
+ *
+ * Without the protection the application could lower the counter: MCUboot does not start it, as
+ * it does not start without the protection of its own slots.
+ *
+ * @param status Step that MCUboot has reached.
+ */
+void security_counter_handle_status(mcuboot_status_type_t status);
+
+/**
+ * @brief Step of MCUboot for the recovery hook: recovery requests, missing application, serial
+ * recovery. Called by the status hook of MCUboot (lib/bootloader/status).
+ *
+ * @param status Step that MCUboot has reached.
+ */
+void recovery_handle_status(mcuboot_status_type_t status);
+
+#endif /* TESSERA_BOOTLOADER_STATUS_H_ */

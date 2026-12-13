@@ -11,6 +11,10 @@ the release image without any build error.
 
 import pytest
 
+# Slots of the monotonic counter in the provision data: one per MCUboot update, for the life of the
+# device (app/sysbuild.conf)
+MONOTONIC_COUNTER_SLOTS = "240"
+
 
 @pytest.mark.parametrize(
     "symbol",
@@ -41,3 +45,18 @@ def test_bootloader_disables_the_flash_patch(bootloader_configuration):
 def test_bootloader_verifies_with_the_software_backend(bootloader_configuration, symbol):
     # Renode does not model the CryptoCell: the software backend lets it run the same b0
     assert bootloader_configuration.get(symbol) == "y"
+
+
+@pytest.mark.verifies("SW-04")
+def test_bootloader_refuses_an_mcuboot_older_than_its_monotonic_counter(
+    bootloader_configuration, sysbuild_configuration
+):
+    assert bootloader_configuration.get("CONFIG_SB_MONOTONIC_COUNTER_ROLLBACK_PROTECTION") == "y"
+    assert sysbuild_configuration.get("SB_CONFIG_SECURE_BOOT_MONOTONIC_COUNTER") == "y"
+
+
+@pytest.mark.verifies("SW-04")
+def test_bootloader_counter_has_a_slot_for_each_mcuboot_update(sysbuild_configuration):
+    # b0 cannot be updated: the number of slots is fixed when the device is provisioned
+    slots = sysbuild_configuration.get("SB_CONFIG_SECURE_BOOT_NUM_VER_COUNTER_SLOTS")
+    assert slots == MONOTONIC_COUNTER_SLOTS

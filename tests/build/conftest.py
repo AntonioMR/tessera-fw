@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 CONFIG_LINE = re.compile(r"^(CONFIG_\w+)=(.*)$")
+SYSBUILD_CONFIG_LINE = re.compile(r"^(SB_CONFIG_\w+)=(.*)$")
 ZEPHYR_BASE_LINE = re.compile(r"^ZEPHYR_BASE:PATH=(.*)$", re.MULTILINE)
 
 
@@ -33,11 +34,11 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "verifies(*identifiers): requirements verified by the test")
 
 
-def read_configuration(path: Path) -> dict[str, str]:
+def read_configuration(path: Path, line_pattern: re.Pattern = CONFIG_LINE) -> dict[str, str]:
     """Symbols of a Kconfig .config file: set symbols with their value, unset ones absent."""
     configuration = {}
     for line in path.read_text(encoding="utf-8").splitlines():
-        match = CONFIG_LINE.match(line)
+        match = line_pattern.match(line)
         if match:
             configuration[match.group(1)] = match.group(2)
     return configuration
@@ -52,6 +53,15 @@ def release_build(request) -> Path:
     if not directory.is_dir():
         pytest.fail(f"release build directory {directory} not found")
     return directory
+
+
+@pytest.fixture(scope="session")
+def sysbuild_configuration(release_build) -> dict[str, str]:
+    """Final sysbuild configuration of the release build (SB_CONFIG_ symbols)."""
+    path = release_build / "zephyr" / ".config"
+    if not path.is_file():
+        pytest.fail(f"{path} not found: not a sysbuild build")
+    return read_configuration(path, SYSBUILD_CONFIG_LINE)
 
 
 @pytest.fixture(scope="session")

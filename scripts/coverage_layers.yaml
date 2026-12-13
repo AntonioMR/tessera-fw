@@ -32,7 +32,8 @@ layers:
     paths: [lib/platform/]
     targets: {lines: 90, branches: 80}
 
-  # Built into MCUboot only, never for native_sim: verified on Renode (L3), no code to measure.
+  # Built into MCUboot, verified on Renode (L3). Only the store of the security counter is built
+  # for native_sim, by its unit tests: the rest has no code to measure.
   - name: Bootloader hooks
     paths: [lib/bootloader/]
     targets: {lines: 90, branches: 80}

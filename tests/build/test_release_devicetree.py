@@ -12,6 +12,13 @@ UART are checked too.
 
 import pytest
 
+# Flash page of the security counter of the application: the last page of the flash
+SECURITY_COUNTER_ADDRESS = 0xFF000
+SECURITY_COUNTER_SIZE = 0x1000
+# Settings storage: the pages before it
+SETTINGS_ADDRESS = 0xF8000
+SETTINGS_SIZE = 0x7000
+
 
 def gpio_line(node, property_name: str, index: int = 0) -> tuple[str, int, int]:
     """A GPIO line of a node property: controller path, pin and flags."""
@@ -48,3 +55,23 @@ def test_mcuboot_serves_recovery_on_a_usb_cdc_acm_interface(mcuboot_devicetree):
     assert interface is not None, "no zephyr,uart-mcumgr chosen node"
     assert "zephyr,cdc-acm-uart" in interface.compats
     assert interface.parent is mcuboot_devicetree.label2node["zephyr_udc0"]
+
+
+def partition_region(devicetree, label: str) -> tuple[int, int]:
+    """Address and size of a flash partition, from its node label."""
+    region = devicetree.label2node[label].regs[0]
+    return (region.addr, region.size)
+
+
+@pytest.mark.verifies("SW-04")
+def test_security_counter_has_a_flash_page_of_its_own(application_devicetree, mcuboot_devicetree):
+    # MCUboot writes the page: the settings storage of the application ends before it
+    for devicetree in (application_devicetree, mcuboot_devicetree):
+        assert partition_region(devicetree, "security_counter_partition") == (
+            SECURITY_COUNTER_ADDRESS,
+            SECURITY_COUNTER_SIZE,
+        )
+        assert partition_region(devicetree, "storage_partition") == (
+            SETTINGS_ADDRESS,
+            SETTINGS_SIZE,
+        )

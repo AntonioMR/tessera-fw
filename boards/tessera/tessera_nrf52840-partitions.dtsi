@@ -16,10 +16,15 @@
  * 0x0001_c000  MCUboot, slot S1            ( 80 KB)
  * 0x0003_0000  Application, primary        (400 KB)
  * 0x0009_4000  Application, secondary      (400 KB)
- * 0x000f_8000  Settings storage            ( 32 KB)
+ * 0x000f_8000  Settings storage            ( 28 KB)
+ * 0x000f_f000  Security counter            (  4 KB)
  *
  * MCUboot runs swap-using-move: the largest application image is the slot
  * size minus one sector (move) and the swap-status trailer sector.
+ *
+ * The security counter page holds the anti-rollback counter of the
+ * application: only MCUboot writes it, and it write-protects the page before
+ * it starts the application (lib/bootloader/security_counter/).
  */
 
 / {
@@ -75,7 +80,13 @@
 		storage_partition: partition@f8000 {
 			compatible = "zephyr,mapped-partition";
 			label = "storage";
-			reg = <0x000f8000 DT_SIZE_K(32)>;
+			reg = <0x000f8000 DT_SIZE_K(28)>;
+		};
+
+		security_counter_partition: partition@ff000 {
+			compatible = "zephyr,mapped-partition";
+			label = "security-counter";
+			reg = <0x000ff000 DT_SIZE_K(4)>;
 		};
 	};
 };

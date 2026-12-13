@@ -1,0 +1,36 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup bootloader_hooks
+ * @brief Status hook of MCUboot: passes each step to the bootloader hooks that are enabled.
+ *
+ * MCUboot has a single status hook (CONFIG_MCUBOOT_ACTION_HOOKS). The security counter comes
+ * first: it write-protects its flash page when MCUboot is about to start the application or to
+ * serve serial recovery, before the recovery hook acts.
+ */
+
+#include <zephyr/sys/util.h>
+
+#include <bootutil/mcuboot_status.h>
+
+#include "bootloader_status.h"
+
+/**
+ * @brief Status hook of MCUboot, called at each of its steps (CONFIG_MCUBOOT_ACTION_HOOKS).
+ *
+ * @param status Step that MCUboot has reached.
+ */
+void mcuboot_status_change(mcuboot_status_type_t status)
+{
+	if (IS_ENABLED(CONFIG_TESSERA_BOOTLOADER_SECURITY_COUNTER)) {
+		security_counter_handle_status(status);
+	}
+	if (IS_ENABLED(CONFIG_TESSERA_BOOTLOADER_RECOVERY)) {
+		recovery_handle_status(status);
+	}
+}

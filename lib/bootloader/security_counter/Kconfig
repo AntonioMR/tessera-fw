@@ -1,0 +1,38 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Security counter of the application: built in the MCUboot images only (MCUBOOT is an MCUboot
+# symbol). The store alone is built by its unit tests.
+
+config TESSERA_BOOTLOADER_SECURITY_COUNTER
+	bool "Security counter of the application, kept by MCUboot"
+	default y
+	depends on MCUBOOT
+	depends on MCUBOOT_HW_DOWNGRADE_PREVENTION
+	depends on MCUBOOT_ACTION_HOOKS
+	depends on FLASH_MAP
+	depends on TESSERA_FLASH_WRITE_PROTECT
+	depends on $(dt_nodelabel_enabled,security_counter_partition)
+	depends on $(dt_nodelabel_enabled,flash_write_protect)
+	select TESSERA_BOOTLOADER_SECURITY_COUNTER_STORE
+	help
+	  Counter functions of MCUboot (bootutil/security_cnt.h) for its
+	  downgrade prevention (MCUBOOT_HW_DOWNGRADE_PREVENTION), on the
+	  flash page of the devicetree node security_counter_partition.
+	  MCUboot refuses an application whose security counter, signed in
+	  the image, is lower than the stored one: before it installs an
+	  update and on every boot, serial recovery included. It raises the
+	  stored counter when an image with a higher counter is confirmed or
+	  installed. The status hook write-protects the page with the flash
+	  write protection device of the board (node label
+	  flash_write_protect) before MCUboot starts the application or
+	  serves serial recovery, until the next reset.
+
+config TESSERA_BOOTLOADER_SECURITY_COUNTER_STORE
+	bool "Store of the security counter in a flash area"
+	help
+	  Slots written once in a flash area, never erased, each with a
+	  counter value and its complement: the counter is the highest value
+	  of the valid slots. Selected by TESSERA_BOOTLOADER_SECURITY_COUNTER;
+	  the unit tests build it alone.

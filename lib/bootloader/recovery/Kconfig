@@ -18,10 +18,10 @@ config TESSERA_BOOTLOADER_RECOVERY
 	depends on $(dt_alias_enabled,mcuboot-button0)
 	depends on $(dt_nodelabel_enabled,vbus_detect)
 	help
-	  Status hook of MCUboot (mcuboot_status_change()). When MCUboot
-	  starts, it honours a recovery request only with USB power, read
-	  from the VBUS detection device of the board (node label
-	  vbus_detect):
+	  Recovery part of the status hook of MCUboot (lib/bootloader/status,
+	  mcuboot_status_change()). When MCUboot starts, it honours a
+	  recovery request only with USB power, read from the VBUS
+	  detection device of the board (node label vbus_detect):
 	  - the boot mode set by the application: kept with USB power,
 	    cleared without it;
 	  - the BOOT button (devicetree alias mcuboot-button0) held for the

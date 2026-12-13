@@ -9,8 +9,9 @@
  * @ingroup bootloader_hooks
  * @brief Recovery hook of MCUboot: recovery mode requests, honoured with USB power only.
  *
- * MCUboot calls mcuboot_status_change() as it goes through its steps. At start-up, before it
- * checks the images, the hook decides whether the device enters recovery mode:
+ * The status hook of MCUboot (lib/bootloader/status) passes each step of MCUboot to
+ * recovery_handle_status(). At start-up, before it checks the images, the hook decides whether
+ * the device enters recovery mode:
  *
  * - The application sets the boot mode (GPREGRET) before it reboots for the bootloader. The hook
  *   keeps it with USB power and clears it without: the cable may have been unplugged since the
@@ -43,6 +44,7 @@
 
 #include <tessera/drivers/vbus_detect.h>
 
+#include "bootloader_status.h"
 #include "recovery.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
@@ -194,11 +196,12 @@ static void recovery_handle_missing_application(void)
 }
 
 /**
- * @brief Status hook of MCUboot, called at each of its steps (CONFIG_MCUBOOT_ACTION_HOOKS).
+ * @brief Step of MCUboot for the recovery hook: recovery requests, missing application, serial
+ * recovery. Called by the status hook of MCUboot (lib/bootloader/status).
  *
  * @param status Step that MCUboot has reached.
  */
-void mcuboot_status_change(mcuboot_status_type_t status)
+void recovery_handle_status(mcuboot_status_type_t status)
 {
 	switch (status) {
 	case MCUBOOT_STATUS_STARTUP:

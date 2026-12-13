@@ -6,4 +6,12 @@
 
 rsource "Kconfig.application"
 
+# Every image signed for MCUboot carries a security counter derived from its version (imgtool
+# --security-counter auto: major << 24 + minor << 16 + revision). MCUboot refuses an application
+# whose counter is lower than the stored one, and one without a counter
+# (app/sysbuild/mcuboot.conf). The fields of the version must therefore stay within 255 (major and
+# minor) and 65535 (revision); the build number does not count.
+configdefault MCUBOOT_EXTRA_IMGTOOL_ARGS
+	default "--security-counter auto"
+
 source "Kconfig.zephyr"

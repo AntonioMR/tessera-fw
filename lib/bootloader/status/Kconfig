@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Status hook of MCUboot: built in the MCUboot images only (MCUBOOT_ACTION_HOOKS is an MCUboot
+# symbol).
+
+config TESSERA_BOOTLOADER_STATUS
+	bool
+	default y
+	depends on MCUBOOT_ACTION_HOOKS
+	depends on TESSERA_BOOTLOADER_RECOVERY || TESSERA_BOOTLOADER_SECURITY_COUNTER
+	help
+	  Status hook of MCUboot (mcuboot_status_change()), which MCUboot
+	  calls at each of its steps. It passes each step to the bootloader
+	  hooks that are enabled: the security counter first, then the
+	  recovery hook.

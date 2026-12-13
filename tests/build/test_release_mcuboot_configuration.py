@@ -193,3 +193,21 @@ def test_mcuboot_verifies_with_the_functions_of_b0(mcuboot_configuration):
 def test_mcuboot_swaps_using_move(mcuboot_configuration):
     # The largest application image (392 KB) is sized for this upgrade mode
     assert mcuboot_configuration.get("CONFIG_BOOT_SWAP_USING_MOVE") == "y"
+
+
+@pytest.mark.verifies("SW-04")
+@pytest.mark.parametrize(
+    "symbol",
+    [
+        "CONFIG_MCUBOOT_HW_DOWNGRADE_PREVENTION",
+        "CONFIG_MCUBOOT_HW_DOWNGRADE_PREVENTION_COUNTER_LIMITED",
+        "CONFIG_TESSERA_BOOTLOADER_SECURITY_COUNTER",
+        "CONFIG_TESSERA_FLASH_WRITE_PROTECT_NRF",
+    ],
+)
+def test_mcuboot_refuses_an_application_older_than_its_security_counter(
+    mcuboot_configuration, symbol
+):
+    # The sysbuild of the SDK sets the downgrade prevention to n on the nRF52840 with b0: the
+    # MCUboot fragments override it, and the counter is stored by lib/bootloader/security_counter
+    assert mcuboot_configuration.get(symbol) == "y"
