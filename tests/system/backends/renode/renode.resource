@@ -48,12 +48,17 @@ ${MCUBOOT_SLOTS_START}          0x8000
 ${MCUBOOT_SLOTS_END}            0x30000
 
 # Serial recovery of the serial recovery build: on uart1, bridged to this pseudo-terminal of the
-# host. smpmgr waits for each response for the transport timeout, in seconds, and uses as many
-# line buffers as MCUboot has (BOOT_LINE_BUFS), of 128 bytes (BOOT_MAX_LINE_INPUT_LEN).
+# host. smpmgr waits for each response for the transport timeout, in seconds, and splits each
+# request into at most this many lines of 128 bytes (BOOT_MAX_LINE_INPUT_LEN). MCUboot has 8 line
+# buffers (BOOT_LINE_BUFS) but keeps the one of the last line of a request while it handles it: a
+# request of 8 lines that arrives at once loses its last line, and gets no response. 4 lines
+# leave a margin.
 ${SERIAL_RECOVERY_PORT}         ${TEMPDIR}/tessera-serial-recovery
 ${SMPMGR_TRANSPORT_TIMEOUT}     60
-${SERIAL_RECOVERY_LINE_BUFFERS}    8
-# Time limit of one smpmgr command: an upload of the application takes about 20 s
+${SERIAL_RECOVERY_LINE_BUFFERS}    4
+# Message of MCUboot when a line from the host finds no free line buffer
+${LINE_BUFFER_OVERFLOW}         Not enough memory to store incoming data!
+# Time limit of one smpmgr command: an upload of the application takes under a minute
 ${SMPMGR_COMMAND_TIMEOUT}       300s
 
 # Boot mode shared by the application and MCUboot (zephyr,boot-mode): POWER.GPREGRET[0], kept
@@ -147,7 +152,13 @@ Send To Serial Recovery
     ...    --line-buffers    ${SERIAL_RECOVERY_LINE_BUFFERS}    @{command}
     ...    timeout=${SMPMGR_COMMAND_TIMEOUT}    env:NO_COLOR=1    env:TERM=dumb
     Log    smpmgr @{command}:\n${result.stdout}\n${result.stderr}
-    Should Be Equal As Integers    ${result.rc}    0    smpmgr failed: ${result.stderr}
+    IF    ${result.rc} != 0
+        ${overflow}    ${line}=    Run Keyword And Ignore Error
+        ...    Wait For Line On Uart    ${LINE_BUFFER_OVERFLOW}    timeout=0
+        ${cause}=    Set Variable If    "${overflow}" == "PASS"
+        ...    MCUboot lost a line: ${LINE_BUFFER_OVERFLOW}    no line buffer overflow in the log
+        Fail    smpmgr @{command} failed (${cause}):\n${result.stdout}\n${result.stderr}
+    END
     RETURN    ${result.stdout}
 
 Serial Recovery Test Image
