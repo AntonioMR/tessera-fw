@@ -309,6 +309,11 @@ firmware on hardware.
    west flash -d build/tessera       # Tessera badge, J-Link on the J3 header
    ```
 
+   `west flash` erases and writes only the pages of the merged image. The security counter of
+   MCUboot (flash page `0xFF000`) is not one of them: a badge that has run a newer application
+   refuses an older one. `west flash -d build/tessera --erase` erases the whole flash, the counter
+   included.
+
 ---
 
 ## 8. Editor setup (optional)

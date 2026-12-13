@@ -138,6 +138,16 @@ nets must update the table and the board devicetree
   and the hook resets the device after 5 minutes without a command (when the
   application is valid) or when USB power goes away; a reset from the RESET pin
   alone does not enter it.
+- **Anti-rollback:** b0 boots an MCUboot only if its firmware version is not
+  lower than the monotonic counter of the provision data (240 slots, one per
+  MCUboot update). MCUboot refuses an application whose security counter,
+  signed in the image and derived from its version (`app/Kconfig`), is lower
+  than the counter it keeps in a flash page of its own
+  (`lib/bootloader/security_counter`): an older update, and on every boot an
+  older image written by serial recovery. The counter rises when an update is
+  confirmed or installed permanently, or when an image boots without a swap; a
+  boot of the same version writes nothing. MCUboot write-protects the page
+  before it starts the application (`drivers/flash_write_protect`).
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads
