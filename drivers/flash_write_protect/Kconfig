@@ -1,0 +1,27 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Flash write protection drivers: regions of the internal flash protected until the next reset.
+
+config TESSERA_FLASH_WRITE_PROTECT
+	bool "Flash write protection drivers"
+	help
+	  Flash write protection driver class: a region of the internal flash
+	  protected against writes until the next reset. The MCUboot images
+	  enable it for the security counter of the application.
+
+if TESSERA_FLASH_WRITE_PROTECT
+
+config TESSERA_FLASH_WRITE_PROTECT_NRF
+	bool "nRF flash write protection"
+	default y
+	depends on DT_HAS_TESSERA_NRF_FLASH_WRITE_PROTECT_ENABLED
+	depends on FPROTECT
+	help
+	  Write protection with the flash protection library of the nRF
+	  Connect SDK (fprotect): a region of the ACL peripheral on the
+	  nRF52840. Enabled when the devicetree has a
+	  "tessera,nrf-flash-write-protect" node.
+
+endif # TESSERA_FLASH_WRITE_PROTECT

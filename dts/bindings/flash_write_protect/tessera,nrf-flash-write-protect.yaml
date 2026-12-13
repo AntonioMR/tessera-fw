@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Flash write protection of the nRF SoCs.
+
+  Protects a region of the internal flash against writes until the next reset, with the flash
+  protection library of the nRF Connect SDK: a region of the ACL peripheral on the nRF52840. The
+  protection belongs to the SoC: the node has no properties.
+
+compatible: "tessera,nrf-flash-write-protect"

@@ -92,6 +92,11 @@
 		compatible = "tessera,nrf-vbus-detect";
 	};
 
+	/* Write protection of flash regions until the next reset, set by MCUboot */
+	flash_write_protect: flash-write-protect {
+		compatible = "tessera,nrf-flash-write-protect";
+	};
+
 	/* Board signals without a dedicated driver binding */
 	zephyr,user {
 		/* Hardware revision straps HW_VER_0..2 (510k pull-down fitted = 0) */
