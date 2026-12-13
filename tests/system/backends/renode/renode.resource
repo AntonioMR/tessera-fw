@@ -78,6 +78,13 @@ ${ACL_REGION_STRIDE}            0x10
 ${ACL_REGION_COUNT}             8
 ${ACL_PERMISSION_WRITE_DISABLE}    0x2
 
+# Security counter of the application, kept by MCUboot (lib/bootloader/security_counter): slots of
+# 8 bytes from the start of its flash page, each the value then its complement
+${SECURITY_COUNTER_START}       0xFF000
+${SECURITY_COUNTER_SLOT_SIZE}   8
+${SECURITY_COUNTER_COMPLEMENT_OFFSET}    4
+${ERASED_WORD}                  0xFFFFFFFF
+
 # ST25DV model (renode/models/st25dv/), monitor path
 ${NFC_TAG}                      sysbus.twim0.st25dv
 
@@ -508,6 +515,29 @@ Flash Region Should Be Write Protected
         END
     END
     Fail    No ACL region covers ${size} bytes at ${start}
+
+Security Counter Should Be
+    [Documentation]    Checks the slots of the security counter: one written slot per value, in
+    ...    order, each with the value and its complement, then an erased slot. Without a value,
+    ...    the first slot is erased: the counter was never written.
+    [Arguments]    @{values}
+    FOR    ${slot}    ${value}    IN ENUMERATE    @{values}
+        ${start}=    Evaluate    ${SECURITY_COUNTER_START} + ${slot} * ${SECURITY_COUNTER_SLOT_SIZE}
+        ${stored}=    Read Register    ${start}
+        ${complement}=    Read Register    ${start} + ${SECURITY_COUNTER_COMPLEMENT_OFFSET}
+        Should Be Equal As Integers    ${stored}    ${value}    slot ${slot} of the security counter
+        ${expected_complement}=    Evaluate    ${value} ^ ${ERASED_WORD}
+        Should Be Equal As Integers    ${complement}    ${expected_complement}
+        ...    complement of slot ${slot} of the security counter
+    END
+    ${count}=    Get Length    ${values}
+    ${start}=    Evaluate    ${SECURITY_COUNTER_START} + ${count} * ${SECURITY_COUNTER_SLOT_SIZE}
+    ${first_word}=    Read Register    ${start}
+    ${second_word}=    Read Register    ${start} + ${SECURITY_COUNTER_COMPLEMENT_OFFSET}
+    Should Be Equal As Integers    ${first_word}    ${ERASED_WORD}
+    ...    slot ${count} of the security counter is written
+    Should Be Equal As Integers    ${second_word}    ${ERASED_WORD}
+    ...    slot ${count} of the security counter is written
 
 Read Register
     [Arguments]    ${address_expression}

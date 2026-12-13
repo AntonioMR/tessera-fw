@@ -22,14 +22,29 @@ MCUboot images verified by b0 (slots S0 and S1)
   mcuboot_s0_reserve_key_1.hex MCUboot of S0 signed with the first reserve key (keys/dev/)
   s1_erased.hex                slot S1 erased
 
+Every application image carries a security counter derived from its version, as the build signs
+it (imgtool --security-counter auto), unless its name says otherwise. MCUboot refuses an
+application whose counter is lower than the stored one.
+
 Application images verified by MCUboot (primary slot)
   application_tampered.hex     signed application with one byte of its code inverted
   application_unsigned.hex     application without the MCUboot header and signature
   application_wrong_key.hex    application signed with a new key, not the key of MCUboot
+  application_newer.hex        signed application, revision one above the build: its first boot
+                               raises the security counter, as an upload of serial recovery does
+  application_older.hex        the signed application of the build: older than
+                               application_newer.hex
+  application_without_security_counter.hex
+                               application of the build signed without a security counter
 
-Updates (secondary slot), marked for installation at the next boot (test)
-  application_update.hex           signed application, revision one above the build
+Updates (secondary slot), marked for installation at the next boot
+  application_update.hex           signed application, revision one above the build, on trial
+                                   (test): its counter is stored only once it is confirmed
   application_update_wrong_key.hex the same update, signed with a new key
+  application_update_permanent.hex the same update, installed permanently (confirmed): the swap
+                                   raises the security counter
+  application_downgrade.hex        the application of the build, on trial: older than the
+                                   update once the update is installed
   mcuboot_update.hex               MCUboot for slot S1, the slot that does not run, with a
                                    firmware version one above the build: signed for b0, then
                                    for MCUboot, like an MCUboot update package. b0 boots S0
@@ -38,6 +53,8 @@ Updates (secondary slot), marked for installation at the next boot (test)
 Uploads in recovery mode (binary files, written by serial recovery into the primary slot)
   application_recovery.bin           signed application, revision one above the build
   application_recovery_wrong_key.bin the same application, signed with a new key
+  application_recovery_older.bin     the application of the build: older than
+                                     application_newer.hex
 
 Runs with the Python of the nRF Connect SDK toolchain (intelhex, cryptography), in the
 development container.
@@ -77,6 +94,9 @@ IMAGE_HEADER_FORMAT = "<IIHHIIBBHI"
 IMAGE_MAGIC = 0x96F3B83D
 # Write alignment given to imgtool, as the build signs.
 IMAGE_ALIGNMENT = 4
+# Security counter of the application images, derived from the version, as the build signs
+# (app/Kconfig): major << 24 + minor << 16 + revision.
+SECURITY_COUNTER_FROM_VERSION = "auto"
 
 
 class BootImageError(Exception):
@@ -363,14 +383,18 @@ class MCUbootSignature:
     slot_size: int
     # Address the image is linked for: the primary slot of the application, or S0/S1 for MCUboot
     load_address: int
+    # Whether the image carries a security counter: the application does, MCUboot does not (b0
+    # checks its version)
+    security_counter: bool = True
 
 
-def mcuboot_signed(
-    signature: MCUbootSignature, unsigned_binary: Path, output: Path, pending: bool
-) -> bytes:
-    """The binary image signed for MCUboot. A pending image is padded to the slot size and marked
-    for installation at the next boot (test), as an update uploaded to the secondary slot."""
-    arguments = [
+def sign_arguments(
+    signature: MCUbootSignature, pending: bool, permanent: bool = False
+) -> list[str | Path]:
+    """The arguments of imgtool sign, without the input and output files. A pending image is padded
+    to the slot size and marked for installation at the next boot: on trial (test), or permanent
+    (confirmed), as an update uploaded to the secondary slot."""
+    arguments: list[str | Path] = [
         "sign",
         "--version",
         signature.version,
@@ -385,9 +409,26 @@ def mcuboot_signed(
         "-k",
         signature.key,
     ]
+    if signature.security_counter:
+        arguments += ["--security-counter", SECURITY_COUNTER_FROM_VERSION]
     if pending:
         arguments.append("--pad")
-    run_tool(signature.tool, *arguments, unsigned_binary, output)
+        if permanent:
+            arguments.append("--confirm")
+    return arguments
+
+
+def mcuboot_signed(
+    signature: MCUbootSignature,
+    unsigned_binary: Path,
+    output: Path,
+    pending: bool,
+    permanent: bool = False,
+) -> bytes:
+    """The binary image signed for MCUboot (sign_arguments())."""
+    run_tool(
+        signature.tool, *sign_arguments(signature, pending, permanent), unsigned_binary, output
+    )
     return read_binary(output)
 
 
@@ -451,20 +492,30 @@ def write_application_images(
         "application_tampered.hex",
     )
     write(read_hex(application / "zephyr.hex"), primary, "application_unsigned.hex")
-    wrong_key = mcuboot_signed(
-        unknown_signature, unsigned_binary, work / "application_wrong_key.bin", pending=False
-    )
-    write(relocated(wrong_key, primary.address), primary, "application_wrong_key.hex")
-
-    for base_signature, name in (
-        (signature, "application_update"),
-        (unknown_signature, "application_update_wrong_key"),
+    write(signed_application, primary, "application_older.hex")
+    for primary_signature, name in (
+        (unknown_signature, "application_wrong_key"),
+        (replace(signature, version=header.next_revision()), "application_newer"),
+        (replace(signature, security_counter=False), "application_without_security_counter"),
     ):
-        update_signature = replace(
-            base_signature, version=header.next_revision(), slot_size=secondary.size
+        image = mcuboot_signed(
+            primary_signature, unsigned_binary, work / f"{name}.bin", pending=False
         )
+        write(relocated(image, primary.address), primary, f"{name}.hex")
+
+    update_signature = replace(signature, version=header.next_revision(), slot_size=secondary.size)
+    for secondary_signature, permanent, name in (
+        (update_signature, False, "application_update"),
+        (replace(update_signature, key=unknown_key), False, "application_update_wrong_key"),
+        (update_signature, True, "application_update_permanent"),
+        (replace(signature, slot_size=secondary.size), False, "application_downgrade"),
+    ):
         update = mcuboot_signed(
-            update_signature, unsigned_binary, work / f"{name}.bin", pending=True
+            secondary_signature,
+            unsigned_binary,
+            work / f"{name}.bin",
+            pending=True,
+            permanent=permanent,
         )
         write(relocated(update, secondary.address), secondary, f"{name}.hex")
 
@@ -478,12 +529,13 @@ def write_recovery_uploads(
     signature, header = application_signature(build_directory)
     upload_signature = replace(signature, version=header.next_revision())
     paths = []
-    for key, name in (
-        (signature.key, "application_recovery.bin"),
-        (unknown_key, "application_recovery_wrong_key.bin"),
+    for upload, name in (
+        (upload_signature, "application_recovery.bin"),
+        (replace(upload_signature, key=unknown_key), "application_recovery_wrong_key.bin"),
+        (signature, "application_recovery_older.bin"),
     ):
         path = output_directory / name
-        mcuboot_signed(replace(upload_signature, key=key), unsigned_binary, path, pending=False)
+        mcuboot_signed(upload, unsigned_binary, path, pending=False)
         paths.append(path)
     return paths
 
@@ -516,6 +568,7 @@ def write_mcuboot_update(build_directory: Path, work: Path, write: ImageWriter) 
         header_size=skip,
         slot_size=secondary.size,
         load_address=s1.address,
+        security_counter=False,
     )
     update = mcuboot_signed(
         signature, signed_for_b0_binary, work / "mcuboot_update.bin", pending=True

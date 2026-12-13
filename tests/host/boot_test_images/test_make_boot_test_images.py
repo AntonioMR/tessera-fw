@@ -137,6 +137,61 @@ def test_image_without_mcuboot_header_is_rejected(boot_images):
         boot_images.read_image_header(mcuboot_header(boot_images, magic=0))
 
 
+def application_signature(boot_images, tmp_path, security_counter=True):
+    """How the build signs the application for the primary slot."""
+    return boot_images.MCUbootSignature(
+        tool=tmp_path / "imgtool.py",
+        key=tmp_path / "key.pem",
+        version="1.2.3+4",
+        header_size=HEADER_SIZE,
+        slot_size=0x64000,
+        load_address=0x30000,
+        security_counter=security_counter,
+    )
+
+
+def option_value(arguments, option):
+    """The value that follows an option of a command line."""
+    return arguments[arguments.index(option) + 1]
+
+
+def test_application_carries_a_security_counter_from_its_version(boot_images, tmp_path):
+    arguments = boot_images.sign_arguments(
+        application_signature(boot_images, tmp_path), pending=False
+    )
+    assert option_value(arguments, "--security-counter") == "auto"
+    assert option_value(arguments, "--version") == "1.2.3+4"
+
+
+def test_mcuboot_update_carries_no_security_counter(boot_images, tmp_path):
+    signature = application_signature(boot_images, tmp_path, security_counter=False)
+    assert "--security-counter" not in boot_images.sign_arguments(signature, pending=True)
+
+
+def test_image_for_the_primary_slot_is_neither_padded_nor_marked(boot_images, tmp_path):
+    arguments = boot_images.sign_arguments(
+        application_signature(boot_images, tmp_path), pending=False
+    )
+    assert "--pad" not in arguments
+    assert "--confirm" not in arguments
+
+
+def test_update_on_trial_is_padded_without_confirmation(boot_images, tmp_path):
+    arguments = boot_images.sign_arguments(
+        application_signature(boot_images, tmp_path), pending=True
+    )
+    assert "--pad" in arguments
+    assert "--confirm" not in arguments
+
+
+def test_permanent_update_is_padded_and_confirmed(boot_images, tmp_path):
+    arguments = boot_images.sign_arguments(
+        application_signature(boot_images, tmp_path), pending=True, permanent=True
+    )
+    assert "--pad" in arguments
+    assert "--confirm" in arguments
+
+
 FW_INFO_ADDRESS = SLOT_ADDRESS + 0x400
 
 

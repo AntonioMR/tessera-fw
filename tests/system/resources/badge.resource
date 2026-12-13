@@ -70,6 +70,8 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Wake-Up Sources Should Be Armed For System OFF: the badge is in System OFF,
 ...                 with BOOT and NFC_INT armed to wake it
 ...                 - Flash Region Should Be Write Protected: start address and size, in bytes
+...                 - Security Counter Should Be: the values stored in the security counter of
+...                 MCUboot, in order: none when it was never written
 Resource            ../backends/${BACKEND}/${BACKEND}.resource
 
 

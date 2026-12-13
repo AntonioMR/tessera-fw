@@ -37,6 +37,13 @@ Test Tags           serial-recovery    debug-image
 # Version of the application of the build, and of the uploads (revision one above)
 ${BUILD_VERSION}            0.0.0
 ${UPLOAD_VERSION}           0.0.1
+# Security counters of these versions: major << 24 + minor << 16 + revision
+${BUILD_SECURITY_COUNTER}     0
+${UPLOAD_SECURITY_COUNTER}    1
+# Refusal of an image older than the stored counter, in the log of MCUboot
+${COUNTER_REFUSAL}
+...    Image security counter value ${BUILD_SECURITY_COUNTER} lower than monotonic value
+...    ${UPLOAD_SECURITY_COUNTER}
 # Idle timeout of the serial recovery build, in seconds of badge time, and the badge time allowed
 # for it to end recovery mode from the entry
 ${IDLE_TIMEOUT}             10
@@ -73,6 +80,7 @@ Badge Without A Valid Application Is Recovered With An Upload
     Upload In Recovery Mode    application_recovery.bin
     Image List Should Show Version    ${UPLOAD_VERSION}
     Send To Serial Recovery    os    reset
+    Log Should Show    Security counter raised to ${UPLOAD_SECURITY_COUNTER}
     Log Should Show    Image version: v${UPLOAD_VERSION}
     Log Should Show    Jumping to the first image slot
     Log Should Show    State: Init -> Run.UsbPowered
@@ -84,6 +92,25 @@ Image Uploaded With Another Key Is Not Started
     Enter Recovery Mode With BOOT
     Upload In Recovery Mode    application_recovery_wrong_key.bin
     Send To Serial Recovery    os    reset
+    Log Should Show    Image in the primary slot is not valid!
+    Log Should Show    No valid application: waiting for an image
+    Log Should Show    Enter the serial recovery mode
+
+Application Older Than The Security Counter Is Not Started After An Upload
+    [Documentation]    Serial recovery writes the older image into the primary slot; MCUboot
+    ...    compares its counter with the stored one at the next boot, refuses it and waits for
+    ...    another image.
+    [Tags]    verifies:SW-04    verifies:FR-11    verifies:MU-03
+    Program Boot Test Image    application_newer.hex
+    Connect USB Power
+    Power Up The Badge
+    Log Should Show    Security counter raised to ${UPLOAD_SECURITY_COUNTER}
+    Log Should Show    State: Init -> Run.UsbPowered
+    Power Down The Badge
+    Enter Recovery Mode With BOOT
+    Upload In Recovery Mode    application_recovery_older.bin
+    Send To Serial Recovery    os    reset
+    Log Should Show    ${COUNTER_REFUSAL}
     Log Should Show    Image in the primary slot is not valid!
     Log Should Show    No valid application: waiting for an image
     Log Should Show    Enter the serial recovery mode

@@ -20,7 +20,7 @@ using "platforms/cpus/nrf52840.repl"
 // (models/nrf52840_flash_nor.py, added by tessera_platform.resc): a write clears bits, as on the
 // chip. The flash is split at the partitions of boards/tessera/tessera_nrf52840-partitions.dtsi:
 //   0x00000 flash             code: application, or b0 ... application slots   plain memory
-//   0xF8000 flash_settings    settings storage                                 flash model
+//   0xF8000 flash_settings    settings storage, security counter of MCUboot    flash model
 // An application built without bootloaders starts at 0x0 and runs over the b0 partitions, so
 // the b0 provision data page is split only by tessera_boot_chain.repl.
 flash:
