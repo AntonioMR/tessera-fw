@@ -1,0 +1,55 @@
+From c681e6b26f7d5ac2d0f83fd143a4dcb5df291bb4 Mon Sep 17 00:00:00 2001
+From: Dominik Ermel <dominik.ermel@nordicsemi.no>
+Date: Thu, 19 Nov 2026 16:54:30 +0100
+Subject: [PATCH] [nrf noup] bootutil: Fix returns of FIH_
+
+SPDX-License-Identifier: Apache-2.0
+
+Use FIH_RET on FIH_FAILURE/FIH_SUCCESS instead of return.
+
+Signed-off-by: Dominik Ermel <dominik.ermel@nordicsemi.no>
+---
+ boot/bootutil/src/loader.c              | 6 +++---
+ boot/bootutil/src/loader_manifest_xip.c | 2 +-
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/boot/bootutil/src/loader.c b/boot/bootutil/src/loader.c
+index 6138737547..9e0f89f184 100644
+--- a/boot/bootutil/src/loader.c
++++ b/boot/bootutil/src/loader.c
+@@ -960,7 +960,7 @@ fih_ret boot_nv_image_should_have_security_counter(uint32_t image_index)
+          * Downgrade prevention on S0/S1 image is managed by NSIB, which is a software (not
+          * hardware) check
+          */
+-        return FIH_FAILURE;
++        FIH_RET(FIH_FAILURE);
+     }
+ 
+ #if defined(CONFIG_SOC_NRF5340_CPUAPP) && CONFIG_MCUBOOT_NETWORK_CORE_IMAGE_NUMBER != -1
+@@ -969,11 +969,11 @@ fih_ret boot_nv_image_should_have_security_counter(uint32_t image_index)
+          * Downgrade prevention on network core image is managed by NSIB which is a software (not
+          * hardware) check
+          */
+-        return FIH_FAILURE;
++        FIH_RET(FIH_FAILURE);
+     }
+ #endif
+ 
+-    return FIH_SUCCESS;
++    FIH_RET(FIH_SUCCESS);
+ }
+ #endif /* MCUBOOT_HW_ROLLBACK_PROT */
+ 
+diff --git a/boot/bootutil/src/loader_manifest_xip.c b/boot/bootutil/src/loader_manifest_xip.c
+index 2a6e2a7822..23be900f39 100644
+--- a/boot/bootutil/src/loader_manifest_xip.c
++++ b/boot/bootutil/src/loader_manifest_xip.c
+@@ -223,7 +223,7 @@ boot_validate_slot(struct boot_loader_state *state, int slot,
+  */
+ fih_ret boot_nv_image_should_have_security_counter(uint32_t image_index)
+ {
+-    return FIH_SUCCESS;
++    FIH_RET(FIH_SUCCESS);
+ }
+ #endif /* MCUBOOT_HW_ROLLBACK_PROT */
+ 

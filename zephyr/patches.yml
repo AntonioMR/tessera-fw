@@ -19,3 +19,24 @@ patches:
       16 bits: libccid reads each CCID response with 65556 bytes, so a response longer than 20
       bytes was lost. Only the USB/IP tests (tests/usbip/) use the server. Zephyr main of
       2026-12 has the same fault.
+
+  - path: mcuboot/0001-bootutil-fix-returns-of-fih.patch
+    sha256sum: 8cfc20d25b1601f217df1062866cdff1945f4bf88b987df9abaee056d72cf83e
+    module: deps/bootloader/mcuboot
+    author: Dominik Ermel
+    email: dominik.ermel@nordicsemi.no
+    date: 2026-11-19
+    upstreamable: true
+    merge-status: true
+    merge-commit: c681e6b26f7d5ac2d0f83fd143a4dcb5df291bb4
+    merge-date: 2026-11-19
+    comments: |
+      Backport of commit c681e6b26f of the main branch of sdk-mcuboot. MCUboot calls the
+      function that tells whether an image carries a security counter through FIH_CALL, but
+      the function returned without FIH_RET: the control flow counter of the fault injection
+      hardening never came back, and MCUboot halted in its panic loop when it validated an
+      image. It halts with every profile that checks the control flow (low, medium, high):
+      MCUboot uses the medium profile and the security counter of the application
+      (MCUBOOT_HW_DOWNGRADE_PREVENTION). NCS v3.4.1 to v3.4.3 and v3.5.0-preview5 still have
+      the fault: remove the patch when the MCUboot of an NCS release has the commit. The
+      license identifier in its message is added here, for the license header check.
