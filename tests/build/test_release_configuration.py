@@ -43,3 +43,16 @@ def test_release_has_no_uart_driver(application_configuration):
 def test_application_requests_the_bootloader_through_the_boot_mode(application_configuration):
     """The application sets the boot mode that MCUboot reads to enter recovery mode."""
     assert application_configuration.get("CONFIG_RETENTION_BOOT_MODE") == "y"
+
+
+@pytest.mark.verifies("FW-13")
+@pytest.mark.parametrize(
+    "symbol",
+    ["CONFIG_BOOTLOADER_MCUBOOT", "CONFIG_MCUBOOT_IMG_MANAGER", "CONFIG_TESSERA_UPDATE_REPORT"],
+)
+def test_application_confirms_its_image_and_reads_the_update_report(
+    application_configuration, symbol
+):
+    """The application confirms an image in test mode through MCUboot, and reads the revert that
+    MCUboot reports."""
+    assert application_configuration.get(symbol) == "y"

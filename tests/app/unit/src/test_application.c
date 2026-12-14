@@ -53,12 +53,17 @@
 #define TEST_BEFORE_INACTIVITY_TIMEOUT                                                             \
 	K_MSEC((CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S * 1000) * 7 / 10)
 
+/* Past the self-test timeout of an image in test mode of prj.conf. */
+#define TEST_AFTER_SELF_TEST_TIMEOUT K_MSEC(CONFIG_TESSERA_APPLICATION_SELF_TEST_TIMEOUT_MS + 100)
+
 /* Past the confirmation timeout and the upload window of prj.conf. */
 #define TEST_AFTER_CONFIRMATION_TIMEOUT                                                            \
 	K_MSEC((CONFIG_TESSERA_APPLICATION_CONFIRMATION_TIMEOUT_S * 1000) + 100)
 #define TEST_AFTER_UPLOAD_WINDOW_TIMEOUT                                                           \
 	K_MSEC((CONFIG_TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S * 1000) + 100)
 
+FAKE_VOID_FUNC(application_platform_take_update_report,
+	       struct application_platform_update_report *);
 FAKE_VALUE_FUNC(int, application_platform_self_test);
 FAKE_VALUE_FUNC(bool, application_platform_image_is_confirmed);
 FAKE_VALUE_FUNC(int, application_platform_image_confirm);
@@ -91,6 +96,9 @@ static size_t recorded_state_count;
 /** Application states published by the real start-up sequence of the suite setup. */
 static struct application_state_message startup_states[TEST_RECORDED_STATES_MAX];
 static size_t startup_state_count;
+
+/** Calls of application_platform_take_update_report() by the real start-up sequence. */
+static unsigned int startup_update_report_calls;
 
 /**
  * @brief Record each application state. Runs in the publisher context: the application queue.
@@ -394,6 +402,25 @@ static void test_publish_crypto_health(bool healthy)
 }
 
 /**
+ * @brief Publish the self-test of the crypto service in Init and wait until the application
+ * handled it.
+ *
+ * @param passed The secure element answered: the crypto service is healthy.
+ */
+static void test_publish_crypto_self_test(bool passed)
+{
+	const struct crypto_state_message message = {
+		.activity = CRYPTO_ACTIVITY_IDLE,
+		.healthy = passed,
+		.quiesced = false,
+		.self_test_done = true,
+	};
+
+	zassert_ok(zbus_chan_pub(&crypto_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
  * @brief Publish an NFC event and wait until the application handled it.
  */
 static void test_publish_nfc_event(void)
@@ -418,6 +445,7 @@ static void test_sleep(k_timeout_t duration)
 /** @brief Reset the platform fakes to a healthy, confirmed image. */
 static void test_reset_platform_fakes(void)
 {
+	RESET_FAKE(application_platform_take_update_report);
 	RESET_FAKE(application_platform_self_test);
 	RESET_FAKE(application_platform_image_is_confirmed);
 	RESET_FAKE(application_platform_image_confirm);
@@ -662,6 +690,7 @@ static void *application_setup(void)
 	zassert_ok(module_runtime_start(MODULE_RUNTIME_GET(application), K_SECONDS(2)));
 	test_application_drain();
 
+	startup_update_report_calls = application_platform_take_update_report_fake.call_count;
 	startup_state_count = MIN(recorded_state_count, ARRAY_SIZE(startup_states));
 	memcpy(startup_states, recorded_states, startup_state_count * sizeof(startup_states[0]));
 
@@ -691,6 +720,8 @@ ZTEST(application, test_startup_sequence_starts_modules_and_runs_on_battery)
 	zassert_equal(startup_states[1].lifecycle_state, APPLICATION_LIFECYCLE_STATE_RUN);
 	zassert_equal(startup_states[1].run_substate, APPLICATION_RUN_SUBSTATE_BATTERY);
 	zassert_equal(startup_states[1].error_code, APPLICATION_ERROR_CODE_NONE);
+	zassert_false(startup_states[0].image_in_test_mode);
+	zassert_equal(startup_update_report_calls, 1);
 
 	module_runtime_status_get(MODULE_RUNTIME_GET(crypto), &status);
 	zassert_true(status.initialised);
@@ -709,15 +740,134 @@ ZTEST(application, test_startup_with_vbus_runs_usb_powered)
 }
 
 /** @verifies FW-13 */
-ZTEST(application, test_image_in_test_mode_is_confirmed_when_the_self_test_passes)
+ZTEST(application, test_image_in_test_mode_is_confirmed_when_the_self_tests_pass)
 {
 	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
 
 	startup.image_confirmed = false;
 	test_restart(&startup);
 
+	/* Init waits for the self-test of the crypto service. */
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_INIT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_true(test_last_state()->image_in_test_mode);
+	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
+
+	test_publish_crypto_self_test(true);
+
 	zassert_equal(application_platform_image_confirm_fake.call_count, 1);
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_false(test_last_state()->image_in_test_mode);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
+}
+
+/** @verifies FW-13 */
+ZTEST(application, test_image_in_test_mode_failing_the_self_test_of_crypto_is_reverted)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.image_confirmed = false;
+	test_restart(&startup);
+	test_publish_crypto_self_test(false);
+
+	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_REVERT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_CRYPTO);
+}
+
+/** @verifies FW-13 */
+ZTEST(application, test_image_in_test_mode_without_a_self_test_report_is_reverted)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.image_confirmed = false;
+	test_restart(&startup);
+	test_sleep(TEST_AFTER_SELF_TEST_TIMEOUT);
+
+	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_REVERT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_CRYPTO);
+}
+
+/** @verifies FW-13 */
+ZTEST(application, test_image_in_test_mode_with_a_failed_module_is_reverted)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	/* A non-essential module: a confirmed image would run degraded. */
+	startup.image_confirmed = false;
+	startup.failed_modules = BIT(module_runtime_index(MODULE_RUNTIME_GET(nfc)));
+	test_restart(&startup);
+
+	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_REVERT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NFC);
+}
+
+ZTEST(application, test_image_in_test_mode_runs_when_its_confirmation_fails)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	application_platform_image_confirm_fake.return_val = -EIO;
+	startup.image_confirmed = false;
+	test_restart(&startup);
+	test_publish_crypto_self_test(true);
+
+	zassert_equal(application_platform_image_confirm_fake.call_count, 1);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+}
+
+/** @verifies FW-13 */
+ZTEST(application, test_confirmed_image_does_not_wait_for_the_self_tests)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+
+	zassert_false(recorded_states[0].image_in_test_mode);
+	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+}
+
+/** @verifies FW-13 */
+ZTEST(application, test_reverted_update_is_reported_in_init)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.update_report = (struct application_platform_update_report){
+		.reverted = true,
+		.version_known = true,
+		.version = {.major = 0, .minor = 0, .revision = 1, .build_number = 0},
+	};
+	test_restart(&startup);
+
+	test_assert_single_event(APPLICATION_EVENT_TYPE_UPDATE_REVERTED,
+				 APPLICATION_GESTURE_ACTION_NONE);
+	zassert_true(recorded_events[0].image_version_known);
+	zassert_equal(recorded_events[0].image_version.revision, 1);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+}
+
+ZTEST(application, test_reverted_update_of_unknown_version_is_reported)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.update_report.reverted = true;
+	test_restart(&startup);
+
+	test_assert_single_event(APPLICATION_EVENT_TYPE_UPDATE_REVERTED,
+				 APPLICATION_GESTURE_ACTION_NONE);
+	zassert_false(recorded_events[0].image_version_known);
+}
+
+ZTEST(application, test_start_without_a_revert_reports_nothing)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+
+	zassert_equal(recorded_event_count, 0);
 }
 
 /** @verifies FW-13 */

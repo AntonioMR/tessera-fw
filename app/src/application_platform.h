@@ -20,6 +20,18 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <tessera/application.h>
+
+/** Report of the bootloader on the last update. */
+struct application_platform_update_report {
+	/** The bootloader reverted an update before this start-up. */
+	bool reverted;
+	/** version holds the version of the reverted image. */
+	bool version_known;
+	/** Version of the reverted image, when version_known. */
+	struct application_image_version version;
+};
+
 /** Target of a reboot. */
 enum application_platform_reboot_target {
 	/** Boot the application again. */
@@ -27,6 +39,13 @@ enum application_platform_reboot_target {
 	/** Stay in the bootloader, in recovery mode. */
 	APPLICATION_PLATFORM_REBOOT_TARGET_BOOTLOADER,
 };
+
+/**
+ * @brief Read the report of the bootloader on the last update, and clear it.
+ *
+ * @param[out] report Report: nothing reverted when the bootloader gives no report.
+ */
+void application_platform_take_update_report(struct application_platform_update_report *report);
 
 /**
  * @brief Run the self-test of Init.

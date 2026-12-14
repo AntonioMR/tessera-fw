@@ -14,8 +14,9 @@
  * reset or power off the device. Every function runs on the application queue.
  *
  * The state machine keeps the facts published by the services (power source, health, activity,
- * quiesce state) and publishes the application state on application_state_channel whenever it
- * changes.
+ * quiesce state, self-test) and publishes the application state on application_state_channel
+ * whenever it changes. In Init, an image in test mode is confirmed only once the services with a
+ * self-test have passed it; otherwise the device reboots and the bootloader reverts the image.
  */
 
 #ifndef TESSERA_APPLICATION_STATE_MACHINE_H_
@@ -34,8 +35,12 @@
 #include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
+#include "application_platform.h"
+
 /** Result of the start-up sequence of Init. */
 struct application_startup_result {
+	/** Report of the bootloader on the last update. */
+	struct application_platform_update_report update_report;
 	/** Result of application_platform_self_test(). */
 	int self_test_result;
 	/** The running image is confirmed. */
@@ -75,7 +80,7 @@ void application_state_machine_on_ble_transport_state(
 /**
  * @brief Handle a message of crypto_state_channel.
  *
- * @param message Crypto activity, health and quiesce state.
+ * @param message Crypto activity, health, quiesce state and self-test of Init.
  */
 void application_state_machine_on_crypto_state(const struct crypto_state_message *message);
 

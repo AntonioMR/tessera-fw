@@ -163,6 +163,7 @@ static int application_module_init(void)
 	struct power_state_message power_state;
 	int prepare_result;
 
+	application_platform_take_update_report(&result.update_report);
 	result.quarantined_modules = application_platform_quarantined_modules();
 
 	prepare_result = module_runtime_prepare_all(result.quarantined_modules);

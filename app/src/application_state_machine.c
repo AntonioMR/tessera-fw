@@ -81,6 +81,11 @@ struct application_service_description {
 	enum application_error_code error_code;
 	/** The service reports in its state channel when it is quiesced. */
 	bool reports_quiesce;
+	/**
+	 * The service runs a self-test in Init for an image in test mode, and reports it in its
+	 * state channel: the application waits for it before it confirms the image.
+	 */
+	bool runs_self_test;
 };
 
 /**
@@ -91,7 +96,8 @@ struct application_service_description {
  */
 static const struct application_service_description
 	application_services[APPLICATION_SERVICE_COUNT] = {
-		[APPLICATION_SERVICE_CRYPTO] = {"crypto", APPLICATION_ERROR_CODE_CRYPTO, true},
+		[APPLICATION_SERVICE_CRYPTO] = {"crypto", APPLICATION_ERROR_CODE_CRYPTO, true,
+						true},
 		[APPLICATION_SERVICE_TOKEN] = {"token", APPLICATION_ERROR_CODE_TOKEN, false},
 		[APPLICATION_SERVICE_BLE_TRANSPORT] = {"ble_transport", APPLICATION_ERROR_CODE_BLE,
 						       true},
@@ -124,6 +130,10 @@ enum application_state_machine_event {
 	APPLICATION_STATE_MACHINE_EVENT_INACTIVITY_TIMEOUT,
 	/** The services did not quiesce within the quiesce timeout. */
 	APPLICATION_STATE_MACHINE_EVENT_QUIESCE_TIMEOUT,
+	/** A service reported whether its self-test has run. */
+	APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_CHANGED,
+	/** The services did not report their self-test within the self-test timeout. */
+	APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_TIMEOUT,
 };
 
 /** States, indexes of application_states. */
@@ -161,6 +171,8 @@ struct application_service_facts {
 	bool unhealthy;
 	/** The service is quiesced. */
 	bool quiesced;
+	/** In Init, the self-test of the service has run: its health is the result. */
+	bool self_test_done;
 };
 
 /** Context of the state machine. */
@@ -175,6 +187,8 @@ struct application_state_machine_context {
 	uint32_t startup_error_codes;
 	/** An essential module failed or the self-test failed. */
 	bool startup_essential_failure;
+	/** The services did not report their self-test within the self-test timeout. */
+	bool self_test_timed_out;
 	/** Power source. */
 	enum power_source power_source;
 	/** A central is connected over BLE. */
@@ -228,6 +242,8 @@ static struct module_runtime_delayable_work application_quiesce_work;
 static struct module_runtime_delayable_work application_confirmation_work;
 /** Timeout of the upload window. */
 static struct module_runtime_delayable_work application_upload_window_work;
+/** Self-test timeout of an image in test mode, in Init. */
+static struct module_runtime_delayable_work application_self_test_work;
 /** States of the state machine, defined after their functions. */
 static const struct smf_state application_states[APPLICATION_STATE_COUNT];
 
@@ -384,6 +400,9 @@ static void application_state_machine_publish(void)
 		.confirmation_request = application_context.confirmation_request,
 		.upload_window_open = application_context.upload_window_open,
 		.typing = application_context.typing,
+		.image_in_test_mode =
+			(application_context.lifecycle_state == APPLICATION_LIFECYCLE_STATE_INIT) &&
+			!application_context.startup.image_confirmed,
 	};
 	state_changed = (message.lifecycle_state != previous->lifecycle_state) ||
 			(message.run_substate != previous->run_substate);
@@ -392,7 +411,8 @@ static void application_state_machine_publish(void)
 	mode_changed = (message.typing != previous->typing) ||
 		       (message.confirmation_requester != previous->confirmation_requester) ||
 		       (message.confirmation_request != previous->confirmation_request) ||
-		       (message.upload_window_open != previous->upload_window_open);
+		       (message.upload_window_open != previous->upload_window_open) ||
+		       (message.image_in_test_mode != previous->image_in_test_mode);
 
 	if (application_context.published && !state_changed && !fault_changed && !mode_changed) {
 		return;
@@ -772,10 +792,161 @@ static void application_state_init_entry(void *object)
 }
 
 /**
+ * @brief Exit of Init: stop the self-test timeout.
+ *
+ * @param object State machine context.
+ */
+static void application_state_init_exit(void *object)
+{
+	ARG_UNUSED(object);
+	(void)module_runtime_delayable_work_cancel(&application_self_test_work);
+}
+
+/**
+ * @brief Report an update that the bootloader reverted before this start-up: log and event.
+ *
+ * @param report Report of the bootloader on the last update.
+ */
+static void
+application_state_machine_report_revert(const struct application_platform_update_report *report)
+{
+	const struct application_event_message message = {
+		.type = APPLICATION_EVENT_TYPE_UPDATE_REVERTED,
+		.action = APPLICATION_GESTURE_ACTION_NONE,
+		.image_version_known = report->version_known,
+		.confirmation_requester = APPLICATION_CONFIRMATION_REQUESTER_NONE,
+		.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE,
+		.image_version = report->version,
+	};
+
+	if (!report->reverted) {
+		return;
+	}
+
+	if (report->version_known) {
+		LOG_WRN("Update v%u.%u.%u+%u reverted by the bootloader", report->version.major,
+			report->version.minor, report->version.revision,
+			report->version.build_number);
+	} else {
+		LOG_WRN("Update reverted by the bootloader, version unknown");
+	}
+
+	application_state_machine_publish_event(&message);
+}
+
+/**
+ * @brief Tell whether a running service with a self-test has not reported it yet.
+ *
+ * @retval true  A self-test is pending.
+ * @retval false Every running service with a self-test has reported it, or none runs.
+ */
+static bool application_state_machine_self_test_pending(void)
+{
+	for (size_t index = 0; index < ARRAY_SIZE(application_services); index++) {
+		if (application_services[index].runs_self_test &&
+		    !application_context.facts[index].self_test_done &&
+		    (application_state_machine_running_service((enum application_service)index) !=
+		     NULL)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * @brief Error codes of the running services whose self-test failed or was not reported.
+ *
+ * @return Error codes, one bit per enum application_error_code.
+ */
+static uint32_t application_state_machine_self_test_error_codes(void)
+{
+	uint32_t error_codes = 0U;
+
+	for (size_t index = 0; index < ARRAY_SIZE(application_services); index++) {
+		const struct application_service_facts *facts = &application_context.facts[index];
+
+		if (!application_services[index].runs_self_test ||
+		    (application_state_machine_running_service((enum application_service)index) ==
+		     NULL)) {
+			continue;
+		}
+
+		if (!facts->self_test_done || facts->unhealthy) {
+			error_codes |= BIT(application_services[index].error_code);
+		}
+	}
+
+	return error_codes;
+}
+
+/**
+ * @brief Run state that matches the power source.
+ *
+ * @param context State machine context.
+ *
+ * @return APPLICATION_STATE_RUN_USB_POWERED or APPLICATION_STATE_RUN_BATTERY.
+ */
+static enum application_state
+application_state_machine_run_state(const struct application_state_machine_context *context)
+{
+	return (context->power_source == POWER_SOURCE_USB) ? APPLICATION_STATE_RUN_USB_POWERED
+							   : APPLICATION_STATE_RUN_BATTERY;
+}
+
+/**
+ * @brief Leave Init with an image in test mode once its checks are known: confirm the image and
+ * run, or revert it.
+ *
+ * The checks are the self-test of Init, the start of every module that is not quarantined, and
+ * the self-test of the services that have one. The application waits for these until the
+ * self-test timeout: a service that has not reported by then fails its self-test.
+ *
+ * @param context State machine context.
+ */
+static void application_state_machine_check_image_in_test_mode(
+	struct application_state_machine_context *context)
+{
+	uint32_t error_codes;
+	int result;
+
+	if (context->startup_essential_failure || (context->startup.failed_modules != 0U)) {
+		LOG_ERR("Image in test mode not confirmed: self-test %d, failed modules 0x%08x",
+			context->startup.self_test_result, context->startup.failed_modules);
+		application_state_machine_transition(context, APPLICATION_STATE_REVERT);
+		return;
+	}
+
+	if (!context->self_test_timed_out && application_state_machine_self_test_pending()) {
+		return;
+	}
+
+	error_codes = application_state_machine_self_test_error_codes();
+	if (error_codes != 0U) {
+		context->startup_error_codes |= error_codes;
+		LOG_ERR("Image in test mode not confirmed: self-test of the services %s",
+			context->self_test_timed_out ? "failed or not reported" : "failed");
+		application_state_machine_transition(context, APPLICATION_STATE_REVERT);
+		return;
+	}
+
+	result = application_platform_image_confirm();
+	if (result < 0) {
+		LOG_ERR("Cannot confirm the image (%d)", result);
+	} else {
+		LOG_INF("Image in test mode confirmed");
+	}
+
+	application_state_machine_transition(context, application_state_machine_run_state(context));
+}
+
+/**
  * @brief Run of Init: leave Init with the result of the start-up sequence.
  *
- * A failed self-test or essential module reverts an image in test mode and leads a confirmed
- * image to Error. Otherwise an image in test mode is confirmed and the device runs.
+ * A confirmed image leaves Init at once: to Error after a failed self-test or essential module,
+ * otherwise to Run. An image in test mode is confirmed and runs once its checks pass, and is
+ * reverted otherwise (application_state_machine_check_image_in_test_mode()). An update that the
+ * bootloader reverted before this start-up is reported first.
  *
  * @param object State machine context.
  *
@@ -785,28 +956,33 @@ static enum smf_state_result application_state_init_run(void *object)
 {
 	struct application_state_machine_context *context = object;
 
-	if (context->event != APPLICATION_STATE_MACHINE_EVENT_STARTUP_COMPLETED) {
-		return SMF_EVENT_HANDLED;
-	}
-
-	if (context->startup_essential_failure) {
-		application_state_machine_transition(context, context->startup.image_confirmed
-								      ? APPLICATION_STATE_ERROR
-								      : APPLICATION_STATE_REVERT);
+	switch (context->event) {
+	case APPLICATION_STATE_MACHINE_EVENT_STARTUP_COMPLETED:
+		application_state_machine_report_revert(&context->startup.update_report);
+		if (!context->startup.image_confirmed) {
+			(void)module_runtime_delayable_work_reschedule(
+				&application_self_test_work,
+				K_MSEC(CONFIG_TESSERA_APPLICATION_SELF_TEST_TIMEOUT_MS));
+		}
+		break;
+	case APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_TIMEOUT:
+		context->self_test_timed_out = true;
+		break;
+	case APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_CHANGED:
+	case APPLICATION_STATE_MACHINE_EVENT_HEALTH_CHANGED:
+		break;
+	default:
 		return SMF_EVENT_HANDLED;
 	}
 
 	if (!context->startup.image_confirmed) {
-		const int result = application_platform_image_confirm();
-
-		if (result < 0) {
-			LOG_ERR("Cannot confirm the image (%d)", result);
-		}
+		application_state_machine_check_image_in_test_mode(context);
+	} else if (context->startup_essential_failure) {
+		application_state_machine_transition(context, APPLICATION_STATE_ERROR);
+	} else {
+		application_state_machine_transition(context,
+						     application_state_machine_run_state(context));
 	}
-
-	application_state_machine_transition(context, (context->power_source == POWER_SOURCE_USB)
-							      ? APPLICATION_STATE_RUN_USB_POWERED
-							      : APPLICATION_STATE_RUN_BATTERY);
 
 	return SMF_EVENT_HANDLED;
 }
@@ -1102,7 +1278,8 @@ static void application_state_system_off_entry(void *object)
 /* clang-format off */
 static const struct smf_state application_states[APPLICATION_STATE_COUNT] = {
 	[APPLICATION_STATE_INIT] = SMF_CREATE_STATE(
-		application_state_init_entry, application_state_init_run, NULL, NULL, NULL),
+		application_state_init_entry, application_state_init_run,
+		application_state_init_exit, NULL, NULL),
 	[APPLICATION_STATE_RUN] = SMF_CREATE_STATE(
 		NULL, application_state_run_run, NULL, NULL, NULL),
 	[APPLICATION_STATE_RUN_USB_POWERED] = SMF_CREATE_STATE(
@@ -1152,6 +1329,18 @@ static void application_state_machine_quiesce_expired(struct module_runtime_dela
 {
 	ARG_UNUSED(work);
 	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_QUIESCE_TIMEOUT);
+}
+
+/**
+ * @brief Self-test timer: the services did not report their self-test within the self-test
+ * timeout.
+ *
+ * @param work Self-test work item.
+ */
+static void application_state_machine_self_test_expired(struct module_runtime_delayable_work *work)
+{
+	ARG_UNUSED(work);
+	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_TIMEOUT);
 }
 
 /**
@@ -1231,6 +1420,7 @@ void application_state_machine_start(const struct application_startup_result *re
 	(void)module_runtime_delayable_work_cancel(&application_quiesce_work);
 	(void)module_runtime_delayable_work_cancel(&application_confirmation_work);
 	(void)module_runtime_delayable_work_cancel(&application_upload_window_work);
+	(void)module_runtime_delayable_work_cancel(&application_self_test_work);
 	module_runtime_delayable_work_init(&application_inactivity_work,
 					   MODULE_RUNTIME_GET(application),
 					   application_state_machine_inactivity_expired);
@@ -1243,6 +1433,9 @@ void application_state_machine_start(const struct application_startup_result *re
 	module_runtime_delayable_work_init(&application_upload_window_work,
 					   MODULE_RUNTIME_GET(application),
 					   application_state_machine_upload_window_expired);
+	module_runtime_delayable_work_init(&application_self_test_work,
+					   MODULE_RUNTIME_GET(application),
+					   application_state_machine_self_test_expired);
 
 	(void)memset(&application_context, 0, sizeof(application_context));
 	application_context.startup = *result;
@@ -1256,19 +1449,23 @@ void application_state_machine_start(const struct application_startup_result *re
 /**
  * @brief Update the facts of a service and run the events of the changed facts.
  *
- * @param service  Service that reported its state.
- * @param healthy  The service reports no unrecoverable fault.
- * @param quiesced The service reports that it is quiesced.
+ * @param service        Service that reported its state.
+ * @param healthy        The service reports no unrecoverable fault.
+ * @param quiesced       The service reports that it is quiesced.
+ * @param self_test_done The service reports that its self-test of Init has run.
  */
 static void application_state_machine_on_service_state(enum application_service service,
-						       bool healthy, bool quiesced)
+						       bool healthy, bool quiesced,
+						       bool self_test_done)
 {
 	struct application_service_facts *facts = &application_context.facts[service];
 	const bool health_changed = (facts->unhealthy == healthy);
 	const bool quiesce_changed = (facts->quiesced != quiesced);
+	const bool self_test_changed = (facts->self_test_done != self_test_done);
 
 	facts->unhealthy = !healthy;
 	facts->quiesced = quiesced;
+	facts->self_test_done = self_test_done;
 
 	if (health_changed) {
 		application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_HEALTH_CHANGED);
@@ -1279,7 +1476,12 @@ static void application_state_machine_on_service_state(enum application_service 
 			APPLICATION_STATE_MACHINE_EVENT_QUIESCE_CHANGED);
 	}
 
-	if (!health_changed && !quiesce_changed) {
+	if (self_test_changed) {
+		application_state_machine_run_event(
+			APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_CHANGED);
+	}
+
+	if (!health_changed && !quiesce_changed && !self_test_changed) {
 		application_state_machine_inactivity_update(false);
 	}
 }
@@ -1309,19 +1511,19 @@ void application_state_machine_on_ble_transport_state(
 {
 	application_context.ble_connected = (message->state == BLE_TRANSPORT_STATE_CONNECTED);
 	application_state_machine_on_service_state(APPLICATION_SERVICE_BLE_TRANSPORT,
-						   message->healthy, message->quiesced);
+						   message->healthy, message->quiesced, false);
 }
 
 /**
  * @brief Handle a message of crypto_state_channel.
  *
- * @param message Crypto activity, health and quiesce state.
+ * @param message Crypto activity, health, quiesce state and self-test of Init.
  */
 void application_state_machine_on_crypto_state(const struct crypto_state_message *message)
 {
 	application_context.crypto_busy = (message->activity == CRYPTO_ACTIVITY_BUSY);
 	application_state_machine_on_service_state(APPLICATION_SERVICE_CRYPTO, message->healthy,
-						   message->quiesced);
+						   message->quiesced, message->self_test_done);
 }
 
 /**
@@ -1332,7 +1534,7 @@ void application_state_machine_on_crypto_state(const struct crypto_state_message
 void application_state_machine_on_nfc_state(const struct nfc_state_message *message)
 {
 	application_state_machine_on_service_state(APPLICATION_SERVICE_NFC, message->healthy,
-						   message->quiesced);
+						   message->quiesced, false);
 }
 
 /**
@@ -1631,7 +1833,7 @@ void application_state_machine_on_security_key_state(
 	application_state_machine_on_announced_request(
 		APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY, message->confirmation_request);
 	application_state_machine_on_service_state(APPLICATION_SERVICE_SECURITY_KEY,
-						   message->healthy, false);
+						   message->healthy, false, false);
 }
 
 /**
@@ -1648,7 +1850,7 @@ void application_state_machine_on_token_state(const struct token_state_message *
 	application_state_machine_on_announced_request(APPLICATION_CONFIRMATION_REQUESTER_TOKEN,
 						       message->confirmation_request);
 	application_state_machine_on_service_state(APPLICATION_SERVICE_TOKEN, message->healthy,
-						   false);
+						   false, false);
 }
 
 /**
@@ -1665,7 +1867,7 @@ void application_state_machine_on_password_state(const struct password_state_mes
 	application_context.password_keyboard_ready = message->keyboard_ready;
 	application_context.password_typable_slots = message->typable_slots;
 	application_state_machine_on_service_state(APPLICATION_SERVICE_PASSWORD, message->healthy,
-						   false);
+						   false, false);
 }
 
 /**

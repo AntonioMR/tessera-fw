@@ -37,6 +37,16 @@ config TESSERA_APPLICATION_QUIESCE_TIMEOUT_MS
 	  reboot or System OFF, in milliseconds. On timeout a reboot
 	  proceeds and System OFF is aborted.
 
+config TESSERA_APPLICATION_SELF_TEST_TIMEOUT_MS
+	int "Self-test timeout of an image in test mode"
+	default 5000
+	range 500 30000
+	help
+	  Time the application waits in Init, for an image in test mode, for
+	  the services with a self-test to report its result, in
+	  milliseconds. On timeout the image is not confirmed: the device
+	  reboots and the bootloader reverts it.
+
 config TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S
 	int "Inactivity before deep sleep"
 	default 900

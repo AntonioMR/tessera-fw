@@ -11,14 +11,16 @@
  *
  * See application_platform.h.
  *
- * The image is always reported as confirmed and no module is quarantined until the boot chain
- * and the fault records provide that information. A bootloader request sets the boot mode that
- * MCUboot reads at the next boot; a target without a boot mode (native_sim) reboots the
- * application.
+ * With MCUboot, the image state and its confirmation come from MCUboot, and the update report
+ * from the byte that MCUboot writes (update_report). A target without MCUboot (native_sim, a build
+ * without sysbuild) reports a confirmed image and no update. No module is quarantined until the
+ * fault records provide that information. A bootloader request sets the boot mode that MCUboot
+ * reads at the next boot; a target without a boot mode (native_sim) reboots the application.
  */
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <zephyr/logging/log.h>
 #include <zephyr/logging/log_ctrl.h>
@@ -29,10 +31,84 @@
 #include <tessera/power.h>
 #include <tessera/version.h>
 
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
+#include <zephyr/dfu/mcuboot.h>
+#include <zephyr/storage/flash_map.h>
+#endif
+
+#ifdef CONFIG_TESSERA_UPDATE_REPORT
+#include <tessera/update_report.h>
+#endif
+
 #include "application_platform.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(application, CONFIG_TESSERA_APPLICATION_LOG_LEVEL);
+
+/* Two definitions of the MCUboot functions, not IS_ENABLED(): the MCUboot API is not built without
+ * MCUboot, and the coverage builds (-O0) would still link the calls.
+ */
+#if defined(CONFIG_BOOTLOADER_MCUBOOT) && defined(CONFIG_TESSERA_UPDATE_REPORT)
+/** Flash area of the secondary slot: the reverted image is there after a revert. */
+#define APPLICATION_PLATFORM_SECONDARY_SLOT_ID PARTITION_ID(slot1_partition)
+
+/**
+ * @brief Read the report of the bootloader on the last update, and clear it.
+ *
+ * @param[out] report Report: nothing reverted when the bootloader gives no report.
+ *
+ * @internal
+ * The report of MCUboot (update_report_take()), and the version from the header of the secondary
+ * slot: after a revert the swap has put the reverted image there.
+ * @endinternal
+ */
+void application_platform_take_update_report(struct application_platform_update_report *report)
+{
+	struct mcuboot_img_header header;
+	int result;
+
+	(void)memset(report, 0, sizeof(*report));
+
+	result = update_report_take(&report->reverted);
+	if (result < 0) {
+		LOG_ERR("Cannot read the update report (%d)", result);
+		return;
+	}
+
+	if (!report->reverted) {
+		return;
+	}
+
+	result = boot_read_bank_header(APPLICATION_PLATFORM_SECONDARY_SLOT_ID, &header,
+				       sizeof(header));
+	if (result < 0) {
+		LOG_WRN("Cannot read the header of the reverted image (%d)", result);
+		return;
+	}
+
+	report->version = (struct application_image_version){
+		.major = header.h.v1.sem_ver.major,
+		.minor = header.h.v1.sem_ver.minor,
+		.revision = header.h.v1.sem_ver.revision,
+		.build_number = header.h.v1.sem_ver.build_num,
+	};
+	report->version_known = true;
+}
+#else
+/**
+ * @brief Read the report of the bootloader on the last update, and clear it.
+ *
+ * @param[out] report Report: nothing reverted when the bootloader gives no report.
+ *
+ * @internal
+ * Without MCUboot or without the update report: nothing reverted.
+ * @endinternal
+ */
+void application_platform_take_update_report(struct application_platform_update_report *report)
+{
+	(void)memset(report, 0, sizeof(*report));
+}
+#endif
 
 /**
  * @brief Run the self-test of Init.
@@ -54,6 +130,7 @@ int application_platform_self_test(void)
 	return 0;
 }
 
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
 /**
  * @brief Tell whether the running image is confirmed.
  *
@@ -61,7 +138,38 @@ int application_platform_self_test(void)
  * @retval false The image is in test mode: the bootloader reverts it if it is not confirmed.
  *
  * @internal
- * Always true: the image state is not available yet.
+ * From the trailer of the primary slot: an image programmed without a trailer counts as
+ * confirmed, as MCUboot does not revert it.
+ * @endinternal
+ */
+bool application_platform_image_is_confirmed(void)
+{
+	return boot_is_img_confirmed();
+}
+
+/**
+ * @brief Confirm the running image.
+ *
+ * @retval 0  The image is confirmed.
+ * @retval <0 The image could not be confirmed.
+ *
+ * @internal
+ * Writes the image_ok flag in the trailer of the primary slot.
+ * @endinternal
+ */
+int application_platform_image_confirm(void)
+{
+	return boot_write_img_confirmed();
+}
+#else
+/**
+ * @brief Tell whether the running image is confirmed.
+ *
+ * @retval true  The image is confirmed.
+ * @retval false The image is in test mode: the bootloader reverts it if it is not confirmed.
+ *
+ * @internal
+ * Without MCUboot: always true.
  * @endinternal
  */
 bool application_platform_image_is_confirmed(void)
@@ -76,13 +184,14 @@ bool application_platform_image_is_confirmed(void)
  * @retval <0 The image could not be confirmed.
  *
  * @internal
- * Always 0: the image is already reported as confirmed.
+ * Without MCUboot: always 0, the image is reported as confirmed.
  * @endinternal
  */
 int application_platform_image_confirm(void)
 {
 	return 0;
 }
+#endif
 
 /**
  * @brief Get the quarantined modules.

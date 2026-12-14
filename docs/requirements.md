@@ -85,7 +85,7 @@ Requirements derived from the firmware architecture.
 | FW-10 | T | On battery power the device SHALL enter System OFF on the deep-sleep gesture or after the inactivity timeout, and SHALL wake up on the BOOT button, VBUS detection or an NFC RF field. |
 | FW-11 | T | A settings value SHALL be written to flash only when it changes, bursts of changes SHALL be coalesced, and nothing SHALL be written periodically. Statistics, counters and fault data SHALL live in retained RAM. |
 | FW-12 | T | Each runtime parameter SHALL have a Kconfig default and a valid range. A stored value SHALL override the default at boot, values outside the range SHALL be rejected, and a value SHALL be persisted only when changed through the management interface. |
-| FW-13 | T | At boot the application SHALL run a self-test. An image in test mode SHALL be confirmed only when the self-test passes, and SHALL otherwise be left unconfirmed so the bootloader reverts it. |
+| FW-13 | T | At boot the application SHALL run a self-test. An image in test mode SHALL be confirmed only when the self-test passes, and SHALL otherwise be left unconfirmed so the bootloader reverts it. A revert SHALL be reported to the application at the next start-up. |
 | FW-14 | T | At boot the application SHALL compare the hardware-revision straps with the revision it was built for, and SHALL treat a mismatch as a self-test failure. |
 | FW-15 | T | Image uploads over USB and BLE SHALL be accepted only while the upload window is open. The window SHALL be opened by an upload request that the user confirms on a card button, and closed after a timeout or when the upload ends. |
 | FW-16 | T | The management interface over BLE SHALL be available to bonded centrals only. |
