@@ -98,16 +98,17 @@ static const struct application_service_description
 	application_services[APPLICATION_SERVICE_COUNT] = {
 		[APPLICATION_SERVICE_CRYPTO] = {"crypto", APPLICATION_ERROR_CODE_CRYPTO, true,
 						true},
-		[APPLICATION_SERVICE_TOKEN] = {"token", APPLICATION_ERROR_CODE_TOKEN, false},
+		[APPLICATION_SERVICE_TOKEN] = {"token", APPLICATION_ERROR_CODE_TOKEN, false, false},
 		[APPLICATION_SERVICE_BLE_TRANSPORT] = {"ble_transport", APPLICATION_ERROR_CODE_BLE,
-						       true},
-		[APPLICATION_SERVICE_NFC] = {"nfc", APPLICATION_ERROR_CODE_NFC, true},
+						       true, false},
+		[APPLICATION_SERVICE_NFC] = {"nfc", APPLICATION_ERROR_CODE_NFC, true, false},
 		[APPLICATION_SERVICE_INPUT_SERVICE] = {"input_service",
-						       APPLICATION_ERROR_CODE_INPUT, false},
+						       APPLICATION_ERROR_CODE_INPUT, false, false},
 		[APPLICATION_SERVICE_PASSWORD] = {"password", APPLICATION_ERROR_CODE_PASSWORD,
-						  false},
+						  false, false},
 		[APPLICATION_SERVICE_SECURITY_KEY] = {"security_key",
-						      APPLICATION_ERROR_CODE_SECURITY_KEY, false},
+						      APPLICATION_ERROR_CODE_SECURITY_KEY, false,
+						      false},
 };
 
 /** Event handled by the run functions of the states. */
