@@ -224,3 +224,18 @@ zephyr_udc0: &usbd {
 		reg = <0x0 0x1>;
 	};
 };
+
+/*
+ * Report of MCUboot to the application (lib/bootloader/update_report): MCUboot records a revert of
+ * the application here, and the application reads and clears it at start-up. Kept across resets,
+ * lost at a power-on reset.
+ */
+&gpregret2 {
+	status = "okay";
+
+	update_report: update_report@0 {
+		compatible = "zephyr,retention";
+		status = "okay";
+		reg = <0x0 0x1>;
+	};
+};

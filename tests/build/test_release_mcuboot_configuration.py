@@ -211,3 +211,10 @@ def test_mcuboot_refuses_an_application_older_than_its_security_counter(
     # The sysbuild of the SDK sets the downgrade prevention to n on the nRF52840 with b0: the
     # MCUboot fragments override it, and the counter is stored by lib/bootloader/security_counter
     assert mcuboot_configuration.get(symbol) == "y"
+
+
+@pytest.mark.verifies("FW-13")
+def test_mcuboot_reports_a_revert_to_the_application(mcuboot_configuration):
+    # After a revert MCUboot marks the previous image as confirmed: the status hook records the
+    # revert in the update report, which the application reads (lib/bootloader/update_report)
+    assert mcuboot_configuration.get("CONFIG_TESSERA_BOOTLOADER_UPDATE_REPORT") == "y"

@@ -27,6 +27,14 @@
 void security_counter_handle_status(mcuboot_status_type_t status);
 
 /**
+ * @brief Step of MCUboot for the update report: record a revert of the application, before
+ * MCUboot swaps the slots back.
+ *
+ * @param status Step that MCUboot has reached.
+ */
+void update_report_handle_status(mcuboot_status_type_t status);
+
+/**
  * @brief Step of MCUboot for the recovery hook: recovery requests, missing application, serial
  * recovery. Called by the status hook of MCUboot (lib/bootloader/status).
  *

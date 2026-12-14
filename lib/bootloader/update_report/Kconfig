@@ -1,0 +1,29 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Update report: the byte that MCUboot writes and the application reads (MCUBOOT is an MCUboot
+# symbol, BOOTLOADER_MCUBOOT an application symbol).
+
+config TESSERA_UPDATE_REPORT
+	bool "Report of MCUboot to the application on the last update"
+	default y if MCUBOOT || BOOTLOADER_MCUBOOT
+	depends on RETENTION
+	depends on $(dt_nodelabel_enabled,update_report)
+	help
+	  One byte of retained memory, the devicetree node update_report:
+	  MCUboot records there that it reverted the application, and the
+	  application reads and clears it at start-up. After a revert MCUboot
+	  marks the previous image as confirmed, so the application cannot
+	  tell otherwise that an update was reverted.
+
+config TESSERA_BOOTLOADER_UPDATE_REPORT
+	bool "MCUboot records a revert of the application"
+	default y
+	depends on MCUBOOT
+	depends on MCUBOOT_ACTION_HOOKS
+	depends on TESSERA_UPDATE_REPORT
+	help
+	  The status hook of MCUboot records a swap of type revert of the
+	  application in the update report, before MCUboot swaps the slots
+	  back.

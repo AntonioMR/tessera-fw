@@ -9,9 +9,10 @@ config TESSERA_BOOTLOADER_STATUS
 	bool
 	default y
 	depends on MCUBOOT_ACTION_HOOKS
-	depends on TESSERA_BOOTLOADER_RECOVERY || TESSERA_BOOTLOADER_SECURITY_COUNTER
+	depends on TESSERA_BOOTLOADER_RECOVERY || TESSERA_BOOTLOADER_SECURITY_COUNTER || \
+		   TESSERA_BOOTLOADER_UPDATE_REPORT
 	help
 	  Status hook of MCUboot (mcuboot_status_change()), which MCUboot
 	  calls at each of its steps. It passes each step to the bootloader
 	  hooks that are enabled: the security counter first, then the
-	  recovery hook.
+	  update report, then the recovery hook.

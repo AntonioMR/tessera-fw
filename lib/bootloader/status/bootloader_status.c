@@ -11,7 +11,8 @@
  *
  * MCUboot has a single status hook (CONFIG_MCUBOOT_ACTION_HOOKS). The security counter comes
  * first: it write-protects its flash page when MCUboot is about to start the application or to
- * serve serial recovery, before the recovery hook acts.
+ * serve serial recovery, before the recovery hook acts. The update report comes before the
+ * recovery hook too, which may not return.
  */
 
 #include <zephyr/sys/util.h>
@@ -29,6 +30,9 @@ void mcuboot_status_change(mcuboot_status_type_t status)
 {
 	if (IS_ENABLED(CONFIG_TESSERA_BOOTLOADER_SECURITY_COUNTER)) {
 		security_counter_handle_status(status);
+	}
+	if (IS_ENABLED(CONFIG_TESSERA_BOOTLOADER_UPDATE_REPORT)) {
+		update_report_handle_status(status);
 	}
 	if (IS_ENABLED(CONFIG_TESSERA_BOOTLOADER_RECOVERY)) {
 		recovery_handle_status(status);

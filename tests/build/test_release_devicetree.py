@@ -18,6 +18,9 @@ SECURITY_COUNTER_SIZE = 0x1000
 # Settings storage: the pages before it
 SETTINGS_ADDRESS = 0xF8000
 SETTINGS_SIZE = 0x7000
+# Update report: POWER.GPREGRET2 of the nRF52840, kept across resets
+UPDATE_REPORT_REGISTER = 0x40000520
+UPDATE_REPORT_SIZE = 1
 
 
 def gpio_line(node, property_name: str, index: int = 0) -> tuple[str, int, int]:
@@ -75,3 +78,16 @@ def test_security_counter_has_a_flash_page_of_its_own(application_devicetree, mc
             SETTINGS_ADDRESS,
             SETTINGS_SIZE,
         )
+
+
+@pytest.mark.verifies("FW-13")
+def test_update_report_is_a_retained_byte_of_its_own(application_devicetree, mcuboot_devicetree):
+    # MCUboot writes the report and the application reads it: both see the same byte, apart from
+    # the boot mode that the application writes for MCUboot
+    for devicetree in (application_devicetree, mcuboot_devicetree):
+        report = devicetree.label2node["update_report"]
+        assert "zephyr,retention" in report.compats
+        assert report.status == "okay"
+        assert report.regs[0].size == UPDATE_REPORT_SIZE
+        assert report.parent.regs[0].addr == UPDATE_REPORT_REGISTER
+        assert report.parent is not devicetree.label2node["boot_mode0"].parent
