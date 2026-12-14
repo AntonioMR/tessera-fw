@@ -44,6 +44,11 @@ struct crypto_state_message {
 	bool healthy;
 	/** No operation in flight and the secure element powered off. */
 	bool quiesced;
+	/**
+	 * In Init, the self-test of an image in test mode has run: the secure element answered an
+	 * Echo if healthy is true. false outside Init.
+	 */
+	bool self_test_done;
 };
 
 /** State of the crypto service. Published by the crypto service only. */

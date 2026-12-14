@@ -33,7 +33,9 @@ extern "C" {
  * user confirmations on application_event_channel. It owns the image upload window.
  *
  * The application does not send commands to the services. Each service observes these channels
- * and implements its own reaction to each state and event.
+ * and implements its own reaction to each state and event. In Init, a service with a self-test
+ * runs it when the image is in test mode and reports the result in its state: the application
+ * confirms the image only if every self-test passes, as with the quiesce of the transient states.
  * @{
  */
 
@@ -160,6 +162,12 @@ struct application_state_message {
 	 * longer configured, or outside Run on USB power. The gestures are ignored meanwhile.
 	 */
 	bool typing;
+	/**
+	 * In Init, the image runs in test mode: the bootloader reverts it at the next boot unless
+	 * the application confirms it. The services with a self-test run it (crypto: an Echo of the
+	 * secure element). false outside Init.
+	 */
+	bool image_in_test_mode;
 };
 
 /** Action of a button gesture, from the gesture map of the application. */
@@ -205,6 +213,18 @@ enum application_gesture_action {
 #define APPLICATION_GESTURE_ACTION_PASSWORD_SLOT(action)                                           \
 	((uint8_t)((action) - APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0))
 
+/** Version of an image, from its header: major.minor.revision+build_number. */
+struct application_image_version {
+	/** Major version. */
+	uint8_t major;
+	/** Minor version. */
+	uint8_t minor;
+	/** Revision. */
+	uint16_t revision;
+	/** Build number. */
+	uint32_t build_number;
+};
+
 /** Type of an event of application_event_channel. */
 enum application_event_type {
 	/** A gesture had an action, which runs. */
@@ -233,6 +253,11 @@ enum application_event_type {
 	 * started. Its requester withdraws it, and may ask again later.
 	 */
 	APPLICATION_EVENT_TYPE_CONFIRMATION_BUSY,
+	/**
+	 * The bootloader reverted an update before this start-up: the image in test mode was not
+	 * confirmed. Published once, in Init, with the version of the reverted image if known.
+	 */
+	APPLICATION_EVENT_TYPE_UPDATE_REVERTED,
 };
 
 /** Message of application_event_channel. */
@@ -246,18 +271,25 @@ struct application_event_message {
 	 * APPLICATION_GESTURE_ACTION_PASSWORD_SLOT() gives it. 0 for the other actions.
 	 */
 	uint8_t slot;
+	/** image_version holds the version of the reverted image (UPDATE_REVERTED only). */
+	bool image_version_known;
 	/**
 	 * Requester of a confirmation outcome, APPLICATION_CONFIRMATION_REQUESTER_NONE otherwise.
 	 */
 	enum application_confirmation_requester confirmation_requester;
 	/** Request of a confirmation outcome, APPLICATION_CONFIRMATION_REQUEST_NONE otherwise. */
 	enum application_confirmation_request confirmation_request;
+	/** Version of the reverted image (UPDATE_REVERTED, when image_version_known). */
+	struct application_image_version image_version;
 };
 
 /** State of the application. Published by the application only. */
 ZBUS_CHAN_DECLARE(application_state_channel);
 
-/** Outcomes of the button gestures and of the confirmations. Published by the application only. */
+/**
+ * Outcomes of the button gestures and of the confirmations, and the update reverted before the
+ * start-up. Published by the application only.
+ */
 ZBUS_CHAN_DECLARE(application_event_channel);
 
 /** @} */

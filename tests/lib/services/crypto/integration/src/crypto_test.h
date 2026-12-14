@@ -78,6 +78,13 @@ void crypto_test_prepare_paired_unit(void);
 void crypto_test_publish_application_state(enum application_lifecycle_state lifecycle_state);
 
 /**
+ * @brief Publish the Init lifecycle state, as the application does at start-up.
+ *
+ * @param image_in_test_mode The image runs in test mode: the service runs its self-test.
+ */
+void crypto_test_publish_init(bool image_in_test_mode);
+
+/**
  * @brief Read the state of the service.
  *
  * @return Last state published on crypto_state_channel.
@@ -93,6 +100,16 @@ struct crypto_state_message crypto_test_read_state(void);
  * @retval false It does not, within CRYPTO_TEST_REACTION_TIMEOUT_MS.
  */
 bool crypto_test_wait_for_quiesced(bool quiesced);
+
+/**
+ * @brief Wait until the service reports whether the self-test of Init has run.
+ *
+ * @param self_test_done Report expected.
+ *
+ * @retval true  The service reports it.
+ * @retval false It does not, within CRYPTO_TEST_REACTION_TIMEOUT_MS.
+ */
+bool crypto_test_wait_for_self_test(bool self_test_done);
 
 /**
  * @brief Wait until the service reports a health.
@@ -128,5 +145,12 @@ unsigned int crypto_test_busy_publications(void);
  * @return Times the supply was switched on.
  */
 unsigned int crypto_test_power_ups(void);
+
+/**
+ * @brief Number of commands that the emulated secure element has processed since its reset.
+ *
+ * @return Number of command frames, valid or not.
+ */
+unsigned int crypto_test_commands(void);
 
 #endif /* CRYPTO_TEST_H_ */

@@ -151,6 +151,17 @@ void crypto_test_publish_application_state(enum application_lifecycle_state life
 	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
 }
 
+void crypto_test_publish_init(bool image_in_test_mode)
+{
+	const struct application_state_message message = {
+		.lifecycle_state = APPLICATION_LIFECYCLE_STATE_INIT,
+		.run_substate = APPLICATION_RUN_SUBSTATE_NONE,
+		.image_in_test_mode = image_in_test_mode,
+	};
+
+	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
+}
+
 struct crypto_state_message crypto_test_read_state(void)
 {
 	struct crypto_state_message state = {0};
@@ -164,6 +175,18 @@ bool crypto_test_wait_for_quiesced(bool quiesced)
 {
 	for (int elapsed = 0; elapsed < CRYPTO_TEST_REACTION_TIMEOUT_MS; elapsed++) {
 		if (crypto_test_read_state().quiesced == quiesced) {
+			return true;
+		}
+		k_sleep(K_MSEC(1));
+	}
+
+	return false;
+}
+
+bool crypto_test_wait_for_self_test(bool self_test_done)
+{
+	for (int elapsed = 0; elapsed < CRYPTO_TEST_REACTION_TIMEOUT_MS; elapsed++) {
+		if (crypto_test_read_state().self_test_done == self_test_done) {
 			return true;
 		}
 		k_sleep(K_MSEC(1));
@@ -208,4 +231,13 @@ unsigned int crypto_test_power_ups(void)
 	stsafe_a120_emulator_get_statistics(crypto_test_emulator, &statistics);
 
 	return statistics.power_ups;
+}
+
+unsigned int crypto_test_commands(void)
+{
+	struct stsafe_a120_emulator_statistics statistics;
+
+	stsafe_a120_emulator_get_statistics(crypto_test_emulator, &statistics);
+
+	return statistics.commands;
 }

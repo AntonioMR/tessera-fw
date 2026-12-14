@@ -36,7 +36,10 @@ BUILD_ASSERT(sizeof(struct application_event_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
 	     "application_event_message larger than a zbus message buffer");
 
-/** Outcomes of the button gestures and of the confirmations. Published by the application only. */
+/**
+ * Outcomes of the button gestures and of the confirmations, and the update reverted before the
+ * start-up. Published by the application only.
+ */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 ZBUS_CHAN_DEFINE(application_event_channel, struct application_event_message, NULL, NULL,
 		 ZBUS_OBSERVERS_EMPTY,

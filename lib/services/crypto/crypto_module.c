@@ -17,6 +17,12 @@
  * an operation, so that close operations share one power-up. In the Error state and in the
  * transient application states it switches the device off and refuses new operations.
  *
+ * Self-test of an image in test mode: in Init, when the application reports an image in test mode,
+ * the service powers the secure element and sends it an Echo, once. The result is its health,
+ * reported with self_test_done: the application reverts the image if the secure element does not
+ * answer. A confirmed image starts without any transfer, as the first operation powers and
+ * identifies the device.
+ *
  * Keys of the private key slots. The record in the zone of a slot (crypto_key_record.h) makes its
  * key exist: generation writes it after the key pair, destruction erases its version byte. The
  * zones are read and written with the C-MAC and R-MAC of the host session. The service keeps what
@@ -94,6 +100,9 @@ LOG_MODULE_REGISTER(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 #define CRYPTO_MODULE_DER_LENGTH_ONE_BYTE  0x81U
 /** First byte of a DER length in long form, the length on two bytes. */
 #define CRYPTO_MODULE_DER_LENGTH_TWO_BYTES 0x82U
+
+/** Size of the message of the Echo of the self-test. */
+#define CRYPTO_MODULE_SELF_TEST_MESSAGE_SIZE 4U
 
 /** Size of the data zones of private key slots 1 to 4 (SPL05 profile). */
 #define CRYPTO_MODULE_KEY_ZONE_SIZE 1000U
@@ -183,7 +192,12 @@ static struct crypto_state_message crypto_module_state = {
 	.activity = CRYPTO_ACTIVITY_IDLE,
 	.healthy = true,
 	.quiesced = false,
+	.self_test_done = false,
 };
+
+/** Message of the Echo of the self-test: any bytes, which the secure element returns unchanged. */
+static const uint8_t crypto_module_self_test_message[CRYPTO_MODULE_SELF_TEST_MESSAGE_SIZE] = {
+	0x54, 0x45, 0x53, 0x54};
 
 /**
  * @brief Publish the state if it changed.
@@ -196,7 +210,8 @@ static void crypto_module_set_state(const struct crypto_state_message *state)
 
 	if ((state->activity == crypto_module_state.activity) &&
 	    (state->healthy == crypto_module_state.healthy) &&
-	    (state->quiesced == crypto_module_state.quiesced)) {
+	    (state->quiesced == crypto_module_state.quiesced) &&
+	    (state->self_test_done == crypto_module_state.self_test_done)) {
 		return;
 	}
 
@@ -1457,8 +1472,41 @@ psa_status_t tessera_crypto_configure_secure_element(void)
 }
 
 /**
- * @brief React to the application state: stop in the Error state and quiesce in the transient
- * states.
+ * @brief Self-test of an image in test mode: check that the secure element answers an Echo.
+ *
+ * The secure element stays powered for CONFIG_TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS, like after an
+ * operation.
+ *
+ * @param[in,out] state State to publish: its health becomes the result, and self_test_done is set.
+ */
+static void crypto_module_self_test(struct crypto_state_message *state)
+{
+	uint8_t echoed_message[CRYPTO_MODULE_SELF_TEST_MESSAGE_SIZE] = {0};
+	int result = crypto_module_power_on();
+
+	if (result == 0) {
+		result = stsafe_a120_echo(crypto_module_device, crypto_module_self_test_message,
+					  echoed_message, sizeof(echoed_message));
+		if ((result == 0) && (memcmp(echoed_message, crypto_module_self_test_message,
+					     sizeof(echoed_message)) != 0)) {
+			result = -EBADMSG;
+		}
+		(void)module_runtime_delayable_work_reschedule(
+			&crypto_module_power_off_work,
+			K_MSEC(CONFIG_TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS));
+	}
+
+	if (result < 0) {
+		LOG_ERR("Secure element did not answer the self-test (%d)", result);
+	}
+
+	state->healthy = (result == 0);
+	state->self_test_done = true;
+}
+
+/**
+ * @brief React to the application state: self-test of an image in test mode in Init, stop in the
+ * Error state and quiesce in the transient states.
  *
  * The operation in progress has ended: the reaction runs on the module queue after it. The
  * service is quiesced once the secure element is switched off. A stopped service forgets what it
@@ -1471,7 +1519,18 @@ static void crypto_module_on_application_state(const struct application_state_me
 {
 	struct crypto_state_message state = crypto_module_state;
 
+	if (message->lifecycle_state != APPLICATION_LIFECYCLE_STATE_INIT) {
+		state.self_test_done = false;
+	}
+
 	switch (message->lifecycle_state) {
+	case APPLICATION_LIFECYCLE_STATE_INIT:
+		crypto_module_stopped = false;
+		state.quiesced = false;
+		if (message->image_in_test_mode && !state.self_test_done) {
+			crypto_module_self_test(&state);
+		}
+		break;
 	case APPLICATION_LIFECYCLE_STATE_ERROR:
 	case APPLICATION_LIFECYCLE_STATE_REVERT:
 	case APPLICATION_LIFECYCLE_STATE_REBOOT:
