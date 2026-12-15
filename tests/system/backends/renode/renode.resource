@@ -66,6 +66,15 @@ ${BOOT_MODE_REGISTER}           0x4000051C
 ${BOOT_MODE_NORMAL}             0
 ${BOOT_MODE_BOOTLOADER}         1
 
+# Update report of MCUboot to the application (node update_report): POWER.GPREGRET2, kept across
+# resets by the POWER model, 0 when there is no report
+${UPDATE_REPORT_REGISTER}       0x40000520
+${UPDATE_REPORT_NONE}           0
+
+# Transfers that the STSAFE-A120 model refuses to stop answering: more than the attempts of every
+# transfer of a test (the driver tries each one up to 500 times)
+${SECURE_ELEMENT_REFUSED_TRANSFERS}    100000
+
 # Badge time between two reads of an LED that should turn on
 ${LED_POLL_STEP}                0.05
 
@@ -375,6 +384,17 @@ Log Should Show
     [Arguments]    ${text}
     Wait For Line On Uart    ${text}
 
+Pause The Badge At The Log Line
+    [Documentation]    Waits for the next log line that contains the text, as Log Should Show,
+    ...    and pauses the emulation at that line: the test bench changes before the firmware goes
+    ...    on. Resume The Badge goes on.
+    [Arguments]    ${text}
+    Wait For Line On Uart    ${text}    pauseEmulation=True
+
+Resume The Badge
+    [Documentation]    Goes on after Pause The Badge At The Log Line.
+    Start Emulation
+
 Log Line Values
     [Documentation]    Waits for the next log line that matches the regular expression, within
     ...    the time in virtual seconds, and returns the values of its groups.
@@ -468,6 +488,22 @@ NFC Tag Should Be In Low Power Down
     [Documentation]    The ST25DV model sees its low-power-down input high.
     ${state}=    Execute Command    ${NFC_TAG} LowPowerDown
     Should Be Equal    ${state.strip()}    True    The NFC tag is not in low power down
+
+Make The Secure Element Stop Answering
+    [Documentation]    The STSAFE-A120 model does not acknowledge the next transfers, as after a
+    ...    bus fault: every command fails.
+    Execute Command    ${SECURE_ELEMENT} RefuseNextTransfers ${SECURE_ELEMENT_REFUSED_TRANSFERS}
+
+Make The Secure Element Answer Again
+    [Documentation]    The STSAFE-A120 model acknowledges the transfers again.
+    Execute Command    ${SECURE_ELEMENT} RefuseNextTransfers 0
+
+Update Report Should Be Clear
+    [Documentation]    The update report of MCUboot holds no report: never written, or read and
+    ...    cleared by the application.
+    ${report}=    Read Register    ${UPDATE_REPORT_REGISTER}
+    Should Be Equal As Integers    ${report}    ${UPDATE_REPORT_NONE}
+    ...    The update report of MCUboot is not cleared
 
 Secure Element Should Be Powered Off
     [Documentation]    The STSAFE-A120 model sees its supply switched off.

@@ -268,8 +268,12 @@ image of the debug and release sysbuild builds and the test images of
 tampered, unsigned, signed with an unprovisioned or a reserve key, older than the monotonic
 counter) and `system/boot/mcuboot.robot`
 (MCUboot and the application images in the primary slot, application and MCUboot updates in the
-secondary slot, and the security counter of the application: older updates and images refused,
-the counter raised once by a permanent update and not by an update on trial). `system/boot/recovery.robot` runs the same builds: the entry into the recovery
+secondary slot, the security counter of the application: older updates and images refused, the
+counter raised once by a permanent update, and by an update on trial at the boot after its
+confirmation; and the confirmation and revert of an update on trial: a healthy update confirmed and
+kept, an update failing its self-test or finding a silent secure element reverted and the revert
+reported, a programmed application failing its self-test in Error without a reboot loop).
+`system/boot/recovery.robot` runs the same builds: the entry into the recovery
 mode of MCUboot with BOOT held at reset, with and without USB power, through a bootloader request
 of the application and without a valid application, and its end on a reset or when USB power goes
 away. Renode has no USB host for serial recovery itself (see

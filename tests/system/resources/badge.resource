@@ -52,6 +52,9 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - NFC Interrupt Should Have Pulsed: number of pulses of the tag on NFC_INT
 ...                 since the badge was prepared
 ...                 - Log Should Show: a line of the debug image log, in order
+...                 - Pause The Badge At The Log Line, Resume The Badge: like Log Should Show,
+...                 and the badge stops at that line until it resumes, for a change of the test
+...                 bench at a precise step of the firmware
 ...                 - Log Line Values: the values that a regular expression captures from the next
 ...                 log line that it matches
 ...                 - Log Should Not Show: no such line within the given time
@@ -66,12 +69,16 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 mode that MCUboot reads at the next boot
 ...                 - NFC Tag Should Be In Low Power Down, Secure Element Should Be Powered Off:
 ...                 the idle state of the I2C devices
+...                 - Make The Secure Element Stop Answering, Make The Secure Element Answer
+...                 Again: the secure element does not acknowledge its transfers, or does again
 ...                 - Badge Should Be In System OFF: the firmware turned the badge off
 ...                 - Wake-Up Sources Should Be Armed For System OFF: the badge is in System OFF,
 ...                 with BOOT and NFC_INT armed to wake it
 ...                 - Flash Region Should Be Write Protected: start address and size, in bytes
 ...                 - Security Counter Should Be: the values stored in the security counter of
 ...                 MCUboot, in order: none when it was never written
+...                 - Update Report Should Be Clear: the report of MCUboot to the application holds
+...                 nothing, never written or read and cleared by the application
 Resource            ../backends/${BACKEND}/${BACKEND}.resource
 
 

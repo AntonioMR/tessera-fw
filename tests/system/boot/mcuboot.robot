@@ -13,6 +13,13 @@ counter it stores in its own flash page: an older update, and an older image in 
 every boot. It raises the stored counter when an update is installed permanently, or boots without a
 swap; not while an update is on trial. The checks read the stored counter in the flash.
 
+An update on trial is confirmed by the application once its checks pass: the self-test of Init, the
+start of every module and the self-test of the secure element. MCUboot then keeps it, and raises the
+counter at the next boot. An update that fails its checks is not confirmed: the badge reboots, and
+MCUboot goes back to the previous image and reports the revert to the application, which logs it.
+A failure is made with the hardware-revision straps of another board, or a secure element that does
+not answer, during the boot of the update only.
+
 The badge runs the merged image of the debug sysbuild build. The other images come from
 scripts/make_boot_test_images.py; each covers its whole slot, and the updates are marked for
 installation at the next boot. MCUboot verifies with the signing key of the MCUboot build. The
@@ -52,6 +59,11 @@ ${COUNTER_REFUSAL}
 ${MCUBOOT_UPDATE_FIRMWARE_VERSION}    2
 # Time for MCUboot to start the application after the refusal, if it wrongly went on
 ${NO_BOOT_TIME}             2
+# Time for the application to report a revert, if it wrongly reported it again
+${NO_REPORT_TIME}           2
+# Hardware revision of the build, and of another board: a self-test failure of the application
+${BUILD_HARDWARE_REVISION}    0
+${OTHER_HARDWARE_REVISION}    1
 # Flash layout: MCUboot slots S0 and S1, together, and the page of the security counter
 ${MCUBOOT_SLOTS_START}      0x8000
 ${MCUBOOT_SLOTS_SIZE}       0x28000
@@ -178,15 +190,79 @@ Application Without A Security Counter Is Refused
     Log Should Show    Unable to find bootable image
     Log Should Not Show    Jumping to the first image slot    ${NO_BOOT_TIME}
 
-Update On Trial Does Not Raise The Security Counter
-    [Documentation]    The counter of an update on trial is stored once the application confirms
-    ...    it: until then MCUboot can still go back to the previous image.
-    [Tags]    verifies:SW-04
+Healthy Update On Trial Is Confirmed And Kept
+    [Documentation]    The application confirms an update on trial whose checks pass. The counter
+    ...    is stored at the next boot only: until then MCUboot could still go back to the previous
+    ...    image.
+    [Tags]    verifies:FW-13    verifies:SW-04
+    Program Boot Test Image    application_update.hex
+    Power Up The Badge
+    Log Should Show    Image index: 0, Swap type: test
+    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image in test mode confirmed
+    Log Should Show    State: Init -> Run.Battery
+    Security Counter Should Be
+    Update Report Should Be Clear
+    Power Down The Badge
+    Power Up The Badge
+    Log Should Show    Image index: 0, Swap type: none
+    Log Should Show    Security counter raised to ${UPDATE_SECURITY_COUNTER}
+    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    State: Init -> Run.Battery
+    Security Counter Should Be    ${UPDATE_SECURITY_COUNTER}
+
+Failing Update On Trial Is Reverted And Reported
+    [Documentation]    An update on trial whose self-test fails is not confirmed: the badge reboots,
+    ...    MCUboot goes back to the previous image and reports the revert, which the application
+    ...    logs once. The counter stays. The straps of another board fail the self-test of the
+    ...    update; the right straps are back before the previous image starts.
+    [Tags]    verifies:FW-13    verifies:SW-04    virtual-only
+    Set Hardware Revision Straps    ${OTHER_HARDWARE_REVISION}
     Program Boot Test Image    application_update.hex
     Power Up The Badge
     Log Should Show    Image version: ${UPDATE_VERSION}
+    Pause The Badge At The Log Line    State: Init -> Revert
+    Set Hardware Revision Straps    ${BUILD_HARDWARE_REVISION}
+    Resume The Badge
+    Log Should Show    Image index: 0, Swap type: revert
+    Log Should Show    Revert reported to the application
+    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    Update ${UPDATE_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
+    Update Report Should Be Clear
     Security Counter Should Be
+    Power Down The Badge
+    Power Up The Badge
+    Log Should Show    Image index: 0, Swap type: none
+    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Not Show    reverted by the bootloader    ${NO_REPORT_TIME}
+
+Update On Trial Is Reverted When The Secure Element Does Not Answer
+    [Documentation]    The crypto service checks that the secure element answers before the
+    ...    application confirms an update on trial. The secure element is silent during the boot
+    ...    of the update only.
+    [Tags]    verifies:FW-13    virtual-only
+    Program Boot Test Image    application_update.hex
+    Make The Secure Element Stop Answering
+    Power Up The Badge
+    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Secure element did not answer the self-test
+    Pause The Badge At The Log Line    State: Init -> Revert
+    Make The Secure Element Answer Again
+    Resume The Badge
+    Log Should Show    Image index: 0, Swap type: revert
+    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    Update ${UPDATE_VERSION}+0 reverted by the bootloader
+    Log Should Show    State: Init -> Run.Battery
+
+Programmed Application Failing Its Self-Test Goes To Error
+    [Documentation]    An application programmed in the primary slot, not installed as an update,
+    ...    is confirmed: a failed self-test leads it to Error, and the badge does not reboot.
+    [Tags]    verifies:FW-13    verifies:FW-14    virtual-only
+    Set Hardware Revision Straps    ${OTHER_HARDWARE_REVISION}
+    Power Up The Badge
+    Log Should Show    State: Init -> Error
+    Log Should Not Show    Jumping to the first image slot    ${NO_BOOT_TIME}
 
 MCUboot Write-Protects The Security Counter Before An Update On Trial Starts
     [Documentation]    The application cannot lower the counter, even before it confirms its
