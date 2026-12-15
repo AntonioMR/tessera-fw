@@ -144,6 +144,11 @@ The system tests press BOOT with the keywords `Press Button`, `Hold Button` and 
 times of the presses (`emulation RunFor`), so that a gesture has the same timing in virtual time
 whatever the speed of the host. Before a press they prime the button: see the GPIOTE row of §6.
 
+`Pause The Badge At The Log Line` waits for a log line with `Wait For Line On Uart` and
+`pauseEmulation=True`: the machine stops at that line, before the firmware goes on, and the test
+changes an input, such as the hardware-revision straps, at a precise step. `Resume The Badge`
+starts the emulation again.
+
 Board macros (`runMacro $<name>`):
 
 | Macro | Effect |
@@ -205,7 +210,7 @@ other offset to the clock model.
 | `USBDETECTED`, `USBREMOVED`, `USBPWRRDY` events | Raised when VBUS changes. `USBPWRRDY` follows `USBDETECTED` immediately. A reset with VBUS connected raises `USBDETECTED` and `USBPWRRDY` again, as on the SoC, so the firmware sees a cable that was plugged in before it started: Renode also resets the machine when the emulation starts |
 | `INTENSET`, `INTENCLR` | Shared with CLOCK: the POWER bits are kept here, the CLOCK bits are forwarded |
 | `POWER_CLOCK` interrupt | Pended on the NVIC when an event is raised and enabled |
-| `GPREGRET`, `GPREGRET2` | Kept across system resets, as on the SoC. The boot mode (`zephyr,boot-mode`) uses `GPREGRET`, devicetree node `gpregret1` |
+| `GPREGRET`, `GPREGRET2` | Kept across system resets, as on the SoC. The boot mode (`zephyr,boot-mode`) uses `GPREGRET`, devicetree node `gpregret1`; the update report of MCUboot uses `GPREGRET2`, node `update_report`. `Power Down The Badge` resets the machine and keeps them, where a power-on reset of the SoC clears them |
 | Other POWER registers | Plain storage: read back what was written, no effect |
 
 VBUS is controlled with `sysbus.power ControlWrite 0 <1|0>`, which `board_input "vbus"` calls.
@@ -338,7 +343,10 @@ or use symmetric keys, and where the board has no host keys. The device vectors 
 | Reset of the nRF52840 | The pins are released: the supply goes off and RESET low. The data zones are kept |
 
 The subset, the differences from the emulator and the monitor interface are in its fidelity
-sheet, `renode/models/stsafe_a120/README.md`.
+sheet, `renode/models/stsafe_a120/README.md`. `RefuseNextTransfers` makes the model stop
+acknowledging, as after a bus fault: the keywords `Make The Secure Element Stop Answering` and
+`Make The Secure Element Answer Again` use it to fail the self-test of an update on trial
+(`tests/system/boot/mcuboot.robot`).
 
 ### 5.10 UARTE (`nrf52840_uarte/`, C#)
 

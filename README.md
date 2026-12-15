@@ -148,6 +148,17 @@ nets must update the table and the board devicetree
   confirmed or installed permanently, or when an image boots without a swap; a
   boot of the same version writes nothing. MCUboot write-protects the page
   before it starts the application (`drivers/flash_write_protect`).
+- **Image confirmation and revert:** an update installed by a swap boots in
+  test mode. The application confirms it (`boot_write_img_confirmed()`) once
+  its checks pass: the self-test of Init, the start of every module and the
+  self-test of the services that have one (the crypto service sends the
+  secure element an Echo). Otherwise the device reboots and MCUboot goes back
+  to the previous image. MCUboot records the revert in a byte of retained
+  memory (`lib/bootloader/update_report`, GPREGRET2), which the application
+  logs and publishes at its next start-up. A hang or a crash during the boot
+  of an update reverts it only once a watchdog or a fault handler resets the
+  device; a revert that MCUboot resumes after a reset during the swap is not
+  reported.
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads
