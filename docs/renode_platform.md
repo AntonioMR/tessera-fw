@@ -19,7 +19,7 @@ does not model.
 
 | File | Contents |
 |------|----------|
-| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the USBD model, the TWIM models in place of the TWI ones, the flash split at the settings partition, the LEDs and the board inputs |
+| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the USBD model, the TWIM models in place of the TWI ones, the UARTE models in place of the UART ones, the flash split at the settings partition, the LEDs and the board inputs |
 | `renode/tessera_boot_chain.repl` | `tessera.repl` with the flash also split at the b0 provision data page |
 | `renode/tessera_platform.resc` | Compiles the C# peripheral models, creates the machine, adds the Python peripheral models and the FICR values, loads the flash state and defines the board macros. Included by the image scripts |
 | `renode/tessera_application.resc` | Programs an application built without bootloaders (`--no-sysbuild`) |
@@ -28,6 +28,7 @@ does not model.
 | `renode/models/nrf52840_nvmc.py` | NVMC peripheral model (page erase) |
 | `renode/models/nrf52840_flash_nor.py` | Flash model of the data partitions: a write only clears bits |
 | `renode/models/nrf52840_twim/` | TWIM model (C#): the I2C master with EasyDMA, and its fidelity sheet (`README.md`) |
+| `renode/models/nrf52840_uarte/` | UARTE model (C#): Renode's UART model with the reception into a full buffer corrected, and its fidelity sheet (`README.md`) |
 | `renode/models/st25dv/` | ST25DV model (C#): the NFC tag on the I2C bus A, and its fidelity sheet (`README.md`) |
 | `renode/models/stsafe_a120/` | STSAFE-A120 model (C#): the secure element on the I2C bus B, and its fidelity sheet (`README.md`) |
 | `renode/flash_state.py` | Monitor commands that keep the flash and the UICR in files, and erase flash pages |
@@ -57,7 +58,7 @@ renode renode/tessera_application.resc
 ```
 
 Then type `start` in the monitor. The UART analyzer window shows the console. Without a display,
-add `--disable-xwt --console` and read the UART with `sysbus.uart0 CreateFileBackend @<file>`.
+add `--disable-xwt --console` and read the UART with `sysbus.uarte0 CreateFileBackend @<file>`.
 
 The signed boot chain, from a sysbuild build:
 
@@ -110,7 +111,7 @@ must be applied to `renode/tessera.repl` and to the pin variables of
 | CHG_PG | P0.13 | `sysbus.gpio0.charger_power_good`, low when power is good; the firmware reads it at start-up and samples it while VBUS is present | `board_input "charger_power_good"`, `usb_connect` |
 | HW_VER_0, HW_VER_1, HW_VER_2 | P0.29, P0.28, P0.30 | `sysbus.gpio0.hardware_version_0` … `_2`, low by default (revision 0) | `board_input "hardware_version_<n>"` |
 | VBUS | — | POWER model | `board_input "vbus"` |
-| Debug UART | P0.22 TX, P0.20 RX | `sysbus.uart0` | Firmware, monitor |
+| Debug UART | P0.22 TX, P0.20 RX | `sysbus.uarte0` | Firmware, monitor |
 | NFC_LOW_PWR (ST25DV LPD) | P0.15 | `sysbus.twim0.st25dv` reads it: low power down while high | Firmware |
 | NFC_INT (ST25DV GPO) | P0.31 | Driven by `sysbus.twim0.st25dv`, active high pulses | NFC reader keywords (§5.8) |
 | SEC_PW_CTRL (STSAFE-A120 supply switch) | P0.17 | `sysbus.twim1.stsafe` reads it: supply on while low, off while undriven (gate pull-up) | Firmware |
@@ -184,7 +185,7 @@ badge does after its first programming. The boot banner therefore appears after 
 Renode's nRF52840 platform models the CPU, RAM, flash, UARTE, the legacy TWI (without EasyDMA),
 SPI, GPIO, GPIOTE, RTC, TIMER, WDT, RADIO, ECB, RNG, PPI, EGU, I2S and PDM. The Tessera platform
 adds the models below, some FICR values (§5.5) and Renode's own USBD model, which its nRF52840
-platform leaves out (§5.6).
+platform leaves out (§5.6), and corrects the reception of the UARTE model (§5.10).
 
 ### 5.1 UICR
 
@@ -339,6 +340,25 @@ or use symmetric keys, and where the board has no host keys. The device vectors 
 The subset, the differences from the emulator and the monitor interface are in its fidelity
 sheet, `renode/models/stsafe_a120/README.md`.
 
+### 5.10 UARTE (`nrf52840_uarte/`, C#)
+
+Renode's UART model in EasyDMA mode writes a byte that arrives while the receive buffer is full
+past the buffer, and the next `STARTRX` loses it. The interrupt-driven Zephyr driver receives byte
+by byte, clearing `EVENTS_ENDRX` before it triggers `STARTRX`: a byte from the host that arrives
+between the two was lost, now and then, and an smpmgr request to the serial recovery test build
+of MCUboot got no answer. The model of `models/nrf52840_uarte/` derives from Renode's and keeps
+such a byte in the receive FIFO until the next `STARTRX`, as on the chip. A platform description
+cannot change the type of a peripheral that the Renode platform declares: `tessera.repl` moves
+`uart0` and `uart1` to free addresses and registers the model in their place.
+
+| Peripheral | Address, IRQ | Use |
+|------------|--------------|-----|
+| `uarte0` | `0x40002000`, 2 | Debug UART: console of the firmware, terminal tester of the tests |
+| `uarte1` | `0x40028000`, 40 | Serial recovery of the MCUboot test build, bridged to a host pseudo-terminal |
+
+The rest of the behaviour, the deviations and the monitor counter `BytesKeptBeforeStartRx` are
+in the fidelity sheet, `renode/models/nrf52840_uarte/README.md`.
+
 ## 6. Gaps and workarounds
 
 | Feature | Renode 1.17 | Workaround | Effect on the tests |
@@ -363,6 +383,7 @@ sheet, `renode/models/stsafe_a120/README.md`.
 | FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | Flash geometry and part information set (§5.5) | Code that reads other FICR values (device ID, variant) sees zeros |
 | Clock, RTC overflow | Some writes logged as unhandled (`TRACECONFIG`, RTC `OVRFLW`) | None | No effect seen on the application |
 | Timing | Instruction-accurate, not cycle-accurate. Virtual time advances with the emulation | None | Timing tests use virtual time and generous margins; real timing is measured on hardware |
+| UART reception (EasyDMA) | A byte that arrives with the receive buffer full and `EVENTS_ENDRX` already cleared is written past the buffer, `RXD.AMOUNT` exceeds `RXD.MAXCNT` and the next `STARTRX` loses it. The interrupt-driven Zephyr driver clears ENDRX, then triggers `STARTRX`, for every byte | UARTE model (§5.10) | None. Before the model, a byte from the host could fall between the two writes: MCUboot dropped the request without an answer and an smpmgr upload of `serial_recovery.robot` timed out, a few times in CI. The platform self-test replays the sequence of the driver |
 | UART interrupt enables | The UARTE model defers a write to `INTENSET` to the next synchronisation point of the machine. A machine paused between the write and that point, then reset, enables the interrupt on the next firmware: b0 then loops in the UARTE interrupt, whose `TXSTOPPED` and `ENDTX` events it does not handle, and prints nothing | `Power Down The Badge` runs the machine for one quantum (100 µs) after the pause and before the reset, so the deferred actions act on the firmware that asked for them. A shorter run overflows in Renode 1.17 when the pause falls inside a quantum | None with the keyword. A test that resets a running machine another way must do the same. Found when the application printed more at start-up (I2C device models): the boot chain test that powers down right after the application starts |
 
 The signed boot chain (b0, MCUboot, application) runs on Renode with the workarounds above: the
@@ -389,5 +410,10 @@ update:
    `models/nrf52840_twim/` (§5.7). The platform self-test checks the address NACK of the model.
    The C# models are compiled against the new Renode at the first run: a changed framework API
    shows there.
-5. Run the platform self-test, the boot chain suite and the USB power suite (§2).
-6. Review the gaps of §6.
+5. Check whether `NRF52840_UART` now compares `RXD.AMOUNT` with `RXD.MAXCNT` before a DMA
+   transfer: run the UARTE test of the platform self-test with `uarte0` and `uarte1` declared as
+   `UART.NRF52840_UART` in `tessera.repl`. If it passes, Renode's model is enough: remove
+   `models/nrf52840_uarte/` (§5.10). The model derives from `NRF52840_UART` and reads its
+   registers: a changed register map shows in the same test.
+6. Run the platform self-test, the boot chain suite and the USB power suite (§2).
+7. Review the gaps of §6.

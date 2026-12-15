@@ -7,9 +7,9 @@
 // Gaps and workarounds: docs/renode_platform.md.
 //
 // Load it with tessera_platform.resc, which first compiles the C# models of models/ that this
-// description uses (TWIM), and then adds the Python models of the NVMC (0x4001E000) and POWER
-// (0x40000000) peripherals and of the data partitions of the flash: a platform description
-// cannot locate their scripts relative to this directory.
+// description uses (TWIM, UARTE, ST25DV, STSAFE-A120), and then adds the Python models of the
+// NVMC (0x4001E000) and POWER (0x40000000) peripherals and of the data partitions of the flash: a
+// platform description cannot locate their scripts relative to this directory.
 
 using "platforms/cpus/nrf52840.repl"
 
@@ -61,6 +61,22 @@ twim0: I2C.NRF52840_TWIM @ sysbus 0x40003000
 
 twim1: I2C.NRF52840_TWIM @ sysbus 0x40004000
     -> nvic@4
+
+// UARTs: the UARTE (EasyDMA) model of models/nrf52840_uarte/, which keeps the bytes that arrive
+// while the receive buffer is full until the next STARTRX. Renode's uart0 and uart1 write such a
+// byte past the buffer and lose it: they move to free addresses and stay unused. uarte0 is the
+// debug UART; uarte1 serves serial recovery in a test build of MCUboot.
+uart0: @ sysbus 0x4F005000
+
+uart1: @ sysbus 0x4F006000
+
+uarte0: UART.NRF52840_UARTE @ sysbus 0x40002000
+    easyDMA: true
+    -> nvic@2
+
+uarte1: UART.NRF52840_UARTE @ sysbus 0x40028000
+    easyDMA: true
+    -> nvic@40
 
 // ── Board devices ─────────────────────────────────────────────────────────────────────────────
 

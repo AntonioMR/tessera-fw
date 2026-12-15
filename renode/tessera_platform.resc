@@ -25,6 +25,7 @@ include $ORIGIN/board_inputs.py
 # C# models used by the platform description: compiled before it is loaded, so that it can name
 # their types. Renode keeps the compiled assembly: including them again costs nothing.
 include $ORIGIN/models/nrf52840_twim/NRF52840_TWIM.cs
+include $ORIGIN/models/nrf52840_uarte/NRF52840_UARTE.cs
 include $ORIGIN/models/st25dv/ST25DV.cs
 include $ORIGIN/models/stsafe_a120/STSAFE_A120.cs
 
@@ -47,7 +48,7 @@ sysbus Tag <0x10000100, 0x10000103> "INFO.PART" 0x52840
 sysbus Tag <0x1000010C, 0x1000010F> "INFO.RAM" 0x100
 sysbus Tag <0x10000110, 0x10000113> "INFO.FLASH" 0x400
 
-showAnalyzer sysbus.uart0
+showAnalyzer sysbus.uarte0
 
 flash_state_load $state_directory
 

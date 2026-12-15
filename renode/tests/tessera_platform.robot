@@ -86,6 +86,13 @@ ${TWIM_SHORT_LASTTX_STOP}   0x200
 ${TWIM_INT_STOPPED_ERROR}   0x202
 ${TWIM_ERRORSRC_ANACK}      2
 ${TWIM1_IRQ}                4
+${UARTE1_TASKS_STARTRX}     0x40028000
+${UARTE1_EVENTS_ENDRX}      0x40028110
+${UARTE1_ENABLE}            0x40028500
+${UARTE1_RXD_PTR}           0x40028534
+${UARTE1_RXD_MAXCNT}        0x40028538
+${UARTE1_RXD_AMOUNT}        0x4002853C
+${UARTE_ENABLED}            8
 ${RAM_BUFFER}               0x20000000
 ${RAM_RECEIVE_BUFFER}       0x20000100
 # I2C address with no device on either bus
@@ -300,6 +307,35 @@ STSAFE-A120 Follows Its Supply Switch And Reset Lines
     ${violations}=    Execute Command    sysbus.twim1.stsafe Violations
     Should Be Equal As Integers    ${violations.strip()}    0
 
+UARTE Keeps A Byte That Arrives Before The Next Reception
+    [Documentation]    The Zephyr driver receives byte by byte: at ENDRX it clears the event,
+    ...    then triggers STARTRX. A byte that arrives between the two waits in the receive FIFO
+    ...    and goes into the next buffer, as on the chip. Renode's own model writes it past the
+    ...    buffer, and STARTRX loses it.
+    Create Tessera Machine
+    Halt The Firmware
+    Execute Command    sysbus WriteDoubleWord ${RAM_RECEIVE_BUFFER} 0
+    Execute Command    sysbus WriteDoubleWord ${UARTE1_ENABLE} ${UARTE_ENABLED}
+    Execute Command    sysbus WriteDoubleWord ${UARTE1_RXD_PTR} ${RAM_RECEIVE_BUFFER}
+    Execute Command    sysbus WriteDoubleWord ${UARTE1_RXD_MAXCNT} 1
+    Execute Command    sysbus WriteDoubleWord ${UARTE1_TASKS_STARTRX} 1
+    Execute Command    sysbus.uarte1 WriteChar 0x41
+    Register Should Be    ${UARTE1_EVENTS_ENDRX}    1
+    Register Should Be    ${UARTE1_RXD_AMOUNT}    1
+    Register Should Be    ${RAM_RECEIVE_BUFFER}    0x41
+    Execute Command    sysbus WriteDoubleWord ${UARTE1_EVENTS_ENDRX} 0
+    Execute Command    sysbus.uarte1 WriteChar 0x42
+    # Nothing written past the 1-byte buffer
+    Register Should Be    ${RAM_RECEIVE_BUFFER}    0x41
+    Register Should Be    ${UARTE1_RXD_AMOUNT}    1
+    Register Should Be    ${UARTE1_EVENTS_ENDRX}    0
+    ${kept}=    Execute Command    sysbus.uarte1 BytesKeptBeforeStartRx
+    Should Be Equal As Integers    ${kept.strip()}    1
+    Execute Command    sysbus WriteDoubleWord ${UARTE1_TASKS_STARTRX} 1
+    Register Should Be    ${RAM_RECEIVE_BUFFER}    0x42
+    Register Should Be    ${UARTE1_RXD_AMOUNT}    1
+    Register Should Be    ${UARTE1_EVENTS_ENDRX}    1
+
 General Purpose Retention Register Survives A Reset
     Create Tessera Machine
     Execute Command    sysbus WriteDoubleWord ${POWER_GPREGRET} 0x5A
@@ -357,7 +393,7 @@ Create Tessera Machine
     Execute Command    $bin=@${APPLICATION_ELF}
     Execute Command    $state_directory=@${state_directory}
     Execute Command    include @${CURDIR}/../tessera_application.resc
-    Create Terminal Tester    sysbus.uart0
+    Create Terminal Tester    sysbus.uarte0
 
 Run Emulation Briefly
     [Documentation]    Input changes from the monitor take effect at the next synchronisation

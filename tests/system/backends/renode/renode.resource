@@ -50,9 +50,8 @@ ${MCUBOOT_SLOTS_END}            0x30000
 # Serial recovery of the serial recovery build: on uart1, bridged to this pseudo-terminal of the
 # host. smpmgr waits for each response for the transport timeout, in seconds, and splits each
 # request into at most this many lines of 128 bytes (BOOT_MAX_LINE_INPUT_LEN). MCUboot has 8 line
-# buffers (BOOT_LINE_BUFS) but keeps the one of the last line of a request while it handles it: a
-# request of 8 lines that arrives at once loses its last line, and gets no response. 4 lines
-# leave a margin.
+# buffers (BOOT_LINE_BUFS) and frees the one of a line only when it reads the next line: 4 lines
+# per request leave a margin.
 ${SERIAL_RECOVERY_PORT}         ${TEMPDIR}/tessera-serial-recovery
 ${SMPMGR_TRANSPORT_TIMEOUT}     60
 ${SERIAL_RECOVERY_LINE_BUFFERS}    4
@@ -120,7 +119,7 @@ Prepare The Badge
     Create The Machine With An Erased Flash State
     Execute Command    $bin=@${APPLICATION_ELF}
     Execute Command    include @${RENODE_PLATFORM}/tessera_application.resc
-    Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+    Create Terminal Tester    sysbus.uarte0    timeout=${LOG_TIMEOUT}
 
 Prepare The Badge With The Boot Chain
     [Documentation]    Creates the machine with the merged image of the build programmed (b0,
@@ -133,7 +132,7 @@ Prepare The Badge With The Boot Chain
     Create The Machine With An Erased Flash State
     Execute Command    $hex=@${build}/${MERGED_HEX}
     Execute Command    include @${RENODE_PLATFORM}/tessera_boot_chain.resc
-    Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+    Create Terminal Tester    sysbus.uarte0    timeout=${LOG_TIMEOUT}
 
 Prepare The Badge For Serial Recovery
     [Documentation]    Like Prepare The Badge With The Boot Chain, with the serial recovery build:
@@ -146,8 +145,8 @@ Prepare The Badge For Serial Recovery
     Execute Command    include @${RENODE_PLATFORM}/tessera_boot_chain.resc
     Execute Command
     ...    emulation CreateUartPtyTerminal "serial_recovery" "${SERIAL_RECOVERY_PORT}" true
-    Execute Command    connector Connect sysbus.uart1 serial_recovery
-    Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+    Execute Command    connector Connect sysbus.uarte1 serial_recovery
+    Create Terminal Tester    sysbus.uarte0    timeout=${LOG_TIMEOUT}
 
 Send To Serial Recovery
     [Documentation]    Runs an smpmgr command against serial recovery, while the badge runs, and
@@ -181,7 +180,7 @@ Prepare The Badge With A Test Image
     Create The Machine With An Erased Flash State
     Execute Command    $bin=@${image}
     Execute Command    include @${RENODE_PLATFORM}/tessera_application.resc
-    Create Terminal Tester    sysbus.uart0    timeout=${LOG_TIMEOUT}
+    Create Terminal Tester    sysbus.uarte0    timeout=${LOG_TIMEOUT}
 
 Create The Machine With An Erased Flash State
     Set Test Variable    ${BADGE_POWERED}    ${False}
