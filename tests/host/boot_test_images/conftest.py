@@ -13,6 +13,10 @@ SCRIPTS_DIRECTORY = REPOSITORY_ROOT / "scripts"
 SCRIPT_PATH = SCRIPTS_DIRECTORY / "make_boot_test_images.py"
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "verifies(*identifiers): requirements verified by the test")
+
+
 @pytest.fixture(scope="session")
 def boot_images():
     """The boot test image script, imported as a module (it imports report_footprint)."""

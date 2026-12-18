@@ -86,11 +86,13 @@ ${ACL_REGION_STRIDE}            0x10
 ${ACL_REGION_COUNT}             8
 ${ACL_PERMISSION_WRITE_DISABLE}    0x2
 
-# Security counter of the application, kept by MCUboot (lib/bootloader/security_counter): slots of
-# 8 bytes from the start of its flash page, each the value then its complement
+# Monotonic stores of MCUboot (lib/bootloader/monotonic_store): slots of 8 bytes from the start of
+# their flash page, each the value then its complement. The security counter of the application
+# (lib/bootloader/security_counter) and the first valid key of MCUboot (lib/bootloader/key_revocation)
 ${SECURITY_COUNTER_START}       0xFF000
-${SECURITY_COUNTER_SLOT_SIZE}   8
-${SECURITY_COUNTER_COMPLEMENT_OFFSET}    4
+${KEY_REVOCATION_START}         0xFE000
+${MONOTONIC_STORE_SLOT_SIZE}    8
+${MONOTONIC_STORE_COMPLEMENT_OFFSET}    4
 ${ERASED_WORD}                  0xFFFFFFFF
 
 # ST25DV model (renode/models/st25dv/), monitor path
@@ -552,27 +554,39 @@ Flash Region Should Be Write Protected
     Fail    No ACL region covers ${size} bytes at ${start}
 
 Security Counter Should Be
-    [Documentation]    Checks the slots of the security counter: one written slot per value, in
-    ...    order, each with the value and its complement, then an erased slot. Without a value,
-    ...    the first slot is erased: the counter was never written.
+    [Documentation]    Checks the slots of the security counter: the values stored, in order. Without
+    ...    a value, the counter was never written.
     [Arguments]    @{values}
+    Monotonic Store Should Hold    ${SECURITY_COUNTER_START}    security counter    @{values}
+
+Key Revocation Should Be
+    [Documentation]    Checks the slots of the first valid key of MCUboot: the index stored by each
+    ...    revocation, in order. Without a value, no key was revoked.
+    [Arguments]    @{values}
+    Monotonic Store Should Hold    ${KEY_REVOCATION_START}    key revocation    @{values}
+
+Monotonic Store Should Hold
+    [Documentation]    Checks the slots of a monotonic store of MCUboot: one written slot per value,
+    ...    in order, each with the value and its complement, then an erased slot. Without a value,
+    ...    the first slot is erased: the store was never written.
+    [Arguments]    ${store_start}    ${store_name}    @{values}
     FOR    ${slot}    ${value}    IN ENUMERATE    @{values}
-        ${start}=    Evaluate    ${SECURITY_COUNTER_START} + ${slot} * ${SECURITY_COUNTER_SLOT_SIZE}
+        ${start}=    Evaluate    ${store_start} + ${slot} * ${MONOTONIC_STORE_SLOT_SIZE}
         ${stored}=    Read Register    ${start}
-        ${complement}=    Read Register    ${start} + ${SECURITY_COUNTER_COMPLEMENT_OFFSET}
-        Should Be Equal As Integers    ${stored}    ${value}    slot ${slot} of the security counter
+        ${complement}=    Read Register    ${start} + ${MONOTONIC_STORE_COMPLEMENT_OFFSET}
+        Should Be Equal As Integers    ${stored}    ${value}    slot ${slot} of the ${store_name}
         ${expected_complement}=    Evaluate    ${value} ^ ${ERASED_WORD}
         Should Be Equal As Integers    ${complement}    ${expected_complement}
-        ...    complement of slot ${slot} of the security counter
+        ...    complement of slot ${slot} of the ${store_name}
     END
     ${count}=    Get Length    ${values}
-    ${start}=    Evaluate    ${SECURITY_COUNTER_START} + ${count} * ${SECURITY_COUNTER_SLOT_SIZE}
+    ${start}=    Evaluate    ${store_start} + ${count} * ${MONOTONIC_STORE_SLOT_SIZE}
     ${first_word}=    Read Register    ${start}
-    ${second_word}=    Read Register    ${start} + ${SECURITY_COUNTER_COMPLEMENT_OFFSET}
+    ${second_word}=    Read Register    ${start} + ${MONOTONIC_STORE_COMPLEMENT_OFFSET}
     Should Be Equal As Integers    ${first_word}    ${ERASED_WORD}
-    ...    slot ${count} of the security counter is written
+    ...    slot ${count} of the ${store_name} is written
     Should Be Equal As Integers    ${second_word}    ${ERASED_WORD}
-    ...    slot ${count} of the security counter is written
+    ...    slot ${count} of the ${store_name} is written
 
 Read Register
     [Arguments]    ${address_expression}

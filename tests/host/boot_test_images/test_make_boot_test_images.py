@@ -5,6 +5,7 @@
 """Tests of scripts/make_boot_test_images.py (the parts that do not run the SDK signing tools)."""
 
 import struct
+from pathlib import Path
 
 import pytest
 
@@ -242,3 +243,31 @@ def test_relocated_image_starts_at_the_address(boot_images):
     image = boot_images.relocated(b"\x01\x02\x03", 0x94000)
     assert (image.minaddr(), image.maxaddr()) == (0x94000, 0x94002)
     assert image.tobinstr() == b"\x01\x02\x03"
+
+
+def public_key_of(path):
+    """The public key of a PEM key file, private or public, in DER form."""
+    from cryptography.hazmat.primitives import serialization
+
+    data = path.read_bytes()
+    if b"PRIVATE KEY" in data:
+        key = serialization.load_pem_private_key(data, password=None).public_key()
+    else:
+        key = serialization.load_pem_public_key(data)
+    return key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+
+
+@pytest.mark.verifies("FW-24")
+def test_mcuboot_reserve_keys_follow_the_signing_key_in_the_verification_keys(boot_images):
+    # The reserve-key images are signed with the keys at index 1 and 2 of MCUboot
+    # (SB_CONFIG_TESSERA_MCUBOOT_VERIFICATION_KEY_FILES of app/sysbuild.conf)
+    root = boot_images.REPOSITORY_ROOT
+    configuration = (root / "app" / "sysbuild.conf").read_text(encoding="utf-8")
+    setting = "SB_CONFIG_TESSERA_MCUBOOT_VERIFICATION_KEY_FILES="
+    line = next(line for line in configuration.splitlines() if line.startswith(setting))
+    value = line[len(setting) :].strip('"').replace("${ZEPHYR_TESSERA_MODULE_DIR}", str(root))
+    verification_keys = [public_key_of(Path(path)) for path in value.split(",")]
+    reserve_keys = [public_key_of(path) for path in boot_images.MCUBOOT_RESERVE_KEYS]
+    assert verification_keys[1:] == reserve_keys

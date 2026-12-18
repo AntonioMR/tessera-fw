@@ -77,6 +77,8 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Flash Region Should Be Write Protected: start address and size, in bytes
 ...                 - Security Counter Should Be: the values stored in the security counter of
 ...                 MCUboot, in order: none when it was never written
+...                 - Key Revocation Should Be: the index of the first valid key stored by each
+...                 key revocation of MCUboot, in order: none when no key was revoked
 ...                 - Update Report Should Be Clear: the report of MCUboot to the application holds
 ...                 nothing, never written or read and cleared by the application
 Resource            ../backends/${BACKEND}/${BACKEND}.resource

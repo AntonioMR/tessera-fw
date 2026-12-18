@@ -20,6 +20,12 @@ MCUboot goes back to the previous image and reports the revert to the applicatio
 A failure is made with the hardware-revision straps of another board, or a secure element that does
 not answer, during the boot of the update only.
 
+MCUboot verifies the application with three keys: the signing key and two reserve keys. An
+application verified with a reserve key revokes every key before it, permanently, at its first boot
+without an update operation: an update on trial revokes nothing until it is confirmed, a reverted
+one nothing. MCUboot then refuses any image signed with a revoked key. The checks read the index of
+the first valid key that MCUboot stores in its own flash page.
+
 The badge runs the merged image of the debug sysbuild build. The other images come from
 scripts/make_boot_test_images.py; each covers its whole slot, and the updates are marked for
 installation at the next boot. MCUboot verifies with the signing key of the MCUboot build. The
@@ -69,6 +75,13 @@ ${MCUBOOT_SLOTS_START}      0x8000
 ${MCUBOOT_SLOTS_SIZE}       0x28000
 ${SECURITY_COUNTER_PAGE_START}    0xFF000
 ${SECURITY_COUNTER_PAGE_SIZE}     0x1000
+# Flash page of the first valid key of MCUboot
+${KEY_REVOCATION_PAGE_START}      0xFE000
+${KEY_REVOCATION_PAGE_SIZE}       0x1000
+# Indices of the verification keys of MCUboot: the signing key, then the reserve keys
+${SIGNING_KEY}                    0
+${FIRST_RESERVE_KEY}              1
+${SECOND_RESERVE_KEY}             2
 
 
 *** Test Cases ***
@@ -275,8 +288,107 @@ MCUboot Write-Protects The Security Counter Before An Update On Trial Starts
     Flash Region Should Be Write Protected
     ...    ${SECURITY_COUNTER_PAGE_START}    ${SECURITY_COUNTER_PAGE_SIZE}
 
+Application Signed With A Reserve Key Revokes The Signing Key
+    [Documentation]    The first boot of the application stores the first reserve key as the first
+    ...    valid key. The next boot writes nothing.
+    [Tags]    verifies:FW-24
+    Install The Application Signed With The First Reserve Key
+    Power Up The Badge
+    Log Should Show    State: Init -> Run.Battery
+    Key Revocation Should Be    ${FIRST_RESERVE_KEY}
+
+Image Signed With A Revoked Key Is Refused
+    [Documentation]    Once the signing key is revoked, the application of the build, signed with it,
+    ...    is refused in the primary slot.
+    [Tags]    verifies:FW-24
+    Install The Application Signed With The First Reserve Key
+    Program Boot Test Image    application_older.hex
+    Power Up The Badge
+    Log Should Show    Key ${SIGNING_KEY} is revoked
+    Log Should Show    Unable to find bootable image
+    Log Should Not Show    Jumping to the first image slot    ${NO_BOOT_TIME}
+
+Update Signed With A Revoked Key Is Refused
+    [Documentation]    Once the signing key is revoked, an update signed with it is refused and
+    ...    erased; the installed application starts.
+    [Tags]    verifies:FW-24
+    Install The Application Signed With The First Reserve Key
+    Program Boot Test Image    application_update.hex
+    Power Up The Badge
+    Log Should Show    Key ${SIGNING_KEY} is revoked
+    Log Should Show    Image in the secondary slot is not valid!
+    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    State: Init -> Run.Battery
+
+Update Signed With A Reserve Key Revokes The Signing Key Once Confirmed
+    [Documentation]    The boot of the update on trial revokes nothing. The application confirms it,
+    ...    and the next boot, without an update operation, revokes the signing key.
+    [Tags]    verifies:FW-24    verifies:FW-13
+    Program Boot Test Image    application_update_reserve_key_1.hex
+    Power Up The Badge
+    Log Should Show    Image index: 0, Swap type: test
+    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image in test mode confirmed
+    Log Should Show    State: Init -> Run.Battery
+    Key Revocation Should Be
+    Power Down The Badge
+    Power Up The Badge
+    Log Should Show    Image index: 0, Swap type: none
+    Log Should Show    Keys before key ${FIRST_RESERVE_KEY} revoked
+    Log Should Show    State: Init -> Run.Battery
+    Key Revocation Should Be    ${FIRST_RESERVE_KEY}
+
+Failing Update Signed With A Reserve Key Is Reverted Without A Revocation
+    [Documentation]    An update on trial signed with a reserve key that fails its self-test is
+    ...    reverted: the signing key stays valid, at the revert and at the next boot.
+    [Tags]    verifies:FW-24    verifies:FW-13    virtual-only
+    Set Hardware Revision Straps    ${OTHER_HARDWARE_REVISION}
+    Program Boot Test Image    application_update_reserve_key_1.hex
+    Power Up The Badge
+    Log Should Show    Image version: ${UPDATE_VERSION}
+    Pause The Badge At The Log Line    State: Init -> Revert
+    Set Hardware Revision Straps    ${BUILD_HARDWARE_REVISION}
+    Resume The Badge
+    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    State: Init -> Run.Battery
+    Key Revocation Should Be
+    Power Down The Badge
+    Power Up The Badge
+    Log Should Show    Image index: 0, Swap type: none
+    Log Should Show    State: Init -> Run.Battery
+    Key Revocation Should Be
+
+Second Reserve Key Revokes The First Reserve Key
+    [Documentation]    After the first reserve key, an application signed with the second one
+    ...    revokes it too: each revocation takes the next slot of the page.
+    [Tags]    verifies:FW-24
+    Install The Application Signed With The First Reserve Key
+    Program Boot Test Image    application_reserve_key_2.hex
+    Power Up The Badge
+    Log Should Show    Keys before key ${SECOND_RESERVE_KEY} revoked
+    Log Should Show    State: Init -> Run.Battery
+    Key Revocation Should Be    ${FIRST_RESERVE_KEY}    ${SECOND_RESERVE_KEY}
+
+MCUboot Write-Protects The Key Revocation Page Before The Application Starts
+    [Documentation]    The application cannot make a revoked key valid again. On Renode the
+    ...    protection is configured but not enforced: enforcement is verified on hardware.
+    [Tags]    verifies:FW-24    virtual-only
+    Power Up The Badge
+    Log Should Show    State: Init -> Run.Battery
+    Flash Region Should Be Write Protected
+    ...    ${KEY_REVOCATION_PAGE_START}    ${KEY_REVOCATION_PAGE_SIZE}
+
 
 *** Keywords ***
+Install The Application Signed With The First Reserve Key
+    [Documentation]    The application of the build signed with the first reserve key, in the
+    ...    primary slot: its first boot revokes the signing key. The badge ends powered off.
+    Program Boot Test Image    application_reserve_key_1.hex
+    Power Up The Badge
+    Log Should Show    Keys before key ${FIRST_RESERVE_KEY} revoked
+    Log Should Show    State: Init -> Run.Battery
+    Power Down The Badge
+
 Install The Newer Application
     [Documentation]    The application one revision above the build, in the primary slot as serial
     ...    recovery writes it: its first boot raises the counter. The badge ends powered off.

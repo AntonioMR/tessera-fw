@@ -19,7 +19,7 @@ MCUboot images verified by b0 (slots S0 and S1)
   mcuboot_s1_tampered.hex      signed MCUboot of S1 with one byte of its code inverted
   mcuboot_s0_unsigned.hex      MCUboot of S0 without validation data
   mcuboot_s0_wrong_key.hex     MCUboot of S0 signed with a new key, not provisioned
-  mcuboot_s0_reserve_key_1.hex MCUboot of S0 signed with the first reserve key (keys/dev/)
+  mcuboot_s0_reserve_key_1.hex MCUboot of S0 signed with the first reserve key of b0 (keys/dev/)
   s1_erased.hex                slot S1 erased
 
 Every application image carries a security counter derived from its version, as the build signs
@@ -36,6 +36,11 @@ Application images verified by MCUboot (primary slot)
                                application_newer.hex
   application_without_security_counter.hex
                                application of the build signed without a security counter
+  application_reserve_key_1.hex
+                               application of the build signed with the first reserve key of
+                               MCUboot (keys/dev/): its first boot revokes the signing key
+  application_reserve_key_2.hex
+                               the same, signed with the second reserve key: revokes the first
 
 Updates (secondary slot), marked for installation at the next boot
   application_update.hex           signed application, revision one above the build, on trial
@@ -45,6 +50,9 @@ Updates (secondary slot), marked for installation at the next boot
                                    raises the security counter
   application_downgrade.hex        the application of the build, on trial: older than the
                                    update once the update is installed
+  application_update_reserve_key_1.hex
+                                   the update, on trial, signed with the first reserve key of
+                                   MCUboot: revokes the signing key once it is confirmed
   mcuboot_update.hex               MCUboot for slot S1, the slot that does not run, with a
                                    firmware version one above the build: signed for b0, then
                                    for MCUboot, like an MCUboot update package. b0 boots S0
@@ -55,6 +63,8 @@ Uploads in recovery mode (binary files, written by serial recovery into the prim
   application_recovery_wrong_key.bin the same application, signed with a new key
   application_recovery_older.bin     the application of the build: older than
                                      application_newer.hex
+  application_recovery_reserve_key_1.bin
+                                     the upload, signed with the first reserve key of MCUboot
 
 Runs with the Python of the nRF Connect SDK toolchain (intelhex, cryptography), in the
 development container.
@@ -76,7 +86,12 @@ from report_footprint import FootprintError, load_devicetree, node_region, read_
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 B0_SIGNING_KEY = REPOSITORY_ROOT / "keys" / "dev" / "b0_signing_private.pem"
-RESERVE_KEY = REPOSITORY_ROOT / "keys" / "dev" / "b0_reserve_1_private.pem"
+B0_RESERVE_KEY = REPOSITORY_ROOT / "keys" / "dev" / "b0_reserve_1_private.pem"
+# Reserve keys of MCUboot, in the order of its verification keys (after the signing key)
+MCUBOOT_RESERVE_KEYS = (
+    REPOSITORY_ROOT / "keys" / "dev" / "mcuboot_reserve_1_private.pem",
+    REPOSITORY_ROOT / "keys" / "dev" / "mcuboot_reserve_2_private.pem",
+)
 
 # Validation data appended to an image signed for b0 (ECDSA P-256): magic words (3 x 4 bytes),
 # firmware address (4), firmware hash (32), public key (64), signature (64).
@@ -452,7 +467,7 @@ def write_mcuboot_images(
         "mcuboot_s0_wrong_key.hex",
     )
     write(
-        signed(scripts, s0.unsigned_hex, RESERVE_KEY, skip, magic, work),
+        signed(scripts, s0.unsigned_hex, B0_RESERVE_KEY, skip, magic, work),
         s0,
         "mcuboot_s0_reserve_key_1.hex",
     )
@@ -498,6 +513,8 @@ def write_application_images(
         (unknown_signature, "application_wrong_key"),
         (replace(signature, version=header.next_revision()), "application_newer"),
         (replace(signature, security_counter=False), "application_without_security_counter"),
+        (replace(signature, key=MCUBOOT_RESERVE_KEYS[0]), "application_reserve_key_1"),
+        (replace(signature, key=MCUBOOT_RESERVE_KEYS[1]), "application_reserve_key_2"),
     ):
         image = mcuboot_signed(
             primary_signature, unsigned_binary, work / f"{name}.bin", pending=False
@@ -510,6 +527,11 @@ def write_application_images(
         (replace(update_signature, key=unknown_key), False, "application_update_wrong_key"),
         (update_signature, True, "application_update_permanent"),
         (replace(signature, slot_size=secondary.size), False, "application_downgrade"),
+        (
+            replace(update_signature, key=MCUBOOT_RESERVE_KEYS[0]),
+            False,
+            "application_update_reserve_key_1",
+        ),
     ):
         update = mcuboot_signed(
             secondary_signature,
@@ -534,6 +556,10 @@ def write_recovery_uploads(
         (upload_signature, "application_recovery.bin"),
         (replace(upload_signature, key=unknown_key), "application_recovery_wrong_key.bin"),
         (signature, "application_recovery_older.bin"),
+        (
+            replace(upload_signature, key=MCUBOOT_RESERVE_KEYS[0]),
+            "application_recovery_reserve_key_1.bin",
+        ),
     ):
         path = output_directory / name
         mcuboot_signed(upload, unsigned_binary, path, pending=False)

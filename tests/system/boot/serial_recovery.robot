@@ -4,7 +4,8 @@
 
 *** Comments ***
 Serial recovery of MCUboot, driven with smpmgr as a host does: the commands it serves, an image
-upload into the primary slot, and the idle timeout of recovery mode.
+upload into the primary slot, the checks of the uploaded image at the next boot (key, security
+counter, key revocation), and the idle timeout of recovery mode.
 
 Renode has no USB host for the CDC ACM interface of the product. The suite runs a debug sysbuild
 build whose MCUboot serves serial recovery on uart1 instead, bridged to a pseudo-terminal of the
@@ -55,6 +56,8 @@ ${COMMAND_GAP}              5
 ${COMMANDS_PAST_TIMEOUT}    3
 # SMP error of a command that serial recovery does not serve
 ${NOT_SUPPORTED}            ENOTSUP
+# Index of the first reserve key among the verification keys of MCUboot
+${FIRST_RESERVE_KEY}        1
 
 
 *** Test Cases ***
@@ -114,6 +117,18 @@ Application Older Than The Security Counter Is Not Started After An Upload
     Log Should Show    Image in the primary slot is not valid!
     Log Should Show    No valid application: waiting for an image
     Log Should Show    Enter the serial recovery mode
+
+Upload Signed With A Reserve Key Revokes The Signing Key At Its First Boot
+    [Documentation]    An image written by serial recovery boots without an update operation: its
+    ...    first boot revokes the keys before the reserve key that verified it.
+    [Tags]    verifies:FW-24    verifies:FR-11
+    Enter Recovery Mode With BOOT
+    Upload In Recovery Mode    application_recovery_reserve_key_1.bin
+    Send To Serial Recovery    os    reset
+    Log Should Show    Keys before key ${FIRST_RESERVE_KEY} revoked
+    Log Should Show    Jumping to the first image slot
+    Log Should Show    State: Init -> Run.UsbPowered
+    Key Revocation Should Be    ${FIRST_RESERVE_KEY}
 
 Recovery Mode Ends After The Idle Timeout
     [Documentation]    Without a command from the host, MCUboot resets after the idle timeout and
