@@ -215,4 +215,4 @@ the device. A lost key follows the path of §5.1, without the urgency.
 | Host | `tests/host/signing_keys/` (the rules of §3), `tests/host/production_build/` (the steps of the production build that do not build) |
 | Unit | `tests/lib/bootloader/key_revocation/` (the store of the first valid key) |
 | Build checks | `tests/build/test_release_signing_keys.py`, and the key and revocation checks of `test_release_mcuboot_configuration.py` and `test_release_devicetree.py` |
-| Renode | Revocation of the b0 keys in `tests/system/boot/boot_chain.robot` |
+| Renode | Revocation of the b0 keys in `tests/system/boot/boot_chain.robot`, of the MCUboot keys in `mcuboot.robot` (application, update on trial, revert, refused images) and `serial_recovery.robot` (upload) |

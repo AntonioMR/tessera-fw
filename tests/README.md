@@ -272,7 +272,10 @@ secondary slot, the security counter of the application: older updates and image
 counter raised once by a permanent update, and by an update on trial at the boot after its
 confirmation; and the confirmation and revert of an update on trial: a healthy update confirmed and
 kept, an update failing its self-test or finding a silent secure element reverted and the revert
-reported, a programmed application failing its self-test in Error without a reboot loop).
+reported, a programmed application failing its self-test in Error without a reboot loop; and the
+revocation of the MCUboot keys: an application signed with a reserve key revokes the keys before
+it, once, an update signed with one only once confirmed and never when reverted, and images signed
+with a revoked key are refused).
 `system/boot/recovery.robot` runs the same builds: the entry into the recovery
 mode of MCUboot with BOOT held at reset, with and without USB power, through a bootloader request
 of the application and without a valid application, and its end on a reset or when USB power goes
@@ -280,8 +283,8 @@ away. Renode has no USB host for serial recovery itself (see
 [docs/renode_platform.md](../docs/renode_platform.md), section 6): `system/boot/serial_recovery.robot`
 runs a third debug sysbuild build whose MCUboot serves serial recovery on `uart1`, bridged to a
 host pseudo-terminal, and drives it with smpmgr: the commands, image uploads (an image older than
-the security counter is refused at the next boot) and the idle timeout, shortened to a few
-seconds. `system/crypto/crypto_queue_stack.robot` runs a test image instead: the
+the security counter is refused at the next boot, an image signed with a reserve key revokes the
+signing key at its first boot) and the idle timeout, shortened to a few seconds. `system/crypto/crypto_queue_stack.robot` runs a test image instead: the
 integration tests of the crypto service built for the board, with the STSAFE-A120 emulator on an
 emulated I2C bus (`lib/services/crypto/integration/boards/`), and checks that the peak stack use
 of the Crypto queue keeps a 30 % margin. The emulator runs on that stack too, so the figure is
