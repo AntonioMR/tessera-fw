@@ -7,7 +7,7 @@
 /**
  * @file
  * @ingroup bootloader_hooks
- * @brief Store of the security counter in a flash area: slots written once, never erased.
+ * @brief Store of a value that only rises, in a flash area: slots written once, never erased.
  */
 
 #include <errno.h>
@@ -16,20 +16,20 @@
 
 #include <zephyr/storage/flash_map.h>
 
-#include "security_counter_store.h"
+#include "monotonic_store.h"
 
 /** Content of an erased 4-byte word of the flash. */
-#define SECURITY_COUNTER_STORE_ERASED_WORD 0xFFFFFFFFU
+#define MONOTONIC_STORE_ERASED_WORD 0xFFFFFFFFU
 
-/** A slot as stored: the counter value and its bitwise complement. */
-struct security_counter_store_slot {
-	/** Counter value. */
+/** A slot as stored: the value and its bitwise complement. */
+struct monotonic_store_slot {
+	/** Value. */
 	uint32_t value;
 	/** Bitwise complement of the value. */
 	uint32_t complement;
 };
 
-BUILD_ASSERT(sizeof(struct security_counter_store_slot) == SECURITY_COUNTER_STORE_SLOT_SIZE,
+BUILD_ASSERT(sizeof(struct monotonic_store_slot) == MONOTONIC_STORE_SLOT_SIZE,
 	     "a slot is the value and its complement, without padding");
 
 /**
@@ -39,9 +39,9 @@ BUILD_ASSERT(sizeof(struct security_counter_store_slot) == SECURITY_COUNTER_STOR
  *
  * @return Offset of the first byte of the slot.
  */
-static off_t security_counter_store_slot_offset(uint32_t slot)
+static off_t monotonic_store_slot_offset(uint32_t slot)
 {
-	return (off_t)slot * (off_t)SECURITY_COUNTER_STORE_SLOT_SIZE;
+	return (off_t)slot * (off_t)MONOTONIC_STORE_SLOT_SIZE;
 }
 
 /**
@@ -52,10 +52,10 @@ static off_t security_counter_store_slot_offset(uint32_t slot)
  * @retval true  The slot is erased.
  * @retval false The slot was written, completely or not.
  */
-static bool security_counter_store_slot_erased(const struct security_counter_store_slot *slot)
+static bool monotonic_store_slot_erased(const struct monotonic_store_slot *slot)
 {
-	return (slot->value == SECURITY_COUNTER_STORE_ERASED_WORD) &&
-	       (slot->complement == SECURITY_COUNTER_STORE_ERASED_WORD);
+	return (slot->value == MONOTONIC_STORE_ERASED_WORD) &&
+	       (slot->complement == MONOTONIC_STORE_ERASED_WORD);
 }
 
 /**
@@ -66,13 +66,13 @@ static bool security_counter_store_slot_erased(const struct security_counter_sto
  * @retval true  The slot holds a value.
  * @retval false The slot is erased or its write was cut.
  */
-static bool security_counter_store_slot_valid(const struct security_counter_store_slot *slot)
+static bool monotonic_store_slot_valid(const struct monotonic_store_slot *slot)
 {
 	return slot->complement == ~slot->value;
 }
 
 /**
- * @brief Scan the store: the counter value and the first erased slot.
+ * @brief Scan the store: the stored value and the first erased slot.
  *
  * The scan ends at the first erased slot: slots are written in order. A slot whose two words are
  * not each other's complement was cut by a power loss: it is used, but its value is ignored.
@@ -83,27 +83,26 @@ static bool security_counter_store_slot_valid(const struct security_counter_stor
  * @retval 0 Success.
  * @retval -errno The flash could not be read.
  */
-int security_counter_store_read(const struct flash_area *area,
-				struct security_counter_store_state *state)
+int monotonic_store_read(const struct flash_area *area, struct monotonic_store_state *state)
 {
-	struct security_counter_store_slot slot;
+	struct monotonic_store_slot slot;
 	int result;
 
 	state->value = 0U;
-	state->slot_count = (uint32_t)(area->fa_size / SECURITY_COUNTER_STORE_SLOT_SIZE);
+	state->slot_count = (uint32_t)(area->fa_size / MONOTONIC_STORE_SLOT_SIZE);
 	state->free_slot = state->slot_count;
 
 	for (uint32_t index = 0U; index < state->slot_count; index++) {
-		result = flash_area_read(area, security_counter_store_slot_offset(index), &slot,
+		result = flash_area_read(area, monotonic_store_slot_offset(index), &slot,
 					 sizeof(slot));
 		if (result < 0) {
 			return result;
 		}
-		if (security_counter_store_slot_erased(&slot)) {
+		if (monotonic_store_slot_erased(&slot)) {
 			state->free_slot = index;
 			break;
 		}
-		if (security_counter_store_slot_valid(&slot) && (slot.value > state->value)) {
+		if (monotonic_store_slot_valid(&slot) && (slot.value > state->value)) {
 			state->value = slot.value;
 		}
 	}
@@ -112,46 +111,45 @@ int security_counter_store_read(const struct flash_area *area,
 }
 
 /**
- * @brief Whether the counter can take a value: the value is not higher, or a slot is erased.
+ * @brief Whether the store can take a value: the value is not higher, or a slot is erased.
  *
- * @param state State from security_counter_store_read().
- * @param value Counter value to store.
+ * @param state State from monotonic_store_read().
+ * @param value Value to store.
  *
- * @retval true  security_counter_store_raise() can store the value.
+ * @retval true  monotonic_store_raise() can store the value.
  * @retval false The value is higher and every slot is used.
  */
-bool security_counter_store_can_take(const struct security_counter_store_state *state,
-				     uint32_t value)
+bool monotonic_store_can_take(const struct monotonic_store_state *state, uint32_t value)
 {
 	return (value <= state->value) || (state->free_slot < state->slot_count);
 }
 
 /**
- * @brief Raise the counter to a value: write the next erased slot when the value is higher.
+ * @brief Raise the stored value: write the next erased slot when the value is higher.
  *
- * A value that is not higher than the counter writes nothing and succeeds. The written slot is
- * read back.
+ * A value that is not higher than the stored value writes nothing and succeeds. The written slot
+ * is read back.
  *
  * @param area Flash area of the store, open.
- * @param value Counter value to store.
+ * @param value Value to store.
  * @param raised Set to true when a slot was written, false otherwise.
  *
- * @retval 0 Success: the counter is at least the value.
+ * @retval 0 Success: the stored value is at least the value.
  * @retval -ENOSPC The value is higher and every slot is used.
  * @retval -EIO The slot read back differs from the value written.
  * @retval -errno The flash could not be read or written.
  */
-int security_counter_store_raise(const struct flash_area *area, uint32_t value, bool *raised)
+int monotonic_store_raise(const struct flash_area *area, uint32_t value, bool *raised)
 {
-	struct security_counter_store_state state;
-	struct security_counter_store_slot slot = {.value = value, .complement = ~value};
-	struct security_counter_store_slot written;
+	struct monotonic_store_state state;
+	struct monotonic_store_slot slot = {.value = value, .complement = ~value};
+	struct monotonic_store_slot written;
 	off_t offset;
 	int result;
 
 	*raised = false;
 
-	result = security_counter_store_read(area, &state);
+	result = monotonic_store_read(area, &state);
 	if (result < 0) {
 		return result;
 	}
@@ -162,7 +160,7 @@ int security_counter_store_raise(const struct flash_area *area, uint32_t value, 
 		return -ENOSPC;
 	}
 
-	offset = security_counter_store_slot_offset(state.free_slot);
+	offset = monotonic_store_slot_offset(state.free_slot);
 	result = flash_area_write(area, offset, &slot, sizeof(slot));
 	if (result < 0) {
 		return result;

@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Unit tests of the security counter store of MCUboot (lib/bootloader/security_counter).
+ * Unit tests of the monotonic store of MCUboot (lib/bootloader/monotonic_store).
  *
  * The flash area is a page in RAM behind fakes of the flash map, with the semantics of the NOR
  * flash of the nRF52840: an erased byte is 0xFF and a write only clears bits. The tests write
@@ -20,13 +20,13 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
-#include "security_counter_store.h"
+#include "monotonic_store.h"
 
 /** Size of the flash area: one page of the nRF52840, as the partition of the board. */
 #define TEST_AREA_SIZE 4096U
 
 /** Number of slots in the area. */
-#define TEST_SLOT_COUNT (TEST_AREA_SIZE / SECURITY_COUNTER_STORE_SLOT_SIZE)
+#define TEST_SLOT_COUNT (TEST_AREA_SIZE / MONOTONIC_STORE_SLOT_SIZE)
 
 /** Content of an erased byte of the flash. */
 #define TEST_ERASED_BYTE 0xFFU
@@ -34,11 +34,11 @@
 /** Content of an erased 4-byte word of the flash. */
 #define TEST_ERASED_WORD 0xFFFFFFFFU
 
-/** Counter value of the tests: the version 1.2.3, as imgtool derives it (security counter auto). */
-#define TEST_COUNTER 0x01020003U
+/** Value of the tests: a security counter, the version 1.2.3 as imgtool derives it (auto). */
+#define TEST_VALUE 0x01020003U
 
-/** Highest counter value. */
-#define TEST_COUNTER_MAX 0xFFFFFFFFU
+/** Highest value. */
+#define TEST_VALUE_MAX 0xFFFFFFFFU
 
 /** Bit of the value that the failing write leaves set: the value read back differs. */
 #define TEST_STUCK_BIT 0x1U
@@ -142,7 +142,7 @@ static int test_flash_write(const struct flash_area *area, off_t offset, const v
 static int test_flash_write_stuck_bit(const struct flash_area *area, off_t offset,
 				      const void *source, size_t length)
 {
-	uint8_t bytes[SECURITY_COUNTER_STORE_SLOT_SIZE];
+	uint8_t bytes[MONOTONIC_STORE_SLOT_SIZE];
 
 	zassert_equal(length, sizeof(bytes));
 	memcpy(bytes, source, sizeof(bytes));
@@ -155,7 +155,7 @@ static int test_flash_write_stuck_bit(const struct flash_area *area, off_t offse
  * @brief Store a slot directly in the page, as an earlier write did.
  *
  * @param slot Index of the slot.
- * @param value First word of the slot: the counter value.
+ * @param value First word of the slot: the value.
  * @param complement Second word of the slot: the complement of the value, or not when the write
  *                   was cut.
  */
@@ -163,7 +163,7 @@ static void test_put_slot(uint32_t slot, uint32_t value, uint32_t complement)
 {
 	const uint32_t words[] = {value, complement};
 
-	memcpy(&test_flash[slot * SECURITY_COUNTER_STORE_SLOT_SIZE], words, sizeof(words));
+	memcpy(&test_flash[slot * MONOTONIC_STORE_SLOT_SIZE], words, sizeof(words));
 }
 
 /**
@@ -177,7 +177,7 @@ static void test_get_slot(uint32_t slot, uint32_t *value, uint32_t *complement)
 {
 	uint32_t words[2];
 
-	memcpy(words, &test_flash[slot * SECURITY_COUNTER_STORE_SLOT_SIZE], sizeof(words));
+	memcpy(words, &test_flash[slot * MONOTONIC_STORE_SLOT_SIZE], sizeof(words));
 	*value = words[0];
 	*complement = words[1];
 }
@@ -187,11 +187,11 @@ static void test_get_slot(uint32_t slot, uint32_t *value, uint32_t *complement)
  *
  * @return What the scan found.
  */
-static struct security_counter_store_state test_read(void)
+static struct monotonic_store_state test_read(void)
 {
-	struct security_counter_store_state state;
+	struct monotonic_store_state state;
 
-	zassert_ok(security_counter_store_read(&test_area, &state));
+	zassert_ok(monotonic_store_read(&test_area, &state));
 
 	return state;
 }
@@ -201,7 +201,7 @@ static struct security_counter_store_state test_read(void)
  *
  * @param fixture Unused.
  */
-static void security_counter_store_before(void *fixture)
+static void monotonic_store_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
@@ -214,132 +214,132 @@ static void security_counter_store_before(void *fixture)
 	test_written = false;
 }
 
-ZTEST_SUITE(security_counter_store, NULL, NULL, security_counter_store_before, NULL, NULL);
+ZTEST_SUITE(monotonic_store, NULL, NULL, monotonic_store_before, NULL, NULL);
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_erased_area_holds_zero_and_every_slot_free)
+ZTEST(monotonic_store, test_erased_area_holds_zero_and_every_slot_free)
 {
-	struct security_counter_store_state state = test_read();
+	struct monotonic_store_state state = test_read();
 
 	zassert_equal(state.value, 0U);
 	zassert_equal(state.free_slot, 0U);
 	zassert_equal(state.slot_count, TEST_SLOT_COUNT);
-	zassert_true(security_counter_store_can_take(&state, TEST_COUNTER));
+	zassert_true(monotonic_store_can_take(&state, TEST_VALUE));
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_raise_writes_the_value_and_its_complement)
+ZTEST(monotonic_store, test_raise_writes_the_value_and_its_complement)
 {
 	uint32_t value;
 	uint32_t complement;
 	bool raised = false;
 
-	zassert_ok(security_counter_store_raise(&test_area, TEST_COUNTER, &raised));
+	zassert_ok(monotonic_store_raise(&test_area, TEST_VALUE, &raised));
 
 	zassert_true(raised);
 	test_get_slot(0U, &value, &complement);
-	zassert_equal(value, TEST_COUNTER);
-	zassert_equal(complement, ~TEST_COUNTER);
-	zassert_equal(test_read().value, TEST_COUNTER);
+	zassert_equal(value, TEST_VALUE);
+	zassert_equal(complement, ~TEST_VALUE);
+	zassert_equal(test_read().value, TEST_VALUE);
 	zassert_equal(test_read().free_slot, 1U);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_value_not_higher_writes_nothing)
+ZTEST(monotonic_store, test_value_not_higher_writes_nothing)
 {
 	bool raised = true;
 
-	zassert_ok(security_counter_store_raise(&test_area, TEST_COUNTER, &raised));
+	zassert_ok(monotonic_store_raise(&test_area, TEST_VALUE, &raised));
 	zassert_equal(flash_area_write_fake.call_count, 1U);
 
 	/* A boot of the same image, then an older one that MCUboot checks first */
-	zassert_ok(security_counter_store_raise(&test_area, TEST_COUNTER, &raised));
+	zassert_ok(monotonic_store_raise(&test_area, TEST_VALUE, &raised));
 	zassert_false(raised);
-	zassert_ok(security_counter_store_raise(&test_area, TEST_COUNTER - 1U, &raised));
+	zassert_ok(monotonic_store_raise(&test_area, TEST_VALUE - 1U, &raised));
 	zassert_false(raised);
 
-	zassert_equal(flash_area_write_fake.call_count, 1U, "the counter was written again");
-	zassert_equal(test_read().value, TEST_COUNTER);
+	zassert_equal(flash_area_write_fake.call_count, 1U, "the value was written again");
+	zassert_equal(test_read().value, TEST_VALUE);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_zero_on_an_erased_area_writes_nothing)
+ZTEST(monotonic_store, test_zero_on_an_erased_area_writes_nothing)
 {
 	bool raised = true;
 
-	zassert_ok(security_counter_store_raise(&test_area, 0U, &raised));
+	zassert_ok(monotonic_store_raise(&test_area, 0U, &raised));
 
 	zassert_false(raised);
 	zassert_equal(flash_area_write_fake.call_count, 0U);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_each_raise_takes_the_next_slot)
+ZTEST(monotonic_store, test_each_raise_takes_the_next_slot)
 {
 	bool raised = false;
 
-	zassert_ok(security_counter_store_raise(&test_area, TEST_COUNTER, &raised));
-	zassert_ok(security_counter_store_raise(&test_area, TEST_COUNTER + 1U, &raised));
+	zassert_ok(monotonic_store_raise(&test_area, TEST_VALUE, &raised));
+	zassert_ok(monotonic_store_raise(&test_area, TEST_VALUE + 1U, &raised));
 
 	zassert_true(raised);
-	zassert_equal(test_read().value, TEST_COUNTER + 1U);
+	zassert_equal(test_read().value, TEST_VALUE + 1U);
 	zassert_equal(test_read().free_slot, 2U);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_counter_is_the_highest_valid_value)
+ZTEST(monotonic_store, test_stored_value_is_the_highest_valid_value)
 {
-	test_put_slot(0U, TEST_COUNTER, ~TEST_COUNTER);
-	test_put_slot(1U, TEST_COUNTER - 1U, ~(TEST_COUNTER - 1U));
+	test_put_slot(0U, TEST_VALUE, ~TEST_VALUE);
+	test_put_slot(1U, TEST_VALUE - 1U, ~(TEST_VALUE - 1U));
 
-	zassert_equal(test_read().value, TEST_COUNTER);
+	zassert_equal(test_read().value, TEST_VALUE);
 	zassert_equal(test_read().free_slot, 2U);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_slot_cut_by_a_power_loss_is_ignored)
+ZTEST(monotonic_store, test_slot_cut_by_a_power_loss_is_ignored)
 {
 	bool raised = false;
 
 	/* The value was written, the complement was not: the raise did not complete */
-	test_put_slot(0U, TEST_COUNTER, ~TEST_COUNTER);
-	test_put_slot(1U, TEST_COUNTER + 1U, TEST_ERASED_WORD);
+	test_put_slot(0U, TEST_VALUE, ~TEST_VALUE);
+	test_put_slot(1U, TEST_VALUE + 1U, TEST_ERASED_WORD);
 
-	zassert_equal(test_read().value, TEST_COUNTER);
+	zassert_equal(test_read().value, TEST_VALUE);
 	zassert_equal(test_read().free_slot, 2U);
 
-	/* The next boot of the image raises the counter again, in the next slot */
-	zassert_ok(security_counter_store_raise(&test_area, TEST_COUNTER + 1U, &raised));
+	/* The next boot raises the value again, in the next slot */
+	zassert_ok(monotonic_store_raise(&test_area, TEST_VALUE + 1U, &raised));
 	zassert_true(raised);
-	zassert_equal(test_read().value, TEST_COUNTER + 1U);
+	zassert_equal(test_read().value, TEST_VALUE + 1U);
 	zassert_equal(test_read().free_slot, 3U);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_scan_ends_at_the_first_erased_slot)
+ZTEST(monotonic_store, test_scan_ends_at_the_first_erased_slot)
 {
-	test_put_slot(0U, TEST_COUNTER, ~TEST_COUNTER);
-	test_put_slot(2U, TEST_COUNTER + 1U, ~(TEST_COUNTER + 1U));
+	test_put_slot(0U, TEST_VALUE, ~TEST_VALUE);
+	test_put_slot(2U, TEST_VALUE + 1U, ~(TEST_VALUE + 1U));
 
-	zassert_equal(test_read().value, TEST_COUNTER);
+	zassert_equal(test_read().value, TEST_VALUE);
 	zassert_equal(test_read().free_slot, 1U);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_highest_counter_value_is_stored)
+ZTEST(monotonic_store, test_highest_value_is_stored)
 {
 	bool raised = false;
 
-	zassert_ok(security_counter_store_raise(&test_area, TEST_COUNTER_MAX, &raised));
+	zassert_ok(monotonic_store_raise(&test_area, TEST_VALUE_MAX, &raised));
 
 	zassert_true(raised);
-	zassert_equal(test_read().value, TEST_COUNTER_MAX);
+	zassert_equal(test_read().value, TEST_VALUE_MAX);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_full_store_refuses_a_higher_value_only)
+ZTEST(monotonic_store, test_full_store_refuses_a_higher_value_only)
 {
-	struct security_counter_store_state state;
+	struct monotonic_store_state state;
 	bool raised = true;
 
 	for (uint32_t slot = 0U; slot < TEST_SLOT_COUNT; slot++) {
@@ -349,62 +349,61 @@ ZTEST(security_counter_store, test_full_store_refuses_a_higher_value_only)
 
 	zassert_equal(state.value, TEST_SLOT_COUNT);
 	zassert_equal(state.free_slot, TEST_SLOT_COUNT);
-	zassert_false(security_counter_store_can_take(&state, TEST_SLOT_COUNT + 1U));
-	zassert_true(security_counter_store_can_take(&state, TEST_SLOT_COUNT));
-	zassert_equal(security_counter_store_raise(&test_area, TEST_SLOT_COUNT + 1U, &raised),
-		      -ENOSPC);
+	zassert_false(monotonic_store_can_take(&state, TEST_SLOT_COUNT + 1U));
+	zassert_true(monotonic_store_can_take(&state, TEST_SLOT_COUNT));
+	zassert_equal(monotonic_store_raise(&test_area, TEST_SLOT_COUNT + 1U, &raised), -ENOSPC);
 	zassert_false(raised);
-	zassert_ok(security_counter_store_raise(&test_area, TEST_SLOT_COUNT, &raised));
+	zassert_ok(monotonic_store_raise(&test_area, TEST_SLOT_COUNT, &raised));
 	zassert_equal(flash_area_write_fake.call_count, 0U);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_read_error_is_returned)
+ZTEST(monotonic_store, test_read_error_is_returned)
 {
-	struct security_counter_store_state state;
+	struct monotonic_store_state state;
 	bool raised = true;
 
 	flash_area_read_fake.custom_fake = NULL;
 	flash_area_read_fake.return_val = -EIO;
 
-	zassert_equal(security_counter_store_read(&test_area, &state), -EIO);
-	zassert_equal(security_counter_store_raise(&test_area, TEST_COUNTER, &raised), -EIO);
+	zassert_equal(monotonic_store_read(&test_area, &state), -EIO);
+	zassert_equal(monotonic_store_raise(&test_area, TEST_VALUE, &raised), -EIO);
 	zassert_false(raised);
 	zassert_equal(flash_area_write_fake.call_count, 0U);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_write_error_is_returned)
+ZTEST(monotonic_store, test_write_error_is_returned)
 {
 	bool raised = true;
 
 	flash_area_write_fake.custom_fake = NULL;
 	flash_area_write_fake.return_val = -EIO;
 
-	zassert_equal(security_counter_store_raise(&test_area, TEST_COUNTER, &raised), -EIO);
+	zassert_equal(monotonic_store_raise(&test_area, TEST_VALUE, &raised), -EIO);
 	zassert_false(raised);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_read_back_error_is_returned)
+ZTEST(monotonic_store, test_read_back_error_is_returned)
 {
 	bool raised = true;
 
 	test_fail_read_after_write = true;
 
-	zassert_equal(security_counter_store_raise(&test_area, TEST_COUNTER, &raised), -EIO);
+	zassert_equal(monotonic_store_raise(&test_area, TEST_VALUE, &raised), -EIO);
 	zassert_false(raised);
 }
 
 /** @verifies SW-04 */
-ZTEST(security_counter_store, test_write_that_does_not_take_is_an_error)
+ZTEST(monotonic_store, test_write_that_does_not_take_is_an_error)
 {
 	bool raised = true;
 
 	flash_area_write_fake.custom_fake = test_flash_write_stuck_bit;
 
 	/* An even value: the stuck bit makes the value read back differ */
-	zassert_equal(security_counter_store_raise(&test_area, TEST_COUNTER + 1U, &raised), -EIO);
+	zassert_equal(monotonic_store_raise(&test_area, TEST_VALUE + 1U, &raised), -EIO);
 	zassert_false(raised);
 	zassert_equal(test_read().value, 0U, "a slot that does not match its complement counted");
 }

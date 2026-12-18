@@ -9,7 +9,7 @@ common:
     - native_sim
   tags:
     - unit
-    - security_counter
+    - monotonic_store
 
 tests:
-  tessera.bootloader.security_counter.unit: {}
+  tessera.bootloader.monotonic_store.unit: {}

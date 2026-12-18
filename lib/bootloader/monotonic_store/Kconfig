@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+config TESSERA_BOOTLOADER_MONOTONIC_STORE
+	bool "Store of a value that only rises, in a flash area"
+	help
+	  Slots written once in a flash area, never erased, each with a
+	  value and its complement: the stored value is the highest value of
+	  the valid slots. Selected by the security counter and the key
+	  revocation of MCUboot; the unit tests build it alone.

@@ -16,10 +16,10 @@
  * installed permanently, or boots without a swap (serial recovery).
  *
  * The nRF52840 has no hardware counters for MCUboot: the counter is stored in the flash page of
- * the devicetree node security_counter_partition (security_counter_store.c). MCUboot writes it
- * only: the status hook write-protects the page with the flash write protection device of the board
- * (node label flash_write_protect, the ACL on the nRF52840) when MCUboot starts the application or
- * serves serial recovery, until the next reset.
+ * the devicetree node security_counter_partition (lib/bootloader/monotonic_store). MCUboot writes
+ * it only: the status hook write-protects the page with the flash write protection device of the
+ * board (node label flash_write_protect, the ACL on the nRF52840) when MCUboot starts the
+ * application or serves serial recovery, until the next reset.
  *
  * Only the application, image 0, has a counter: b0 checks the version of MCUboot (image 1).
  */
@@ -40,7 +40,7 @@
 #include <tessera/drivers/flash_write_protect.h>
 
 #include "bootloader_status.h"
-#include "security_counter_store.h"
+#include "monotonic_store.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 BOOT_LOG_MODULE_DECLARE(mcuboot);
@@ -69,7 +69,7 @@ static const struct device *const security_counter_write_protect =
  * @retval 0 Success.
  * @retval -errno The flash area could not be opened or read.
  */
-static int security_counter_read_state(struct security_counter_store_state *state)
+static int security_counter_read_state(struct monotonic_store_state *state)
 {
 	const struct flash_area *area;
 	int result = flash_area_open(SECURITY_COUNTER_AREA_ID, &area);
@@ -79,7 +79,7 @@ static int security_counter_read_state(struct security_counter_store_state *stat
 		return result;
 	}
 
-	result = security_counter_store_read(area, state);
+	result = monotonic_store_read(area, state);
 	flash_area_close(area);
 	if (result < 0) {
 		BOOT_LOG_ERR("Security counter not read (%d)", result);
@@ -111,7 +111,7 @@ fih_ret boot_nv_security_counter_init(void)
  */
 fih_ret boot_nv_security_counter_get(uint32_t image_index, fih_int *security_counter)
 {
-	struct security_counter_store_state state;
+	struct monotonic_store_state state;
 
 	if ((image_index != SECURITY_COUNTER_APPLICATION_IMAGE) || (security_counter == NULL)) {
 		FIH_RET(FIH_FAILURE);
@@ -152,7 +152,7 @@ int32_t boot_nv_security_counter_update(uint32_t image_index, uint32_t image_cou
 		return result;
 	}
 
-	result = security_counter_store_raise(area, image_counter, &raised);
+	result = monotonic_store_raise(area, image_counter, &raised);
 	flash_area_close(area);
 	if (result < 0) {
 		BOOT_LOG_ERR("Security counter not raised to %u (%d)", image_counter, result);
@@ -177,7 +177,7 @@ int32_t boot_nv_security_counter_update(uint32_t image_index, uint32_t image_cou
  */
 fih_ret boot_nv_security_counter_is_update_possible(uint32_t image_index, uint32_t image_counter)
 {
-	struct security_counter_store_state state;
+	struct monotonic_store_state state;
 
 	if (image_index != SECURITY_COUNTER_APPLICATION_IMAGE) {
 		FIH_RET(FIH_FAILURE);
@@ -185,7 +185,7 @@ fih_ret boot_nv_security_counter_is_update_possible(uint32_t image_index, uint32
 	if (security_counter_read_state(&state) < 0) {
 		FIH_RET(FIH_FAILURE);
 	}
-	if (!security_counter_store_can_take(&state, image_counter)) {
+	if (!monotonic_store_can_take(&state, image_counter)) {
 		FIH_RET(FIH_FAILURE);
 	}
 
