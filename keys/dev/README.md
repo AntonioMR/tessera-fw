@@ -6,7 +6,8 @@ development build, local or in CI, is signed and verified with the same keys, so
 sign images with a known key, and so that the development units share known host keys. Never
 provision them on a device that leaves development.
 
-Production keys are generated offline and are never committed.
+Production keys are generated offline and are never committed: see
+[docs/key_management.md](../../docs/key_management.md).
 
 ## b0 keys
 

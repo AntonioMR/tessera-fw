@@ -91,7 +91,7 @@ Requirements derived from the firmware architecture.
 | FW-16 | T | The management interface over BLE SHALL be available to bonded centrals only. |
 | FW-17 | T | MCUboot SHALL lock its own slots (S0, S1) against reading and writing before starting the application. |
 | FW-18 | T | Serial recovery SHALL reset and boot a valid application after 5 minutes without activity. A reset from the RESET button SHALL NOT enter recovery. |
-| FW-19 | I | Release builds SHALL enable the hardware stack guard, stack canaries and the APPROTECT lock, SHALL have no application heap, and SHALL NOT build with development signing keys. |
+| FW-19 | I, T | Release builds SHALL enable the hardware stack guard, stack canaries and the APPROTECT lock, and SHALL have no application heap. Every build SHALL check its signing keys before it signs: a debug build SHALL be signed with the development keys only, a release build with development keys only or with none of them, and a production build with none of them. |
 | FW-20 | A | The release build SHALL use at most 80 % of RAM, and the release application image SHALL NOT exceed 90 % of the largest application image (392 KB). |
 | FW-21 | T | Every thread stack SHALL keep at least 30 % free at its measured worst-case peak. A stack with less than 20 % free in the field SHALL be flagged in the diagnostic report. |
 | FW-22 | T | On the transition from USB power to battery, BLE scanning SHALL stop, central-role connections SHALL be dropped, and the secure element SHALL be powered off except for on-demand use. |

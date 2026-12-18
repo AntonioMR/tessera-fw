@@ -68,6 +68,7 @@ west build -b native_sim       -d build/native_sim app
 | [docs/renode_platform.md](docs/renode_platform.md) | The emulated nRF52840 platform and its limits |
 | [docs/requirements.md](docs/requirements.md) | Product and firmware requirements, traced to the tests |
 | [docs/led_indication_scheme.md](docs/led_indication_scheme.md) | LED patterns and their priorities |
+| [docs/key_management.md](docs/key_management.md) | Signing keys, the key check of the build, production keys and builds, revocation |
 | [API reference](https://antoniomr.github.io/tessera-fw/) | Modules, files and functions, generated with Doxygen from `master` |
 
 ## Coding standard
@@ -192,7 +193,9 @@ nets must update the table and the board devicetree
   boot of the application without an update operation, so once an update is
   confirmed, and keeps the first valid key in a flash page of its own
   (`lib/bootloader/key_revocation`), write-protected like the security counter.
-  Production signing keys are kept offline and are never committed.
+  Production signing keys are kept offline and are never committed; the build
+  refuses a debug image signed with keys other than the development keys
+  ([docs/key_management.md](docs/key_management.md)).
 - **Console:** UART on the J3 debug header (pin 7 = TX, pin 8 = RX,
   115200 8N1). RTT over SWD is also available.
 - **Flashing / debugging:** SEGGER J-Link on J3 (default runner):
@@ -264,7 +267,7 @@ All other GPIOs are unconnected.
 | `renode/` | Renode platform, peripheral models and scripts. See [docs/renode_platform.md](docs/renode_platform.md) |
 | `scripts/` | Helper scripts: static checks and the commit message rules (`gitlint/`), coverage, traceability, footprint report, the Renode and USB/IP test runners, and host clients of the USB functions (`fido2_client.py`, `pcsc_client.py`, the `smpmgr/` plugin) |
 | `app/sysbuild.conf`, `app/sysbuild/` | Sysbuild configuration of the application (signing keys) and configuration fragments of the bootloader images; board defaults are in `boards/tessera/Kconfig.sysbuild` |
-| `sysbuild/` | Sysbuild extension of the module: the setting and the hook that give MCUboot its list of verification keys |
+| `sysbuild/` | Sysbuild extension of the module: the list of verification keys of MCUboot, and the check of the signing keys of every build |
 | `keys/dev/` | **Development-only, insecure** keys: signing keys, and the STSAFE-A120 host keys of the development units. See [keys/dev/README.md](keys/dev/README.md). Production keys are never committed |
 | `docs/` | Firmware documentation |
 
