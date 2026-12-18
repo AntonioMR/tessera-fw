@@ -89,7 +89,7 @@ Requirements derived from the firmware architecture.
 | FW-14 | T | At boot the application SHALL compare the hardware-revision straps with the revision it was built for, and SHALL treat a mismatch as a self-test failure. |
 | FW-15 | T | Image uploads over USB and BLE SHALL be accepted only while the upload window is open. The window SHALL be opened by an upload request that the user confirms on a card button, and closed after a timeout or when the upload ends. |
 | FW-16 | T | The management interface over BLE SHALL be available to bonded centrals only. |
-| FW-17 | T | MCUboot SHALL lock its own slots (S0, S1) against reading and writing before starting the application. |
+| FW-17 | T | MCUboot SHALL lock its own slots (S0, S1) against reading and writing before starting the application. Note: update images are not encrypted, so MCUboot holds no secret and the read lock is not needed; MCUboot write-protects S0 and S1 before starting the application. |
 | FW-18 | T | Serial recovery SHALL reset and boot a valid application after 5 minutes without activity. A reset from the RESET button SHALL NOT enter recovery. |
 | FW-19 | I, T | Release builds SHALL enable the hardware stack guard, stack canaries and the APPROTECT lock, and SHALL have no application heap. Every build SHALL check its signing keys before it signs: a debug build SHALL be signed with the development keys only, a release build with development keys only or with none of them, and a production build with none of them. |
 | FW-20 | A | The release build SHALL use at most 80 % of RAM, and the release application image SHALL NOT exceed 90 % of the largest application image (392 KB). |
