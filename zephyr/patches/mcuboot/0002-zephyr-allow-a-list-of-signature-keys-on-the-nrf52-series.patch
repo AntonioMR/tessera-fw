@@ -1,0 +1,27 @@
+From: Antonio Morales <antonio1010.mr@gmail.com>
+Date: Thu, 17 Dec 2026 12:00:00 +0100
+Subject: [PATCH] zephyr: allow a list of signature keys on the nRF52 series
+
+SPDX-License-Identifier: Apache-2.0
+
+BOOT_SIGNATURE_KEY_FILE takes a comma-separated list of PEM files only
+with BOOT_SIGNATURE_KEY_FILE_MULTI, which depends on the nRF91 series.
+Nothing in the list depends on the SoC: allow it on the nRF52 series too,
+so that MCUboot can verify images with reserve keys.
+---
+ boot/zephyr/Kconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/boot/zephyr/Kconfig b/boot/zephyr/Kconfig
+index 6918d23..90a9833 100644
+--- a/boot/zephyr/Kconfig
++++ b/boot/zephyr/Kconfig
+@@ -566,7 +566,7 @@ config BOOT_SIGNATURE_KEY_FILE
+ config BOOT_SIGNATURE_KEY_FILE_MULTI
+ 	bool
+ 	default y
+-	depends on SOC_SERIES_NRF91
++	depends on SOC_SERIES_NRF91 || SOC_SERIES_NRF52
+ 	help
+ 	  Enable comma-separated multi-key support in BOOT_SIGNATURE_KEY_FILE.
+ 	  Restricted to nrf91 series; cannot be enabled for other SoC families.

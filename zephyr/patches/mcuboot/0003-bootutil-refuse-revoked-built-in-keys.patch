@@ -1,0 +1,295 @@
+From: Antonio Morales <antonio1010.mr@gmail.com>
+Date: Thu, 17 Dec 2026 12:00:00 +0100
+Subject: [PATCH] bootutil: refuse revoked built-in keys
+
+SPDX-License-Identifier: Apache-2.0
+
+The key revocation header declares the two functions of a revocation
+backend: exec_revoke(), declared until now inside key_revocation.c only,
+and boot_key_is_valid(). With BOOT_KEYS_REVOCATION and keys built into
+MCUboot, bootutil_find_key() asks the backend whether a key whose hash
+matches is still valid, and refuses it otherwise. The call is hardened
+against fault injection (FIH_CALL).
+
+The revocation was allowed from the swap type of the current image after
+the loop over the images. With several images the current image is then
+past the last one: the swap type was read out of the bounds of the array,
+and the keys were never revoked. Allow it only when no image has an update
+operation.
+---
+ .../include/bootutil/key_revocation.h         |  23 ++++
+ boot/bootutil/src/bootutil_find_key.c         |  14 ++
+ boot/bootutil/src/loader.c                    |  17 ++-
+ ...ist-of-signature-keys-on-the-nRF52-s.patch |  27 ++++
+ ...ootutil-refuse-revoked-built-in-keys.patch | 120 ++++++++++++++++++
+ 5 files changed, 199 insertions(+), 2 deletions(-)
+ create mode 100644 out/0001-zephyr-allow-a-list-of-signature-keys-on-the-nRF52-s.patch
+ create mode 100644 out/0002-bootutil-refuse-revoked-built-in-keys.patch
+
+diff --git a/boot/bootutil/include/bootutil/key_revocation.h b/boot/bootutil/include/bootutil/key_revocation.h
+index d184c95..d514a60 100644
+--- a/boot/bootutil/include/bootutil/key_revocation.h
++++ b/boot/bootutil/include/bootutil/key_revocation.h
+@@ -9,6 +9,8 @@
+ 
+ #include <inttypes.h>
+ 
++#include "bootutil/fault_injection_hardening.h"
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -23,6 +25,27 @@ void allow_revoke(void);
+ 
+ int revoke(void);
+ 
++/**
++ * Revoke the keys before the key that verified the images. The key revocation
++ * backend implements it; revoke() calls it at the end of a boot without an
++ * update operation.
++ *
++ * @return BOOT_KEY_REVOKE_OK on success, another BOOT_KEY_REVOKE_ value
++ *         otherwise.
++ */
++int exec_revoke(void);
++
++/**
++ * Check that a key built into MCUboot is not revoked. The key revocation
++ * backend implements it when the keys are built in (bootutil_keys[]):
++ * bootutil_find_key() refuses a revoked key.
++ *
++ * @param key_index Index of the key in bootutil_keys[].
++ *
++ * @return FIH_SUCCESS when the key may verify images.
++ */
++fih_ret boot_key_is_valid(int key_index);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/boot/bootutil/src/bootutil_find_key.c b/boot/bootutil/src/bootutil_find_key.c
+index 0d95800..8d95f74 100644
+--- a/boot/bootutil/src/bootutil_find_key.c
++++ b/boot/bootutil/src/bootutil_find_key.c
+@@ -35,6 +35,9 @@
+ #include "bootutil_priv.h"
+ #include "mcuboot_config/mcuboot_config.h"
+ #include "bootutil/bootutil_log.h"
++#if defined(CONFIG_BOOT_KEYS_REVOCATION)
++#include "bootutil/key_revocation.h"
++#endif
+ 
+ BOOT_LOG_MODULE_DECLARE(mcuboot);
+ 
+@@ -59,6 +62,9 @@ int bootutil_find_key(uint8_t *keyhash, uint8_t keyhash_len)
+     int i;
+     const struct bootutil_key *key;
+     uint8_t hash[IMAGE_HASH_SIZE];
++#if defined(CONFIG_BOOT_KEYS_REVOCATION)
++    FIH_DECLARE(fih_rc, FIH_FAILURE);
++#endif
+ 
+     BOOT_LOG_DBG("bootutil_find_key");
+ 
+@@ -73,6 +79,14 @@ int bootutil_find_key(uint8_t *keyhash, uint8_t keyhash_len)
+         bootutil_sha_finish(&sha_ctx, hash);
+         bootutil_sha_drop(&sha_ctx);
+         if (!memcmp(hash, keyhash, keyhash_len)) {
++#if defined(CONFIG_BOOT_KEYS_REVOCATION)
++            /* A revoked key verifies no image. */
++            FIH_CALL(boot_key_is_valid, fih_rc, i);
++            if (FIH_NOT_EQ(fih_rc, FIH_SUCCESS)) {
++                BOOT_LOG_ERR("Key %d is revoked", i);
++                return -1;
++            }
++#endif
+             return i;
+         }
+     }
+diff --git a/boot/bootutil/src/loader.c b/boot/bootutil/src/loader.c
+index 32c02db..8ede925 100644
+--- a/boot/bootutil/src/loader.c
++++ b/boot/bootutil/src/loader.c
+@@ -2627,8 +2627,21 @@ context_boot_go(struct boot_loader_state *state, struct boot_rsp *rsp)
+     }
+ 
+ #if defined(CONFIG_BOOT_KEYS_REVOCATION)
+-    if (BOOT_SWAP_TYPE(state) == BOOT_SWAP_TYPE_NONE) {
+-        allow_revoke();
++    /* Revoke keys only on a boot without an update operation on any image.
++     * After the loop above, the current image is past the last image when there
++     * are several: check each image.
++     */
++    {
++        bool no_update_operation = true;
++
++        IMAGES_ITER(BOOT_CURR_IMG(state)) {
++            if (BOOT_SWAP_TYPE(state) != BOOT_SWAP_TYPE_NONE) {
++                no_update_operation = false;
++            }
++        }
++        if (no_update_operation) {
++            allow_revoke();
++        }
+     }
+ #endif
+     /* Iterate over all the images. At this point all required update operations
+diff --git a/out/0001-zephyr-allow-a-list-of-signature-keys-on-the-nRF52-s.patch b/out/0001-zephyr-allow-a-list-of-signature-keys-on-the-nRF52-s.patch
+new file mode 100644
+index 0000000..a08405a
+--- /dev/null
++++ b/out/0001-zephyr-allow-a-list-of-signature-keys-on-the-nRF52-s.patch
+@@ -0,0 +1,27 @@
++From: Antonio Morales <antonio1010.mr@gmail.com>
++Date: Thu, 17 Dec 2026 12:00:00 +0100
++Subject: [PATCH] zephyr: allow a list of signature keys on the nRF52 series
++
++SPDX-License-Identifier: Apache-2.0
++
++BOOT_SIGNATURE_KEY_FILE takes a comma-separated list of PEM files only
++with BOOT_SIGNATURE_KEY_FILE_MULTI, which depends on the nRF91 series.
++Nothing in the list depends on the SoC: allow it on the nRF52 series too,
++so that MCUboot can verify images with reserve keys.
++---
++ boot/zephyr/Kconfig | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/boot/zephyr/Kconfig b/boot/zephyr/Kconfig
++index 6918d23..90a9833 100644
++--- a/boot/zephyr/Kconfig
+++++ b/boot/zephyr/Kconfig
++@@ -566,7 +566,7 @@ config BOOT_SIGNATURE_KEY_FILE
++ config BOOT_SIGNATURE_KEY_FILE_MULTI
++ 	bool
++ 	default y
++-	depends on SOC_SERIES_NRF91
+++	depends on SOC_SERIES_NRF91 || SOC_SERIES_NRF52
++ 	help
++ 	  Enable comma-separated multi-key support in BOOT_SIGNATURE_KEY_FILE.
++ 	  Restricted to nrf91 series; cannot be enabled for other SoC families.
+diff --git a/out/0002-bootutil-refuse-revoked-built-in-keys.patch b/out/0002-bootutil-refuse-revoked-built-in-keys.patch
+new file mode 100644
+index 0000000..e15fefe
+--- /dev/null
++++ b/out/0002-bootutil-refuse-revoked-built-in-keys.patch
+@@ -0,0 +1,120 @@
++From: Antonio Morales <antonio1010.mr@gmail.com>
++Date: Thu, 17 Dec 2026 12:00:00 +0100
++Subject: [PATCH] bootutil: refuse revoked built-in keys
++
++SPDX-License-Identifier: Apache-2.0
++
++With BOOT_KEYS_REVOCATION and keys built into MCUboot, bootutil_find_key()
++asks the revocation backend, through boot_key_is_valid(), whether a key
++whose hash matches is still valid, and refuses it otherwise. The call is
++hardened against fault injection (FIH_CALL).
++
++The revocation was allowed from the swap type of the current image after
++the loop over the images. With several images the current image is then
++past the last one: the swap type was read out of the bounds of the array,
++and the keys were never revoked. Allow it only when no image has an update
++operation.
++---
++ boot/bootutil/include/bootutil/key_revocation.h | 13 +++++++++++++
++ boot/bootutil/src/bootutil_find_key.c           | 14 ++++++++++++++
++ boot/bootutil/src/loader.c                      | 17 +++++++++++++++--
++ 3 files changed, 42 insertions(+), 2 deletions(-)
++
++diff --git a/boot/bootutil/include/bootutil/key_revocation.h b/boot/bootutil/include/bootutil/key_revocation.h
++index d184c95..5b46953 100644
++--- a/boot/bootutil/include/bootutil/key_revocation.h
+++++ b/boot/bootutil/include/bootutil/key_revocation.h
++@@ -9,6 +9,8 @@
++ 
++ #include <inttypes.h>
++ 
+++#include "bootutil/fault_injection_hardening.h"
+++
++ #ifdef __cplusplus
++ extern "C" {
++ #endif
++@@ -23,6 +25,17 @@ void allow_revoke(void);
++ 
++ int revoke(void);
++ 
+++/**
+++ * Check that a key built into MCUboot is not revoked. The key revocation
+++ * backend implements it when the keys are built in (bootutil_keys[]):
+++ * bootutil_find_key() refuses a revoked key.
+++ *
+++ * @param key_index Index of the key in bootutil_keys[].
+++ *
+++ * @return FIH_SUCCESS when the key may verify images.
+++ */
+++fih_ret boot_key_is_valid(int key_index);
+++
++ #ifdef __cplusplus
++ }
++ #endif
++diff --git a/boot/bootutil/src/bootutil_find_key.c b/boot/bootutil/src/bootutil_find_key.c
++index 0d95800..8d95f74 100644
++--- a/boot/bootutil/src/bootutil_find_key.c
+++++ b/boot/bootutil/src/bootutil_find_key.c
++@@ -35,6 +35,9 @@
++ #include "bootutil_priv.h"
++ #include "mcuboot_config/mcuboot_config.h"
++ #include "bootutil/bootutil_log.h"
+++#if defined(CONFIG_BOOT_KEYS_REVOCATION)
+++#include "bootutil/key_revocation.h"
+++#endif
++ 
++ BOOT_LOG_MODULE_DECLARE(mcuboot);
++ 
++@@ -59,6 +62,9 @@ int bootutil_find_key(uint8_t *keyhash, uint8_t keyhash_len)
++     int i;
++     const struct bootutil_key *key;
++     uint8_t hash[IMAGE_HASH_SIZE];
+++#if defined(CONFIG_BOOT_KEYS_REVOCATION)
+++    FIH_DECLARE(fih_rc, FIH_FAILURE);
+++#endif
++ 
++     BOOT_LOG_DBG("bootutil_find_key");
++ 
++@@ -73,6 +79,14 @@ int bootutil_find_key(uint8_t *keyhash, uint8_t keyhash_len)
++         bootutil_sha_finish(&sha_ctx, hash);
++         bootutil_sha_drop(&sha_ctx);
++         if (!memcmp(hash, keyhash, keyhash_len)) {
+++#if defined(CONFIG_BOOT_KEYS_REVOCATION)
+++            /* A revoked key verifies no image. */
+++            FIH_CALL(boot_key_is_valid, fih_rc, i);
+++            if (FIH_NOT_EQ(fih_rc, FIH_SUCCESS)) {
+++                BOOT_LOG_ERR("Key %d is revoked", i);
+++                return -1;
+++            }
+++#endif
++             return i;
++         }
++     }
++diff --git a/boot/bootutil/src/loader.c b/boot/bootutil/src/loader.c
++index 32c02db..8ede925 100644
++--- a/boot/bootutil/src/loader.c
+++++ b/boot/bootutil/src/loader.c
++@@ -2627,8 +2627,21 @@ context_boot_go(struct boot_loader_state *state, struct boot_rsp *rsp)
++     }
++ 
++ #if defined(CONFIG_BOOT_KEYS_REVOCATION)
++-    if (BOOT_SWAP_TYPE(state) == BOOT_SWAP_TYPE_NONE) {
++-        allow_revoke();
+++    /* Revoke keys only on a boot without an update operation on any image.
+++     * After the loop above, the current image is past the last image when there
+++     * are several: check each image.
+++     */
+++    {
+++        bool no_update_operation = true;
+++
+++        IMAGES_ITER(BOOT_CURR_IMG(state)) {
+++            if (BOOT_SWAP_TYPE(state) != BOOT_SWAP_TYPE_NONE) {
+++                no_update_operation = false;
+++            }
+++        }
+++        if (no_update_operation) {
+++            allow_revoke();
+++        }
++     }
++ #endif
++     /* Iterate over all the images. At this point all required update operations

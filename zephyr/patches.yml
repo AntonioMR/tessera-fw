@@ -40,3 +40,31 @@ patches:
       (MCUBOOT_HW_DOWNGRADE_PREVENTION). NCS v3.4.1 to v3.4.3 and v3.5.0-preview5 still have
       the fault: remove the patch when the MCUboot of an NCS release has the commit. The
       license identifier in its message is added here, for the license header check.
+
+  - path: mcuboot/0002-zephyr-allow-a-list-of-signature-keys-on-the-nrf52-series.patch
+    sha256sum: 318ff85b60ff16c1849795cb2ae67aa00de4859e87c12d266bd3e6cee0dab114
+    module: deps/bootloader/mcuboot
+    author: Antonio Morales
+    email: antonio1010.mr@gmail.com
+    date: 2026-12-17
+    upstreamable: true
+    comments: |
+      MCUboot builds in a list of verification keys (BOOT_SIGNATURE_KEY_FILE with commas) only
+      on the nRF91 series. MCUboot verifies the application with three keys, the signing key
+      and two reserve keys (lib/bootloader/key_revocation). NCS v3.4.1 to v3.4.3 restrict the
+      list to the nRF91 series.
+
+  - path: mcuboot/0003-bootutil-refuse-revoked-built-in-keys.patch
+    sha256sum: a8982b27ad1a7b3c8f4c789b8e875ffc927f7b95116635feaea5c0b87711330f
+    module: deps/bootloader/mcuboot
+    author: Antonio Morales
+    email: antonio1010.mr@gmail.com
+    date: 2026-12-17
+    upstreamable: true
+    comments: |
+      MCUboot accepted every built-in key, revoked or not: the only revocation backend of NCS
+      v3.4.1 is the key management unit of the nRF54L, which destroys the revoked keys. The
+      patch asks the backend (lib/bootloader/key_revocation) whether a key is revoked before
+      MCUboot verifies an image with it. It also fixes the condition of the revocation, which
+      read the swap type out of the bounds of its array with two updateable images, as here
+      (the application and MCUboot), so that the keys were never revoked.
