@@ -178,14 +178,21 @@ nets must update the table and the board devicetree
   | `0x1C000` | MCUboot (S1) | 80 KB |
   | `0x30000` | Application, primary slot | 400 KB |
   | `0x94000` | Application, secondary slot | 400 KB |
-  | `0xF8000` | Settings storage | 28 KB |
+  | `0xF8000` | Settings storage | 24 KB |
+  | `0xFE000` | First valid verification key of MCUboot (written by MCUboot only) | 4 KB |
   | `0xFF000` | Security counter of the application (written by MCUboot only) | 4 KB |
 
 - **Signing keys:** every build is signed with **development keys**, which are
-  public and not secure: b0 verifies MCUboot with the keys of `keys/dev/`, and
-  MCUboot verifies the application with the development key of MCUboot in the
-  SDK (`deps/bootloader/mcuboot/root-ec-p256.pem`; the build prints a
-  warning). Production signing keys are kept offline and are never committed.
+  public and not secure (`keys/dev/`). b0 verifies MCUboot with a signing key
+  and two reserve keys, and MCUboot verifies the application with a signing
+  key and two reserve keys of its own, from
+  `SB_CONFIG_TESSERA_MCUBOOT_VERIFICATION_KEY_FILES` (`sysbuild/`). In both, an
+  image verified with a reserve key revokes every key before it, permanently: a
+  reserve key replaces a compromised signing key. MCUboot revokes at the first
+  boot of the application without an update operation, so once an update is
+  confirmed, and keeps the first valid key in a flash page of its own
+  (`lib/bootloader/key_revocation`), write-protected like the security counter.
+  Production signing keys are kept offline and are never committed.
 - **Console:** UART on the J3 debug header (pin 7 = TX, pin 8 = RX,
   115200 8N1). RTT over SWD is also available.
 - **Flashing / debugging:** SEGGER J-Link on J3 (default runner):
@@ -257,6 +264,7 @@ All other GPIOs are unconnected.
 | `renode/` | Renode platform, peripheral models and scripts. See [docs/renode_platform.md](docs/renode_platform.md) |
 | `scripts/` | Helper scripts: static checks and the commit message rules (`gitlint/`), coverage, traceability, footprint report, the Renode and USB/IP test runners, and host clients of the USB functions (`fido2_client.py`, `pcsc_client.py`, the `smpmgr/` plugin) |
 | `app/sysbuild.conf`, `app/sysbuild/` | Sysbuild configuration of the application (signing keys) and configuration fragments of the bootloader images; board defaults are in `boards/tessera/Kconfig.sysbuild` |
+| `sysbuild/` | Sysbuild extension of the module: the setting and the hook that give MCUboot its list of verification keys |
 | `keys/dev/` | **Development-only, insecure** keys: signing keys, and the STSAFE-A120 host keys of the development units. See [keys/dev/README.md](keys/dev/README.md). Production keys are never committed |
 | `docs/` | Firmware documentation |
 

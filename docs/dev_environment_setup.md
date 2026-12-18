@@ -244,10 +244,10 @@ are expected:
 
 | Warning | Builds | Reason |
 |---------|--------|--------|
-| `Using default MCUboot signing key file` | All | MCUboot signs the application with the NCS development key |
 | `enable CONFIG_DISABLE_FLASH_PATCH in production` | Debug (b0, MCUboot) | The Flash Patch and Breakpoint unit stays on while breakpoints are needed |
 | `LOG_DEFAULT_LEVEL`, `LOG_MODE_MINIMAL`, `SECURE_BOOT_VALIDATION_LOG_LEVEL_INF` (b0), `MCUBOOT_LOG_LEVEL_INF`, `NCS_APPLICATION_BOOT_BANNER_STRING` (MCUboot) | Release (b0, MCUboot) | The NCS configurations of b0 and MCUboot set logging and banner options that have no effect once the release fragment turns logging off. A configuration fragment cannot clear them |
 | `MCUBOOT_HW_DOWNGRADE_PREVENTION ... set more than once. Old value "y", new value "n"` | All (MCUboot: slot S1, and slot S0 when the build is configured again) | The sysbuild of the SDK sets the downgrade prevention of MCUboot to `n` on the nRF52840 with b0, whose hardware counters it does not support. The MCUboot fragments set it to `y` with the security counter of `lib/bootloader/security_counter/`, and the image keeps `y`: the warning reports the value of the sysbuild that is overridden. The build check `test_mcuboot_refuses_an_application_older_than_its_security_counter` confirms `y` in both slots |
+| `BOOT_SIGNATURE_KEY_FILE ... set more than once` | All (MCUboot: slot S1, and slot S0 when the build is configured again) | Sysbuild sets the key of MCUboot to the private key that signs the application (`SB_CONFIG_BOOT_SIGNATURE_KEY_FILE`); the sysbuild extension of the module (`sysbuild/`) sets it after that to the list of verification keys (`SB_CONFIG_TESSERA_MCUBOOT_VERIFICATION_KEY_FILES`), and the image keeps the list. The build check `test_mcuboot_builds_in_the_signing_key_and_two_reserve_keys` confirms it in both slots |
 | `Deprecated symbol USB_DEVICE_DRIVER`, `USB_DEVICE_STACK` | All (MCUboot) | The USB CDC ACM interface of serial recovery uses the previous USB device stack of Zephyr: MCUboot selects it on the nRF52840 |
 | `USB_DEVICE_VID`, `USB_DEVICE_PID`, `USB_DEVICE_MANUFACTURER`, `USB_DEVICE_PRODUCT`, `USB_MAX_POWER` ... `got the value ''` | Serial recovery build of the Renode tests (MCUboot) | That build serves serial recovery on a UART instead of USB (`tests/system/boot/serial_recovery_uart.conf`): the USB settings of `app/sysbuild/mcuboot.conf` have no USB stack to apply to |
 
@@ -309,10 +309,11 @@ firmware on hardware.
    west flash -d build/tessera       # Tessera badge, J-Link on the J3 header
    ```
 
-   `west flash` erases and writes only the pages of the merged image. The security counter of
-   MCUboot (flash page `0xFF000`) is not one of them: a badge that has run a newer application
-   refuses an older one. `west flash -d build/tessera --erase` erases the whole flash, the counter
-   included.
+   `west flash` erases and writes only the pages of the merged image. The key revocation and the
+   security counter of MCUboot (flash pages `0xFE000` and `0xFF000`) are not among them: a badge
+   that has run a newer application refuses an older one, and a badge that has run an application
+   signed with a reserve key refuses the keys before it. `west flash -d build/tessera --erase`
+   erases the whole flash, both pages included.
 
 ---
 

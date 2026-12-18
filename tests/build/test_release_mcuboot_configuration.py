@@ -22,6 +22,8 @@ THUMB_BIT = 1
 RECOVERY_USB_MAX_POWER = "50"
 # Seconds without activity after which recovery mode ends: 5 minutes
 RECOVERY_IDLE_TIMEOUT_SECONDS = "300"
+# Keys that MCUboot verifies the images with: the signing key and two reserve keys
+MCUBOOT_VERIFICATION_KEY_COUNT = 3
 
 
 def read_symbol_addresses(elf_path, names):
@@ -185,6 +187,15 @@ def test_mcuboot_verifies_ecdsa_p256_signatures(mcuboot_configuration):
     assert mcuboot_configuration.get("CONFIG_BOOT_SIGNATURE_TYPE_ECDSA_P256") == "y"
 
 
+@pytest.mark.verifies("SW-03")
+def test_mcuboot_builds_in_the_signing_key_and_two_reserve_keys(mcuboot_configuration):
+    # The keys of SB_CONFIG_TESSERA_MCUBOOT_VERIFICATION_KEY_FILES (sysbuild/), which replace the
+    # signing key that sysbuild sets: a list needs the multi-key option of MCUboot
+    keys = mcuboot_configuration.get("CONFIG_BOOT_SIGNATURE_KEY_FILE", "").strip('"').split(",")
+    assert len(keys) == MCUBOOT_VERIFICATION_KEY_COUNT
+    assert mcuboot_configuration.get("CONFIG_BOOT_SIGNATURE_KEY_FILE_MULTI") == "y"
+
+
 def test_mcuboot_verifies_with_the_functions_of_b0(mcuboot_configuration):
     # Same backend as b0 (software), which Renode runs
     assert mcuboot_configuration.get("CONFIG_BOOT_NRF_EXTERNAL_CRYPTO") == "y"
@@ -210,6 +221,16 @@ def test_mcuboot_refuses_an_application_older_than_its_security_counter(
 ):
     # The sysbuild of the SDK sets the downgrade prevention to n on the nRF52840 with b0: the
     # MCUboot fragments override it, and the counter is stored by lib/bootloader/security_counter
+    assert mcuboot_configuration.get(symbol) == "y"
+
+
+@pytest.mark.verifies("FW-24")
+@pytest.mark.parametrize(
+    "symbol", ["CONFIG_BOOT_KEYS_REVOCATION", "CONFIG_TESSERA_BOOTLOADER_KEY_REVOCATION"]
+)
+def test_mcuboot_revokes_the_keys_before_the_key_of_the_application(mcuboot_configuration, symbol):
+    # The revocation backend of MCUboot is lib/bootloader/key_revocation, with the patch of
+    # bootutil_find_key() that refuses a revoked key (zephyr/patches.yml)
     assert mcuboot_configuration.get(symbol) == "y"
 
 

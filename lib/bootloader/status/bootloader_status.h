@@ -27,6 +27,16 @@
 void security_counter_handle_status(mcuboot_status_type_t status);
 
 /**
+ * @brief Step of MCUboot for the key revocation: write-protect the page of the first valid key
+ * when MCUboot starts the application or serves serial recovery, after its last write of the page.
+ * Without the protection the application could make a revoked key valid again: MCUboot does not
+ * start it, as it does not start without the protection of its own slots.
+ *
+ * @param status Step that MCUboot has reached.
+ */
+void key_revocation_handle_status(mcuboot_status_type_t status);
+
+/**
  * @brief Step of MCUboot for the update report: record a revert of the application, before
  * MCUboot swaps the slots back.
  *

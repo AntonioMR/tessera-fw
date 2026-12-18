@@ -27,8 +27,7 @@ reported here too.
 ## Not vulnerabilities
 
 - The keys of [keys/dev/](keys/dev/README.md) are public on purpose. They are development keys,
-  never provisioned on a device that leaves development. The same applies to the development
-  signing key of MCUboot in the SDK, which signs the application in every build.
+  never provisioned on a device that leaves development.
 - Weaknesses of the dependencies (Zephyr, the nRF Connect SDK, MCUboot, STSELib): report them to
   their projects. Report them here as well if the badge is exposed in a way that this firmware
   should prevent.

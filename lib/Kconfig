@@ -4,6 +4,7 @@
 #
 # Internal libraries. Add one rsource per library.
 
+rsource "bootloader/key_revocation/Kconfig"
 rsource "bootloader/monotonic_store/Kconfig"
 rsource "bootloader/recovery/Kconfig"
 rsource "bootloader/security_counter/Kconfig"

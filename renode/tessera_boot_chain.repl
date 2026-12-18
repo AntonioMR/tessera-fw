@@ -8,7 +8,7 @@
 //   0x00000 flash             b0                                  plain memory
 //   0x07000 flash_provision   b0 provision data                   flash model
 //   0x08000 flash_images      MCUboot S0 and S1, application slots plain memory
-//   0xF8000 flash_settings    settings storage, security counter  flash model
+//   0xF8000 flash_settings    settings, key revocation, counter   flash model
 
 using "tessera.repl"
 

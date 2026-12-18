@@ -8,9 +8,9 @@
 Input: a tessera/nrf52840 sysbuild build directory (b0, MCUboot in slots S0 and S1, the
 application). The images are signed as the build signs them, with the signing tools of the nRF
 Connect SDK: for b0 with its bootloader scripts and the keys of keys/dev/, for MCUboot with
-imgtool and the signing key of the MCUboot build. Every image covers its whole slot, the space
-after the image erased (0xFF): the validation data or the trailer of the image programmed before
-cannot stay behind it.
+imgtool and the key that the build signs the application with. Every image covers its whole slot,
+the space after the image erased (0xFF): the validation data or the trailer of the image programmed
+before cannot stay behind it.
 
 Images, in the output directory (default: <build>/boot-test-images):
 
@@ -29,7 +29,7 @@ application whose counter is lower than the stored one.
 Application images verified by MCUboot (primary slot)
   application_tampered.hex     signed application with one byte of its code inverted
   application_unsigned.hex     application without the MCUboot header and signature
-  application_wrong_key.hex    application signed with a new key, not the key of MCUboot
+  application_wrong_key.hex    application signed with a new key, none of the keys of MCUboot
   application_newer.hex        signed application, revision one above the build: its first boot
                                raises the security counter, as an upload of serial recovery does
   application_older.hex        the signed application of the build: older than
@@ -242,11 +242,12 @@ def header_size(build_directory: Path) -> int:
 
 
 def mcuboot_signing_key(build_directory: Path) -> Path:
-    """The key that MCUboot verifies the application with, from the MCUboot build."""
-    configuration = read_configuration_of(build_directory / "mcuboot")
-    key = configuration.get("CONFIG_BOOT_SIGNATURE_KEY_FILE")
+    """The private key that the build signs the application with for MCUboot, from the application
+    build. MCUboot builds in the public keys only (CONFIG_BOOT_SIGNATURE_KEY_FILE of MCUboot)."""
+    configuration = read_configuration_of(build_directory / "app")
+    key = configuration.get("CONFIG_MCUBOOT_SIGNATURE_KEY_FILE")
     if not key:
-        raise BootImageError("no CONFIG_BOOT_SIGNATURE_KEY_FILE in the MCUboot build")
+        raise BootImageError("no CONFIG_MCUBOOT_SIGNATURE_KEY_FILE in the application build")
     return Path(key)
 
 

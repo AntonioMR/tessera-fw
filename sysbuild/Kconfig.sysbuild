@@ -1,0 +1,27 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Sysbuild settings of the tessera module.
+
+config TESSERA_MCUBOOT_VERIFICATION_KEY_FILES
+	string "Public keys that MCUboot verifies the images with, in order"
+	depends on BOOTLOADER_MCUBOOT
+	help
+	  Comma-separated list of the PEM files of the public keys built into
+	  MCUboot, in order: the signing key, then the reserve keys. MCUboot
+	  verifies an image with the key of the list whose hash the image
+	  carries (BOOT_SIGNATURE_KEY_FILE of MCUboot, set from this list).
+	  With the key revocation of MCUboot, an application verified with
+	  key n revokes keys 0 to n - 1 permanently, at its first boot without
+	  an update operation. The order is fixed for the life of the
+	  devices: a later list may add keys at the end, never remove or move
+	  one.
+
+	  BOOT_SIGNATURE_KEY_FILE, the private key that signs the application
+	  and the MCUboot update images, is one of the keys of the list: the
+	  first one, or a reserve key once the first one is revoked.
+
+	  Paths are absolute, or start with ${ZEPHYR_TESSERA_MODULE_DIR}, the
+	  root of tessera-fw. Empty: MCUboot builds in the public key of
+	  BOOT_SIGNATURE_KEY_FILE only, as sysbuild does by default.

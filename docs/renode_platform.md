@@ -248,7 +248,7 @@ code runs. The flash is split at the partitions of the board devicetree:
 | `0x00000`–`0x06FFF` | `flash` | b0 | `tessera_boot_chain.repl` |
 | `0x07000`–`0x07FFF` | `flash_provision`, flash model | b0 provision data | `tessera_boot_chain.repl` |
 | `0x08000`–`0xF7FFF` | `flash_images` | MCUboot S0 and S1, application slots | `tessera_boot_chain.repl` |
-| `0xF8000`–`0xFFFFF` | `flash_settings`, flash model | Settings storage, then the security counter of MCUboot (page `0xFF000`) | Both |
+| `0xF8000`–`0xFFFFF` | `flash_settings`, flash model | Settings storage, then the key revocation and the security counter of MCUboot (pages `0xFE000` and `0xFF000`) | Both |
 
 An application built without bootloaders starts at `0x0` and runs over the b0 partitions, so only
 the boot chain platform splits the provision data page.

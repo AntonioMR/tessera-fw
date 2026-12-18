@@ -7,12 +7,15 @@
 # - board_root: out-of-tree boards in boards/
 # - dts_root:   out-of-tree devicetree bindings in dts/bindings/
 # - cmake/kconfig: out-of-tree drivers (drivers/) and libraries (lib/)
+# - sysbuild-cmake/sysbuild-kconfig: sysbuild hooks and settings (sysbuild/)
 
 name: tessera
 
 build:
   cmake: .
   kconfig: Kconfig
+  sysbuild-cmake: sysbuild
+  sysbuild-kconfig: sysbuild/Kconfig.sysbuild
   settings:
     board_root: .
     dts_root: .

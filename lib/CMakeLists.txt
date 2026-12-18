@@ -4,6 +4,7 @@
 #
 # Internal libraries. Add one add_subdirectory_ifdef() per library.
 
+add_subdirectory_ifdef(CONFIG_TESSERA_BOOTLOADER_KEY_REVOCATION_STORE bootloader/key_revocation)
 add_subdirectory_ifdef(CONFIG_TESSERA_BOOTLOADER_MONOTONIC_STORE bootloader/monotonic_store)
 add_subdirectory_ifdef(CONFIG_TESSERA_BOOTLOADER_RECOVERY bootloader/recovery)
 add_subdirectory_ifdef(CONFIG_TESSERA_BOOTLOADER_SECURITY_COUNTER bootloader/security_counter)

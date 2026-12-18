@@ -96,3 +96,4 @@ Requirements derived from the firmware architecture.
 | FW-21 | T | Every thread stack SHALL keep at least 30 % free at its measured worst-case peak. A stack with less than 20 % free in the field SHALL be flagged in the diagnostic report. |
 | FW-22 | T | On the transition from USB power to battery, BLE scanning SHALL stop, central-role connections SHALL be dropped, and the secure element SHALL be powered off except for on-demand use. |
 | FW-23 | T | The USB management interface SHALL remain available in the Error state for diagnostics, the fault report and the bootloader request. |
+| FW-24 | T | MCUboot SHALL verify the application with one of its built-in keys, a signing key and two reserve keys, and SHALL refuse an image signed with a revoked key. An application verified with a reserve key SHALL revoke every key before it permanently, at its first boot without an update operation, so that a reserve key replaces a compromised signing key. |

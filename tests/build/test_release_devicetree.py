@@ -15,9 +15,12 @@ import pytest
 # Flash page of the security counter of the application: the last page of the flash
 SECURITY_COUNTER_ADDRESS = 0xFF000
 SECURITY_COUNTER_SIZE = 0x1000
-# Settings storage: the pages before it
+# Flash page of the first valid verification key of MCUboot: the page before it
+KEY_REVOCATION_ADDRESS = 0xFE000
+KEY_REVOCATION_SIZE = 0x1000
+# Settings storage: the pages before them
 SETTINGS_ADDRESS = 0xF8000
-SETTINGS_SIZE = 0x7000
+SETTINGS_SIZE = 0x6000
 # Update report: POWER.GPREGRET2 of the nRF52840, kept across resets
 UPDATE_REPORT_REGISTER = 0x40000520
 UPDATE_REPORT_SIZE = 1
@@ -77,6 +80,17 @@ def test_security_counter_has_a_flash_page_of_its_own(application_devicetree, mc
         assert partition_region(devicetree, "storage_partition") == (
             SETTINGS_ADDRESS,
             SETTINGS_SIZE,
+        )
+
+
+@pytest.mark.verifies("FW-24")
+def test_key_revocation_has_a_flash_page_of_its_own(application_devicetree, mcuboot_devicetree):
+    # MCUboot writes the page and write-protects it alone: it starts on a page boundary, between
+    # the settings storage and the security counter
+    for devicetree in (application_devicetree, mcuboot_devicetree):
+        assert partition_region(devicetree, "key_revocation_partition") == (
+            KEY_REVOCATION_ADDRESS,
+            KEY_REVOCATION_SIZE,
         )
 
 

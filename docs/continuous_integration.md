@@ -129,9 +129,9 @@ The absolute targets of each layer (`summarize --enforce-targets`) are not enfor
 | `renode-report` | `renode` | `robot_output.xml`, `log.html`, `report.html`, Renode logs |
 | `traceability-matrix` | `traceability` | `traceability_matrix.md` and `.json` |
 
-The images are signed with development keys: b0 verifies MCUboot with the keys of `keys/dev/`,
-and MCUboot verifies the application with the development key of the nRF Connect SDK. They are
-for testing only, never for a product.
+The images are signed with the development keys of `keys/dev/`: b0 verifies MCUboot with its
+keys there, and MCUboot verifies the application with its own. They are for testing only, never
+for a product.
 
 Job summaries: `builds` shows the footprint, `twister` the coverage per layer, `traceability` the
 matrix and `coverage-gate` the coverage comparison.

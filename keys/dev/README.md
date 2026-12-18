@@ -36,6 +36,33 @@ python3 deps/nrf/scripts/bootloader/keygen.py --private --out <name>_private.pem
 python3 deps/nrf/scripts/bootloader/keygen.py --public --in <name>_private.pem --out <name>_public.pem
 ```
 
+## MCUboot keys
+
+| File | Index in MCUboot | Use |
+|------|------------------|-----|
+| `mcuboot_signing_private.pem` | — | Signs the application and the MCUboot update images |
+| `mcuboot_signing_public.pem` | 0 | Public key of the signing key |
+| `mcuboot_reserve_1_public.pem` | 1 | Reserve key, built in but not used for signing |
+| `mcuboot_reserve_2_public.pem` | 2 | Reserve key, built in but not used for signing |
+| `mcuboot_reserve_1_private.pem`, `mcuboot_reserve_2_private.pem` | — | Only for the tests that sign with a reserve key. Production reserve keys stay offline |
+
+The build reads them through `app/sysbuild.conf`: `SB_CONFIG_BOOT_SIGNATURE_KEY_FILE` is the key
+that signs, `SB_CONFIG_TESSERA_MCUBOOT_VERIFICATION_KEY_FILES` the public keys that MCUboot builds
+in, in the order above.
+
+How MCUboot uses them:
+
+- MCUboot holds the three public keys. A signed image carries the hash of the public key it was
+  signed with.
+- MCUboot verifies the image with the key of that hash, if it is one of the three.
+
+The keys are ECDSA P-256 in PEM format, generated with imgtool:
+
+```bash
+python3 deps/bootloader/mcuboot/scripts/imgtool.py keygen -k <name>_private.pem -t ecdsa-p256
+python3 deps/bootloader/mcuboot/scripts/imgtool.py getpub -k <name>_private.pem -e pem -o <name>_public.pem
+```
+
 ## STSAFE-A120 host keys
 
 `stsafe_a120_host_keys.txt`: the host keys of the development units, 64 hexadecimal digits on the

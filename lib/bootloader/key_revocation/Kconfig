@@ -1,0 +1,38 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Revocation of the verification keys of MCUboot: built in the MCUboot images only (MCUBOOT and
+# BOOT_KEYS_REVOCATION are MCUboot symbols). The store of the first valid key alone is built by
+# its unit tests.
+
+config TESSERA_BOOTLOADER_KEY_REVOCATION
+	bool "Revocation of the verification keys of MCUboot"
+	default y
+	depends on MCUBOOT
+	depends on BOOT_KEYS_REVOCATION
+	depends on MCUBOOT_ACTION_HOOKS
+	depends on FLASH_MAP
+	depends on TESSERA_FLASH_WRITE_PROTECT
+	depends on $(dt_nodelabel_enabled,key_revocation_partition)
+	depends on $(dt_nodelabel_enabled,flash_write_protect)
+	select TESSERA_BOOTLOADER_KEY_REVOCATION_STORE
+	help
+	  Key revocation backend of MCUboot (bootutil/key_revocation.h), on
+	  the flash page of the devicetree node key_revocation_partition.
+	  MCUboot builds in its verification keys in order: the signing key,
+	  then the reserve keys. It refuses an image signed with a revoked
+	  key, and at the end of a boot without an update operation it
+	  revokes every key before the key that verified the application. The
+	  status hook write-protects the page with the flash write protection
+	  device of the board (node label flash_write_protect) before MCUboot
+	  starts the application or serves serial recovery, until the next
+	  reset.
+
+config TESSERA_BOOTLOADER_KEY_REVOCATION_STORE
+	bool "Store of the first valid verification key of MCUboot"
+	select TESSERA_BOOTLOADER_MONOTONIC_STORE
+	help
+	  Index of the first valid key in a monotonic store: the keys before
+	  it are revoked. Selected by TESSERA_BOOTLOADER_KEY_REVOCATION; the
+	  unit tests build it alone.

@@ -9,10 +9,10 @@
  * @ingroup bootloader_hooks
  * @brief Status hook of MCUboot: passes each step to the bootloader hooks that are enabled.
  *
- * MCUboot has a single status hook (CONFIG_MCUBOOT_ACTION_HOOKS). The security counter comes
- * first: it write-protects its flash page when MCUboot is about to start the application or to
- * serve serial recovery, before the recovery hook acts. The update report comes before the
- * recovery hook too, which may not return.
+ * MCUboot has a single status hook (CONFIG_MCUBOOT_ACTION_HOOKS). The security counter and the key
+ * revocation come first: each write-protects its flash page when MCUboot is about to start the
+ * application or to serve serial recovery, before the recovery hook acts. The update report comes
+ * before the recovery hook too, which may not return.
  */
 
 #include <zephyr/sys/util.h>
@@ -30,6 +30,9 @@ void mcuboot_status_change(mcuboot_status_type_t status)
 {
 	if (IS_ENABLED(CONFIG_TESSERA_BOOTLOADER_SECURITY_COUNTER)) {
 		security_counter_handle_status(status);
+	}
+	if (IS_ENABLED(CONFIG_TESSERA_BOOTLOADER_KEY_REVOCATION)) {
+		key_revocation_handle_status(status);
 	}
 	if (IS_ENABLED(CONFIG_TESSERA_BOOTLOADER_UPDATE_REPORT)) {
 		update_report_handle_status(status);

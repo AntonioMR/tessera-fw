@@ -244,8 +244,7 @@ jobs:
           cp deps/modules/crypto/stselib/LICENSE.txt "${licenses}/LICENSE-STSELib.txt"
           cp deps/nrf/LICENSE "${licenses}/LICENSE-Nordic-5-Clause.txt"
 
-      # The images are signed with development keys (keys/dev/ and the MCUboot key of the SDK):
-      # never for a product.
+      # The images are signed with the development keys of keys/dev/: never for a product.
       - name: Upload images
         uses: actions/upload-artifact@v4
         with:
