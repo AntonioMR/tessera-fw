@@ -192,12 +192,15 @@ const char *fault_module_name(uint32_t module_order);
  * @brief Get the quarantined modules.
  *
  * @return Mask of the modules that caused CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS faults in
- *         consecutive unstable boots, one bit per module_runtime_index().
+ *         consecutive unstable boots, one bit per module_runtime_index(). An essential module
+ *         is never quarantined: its faults count as faults that no module caused.
  */
 uint32_t fault_quarantined_modules(void);
 
 /**
  * @brief Tell whether the faults that no module caused reached the quarantine limit.
+ *
+ * The faults of the essential modules count as faults that no module caused.
  *
  * @retval true  CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS faults that no module caused, in
  *               consecutive unstable boots: the application stays in Error.

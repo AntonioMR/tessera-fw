@@ -43,8 +43,9 @@
 
 MODULE_RUNTIME_DEFINE(alpha, TEST_ALPHA_ORDER, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false,
 		      NULL, TEST_JOB_TIME_LIMIT_MS);
-MODULE_RUNTIME_DEFINE(beta, TEST_BETA_ORDER, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false,
-		      NULL, TEST_JOB_TIME_LIMIT_MS);
+/* Essential, as the application of the product. */
+MODULE_RUNTIME_DEFINE(beta, TEST_BETA_ORDER, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, true, NULL,
+		      TEST_JOB_TIME_LIMIT_MS);
 
 /** Work item that records a fatal error on the queue of a module. */
 struct test_fault_work {
@@ -55,6 +56,7 @@ struct test_fault_work {
 };
 
 static struct test_fault_work alpha_fault_work;
+static struct test_fault_work beta_fault_work;
 
 /**
  * @brief Work handler: record a fatal error in the thread of the module, as the handler would.
@@ -70,13 +72,23 @@ static void test_fault_work_handler(struct module_runtime_work *work)
 }
 
 /**
+ * @brief A fatal error of a module, then the reboot.
+ *
+ * @param fault_work Work item that records the fatal error on the queue of the module.
+ */
+static void test_module_fault_and_reboot(struct test_fault_work *fault_work)
+{
+	zassert_true(module_runtime_work_submit(&fault_work->work) >= 0);
+	zassert_ok(k_sem_take(&fault_work->done, TEST_WORK_TIMEOUT));
+	fault_service_boot(RESET_SOFTWARE);
+}
+
+/**
  * @brief A fatal error of module alpha, then the reboot.
  */
 static void test_alpha_fault_and_reboot(void)
 {
-	zassert_true(module_runtime_work_submit(&alpha_fault_work.work) >= 0);
-	zassert_ok(k_sem_take(&alpha_fault_work.done, TEST_WORK_TIMEOUT));
-	fault_service_boot(RESET_SOFTWARE);
+	test_module_fault_and_reboot(&alpha_fault_work);
 }
 
 /**
@@ -106,6 +118,9 @@ static void *fault_service_setup(void)
 
 	k_sem_init(&alpha_fault_work.done, 0, 1);
 	module_runtime_work_init(&alpha_fault_work.work, MODULE_RUNTIME_GET(alpha),
+				 test_fault_work_handler);
+	k_sem_init(&beta_fault_work.done, 0, 1);
+	module_runtime_work_init(&beta_fault_work.work, MODULE_RUNTIME_GET(beta),
 				 test_fault_work_handler);
 
 	return NULL;
@@ -191,6 +206,38 @@ ZTEST(fault_service, test_unattributable_faults_reach_the_limit)
 	test_unattributable_fault_and_reboot();
 	zassert_true(fault_unattributable_limit_reached());
 	zassert_equal(fault_quarantined_modules(), 0U);
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_essential_module_is_never_quarantined_and_reaches_the_limit)
+{
+	struct fault_status status;
+
+	for (int fault = 1; fault < CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS; fault++) {
+		test_module_fault_and_reboot(&beta_fault_work);
+		zassert_false(fault_unattributable_limit_reached(), "after %d faults", fault);
+	}
+
+	test_module_fault_and_reboot(&beta_fault_work);
+	zassert_equal(fault_quarantined_modules(), 0U);
+	zassert_true(fault_unattributable_limit_reached());
+
+	/* The report and the counters keep the module. */
+	fault_status_get(&status);
+	zassert_equal(status.report.module_order, TEST_BETA_ORDER);
+	zassert_equal(status.unattributable_faults, 0U);
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_faults_of_an_essential_module_add_to_the_unattributable_ones)
+{
+	for (int fault = 1; fault < CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS; fault++) {
+		test_module_fault_and_reboot(&beta_fault_work);
+	}
+	zassert_false(fault_unattributable_limit_reached());
+
+	test_unattributable_fault_and_reboot();
+	zassert_true(fault_unattributable_limit_reached());
 }
 
 /** @verifies FW-06 */

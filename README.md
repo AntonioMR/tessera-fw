@@ -170,7 +170,8 @@ nets must update the table and the board devicetree
   hardware watchdog (15 s) after each check, so that a stopped supervisor
   resets the device. At the next start-up the fault counts against its module:
   a module with 3 faults in consecutive unstable boots is quarantined and not
-  started, and 3 faults that no module caused keep the application in Error.
+  started, and 3 faults that no module caused keep the application in Error;
+  the faults of the application itself, which cannot be left out, count so.
   60 s in Run make the boot stable and clear the counters, as do a pin reset
   and another image. An access through a null pointer faults at once (MPU).
   The fault report holds no memory content; debug builds also print a core

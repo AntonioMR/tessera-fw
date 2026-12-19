@@ -45,7 +45,7 @@ N identifies the highest-priority faulty module:
 |---|--------|
 | 1 | Crypto / STSAFE-A120 |
 | 2 | Token |
-| 3 | Unattributable (fault outside any module) |
+| 3 | Unattributable (fault outside any module, or of the application) |
 | 4 | BLE |
 | 5 | NFC content |
 | 6 | Input |

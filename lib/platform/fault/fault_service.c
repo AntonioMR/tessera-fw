@@ -328,7 +328,8 @@ size_t fault_counters_get(struct fault_counter *counters, size_t size)
  * @brief Get the quarantined modules.
  *
  * @return Mask of the modules that caused CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS faults in
- *         consecutive unstable boots, one bit per module_runtime_index().
+ *         consecutive unstable boots, one bit per module_runtime_index(). An essential module
+ *         is never quarantined: its faults count as faults that no module caused.
  */
 uint32_t fault_quarantined_modules(void)
 {
@@ -340,7 +341,7 @@ uint32_t fault_quarantined_modules(void)
 			fault_record_module_faults(&fault_service_record, module->order);
 		const size_t index = module_runtime_index(module);
 
-		if ((faults >= CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS) &&
+		if (!module->essential && (faults >= CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS) &&
 		    (index < MODULE_RUNTIME_MODULE_COUNT_MAX)) {
 			quarantined |= BIT(index);
 			LOG_WRN("Module %s quarantined: %u faults", module->name, faults);
@@ -353,13 +354,28 @@ uint32_t fault_quarantined_modules(void)
 /**
  * @brief Tell whether the faults that no module caused reached the quarantine limit.
  *
+ * The faults of the essential modules count as faults that no module caused.
+ *
  * @retval true  CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS faults that no module caused, in
  *               consecutive unstable boots: the application stays in Error.
  * @retval false Fewer.
  */
 bool fault_unattributable_limit_reached(void)
 {
-	return fault_service_record.unattributable_faults >= CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS;
+	uint32_t faults = fault_service_record.unattributable_faults;
+
+	/*
+	 * The system cannot run without an essential module: quarantine is no remedy. Its own
+	 * counter keeps its faults apart in the fault report.
+	 */
+	/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-2: Zephyr section macro */
+	STRUCT_SECTION_FOREACH(module_runtime_module, module) {
+		if (module->essential) {
+			faults += fault_record_module_faults(&fault_service_record, module->order);
+		}
+	}
+
+	return faults >= CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS;
 }
 
 /**
