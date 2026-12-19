@@ -62,6 +62,89 @@ config TESSERA_FAULT_INIT_PRIORITY
 	  APPLICATION level: before main(), where the application starts the
 	  modules and reads the quarantine.
 
+config TESSERA_FAULT_SUPERVISOR
+	bool "Supervisor of the module queues"
+	default y
+	select INIT_STACKS
+	select THREAD_STACK_INFO
+	help
+	  fault_supervisor_run(), for the main thread: checks the job time
+	  limit of the running work item of each module, sends a ping to an
+	  idle module and checks that it runs, feeds the hardware watchdog,
+	  clears the counters once the boot is stable and measures the
+	  stacks.
+
+if TESSERA_FAULT_SUPERVISOR
+
+config TESSERA_FAULT_SUPERVISOR_MAX_SILENCE_S
+	int "Idle time before a ping, in seconds"
+	default 60
+	range 1 3600
+	help
+	  A module idle for this time gets a ping, an empty work item, from
+	  the supervisor. A module that has no work costs one ping per
+	  period.
+
+config TESSERA_FAULT_SUPERVISOR_PING_RESPONSE_MS
+	int "Ping response time, in milliseconds"
+	default 1000
+	range 10 60000
+	help
+	  A ping that has not run within this time, while no work item of
+	  the module has ended either, is a fault: the queue is blocked or
+	  starved.
+
+config TESSERA_FAULT_SUPERVISOR_PERIOD_USB_MS
+	int "Check period on USB power, in milliseconds"
+	default 1000
+	range 10 60000
+
+config TESSERA_FAULT_SUPERVISOR_PERIOD_BATTERY_MS
+	int "Check period on battery, in milliseconds"
+	default 5000
+	range 10 60000
+	help
+	  Longer than on USB power: an idle badge wakes the supervisor once
+	  per period only.
+
+config TESSERA_FAULT_WATCHDOG
+	bool "Hardware watchdog"
+	default y
+	depends on $(dt_alias_enabled,watchdog0)
+	select WATCHDOG
+	help
+	  The supervisor starts the watchdog of the devicetree alias
+	  watchdog0 and feeds it after each check period without a fault.
+	  If the supervisor stops, the watchdog resets the device. The
+	  watchdog cannot be reconfigured once it runs, not even across a
+	  soft reset: its settings are build-time only.
+
+config TESSERA_FAULT_WATCHDOG_TIMEOUT_MS
+	int "Watchdog timeout, in milliseconds"
+	default 15000
+	range 1000 600000
+	depends on TESSERA_FAULT_WATCHDOG
+	help
+	  More than two check periods on battery, which the build checks.
+
+config TESSERA_FAULT_STACK_LOW_PERCENT
+	int "Free space of a stack that is flagged as low, in percent"
+	default 20
+	range 1 99
+	help
+	  A stack with less free space than this, at its peak since the
+	  start-up, is flagged in the stack uses of the diagnostics.
+
+config TESSERA_FAULT_STACK_CHECK_PERIOD_S
+	int "Time between two measurements of the stacks, in seconds"
+	default 600
+	range 10 86400
+	help
+	  The stacks are measured once the boot is stable, then with this
+	  period.
+
+endif # TESSERA_FAULT_SUPERVISOR
+
 module = TESSERA_FAULT
 module-str = Fault
 source "subsys/logging/Kconfig.template.log_config"

@@ -8,3 +8,4 @@ zephyr_library_sources(
   fault_record.c
   fault_service.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_FAULT_SUPERVISOR fault_supervisor.c)

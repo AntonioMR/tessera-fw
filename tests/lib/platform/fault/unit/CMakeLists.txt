@@ -14,4 +14,5 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/test_fault_record.c
   src/test_fault_service.c
+  src/test_fault_supervisor.c
 )

@@ -17,6 +17,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zephyr/toolchain.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -43,6 +45,15 @@ extern "C" {
  * specification v1.11, section 5.3.6.8): a record that fails its check starts again, empty. The
  * counters also start again after a pin reset (the RESET button: a fresh start) and when another
  * image runs.
+ *
+ * The supervisor runs in the main thread, the highest priority of the firmware, and is the only
+ * context that feeds the hardware watchdog. On every check period it checks each module that runs:
+ * a work item that runs longer than its job time limit is a fault; a module idle for
+ * CONFIG_TESSERA_FAULT_SUPERVISOR_MAX_SILENCE_S gets a ping, an empty work item, and a ping not run
+ * within CONFIG_TESSERA_FAULT_SUPERVISOR_PING_RESPONSE_MS while its queue makes no progress is a
+ * fault. A fault is recorded with its module and the device reboots; otherwise the watchdog is
+ * fed. If the supervisor itself stops, the watchdog resets the device. Once the boot is stable,
+ * and then periodically, it measures the unused space of every stack.
  * @{
  */
 
@@ -134,6 +145,20 @@ struct fault_counter {
 	uint8_t faults;
 };
 
+/** Stack use of a thread, measured by the supervisor. */
+struct fault_stack_usage {
+	/** Start order of the module of the queue, or FAULT_MODULE_UNATTRIBUTABLE for the
+	 * supervisor (the main thread).
+	 */
+	uint32_t module_order;
+	/** Size of the stack, in bytes. */
+	uint32_t size;
+	/** Least unused space since the start-up, in bytes. */
+	uint32_t unused;
+	/** Less than CONFIG_TESSERA_FAULT_STACK_LOW_PERCENT of the stack is free. */
+	bool low;
+};
+
 /**
  * @brief Get the fault state of this start-up.
  *
@@ -186,6 +211,24 @@ void fault_run_state_set(bool running);
  * @retval false The boot is not stable yet, or the counters were already cleared.
  */
 bool fault_stable_boot_check(void);
+
+/**
+ * @brief Run the supervisor in the calling thread, the main thread: start the hardware watchdog,
+ * then check the modules on every check period.
+ *
+ * Does not return: a fault reboots the device.
+ */
+FUNC_NORETURN void fault_supervisor_run(void);
+
+/**
+ * @brief Get the stack use of the module queues and of the supervisor, as last measured.
+ *
+ * @param[out] usages Stack uses.
+ * @param      size   Number of entries of usages.
+ *
+ * @return Number of stack uses written, 0 before the first measurement.
+ */
+size_t fault_stack_usages_get(struct fault_stack_usage *usages, size_t size);
 
 /** @} */
 

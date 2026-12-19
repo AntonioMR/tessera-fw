@@ -8,6 +8,8 @@
  * fault_service_boot(); each test starts after a power-on reset, which clears the record.
  */
 
+#include <errno.h>
+
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
@@ -93,9 +95,14 @@ static void test_unattributable_fault_and_reboot(void)
  */
 static void *fault_service_setup(void)
 {
+	int result;
+
+	/* The suites share the modules: the first suite starts them. */
 	zassert_ok(module_runtime_prepare_all(0U));
-	zassert_ok(module_runtime_start(MODULE_RUNTIME_GET(alpha), TEST_START_TIMEOUT));
-	zassert_ok(module_runtime_start(MODULE_RUNTIME_GET(beta), TEST_START_TIMEOUT));
+	result = module_runtime_start(MODULE_RUNTIME_GET(alpha), TEST_START_TIMEOUT);
+	zassert_true((result == 0) || (result == -EALREADY));
+	result = module_runtime_start(MODULE_RUNTIME_GET(beta), TEST_START_TIMEOUT);
+	zassert_true((result == 0) || (result == -EALREADY));
 
 	k_sem_init(&alpha_fault_work.done, 0, 1);
 	module_runtime_work_init(&alpha_fault_work.work, MODULE_RUNTIME_GET(alpha),

@@ -18,6 +18,7 @@
 #define TESSERA_FAULT_INTERNAL_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <zephyr/kernel.h>
@@ -154,5 +155,101 @@ void fault_service_store_report(const struct fault_report *report);
  * @param thread Thread that was running.
  */
 void fault_handler_record(unsigned int reason, const struct arch_esf *esf, k_tid_t thread);
+
+/** What the supervisor does for a module on a check period. */
+enum fault_supervision_action {
+	/** Nothing: the module is healthy. */
+	FAULT_SUPERVISION_ACTION_NONE,
+	/** Send a ping: the module has been idle for the maximum silence. */
+	FAULT_SUPERVISION_ACTION_PING,
+	/** Fault: a work item has run longer than its job time limit. */
+	FAULT_SUPERVISION_ACTION_JOB_TOO_LONG,
+	/** Fault: the ping has not run within the ping response time, and the queue has made no
+	 * progress meanwhile.
+	 */
+	FAULT_SUPERVISION_ACTION_PING_NOT_ANSWERED,
+};
+
+/** Ping of the supervisor to a module. */
+struct fault_supervision_ping {
+	/** A ping was sent and has not been seen to run. */
+	bool sent;
+	/** When the ping was sent, a k_uptime_get_32() value. Valid when sent. */
+	uint32_t time;
+};
+
+/**
+ * @brief Decide the action of the supervisor for a module.
+ *
+ * @param      status  Supervision view of the module.
+ * @param      ping    Ping of the supervisor to the module: cleared once the ping has run, or when
+ *                     the module does not run.
+ * @param      now     Time of the check, a k_uptime_get_32() value.
+ * @param[out] elapsed For a fault: time the work item has run, or since the ping or the last
+ *                     activity, in milliseconds.
+ *
+ * @return Action.
+ */
+enum fault_supervision_action fault_supervision_check(const struct module_runtime_status *status,
+						      struct fault_supervision_ping *ping,
+						      uint32_t now, uint32_t *elapsed);
+
+/**
+ * @brief Run one check period of the supervisor, without the watchdog: check every module that
+ * runs, send the pings, and record the first fault.
+ *
+ * @retval true  A fault was recorded: the caller reboots the device.
+ * @retval false Every module is healthy.
+ */
+bool fault_supervisor_step(void);
+
+/**
+ * @brief Forget the pings that the supervisor sent. For the unit tests.
+ */
+void fault_supervisor_reset(void);
+
+/** State of the loop of the supervisor between two check periods. */
+struct fault_supervisor_loop {
+	/** The stacks have been measured since the start-up. */
+	bool stacks_measured;
+	/** Time of the last measurement of the stacks, a k_uptime_get_32() value. */
+	uint32_t stacks_time;
+};
+
+/**
+ * @brief Start the supervisor: the hardware watchdog, and the state of its loop.
+ *
+ * @param[out] loop State of the loop.
+ */
+void fault_supervisor_start(struct fault_supervisor_loop *loop);
+
+/**
+ * @brief Run one check period of the supervisor: check the modules, feed the watchdog, clear the
+ * counters of a stable boot and measure the stacks when due.
+ *
+ * @param      loop   State of the loop.
+ * @param[out] period Time until the next check period, in milliseconds.
+ *
+ * @retval true  A fault was recorded: the caller reboots the device.
+ * @retval false Every module is healthy.
+ */
+bool fault_supervisor_iterate(struct fault_supervisor_loop *loop, uint32_t *period);
+
+/**
+ * @brief Tell whether a stack has less free space than CONFIG_TESSERA_FAULT_STACK_LOW_PERCENT.
+ *
+ * @param size   Size of the stack, in bytes.
+ * @param unused Least unused space, in bytes.
+ *
+ * @retval true  The free space is below the limit.
+ * @retval false It is not.
+ */
+bool fault_stack_is_low(size_t size, size_t unused);
+
+/**
+ * @brief Measure the unused space of the stacks of the module queues and of the calling thread,
+ * the supervisor.
+ */
+void fault_supervisor_stacks_measure(void);
 
 #endif /* TESSERA_FAULT_INTERNAL_H_ */
