@@ -1,0 +1,318 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Unit tests of the fault service: the attribution of a fatal error to the module of its thread,
+ * the quarantine and the stable boot, on the record of the device. A start-up is simulated with
+ * fault_service_boot(); each test starts after a power-on reset, which clears the record.
+ */
+
+#include <zephyr/drivers/hwinfo.h>
+#include <zephyr/kernel.h>
+#include <zephyr/ztest.h>
+
+#include <tessera/fault.h>
+#include <tessera/module_runtime.h>
+
+#include "fault_internal.h"
+
+#define TEST_QUEUE_PRIORITY    5
+#define TEST_QUEUE_STACK_SIZE  1024
+#define TEST_JOB_TIME_LIMIT_MS 500
+#define TEST_START_TIMEOUT     K_MSEC(100)
+#define TEST_WORK_TIMEOUT      K_MSEC(100)
+
+/** Start orders of the modules of the tests. */
+#define TEST_ALPHA_ORDER 100
+#define TEST_BETA_ORDER  200
+
+/** Reason of the fatal errors of the tests: a kernel oops. */
+#define TEST_REASON K_ERR_KERNEL_OOPS
+
+/** Start order that no module of the tests has: a module of another image. */
+#define TEST_UNKNOWN_ORDER 4242
+
+/** Running time of the work item of a supervision fault, in milliseconds. */
+#define TEST_ELAPSED_MS 600
+
+/** Milliseconds of the stable-boot time. */
+#define TEST_STABLE_BOOT_TIME_MS (CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S * 1000)
+
+MODULE_RUNTIME_DEFINE(alpha, TEST_ALPHA_ORDER, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false,
+		      NULL, TEST_JOB_TIME_LIMIT_MS);
+MODULE_RUNTIME_DEFINE(beta, TEST_BETA_ORDER, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false,
+		      NULL, TEST_JOB_TIME_LIMIT_MS);
+
+/** Work item that records a fatal error on the queue of a module. */
+struct test_fault_work {
+	/** Work item. */
+	struct module_runtime_work work;
+	/** Given when the fault is recorded. */
+	struct k_sem done;
+};
+
+static struct test_fault_work alpha_fault_work;
+
+/**
+ * @brief Work handler: record a fatal error in the thread of the module, as the handler would.
+ *
+ * @param work Work item of alpha_fault_work.
+ */
+static void test_fault_work_handler(struct module_runtime_work *work)
+{
+	struct test_fault_work *fault_work = CONTAINER_OF(work, struct test_fault_work, work);
+
+	fault_handler_record(TEST_REASON, NULL, k_current_get());
+	k_sem_give(&fault_work->done);
+}
+
+/**
+ * @brief A fatal error of module alpha, then the reboot.
+ */
+static void test_alpha_fault_and_reboot(void)
+{
+	zassert_true(module_runtime_work_submit(&alpha_fault_work.work) >= 0);
+	zassert_ok(k_sem_take(&alpha_fault_work.done, TEST_WORK_TIMEOUT));
+	fault_service_boot(RESET_SOFTWARE);
+}
+
+/**
+ * @brief A fatal error outside the modules (the thread of the test), then the reboot.
+ */
+static void test_unattributable_fault_and_reboot(void)
+{
+	fault_handler_record(TEST_REASON, NULL, k_current_get());
+	fault_service_boot(RESET_SOFTWARE);
+}
+
+/**
+ * @brief Suite setup: prepare and start the modules, so that their threads are known.
+ *
+ * @return NULL: no suite fixture.
+ */
+static void *fault_service_setup(void)
+{
+	zassert_ok(module_runtime_prepare_all(0U));
+	zassert_ok(module_runtime_start(MODULE_RUNTIME_GET(alpha), TEST_START_TIMEOUT));
+	zassert_ok(module_runtime_start(MODULE_RUNTIME_GET(beta), TEST_START_TIMEOUT));
+
+	k_sem_init(&alpha_fault_work.done, 0, 1);
+	module_runtime_work_init(&alpha_fault_work.work, MODULE_RUNTIME_GET(alpha),
+				 test_fault_work_handler);
+
+	return NULL;
+}
+
+/**
+ * @brief Before each test: a power-on reset, which clears the record.
+ *
+ * @param fixture Unused.
+ */
+static void fault_service_before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	fault_service_boot(RESET_POR);
+}
+
+ZTEST_SUITE(fault_service, NULL, fault_service_setup, fault_service_before, NULL, NULL);
+
+/** @verifies FW-05 */
+ZTEST(fault_service, test_fault_in_a_module_thread_is_recorded_against_the_module)
+{
+	struct fault_status status;
+	struct fault_counter counters[2];
+
+	test_alpha_fault_and_reboot();
+
+	fault_status_get(&status);
+	zassert_equal(status.reset_cause, RESET_SOFTWARE);
+	zassert_true(status.fault_caused_reset);
+	zassert_true(status.report_valid);
+	zassert_equal(status.report.kind, FAULT_KIND_FATAL_ERROR);
+	zassert_equal(status.report.module_order, TEST_ALPHA_ORDER);
+	zassert_equal(status.report.reason, TEST_REASON);
+	zassert_equal(status.unattributable_faults, 0U);
+
+	zassert_equal(fault_counters_get(counters, ARRAY_SIZE(counters)), 1U);
+	zassert_equal(counters[0].module_order, TEST_ALPHA_ORDER);
+	zassert_equal(counters[0].faults, 1U);
+}
+
+/** @verifies FW-05 */
+ZTEST(fault_service, test_fault_outside_the_modules_is_unattributable)
+{
+	struct fault_status status;
+	struct fault_counter counter;
+
+	test_unattributable_fault_and_reboot();
+
+	fault_status_get(&status);
+	zassert_true(status.fault_caused_reset);
+	zassert_equal(status.report.module_order, FAULT_MODULE_UNATTRIBUTABLE);
+	zassert_equal(status.unattributable_faults, 1U);
+	zassert_equal(fault_counters_get(&counter, 1U), 0U);
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_module_is_quarantined_after_k_faults_in_consecutive_boots)
+{
+	const uint32_t alpha_bit = BIT(module_runtime_index(MODULE_RUNTIME_GET(alpha)));
+
+	for (int fault = 1; fault < CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS; fault++) {
+		test_alpha_fault_and_reboot();
+		zassert_equal(fault_quarantined_modules(), 0U, "after %d faults", fault);
+	}
+
+	test_alpha_fault_and_reboot();
+	zassert_equal(fault_quarantined_modules(), alpha_bit);
+
+	/* A planned reset keeps the quarantine. */
+	fault_service_boot(RESET_SOFTWARE);
+	zassert_equal(fault_quarantined_modules(), alpha_bit);
+	zassert_false(fault_unattributable_limit_reached());
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_unattributable_faults_reach_the_limit)
+{
+	for (int fault = 1; fault < CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS; fault++) {
+		test_unattributable_fault_and_reboot();
+		zassert_false(fault_unattributable_limit_reached(), "after %d faults", fault);
+	}
+
+	test_unattributable_fault_and_reboot();
+	zassert_true(fault_unattributable_limit_reached());
+	zassert_equal(fault_quarantined_modules(), 0U);
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_stable_boot_clears_the_counters_once)
+{
+	struct fault_status status;
+	struct fault_counter counter;
+
+	test_alpha_fault_and_reboot();
+	test_unattributable_fault_and_reboot();
+
+	zassert_false(fault_stable_boot_check(), "not in Run");
+	fault_run_state_set(true);
+	zassert_false(fault_stable_boot_check(), "in Run for less than the stable-boot time");
+
+	k_sleep(K_MSEC(TEST_STABLE_BOOT_TIME_MS));
+	zassert_true(fault_stable_boot_check());
+	zassert_false(fault_stable_boot_check(), "once per start-up");
+
+	fault_status_get(&status);
+	zassert_equal(status.unattributable_faults, 0U);
+	zassert_equal(fault_counters_get(&counter, 1U), 0U);
+	zassert_equal(fault_quarantined_modules(), 0U);
+	zassert_true(status.report_valid, "the last report is kept");
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_leaving_run_restarts_the_stable_boot_time)
+{
+	struct fault_counter counter;
+
+	test_alpha_fault_and_reboot();
+
+	fault_run_state_set(true);
+	k_sleep(K_MSEC(TEST_STABLE_BOOT_TIME_MS / 2));
+	fault_run_state_set(false);
+	k_sleep(K_MSEC(TEST_STABLE_BOOT_TIME_MS));
+	zassert_false(fault_stable_boot_check(), "not in Run");
+
+	fault_run_state_set(true);
+	k_sleep(K_MSEC(TEST_STABLE_BOOT_TIME_MS / 2));
+	zassert_false(fault_stable_boot_check(), "the time restarted when Run was entered again");
+	zassert_equal(fault_counters_get(&counter, 1U), 1U, "the counter of alpha is kept");
+
+	k_sleep(K_MSEC(TEST_STABLE_BOOT_TIME_MS / 2));
+	zassert_true(fault_stable_boot_check());
+}
+
+/** @verifies FW-05 */
+ZTEST(fault_service, test_watchdog_reset_and_cpu_lockup_are_reported_with_their_kind)
+{
+	struct fault_status status;
+
+	fault_service_boot(RESET_WATCHDOG);
+	fault_status_get(&status);
+	zassert_true(status.fault_caused_reset);
+	zassert_equal(status.report.kind, FAULT_KIND_WATCHDOG_EXPIRY);
+	zassert_equal(status.report.module_order, FAULT_MODULE_UNATTRIBUTABLE);
+
+	fault_service_boot(RESET_CPU_LOCKUP);
+	fault_status_get(&status);
+	zassert_equal(status.report.kind, FAULT_KIND_CPU_LOCKUP);
+	zassert_equal(status.unattributable_faults, 2U);
+}
+
+/** @verifies FW-05 */
+ZTEST(fault_service, test_supervision_faults_are_counted_against_their_module)
+{
+	const struct fault_report job_too_long = {
+		.kind = FAULT_KIND_JOB_TOO_LONG,
+		.module_order = TEST_ALPHA_ORDER,
+		.elapsed = TEST_ELAPSED_MS,
+	};
+	const struct fault_report ping_not_answered = {
+		.kind = FAULT_KIND_PING_NOT_ANSWERED,
+		.module_order = TEST_BETA_ORDER,
+	};
+	struct fault_status status;
+	struct fault_counter counters[2];
+
+	fault_service_store_report(&job_too_long);
+	fault_service_boot(RESET_SOFTWARE);
+	fault_status_get(&status);
+	zassert_true(status.fault_caused_reset);
+	zassert_equal(status.report.kind, FAULT_KIND_JOB_TOO_LONG);
+	zassert_equal(status.report.elapsed, TEST_ELAPSED_MS);
+
+	fault_service_store_report(&ping_not_answered);
+	fault_service_boot(RESET_SOFTWARE);
+	fault_status_get(&status);
+	zassert_equal(status.report.kind, FAULT_KIND_PING_NOT_ANSWERED);
+	zassert_equal(fault_counters_get(counters, ARRAY_SIZE(counters)), 2U);
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_pin_reset_clears_the_counters_of_the_device)
+{
+	struct fault_status status;
+	struct fault_counter counter;
+
+	test_alpha_fault_and_reboot();
+	test_unattributable_fault_and_reboot();
+
+	fault_service_boot(RESET_PIN);
+
+	fault_status_get(&status);
+	zassert_false(status.fault_caused_reset);
+	zassert_equal(status.unattributable_faults, 0U);
+	zassert_equal(fault_counters_get(&counter, 1U), 0U);
+	zassert_true(status.report_valid, "the last report is kept");
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_fault_of_a_module_this_image_lacks_quarantines_nothing)
+{
+	const struct fault_report report = {
+		.kind = FAULT_KIND_FATAL_ERROR,
+		.module_order = TEST_UNKNOWN_ORDER,
+		.reason = TEST_REASON,
+	};
+	struct fault_status status;
+
+	for (int fault = 0; fault < CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS; fault++) {
+		fault_service_store_report(&report);
+		fault_service_boot(RESET_SOFTWARE);
+	}
+
+	fault_status_get(&status);
+	zassert_equal(status.report.module_order, TEST_UNKNOWN_ORDER);
+	zassert_equal(fault_quarantined_modules(), 0U);
+	zassert_false(fault_unattributable_limit_reached());
+}

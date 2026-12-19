@@ -1,0 +1,69 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig TESSERA_FAULT
+	bool "Fault service"
+	depends on TESSERA_MODULE_RUNTIME
+	select HWINFO
+	select CRC
+	help
+	  Fatal faults: the fatal error handler, which records the fault and
+	  the module that caused it in the retained RAM region of the board
+	  and reboots; the reset reason; the quarantine of a module that
+	  causes faults in consecutive unstable boots.
+
+if TESSERA_FAULT
+
+config TESSERA_FAULT_HANDLER
+	bool "Fatal error handler"
+	default y
+	depends on !ZTEST_FATAL_HOOK
+	help
+	  Replaces the fatal error handler of Zephyr, which halts the
+	  system: the fault is recorded and the device reboots, in debug and
+	  release builds alike. Off in the tests that use the fatal error
+	  hook of Ztest.
+
+config TESSERA_FAULT_HALT_ON_FATAL
+	bool "Halt instead of rebooting after a fatal error"
+	depends on TESSERA_FAULT_HANDLER
+	help
+	  For a debug probe only: after a fatal error the device stops with
+	  its state, instead of rebooting. The fault is recorded all the
+	  same, and counted at the next reset. Never in a product build:
+	  the device would stay stopped until a manual reset.
+
+config TESSERA_FAULT_QUARANTINE_FAULTS
+	int "Faults before quarantine (K)"
+	default 3
+	range 2 10
+	help
+	  A module that causes this number of fatal faults in consecutive
+	  unstable boots is quarantined: the application does not start it.
+	  The same number of faults that no module caused keeps the
+	  application in Error. Runtime parameter of the settings service,
+	  of which this is the default.
+
+config TESSERA_FAULT_STABLE_BOOT_TIME_S
+	int "Stable-boot time (T), in seconds"
+	default 60
+	range 10 600
+	help
+	  A boot is stable once the application has stayed in Run for this
+	  time without a fault: the fault counters are cleared. Runtime
+	  parameter of the settings service, of which this is the default.
+
+config TESSERA_FAULT_INIT_PRIORITY
+	int "Init priority of the fault service"
+	default 0
+	help
+	  Priority of the start-up processing of the record, at the
+	  APPLICATION level: before main(), where the application starts the
+	  modules and reads the quarantine.
+
+module = TESSERA_FAULT
+module-str = Fault
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_FAULT
