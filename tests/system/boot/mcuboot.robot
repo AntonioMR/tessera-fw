@@ -18,7 +18,9 @@ start of every module and the self-test of the secure element. MCUboot then keep
 counter at the next boot. An update that fails its checks is not confirmed: the badge reboots, and
 MCUboot goes back to the previous image and reports the revert to the application, which logs it.
 A failure is made with the hardware-revision straps of another board, or a secure element that does
-not answer, during the boot of the update only.
+not answer, during the boot of the update only. An update that hangs before its checks end is
+never confirmed either: the supervisor finds the work item beyond its job time limit and reboots,
+and MCUboot goes back to the previous image, which reports the fault and the revert.
 
 MCUboot verifies the application with three keys: the signing key and two reserve keys. An
 application verified with a reserve key revokes every key before it, permanently, at its first boot
@@ -267,6 +269,27 @@ Update On Trial Is Reverted When The Secure Element Does Not Answer
     Log Should Show    Image version: ${BUILD_VERSION}
     Log Should Show    Update ${UPDATE_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
+
+Update On Trial That Hangs Is Reverted And Reported
+    [Documentation]    The init of the application of the update never ends, so the update is
+    ...    never confirmed: the supervisor reboots the badge, MCUboot goes back to the previous
+    ...    image and reports the revert, and the previous image reports the fault and the revert.
+    ...    The counter stays. The hang is injected during the boot of the update only.
+    [Tags]    verifies:FW-13    verifies:FW-04    verifies:FW-05    verifies:SW-04
+    Program Boot Test Image    application_update.hex
+    Make A Module Hang    application
+    Power Up The Badge
+    Log Should Show    Image version: ${UPDATE_VERSION}
+    Pause The Badge At The Log Line    Supervision fault of module application: job too long
+    Stop Injecting Faults
+    Resume The Badge
+    Log Should Show    Image index: 0, Swap type: revert
+    Log Should Show    Revert reported to the application
+    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    Reset by a fault: job too long in module application
+    Log Should Show    Update ${UPDATE_VERSION}+0 reverted by the bootloader
+    Log Should Show    State: Init -> Run.Battery
+    Security Counter Should Be
 
 Programmed Application Failing Its Self-Test Goes To Error
     [Documentation]    An application programmed in the primary slot, not installed as an update,

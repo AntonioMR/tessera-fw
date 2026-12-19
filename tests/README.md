@@ -271,11 +271,11 @@ counter) and `system/boot/mcuboot.robot`
 secondary slot, the security counter of the application: older updates and images refused, the
 counter raised once by a permanent update, and by an update on trial at the boot after its
 confirmation; and the confirmation and revert of an update on trial: a healthy update confirmed and
-kept, an update failing its self-test or finding a silent secure element reverted and the revert
-reported, a programmed application failing its self-test in Error without a reboot loop; and the
-revocation of the MCUboot keys: an application signed with a reserve key revokes the keys before
-it, once, an update signed with one only once confirmed and never when reverted, and images signed
-with a revoked key are refused).
+kept, an update failing its self-test, finding a silent secure element or hanging reverted and the
+revert reported, a programmed application failing its self-test in Error without a reboot loop;
+and the revocation of the MCUboot keys: an application signed with a reserve key revokes the keys
+before it, once, an update signed with one only once confirmed and never when reverted, and images
+signed with a revoked key are refused).
 `system/boot/recovery.robot` runs the same builds: the entry into the recovery
 mode of MCUboot with BOOT held at reset, with and without USB power, through a bootloader request
 of the application and without a valid application, and its end on a reset or when USB power goes
@@ -300,6 +300,11 @@ devices (see [Device vectors](#device-vectors)), and
 `system/nfc/nfc_field.robot` brings an NFC reader near the badge while the application runs.
 `system/power/power_source.robot` plugs and unplugs the USB cable, drives the charger outputs,
 checks the low-power state of the idle badge on battery and the wake-up lines armed for System OFF.
+`system/fault/fault_handling.robot` injects faults from the test bench, with CPU hooks on functions
+of the image (the badge holds no test code): a module that hangs, reset by the supervisor; a write
+through a null pointer, recorded with its module; a stopped supervisor, reset by the hardware
+watchdog; the quarantine of a module after 3 faults, the Error state after 3 faults of the
+application, the stable boot and the RESET switch, which clear the counters.
 A suite that runs a test image names it in its settings, and `scripts/run_renode_tests.sh` builds
 it for the board without bootloaders:
 
