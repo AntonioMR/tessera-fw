@@ -79,6 +79,22 @@ int application_platform_image_confirm(void);
 uint32_t application_platform_quarantined_modules(void);
 
 /**
+ * @brief Tell whether the faults that no module caused reached the quarantine limit.
+ *
+ * @retval true  The application stays in Error, with the error code of a fault that no module
+ *               caused.
+ * @retval false Fewer faults.
+ */
+bool application_platform_unattributable_faults_exceeded(void);
+
+/**
+ * @brief Tell the fault records whether the application is in Run, for the stable boot.
+ *
+ * @param running true on entry into Run, false when the application leaves Run.
+ */
+void application_platform_run_state_set(bool running);
+
+/**
  * @brief Reboot the device.
  *
  * Does not return on a real target.

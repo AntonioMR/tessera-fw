@@ -166,6 +166,8 @@ static int application_module_init(void)
 
 	application_platform_take_update_report(&result.update_report);
 	result.quarantined_modules = application_platform_quarantined_modules();
+	result.unattributable_faults_exceeded =
+		application_platform_unattributable_faults_exceeded();
 
 	prepare_result = module_runtime_prepare_all(result.quarantined_modules);
 	if (prepare_result < 0) {

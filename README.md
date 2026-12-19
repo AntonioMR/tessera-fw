@@ -157,9 +157,21 @@ nets must update the table and the board devicetree
   to the previous image. MCUboot records the revert in a byte of retained
   memory (`lib/bootloader/update_report`, GPREGRET2), which the application
   logs and publishes at its next start-up. A hang or a crash during the boot
-  of an update reverts it only once a watchdog or a fault handler resets the
-  device; a revert that MCUboot resumes after a reset during the swap is not
+  of an update resets the device (fault handling, below), and MCUboot reverts
+  it; a revert that MCUboot resumes after a reset during the swap is not
   reported.
+- **Fault handling:** every fatal error (CPU exception, stack overflow,
+  assert, kernel panic) is recorded with the module of its thread in the
+  retained RAM region, and the device reboots, in debug and release builds
+  alike (`lib/platform/fault`). The supervisor, in the main thread, checks the
+  job time limit of the running work item of every module and sends a ping to
+  an idle module: a fault is recorded and the device reboots. It feeds the
+  hardware watchdog (15 s) after each check, so that a stopped supervisor
+  resets the device. At the next start-up the fault counts against its module:
+  a module with 3 faults in consecutive unstable boots is quarantined and not
+  started, and 3 faults that no module caused keep the application in Error.
+  60 s in Run make the boot stable and clear the counters, as do a pin reset
+  and another image.
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads

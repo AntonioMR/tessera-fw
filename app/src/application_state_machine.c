@@ -1018,6 +1018,29 @@ static enum smf_state_result application_state_run_run(void *object)
 }
 
 /**
+ * @brief Entry of Run, from Init or from an aborted SystemOff: the stable-boot time of the fault
+ * records starts.
+ *
+ * @param object State machine context.
+ */
+static void application_state_run_entry(void *object)
+{
+	ARG_UNUSED(object);
+	application_platform_run_state_set(true);
+}
+
+/**
+ * @brief Exit of Run: the boot is not stable while the application is in another state.
+ *
+ * @param object State machine context.
+ */
+static void application_state_run_exit(void *object)
+{
+	ARG_UNUSED(object);
+	application_platform_run_state_set(false);
+}
+
+/**
  * @brief Entry of Run.UsbPowered.
  *
  * @param object State machine context.
@@ -1282,7 +1305,8 @@ static const struct smf_state application_states[APPLICATION_STATE_COUNT] = {
 		application_state_init_entry, application_state_init_run,
 		application_state_init_exit, NULL, NULL),
 	[APPLICATION_STATE_RUN] = SMF_CREATE_STATE(
-		NULL, application_state_run_run, NULL, NULL, NULL),
+		application_state_run_entry, application_state_run_run,
+		application_state_run_exit, NULL, NULL),
 	[APPLICATION_STATE_RUN_USB_POWERED] = SMF_CREATE_STATE(
 		application_state_run_usb_powered_entry, application_state_run_usb_powered_run,
 		NULL, &application_states[APPLICATION_STATE_RUN], NULL),
@@ -1372,7 +1396,8 @@ application_state_machine_upload_window_expired(struct module_runtime_delayable_
 }
 
 /**
- * @brief Record the start-up faults: failed and quarantined modules, failed self-test.
+ * @brief Record the start-up faults: failed and quarantined modules, failed self-test, faults
+ * that no module caused.
  *
  * @param result Result of the start-up sequence.
  */
@@ -1381,7 +1406,7 @@ application_state_machine_record_startup_faults(const struct application_startup
 {
 	const uint32_t faulty_modules = result->failed_modules | result->quarantined_modules;
 
-	if (result->self_test_result < 0) {
+	if ((result->self_test_result < 0) || result->unattributable_faults_exceeded) {
 		application_context.startup_essential_failure = true;
 		application_context.startup_error_codes |=
 			BIT(APPLICATION_ERROR_CODE_UNATTRIBUTABLE);

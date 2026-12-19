@@ -13,9 +13,10 @@
  *
  * With MCUboot, the image state and its confirmation come from MCUboot, and the update report
  * from the byte that MCUboot writes (update_report). A target without MCUboot (native_sim, a build
- * without sysbuild) reports a confirmed image and no update. No module is quarantined until the
- * fault records provide that information. A bootloader request sets the boot mode that MCUboot
- * reads at the next boot; a target without a boot mode (native_sim) reboots the application.
+ * without sysbuild) reports a confirmed image and no update. The quarantine and the stable boot
+ * come from the fault service; without it no module is quarantined. A bootloader request sets the
+ * boot mode that MCUboot reads at the next boot; a target without a boot mode (native_sim) reboots
+ * the application.
  */
 
 #include <stdbool.h>
@@ -38,6 +39,10 @@
 
 #ifdef CONFIG_TESSERA_UPDATE_REPORT
 #include <tessera/update_report.h>
+#endif
+
+#ifdef CONFIG_TESSERA_FAULT
+#include <tessera/fault.h>
 #endif
 
 #include "application_platform.h"
@@ -193,19 +198,91 @@ int application_platform_image_confirm(void)
 }
 #endif
 
+/* Two definitions of the fault functions, not IS_ENABLED(): the fault service is not built
+ * without CONFIG_TESSERA_FAULT, and the coverage builds (-O0) would still link the calls.
+ */
+#ifdef CONFIG_TESSERA_FAULT
 /**
  * @brief Get the quarantined modules.
  *
  * @return Mask of the quarantined modules, one bit per module_runtime_index().
  *
  * @internal
- * Always 0: there are no fault records yet.
+ * From the fault records: the modules that caused the quarantine limit of faults in consecutive
+ * unstable boots.
+ * @endinternal
+ */
+uint32_t application_platform_quarantined_modules(void)
+{
+	return fault_quarantined_modules();
+}
+
+/**
+ * @brief Tell whether the faults that no module caused reached the quarantine limit.
+ *
+ * @retval true  The application stays in Error, with the error code of a fault that no module
+ *               caused.
+ * @retval false Fewer faults.
+ */
+bool application_platform_unattributable_faults_exceeded(void)
+{
+	return fault_unattributable_limit_reached();
+}
+
+/**
+ * @brief Tell the fault records whether the application is in Run, for the stable boot.
+ *
+ * @param running true on entry into Run, false when the application leaves Run.
+ */
+void application_platform_run_state_set(bool running)
+{
+	fault_run_state_set(running);
+}
+#else
+/**
+ * @brief Get the quarantined modules.
+ *
+ * @return Mask of the quarantined modules, one bit per module_runtime_index().
+ *
+ * @internal
+ * Without the fault service: always 0.
  * @endinternal
  */
 uint32_t application_platform_quarantined_modules(void)
 {
 	return 0;
 }
+
+/**
+ * @brief Tell whether the faults that no module caused reached the quarantine limit.
+ *
+ * @retval true  The application stays in Error, with the error code of a fault that no module
+ *               caused.
+ * @retval false Fewer faults.
+ *
+ * @internal
+ * Without the fault service: always false.
+ * @endinternal
+ */
+bool application_platform_unattributable_faults_exceeded(void)
+{
+	return false;
+}
+
+/**
+ * @brief Tell the fault records whether the application is in Run, for the stable boot.
+ *
+ * @param running true on entry into Run, false when the application leaves Run.
+ *
+ * @internal
+ * Without the fault service: nothing to tell.
+ * @endinternal
+ */
+void application_platform_run_state_set(bool running)
+{
+	ARG_UNUSED(running);
+}
+#endif
 
 /* Two definitions, not IS_ENABLED(): bootmode_set() is not built without the boot mode, and the
  * coverage builds (-O0) would still link the call.

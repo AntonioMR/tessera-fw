@@ -49,6 +49,8 @@ struct application_startup_result {
 	uint32_t quarantined_modules;
 	/** Modules whose init function failed or timed out, one bit per module_runtime_index(). */
 	uint32_t failed_modules;
+	/** The faults that no module caused reached the quarantine limit. */
+	bool unattributable_faults_exceeded;
 	/** Power source at the end of the start-up. */
 	enum power_source power_source;
 };

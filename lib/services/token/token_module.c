@@ -1341,8 +1341,15 @@ static int token_module_init(void)
 	module_runtime_request_init(&token_module_request.request, MODULE_RUNTIME_GET(token),
 				    token_module_handle_request);
 
+#ifdef CONFIG_TESSERA_TOKEN_TEST_SHELL
+	/* The test latency delays the exchange: its limit covers the longest one. */
+	module_runtime_work_init_with_limit(
+		&token_module_exchange.work, MODULE_RUNTIME_GET(token), token_module_on_exchange,
+		K_MSEC(CONFIG_TESSERA_TOKEN_JOB_TIME_LIMIT_MS + TOKEN_TEST_LATENCY_MAX_MS));
+#else
 	module_runtime_work_init(&token_module_exchange.work, MODULE_RUNTIME_GET(token),
 				 token_module_on_exchange);
+#endif
 	atomic_set(&token_module_exchange.state, TOKEN_MODULE_EXCHANGE_IDLE);
 
 	for (size_t index = 0; index < ARRAY_SIZE(token_module_sessions); index++) {

@@ -10,8 +10,9 @@
  * @brief Application entry point.
  *
  * main() starts the application module, whose init function runs the start-up sequence of Init
- * on the application queue, then waits forever. The main thread is reserved for the supervisor,
- * which monitors the module queues and feeds the hardware watchdog once fault handling exists.
+ * on the application queue, then becomes the supervisor of the fault service, which monitors the
+ * module queues and feeds the hardware watchdog. The main thread has the highest priority of the
+ * firmware (CONFIG_MAIN_THREAD_PRIORITY), so that it sees a queue that starves the others.
  */
 
 #include <errno.h>
@@ -21,13 +22,17 @@
 
 #include <tessera/module_runtime.h>
 
+#ifdef CONFIG_TESSERA_FAULT_SUPERVISOR
+#include <tessera/fault.h>
+#endif
+
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(application, CONFIG_TESSERA_APPLICATION_LOG_LEVEL);
 
 MODULE_RUNTIME_DECLARE(application);
 
 /**
- * @brief Start the application module, then wait.
+ * @brief Start the application module, then supervise the modules.
  *
  * @return Does not return.
  */
@@ -44,7 +49,11 @@ int main(void)
 		LOG_ERR("Cannot start the application (%d)", result);
 	}
 
+#ifdef CONFIG_TESSERA_FAULT_SUPERVISOR
+	fault_supervisor_run();
+#else
 	for (;;) {
 		(void)k_sleep(K_FOREVER);
 	}
+#endif
 }

@@ -69,6 +69,8 @@ FAKE_VALUE_FUNC(int, application_platform_self_test);
 FAKE_VALUE_FUNC(bool, application_platform_image_is_confirmed);
 FAKE_VALUE_FUNC(int, application_platform_image_confirm);
 FAKE_VALUE_FUNC(uint32_t, application_platform_quarantined_modules);
+FAKE_VALUE_FUNC(bool, application_platform_unattributable_faults_exceeded);
+FAKE_VOID_FUNC(application_platform_run_state_set, bool);
 FAKE_VOID_FUNC(application_platform_reboot, enum application_platform_reboot_target);
 FAKE_VALUE_FUNC(int, application_platform_prepare_power_off);
 FAKE_VOID_FUNC(application_platform_power_off);
@@ -451,6 +453,8 @@ static void test_reset_platform_fakes(void)
 	RESET_FAKE(application_platform_image_is_confirmed);
 	RESET_FAKE(application_platform_image_confirm);
 	RESET_FAKE(application_platform_quarantined_modules);
+	RESET_FAKE(application_platform_unattributable_faults_exceeded);
+	RESET_FAKE(application_platform_run_state_set);
 	RESET_FAKE(application_platform_reboot);
 	RESET_FAKE(application_platform_prepare_power_off);
 	RESET_FAKE(application_platform_power_off);
@@ -911,6 +915,50 @@ ZTEST(application, test_quarantined_essential_module_goes_to_error)
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
 	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_CRYPTO);
 	zassert_equal(test_last_state()->quarantined_modules, startup.quarantined_modules);
+}
+
+/** @verifies FW-06 */
+ZTEST(application, test_unattributable_faults_at_the_limit_keep_the_application_in_error)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.unattributable_faults_exceeded = true;
+	test_restart(&startup);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_UNATTRIBUTABLE);
+}
+
+/** @verifies FW-06, FW-13 */
+ZTEST(application, test_image_in_test_mode_at_the_unattributable_limit_is_reverted)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.image_confirmed = false;
+	startup.unattributable_faults_exceeded = true;
+	test_restart(&startup);
+
+	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_REVERT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_UNATTRIBUTABLE);
+}
+
+/** @verifies FW-06 */
+ZTEST(application, test_entry_into_run_and_exit_from_run_are_told_to_the_fault_records)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	zassert_equal(application_platform_run_state_set_fake.call_count, 1);
+	zassert_true(application_platform_run_state_set_fake.arg0_val);
+
+	/* A change of the power source stays in Run. */
+	test_publish_power_source(POWER_SOURCE_USB);
+	zassert_equal(application_platform_run_state_set_fake.call_count, 1);
+
+	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
+	zassert_equal(application_platform_run_state_set_fake.call_count, 2);
+	zassert_false(application_platform_run_state_set_fake.arg0_val);
 }
 
 ZTEST(application, test_failed_non_essential_module_runs_degraded)
