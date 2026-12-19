@@ -182,6 +182,13 @@ nets must update the table and the board devicetree
   | `0xF8000` | Settings storage | 24 KB |
   | `0xFE000` | First valid verification key of MCUboot (written by MCUboot only) | 4 KB |
   | `0xFF000` | Security counter of the application (written by MCUboot only) | 4 KB |
+- **RAM layout:** frozen too, since b0 cannot be updated. The last 1 KB of the
+  RAM (`0x2003FC00`) is a retained region outside the RAM of every image (b0,
+  MCUboot, application: 255 KB from `0x20000000`), so that its content
+  survives a soft reset through the bootloaders. The fault record of the
+  application lives there. The application keeps the region powered in System
+  OFF; the bootloaders do not, so a System OFF of MCUboot loses it, like a power
+  loss.
 
 - **Signing keys:** every build is signed with **development keys**, which are
   public and not secure (`keys/dev/`). b0 verifies MCUboot with a signing key

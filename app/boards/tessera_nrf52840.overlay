@@ -19,12 +19,20 @@
  *   service, served by the USB transport. A bulk OUT and a bulk IN endpoint for the messages of
  *   the reader, and an interrupt IN endpoint for the changes of the slot. The host finds it by its
  *   class, CCID; the label is its interface string.
+ *
+ * The retained RAM region of the board (the record of the fault service) stays powered in System
+ * OFF: Zephyr enables the retention of the regions of its retained-RAM devices before it powers
+ * off.
  */
 
 / {
 	chosen {
 		zephyr,uart-mcumgr = &management_cdc_acm;
 	};
+};
+
+&retained_ram_device {
+	status = "okay";
 };
 
 &zephyr_udc0 {

@@ -28,6 +28,19 @@
  * only MCUboot writes them, and it write-protects both pages before it starts
  * the application (lib/bootloader/key_revocation/,
  * lib/bootloader/security_counter/).
+ *
+ * RAM layout, FROZEN as well: b0 cannot be updated, so its RAM must stay out
+ * of the retained region.
+ *
+ * 0x2000_0000  RAM of every image (sram0)       (255 KB)
+ * 0x2003_fc00  Retained RAM                     (  1 KB)
+ *
+ * The retained region is the last 1 KB of the RAM, outside sram0 in b0,
+ * MCUboot and the application, so that no image places data or a stack there
+ * and its content survives a soft reset into the bootloaders. The fault
+ * service keeps its record there (lib/platform/fault/). The application
+ * enables retained_ram_device, so that its region stays powered in System
+ * OFF; the bootloaders leave it disabled.
  */
 
 / {
@@ -36,6 +49,22 @@
 		zephyr,flash = &flash0;
 		zephyr,code-partition = &slot0_partition;
 	};
+
+	retained_ram: memory@2003fc00 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x2003fc00 DT_SIZE_K(1)>;
+		zephyr,memory-region = "RetainedMem";
+
+		/* Keeps the region powered in System OFF (enabled by the application) */
+		retained_ram_device: retained-ram-device {
+			compatible = "zephyr,retained-ram";
+			status = "disabled";
+		};
+	};
+};
+
+&sram0 {
+	reg = <0x20000000 DT_SIZE_K(255)>;
 };
 
 &flash0 {

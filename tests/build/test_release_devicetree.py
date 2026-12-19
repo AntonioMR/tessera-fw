@@ -7,7 +7,8 @@
 The System OFF wake-up node of the application repeats lines that other devices own: these checks
 keep the copies in step with their owners. The release overlay of MCUboot
 (app/sysbuild/mcuboot_release.overlay) replaces the debug one, so its recovery interface and its
-UART are checked too.
+UART are checked too. The frozen layout of the flash and of the RAM, with the retained region that
+no image may use, is checked in every image that shares it.
 """
 
 import pytest
@@ -24,6 +25,10 @@ SETTINGS_SIZE = 0x6000
 # Update report: POWER.GPREGRET2 of the nRF52840, kept across resets
 UPDATE_REPORT_REGISTER = 0x40000520
 UPDATE_REPORT_SIZE = 1
+# RAM of the nRF52840: 256 KB, of which the last 1 KB is the retained region of the board
+RAM_ADDRESS = 0x20000000
+RETAINED_RAM_ADDRESS = 0x2003FC00
+RETAINED_RAM_SIZE = 0x400
 
 
 def gpio_line(node, property_name: str, index: int = 0) -> tuple[str, int, int]:
@@ -105,3 +110,30 @@ def test_update_report_is_a_retained_byte_of_its_own(application_devicetree, mcu
         assert report.regs[0].size == UPDATE_REPORT_SIZE
         assert report.parent.regs[0].addr == UPDATE_REPORT_REGISTER
         assert report.parent is not devicetree.label2node["boot_mode0"].parent
+
+
+@pytest.mark.verifies("FW-05", "FW-06")
+def test_retained_ram_is_outside_the_ram_of_every_image(
+    application_devicetree, bootloader_devicetree
+):
+    # The fault record lives in the retained region: no image may place data or a stack there,
+    # so that a soft reset through b0 and MCUboot keeps it
+    for devicetree in (application_devicetree, bootloader_devicetree):
+        ram = devicetree.chosen_node("zephyr,sram").regs[0]
+        retained = devicetree.label2node["retained_ram"]
+        assert (ram.addr, ram.size) == (RAM_ADDRESS, RETAINED_RAM_ADDRESS - RAM_ADDRESS)
+        assert (retained.regs[0].addr, retained.regs[0].size) == (
+            RETAINED_RAM_ADDRESS,
+            RETAINED_RAM_SIZE,
+        )
+        assert retained.props["zephyr,memory-region"].val == "RetainedMem"
+
+
+@pytest.mark.verifies("FW-05", "FW-06")
+def test_only_the_application_keeps_the_retained_ram_powered_in_system_off(
+    application_devicetree, bootloader_devicetree
+):
+    # Zephyr enables the System OFF retention of the enabled retained-RAM devices: the application
+    # needs it, the bootloaders save the code of the driver
+    assert application_devicetree.label2node["retained_ram_device"].status == "okay"
+    assert bootloader_devicetree.label2node["retained_ram_device"].status == "disabled"

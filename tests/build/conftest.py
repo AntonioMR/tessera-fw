@@ -129,3 +129,9 @@ def application_devicetree(release_build):
 def mcuboot_devicetree(request, release_build):
     """Devicetree of each MCUboot image of the release build: slots S0 and S1."""
     return read_devicetree(release_build, request.param)
+
+
+@pytest.fixture(scope="session", params=["b0", "mcuboot", "mcuboot_s1_variant"])
+def bootloader_devicetree(request, release_build):
+    """Devicetree of each bootloader image of the release build: b0 and MCUboot S0 and S1."""
+    return read_devicetree(release_build, request.param)
