@@ -27,7 +27,7 @@
 #include <zephyr/sys/iterable_sections.h>
 #include <zephyr/sys/util.h>
 
-#ifdef CONFIG_MCUBOOT_IMG_MANAGER
+#if defined(CONFIG_BOOTLOADER_MCUBOOT) && defined(CONFIG_MCUBOOT_IMG_MANAGER)
 #include <zephyr/dfu/mcuboot.h>
 #include <zephyr/storage/flash_map.h>
 #endif
@@ -88,20 +88,16 @@ static atomic_t fault_service_run_start_time;
  */
 static const char *fault_service_kind_name(enum fault_kind kind)
 {
-	switch (kind) {
-	case FAULT_KIND_FATAL_ERROR:
-		return "fatal error";
-	case FAULT_KIND_JOB_TOO_LONG:
-		return "job too long";
-	case FAULT_KIND_PING_NOT_ANSWERED:
-		return "ping not answered";
-	case FAULT_KIND_WATCHDOG_EXPIRY:
-		return "watchdog expiry";
-	case FAULT_KIND_CPU_LOCKUP:
-		return "CPU lockup";
-	default:
-		return "none";
-	}
+	static const char *const names[] = {
+		[FAULT_KIND_NONE] = "none",
+		[FAULT_KIND_FATAL_ERROR] = "fatal error",
+		[FAULT_KIND_JOB_TOO_LONG] = "job too long",
+		[FAULT_KIND_PING_NOT_ANSWERED] = "ping not answered",
+		[FAULT_KIND_WATCHDOG_EXPIRY] = "watchdog expiry",
+		[FAULT_KIND_CPU_LOCKUP] = "CPU lockup",
+	};
+
+	return ((size_t)kind < ARRAY_SIZE(names)) ? names[kind] : "unknown";
 }
 
 /**
@@ -145,7 +141,7 @@ static const char *fault_service_module_name(uint32_t module_order)
 	return (name != NULL) ? name : "unknown";
 }
 
-#ifdef CONFIG_MCUBOOT_IMG_MANAGER
+#if defined(CONFIG_BOOTLOADER_MCUBOOT) && defined(CONFIG_MCUBOOT_IMG_MANAGER)
 /**
  * @brief Identity of the running image, from its MCUboot header in the primary slot.
  *
@@ -172,7 +168,8 @@ static void fault_service_image_identity(struct fault_image_identity *image)
 }
 #else
 /**
- * @brief Identity of the running image: without MCUboot, all 0.
+ * @brief Identity of the running image: without MCUboot (native_sim, a build without sysbuild),
+ * all 0.
  *
  * @param[out] image Identity.
  */
@@ -248,10 +245,9 @@ void fault_service_boot(uint32_t reset_cause)
 static int fault_service_init(void)
 {
 	uint32_t reset_cause = 0U;
-	int result = hwinfo_get_reset_cause(&reset_cause);
 
-	if (result < 0) {
-		LOG_WRN("Reset cause not available (%d)", result);
+	/* Without a reset reason, the record is processed as after a planned reset. */
+	if (hwinfo_get_reset_cause(&reset_cause) < 0) {
 		reset_cause = 0U;
 	}
 

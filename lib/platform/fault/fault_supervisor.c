@@ -219,12 +219,11 @@ bool fault_supervisor_step(void)
 		struct module_runtime_status status;
 		uint32_t elapsed;
 
-		if (index >= MODULE_RUNTIME_MODULE_COUNT_MAX) {
-			break;
-		}
-
+		/* A module beyond the mask is never prepared: module_runtime_prepare_all() refuses
+		 * more than MODULE_RUNTIME_MODULE_COUNT_MAX modules.
+		 */
 		module_runtime_status_get(module, &status);
-		if (!status.prepared) {
+		if (!status.prepared || (index >= MODULE_RUNTIME_MODULE_COUNT_MAX)) {
 			continue;
 		}
 
