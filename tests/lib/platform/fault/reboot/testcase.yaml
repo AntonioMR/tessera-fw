@@ -1,0 +1,34 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# A fault of a module ends in its record and a reboot, with the fatal error handler and the
+# supervisor of the application: native_sim ends at the reboot.
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - integration
+    - fault
+  harness: console
+
+tests:
+  tessera.platform.fault.reboot.fatal_error:
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "Kernel oops in module faulty"
+        - "Fatal error 3 recorded: rebooting"
+  tessera.platform.fault.reboot.supervision:
+    extra_configs:
+      - CONFIG_TEST_FAULT_REBOOT_SUPERVISION=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "Work item of module faulty blocked"
+        - "Supervision fault of module faulty: job too long"

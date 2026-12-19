@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+config TEST_FAULT_REBOOT_SUPERVISION
+	bool "The work item blocks beyond its job time limit"
+	help
+	  The work item of the module blocks, and the supervisor finds it.
+	  Without it, the work item raises a kernel oops, which the fatal
+	  error handler records.
+
+source "Kconfig.zephyr"

@@ -7,9 +7,11 @@
  * several simulated start-ups of a record of the test.
  */
 
+#include <stddef.h>
 #include <string.h>
 
 #include <zephyr/drivers/hwinfo.h>
+#include <zephyr/sys/crc.h>
 #include <zephyr/ztest.h>
 
 #include <tessera/fault.h>
@@ -26,6 +28,8 @@
 #define TEST_GARBAGE            0xA5
 /** More faults than a counter can hold. */
 #define TEST_MANY_FAULTS        300U
+/** A layout that the service does not write. */
+#define TEST_OTHER_LAYOUT       (FAULT_RECORD_LAYOUT + 1U)
 
 /** Record of the tests. */
 static struct fault_record test_record;
@@ -83,6 +87,15 @@ static void fault_record_before(void *fixture)
 	ARG_UNUSED(fixture);
 	(void)memset(&test_record, TEST_GARBAGE, sizeof(test_record));
 	(void)test_boot(0U);
+}
+
+/**
+ * @brief Seal the record of the test after a change, as the service does.
+ */
+static void test_seal(void)
+{
+	test_record.check =
+		crc32_ieee((const uint8_t *)&test_record, offsetof(struct fault_record, check));
 }
 
 ZTEST_SUITE(fault_record, NULL, NULL, fault_record_before, NULL, NULL);
@@ -305,4 +318,27 @@ ZTEST(fault_record, test_module_beyond_a_full_table_counts_as_unattributable)
 						 TEST_MODULE_ORDER + FAULT_RECORD_COUNTER_COUNT),
 		      0U);
 	zassert_equal(test_record.unattributable_faults, 1U);
+}
+
+/** @verifies FW-05 */
+ZTEST(fault_record, test_record_of_another_layout_or_size_is_created_again)
+{
+	/* Sealed, with the magic of the service: only the layout or the size tells it apart. */
+	test_record.layout = TEST_OTHER_LAYOUT;
+	test_seal();
+	zassert_false(fault_record_is_valid(&test_record), "another layout");
+
+	zassert_true(test_boot(0U).record_created);
+	test_record.size = (uint16_t)(sizeof(struct fault_record) - 1U);
+	test_seal();
+	zassert_false(fault_record_is_valid(&test_record), "another size");
+}
+
+ZTEST(fault_record, test_boot_count_stays_at_its_highest_value)
+{
+	test_record.boot_count = UINT32_MAX;
+	test_seal();
+
+	zassert_false(test_boot(RESET_SOFTWARE).record_created);
+	zassert_equal(test_record.boot_count, UINT32_MAX);
 }

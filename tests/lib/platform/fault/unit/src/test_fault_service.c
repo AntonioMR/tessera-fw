@@ -331,3 +331,33 @@ ZTEST(fault_service, test_module_name_comes_from_its_order)
 	zassert_is_null(fault_module_name(TEST_UNKNOWN_ORDER), "a module of another image");
 	zassert_is_null(fault_module_name(FAULT_MODULE_UNATTRIBUTABLE));
 }
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_entry_into_run_again_keeps_the_stable_boot_time)
+{
+	test_alpha_fault_and_reboot();
+
+	fault_run_state_set(true);
+	k_sleep(K_MSEC(TEST_STABLE_BOOT_TIME_MS / 2));
+	/* Run.Battery to Run.UsbPowered: still in Run, the time goes on. */
+	fault_run_state_set(true);
+	k_sleep(K_MSEC(TEST_STABLE_BOOT_TIME_MS / 2));
+
+	zassert_true(fault_stable_boot_check());
+}
+
+ZTEST(fault_service, test_report_of_an_unknown_kind_is_kept)
+{
+	const struct fault_report report = {
+		.kind = (enum fault_kind)(FAULT_KIND_CPU_LOCKUP + 1),
+		.module_order = TEST_ALPHA_ORDER,
+	};
+	struct fault_status status;
+
+	fault_service_store_report(&report);
+	fault_service_boot(RESET_SOFTWARE);
+
+	fault_status_get(&status);
+	zassert_true(status.fault_caused_reset);
+	zassert_equal(status.report.kind, FAULT_KIND_CPU_LOCKUP + 1);
+}
