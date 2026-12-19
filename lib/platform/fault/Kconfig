@@ -7,6 +7,7 @@ menuconfig TESSERA_FAULT
 	depends on TESSERA_MODULE_RUNTIME
 	select HWINFO
 	select CRC
+	select REBOOT
 	help
 	  Fatal faults: the fatal error handler, which records the fault and
 	  the module that caused it in the retained RAM region of the board
