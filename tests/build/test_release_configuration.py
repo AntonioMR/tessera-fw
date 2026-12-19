@@ -26,6 +26,46 @@ def test_application_has_no_heap(application_configuration):
     assert application_configuration.get("CONFIG_HEAP_MEM_POOL_SIZE", "0") == "0"
 
 
+@pytest.mark.verifies("FW-19")
+def test_null_pointer_accesses_fault(application_configuration):
+    """An MPU region over the first bytes of the address space turns a null pointer access into a
+    fatal error, which the fault service records, instead of an access to the start of b0."""
+    assert application_configuration.get("CONFIG_NULL_POINTER_EXCEPTION_DETECTION_MPU") == "y"
+
+
+@pytest.mark.verifies("FW-19")
+def test_release_has_no_core_dump(application_configuration):
+    """A core dump holds the stack of the faulting thread, which may hold secrets: the release keeps
+    the compact fault report only."""
+    assert "CONFIG_DEBUG_COREDUMP" not in application_configuration, "the core dump is built"
+
+
+@pytest.mark.verifies("FW-04", "FW-05")
+@pytest.mark.parametrize(
+    "symbol",
+    [
+        "CONFIG_TESSERA_FAULT",
+        "CONFIG_TESSERA_FAULT_HANDLER",
+        "CONFIG_TESSERA_FAULT_SUPERVISOR",
+        "CONFIG_TESSERA_FAULT_WATCHDOG",
+    ],
+)
+def test_release_records_faults_and_feeds_the_hardware_watchdog(application_configuration, symbol):
+    """The fatal error handler records each fault, and the supervisor feeds the watchdog."""
+    assert application_configuration.get(symbol) == "y"
+
+
+@pytest.mark.verifies("FW-05")
+def test_release_reboots_after_a_fatal_error(application_configuration):
+    """Halting after a fatal error is for a debug probe: a badge in the field reboots."""
+    assert "CONFIG_TESSERA_FAULT_HALT_ON_FATAL" not in application_configuration
+
+
+@pytest.mark.verifies("FW-23")
+def test_release_reads_the_fault_report_on_the_management_interface(application_configuration):
+    assert application_configuration.get("CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_FAULT") == "y"
+
+
 @pytest.mark.parametrize(
     "symbol",
     ["CONFIG_LOG", "CONFIG_PRINTK", "CONFIG_UART_CONSOLE", "CONFIG_ASSERT", "CONFIG_BOOT_BANNER"],

@@ -172,7 +172,9 @@ nets must update the table and the board devicetree
   a module with 3 faults in consecutive unstable boots is quarantined and not
   started, and 3 faults that no module caused keep the application in Error.
   60 s in Run make the boot stable and clear the counters, as do a pin reset
-  and another image.
+  and another image. An access through a null pointer faults at once (MPU).
+  The fault report holds no memory content; debug builds also print a core
+  dump of the faulting thread on the log, which release builds never have.
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads
