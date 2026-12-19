@@ -95,7 +95,8 @@ static int password_module_init(void);
 
 /** The password keyboard module: not essential. */
 MODULE_RUNTIME_DEFINE(password, PASSWORD_MODULE_ORDER, CONFIG_TESSERA_PASSWORD_QUEUE_PRIORITY,
-		      CONFIG_TESSERA_PASSWORD_QUEUE_STACK_SIZE, false, password_module_init);
+		      CONFIG_TESSERA_PASSWORD_QUEUE_STACK_SIZE, false, password_module_init,
+		      CONFIG_TESSERA_PASSWORD_JOB_TIME_LIMIT_MS);
 
 /** The request slot of the module, with the data of its request. */
 static struct password_module_request password_module_request;
@@ -583,7 +584,8 @@ static bool password_module_run_request(enum password_module_operation operation
 {
 	password_module_request.operation = operation;
 
-	return module_runtime_request_run(&password_module_request.request, end) == 0;
+	return module_runtime_request_run(&password_module_request.request, end,
+					  MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT) == 0;
 }
 
 /**

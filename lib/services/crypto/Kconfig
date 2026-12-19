@@ -60,6 +60,20 @@ config TESSERA_CRYPTO_QUEUE_STACK_SIZE
 	  included (tests/system/crypto/), so the default keeps a margin of
 	  30 % over that upper bound.
 
+config TESSERA_CRYPTO_JOB_TIME_LIMIT_MS
+	int "Job time limit of the crypto queue"
+	default 3000
+	range 10 60000
+	help
+	  Default longest time a work item of the crypto queue may run before
+	  the supervisor resets the device, in milliseconds: the init
+	  function, the zbus listeners and the work items without a limit
+	  of their own.
+	  An operation of the secure element runs as one work item, so the
+	  default is the longest wait of a caller,
+	  CONFIG_TESSERA_CRYPTO_REQUEST_TIMEOUT_MS. The configuration of the
+	  secure element passes a longer limit of its own.
+
 config TESSERA_CRYPTO_REQUEST_TIMEOUT_MS
 	int "Longest wait for an operation of the secure element"
 	default 3000

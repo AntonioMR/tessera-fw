@@ -69,7 +69,8 @@ static int power_module_init(void);
 
 /** The power module: not essential. */
 MODULE_RUNTIME_DEFINE(power, POWER_MODULE_ORDER, CONFIG_TESSERA_POWER_QUEUE_PRIORITY,
-		      CONFIG_TESSERA_POWER_QUEUE_STACK_SIZE, false, power_module_init);
+		      CONFIG_TESSERA_POWER_QUEUE_STACK_SIZE, false, power_module_init,
+		      CONFIG_TESSERA_POWER_JOB_TIME_LIMIT_MS);
 
 BUILD_ASSERT(sizeof(struct power_vbus_report_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,

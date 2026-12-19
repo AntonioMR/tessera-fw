@@ -73,6 +73,19 @@ config TESSERA_PASSWORD_QUEUE_STACK_SIZE
 	  Stack size of the work queue of the password keyboard service, in
 	  bytes.
 
+config TESSERA_PASSWORD_JOB_TIME_LIMIT_MS
+	int "Job time limit of the password queue"
+	default 4000
+	range 10 60000
+	help
+	  Default longest time a work item of the password queue may run before
+	  the supervisor resets the device, in milliseconds: the init
+	  function, the zbus listeners and the work items without a limit
+	  of their own.
+	  A work item waits for the secure element up to
+	  CONFIG_TESSERA_CRYPTO_REQUEST_TIMEOUT_MS, so the limit is longer than
+	  that wait.
+
 module = TESSERA_PASSWORD
 module-str = Password keyboard
 source "subsys/logging/Kconfig.template.log_config"

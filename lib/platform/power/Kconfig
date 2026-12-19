@@ -42,6 +42,16 @@ config TESSERA_POWER_QUEUE_STACK_SIZE
 	help
 	  Stack size of the work queue of the power service, in bytes.
 
+config TESSERA_POWER_JOB_TIME_LIMIT_MS
+	int "Job time limit of the power queue"
+	default 500
+	range 10 60000
+	help
+	  Default longest time a work item of the power queue may run before
+	  the supervisor resets the device, in milliseconds: the init
+	  function, the zbus listeners and the work items without a limit
+	  of their own.
+
 config TESSERA_POWER_CHARGER_SAMPLE_PERIOD_MS
 	int "Sample period of the charger status outputs (ms)"
 	default 250

@@ -196,7 +196,8 @@ struct token_module_setup {
  * leaves the other functions of the badge running, with a reader without a card.
  */
 MODULE_RUNTIME_DEFINE(token, TOKEN_MODULE_ORDER, CONFIG_TESSERA_TOKEN_QUEUE_PRIORITY,
-		      CONFIG_TESSERA_TOKEN_QUEUE_STACK_SIZE, false, token_module_init);
+		      CONFIG_TESSERA_TOKEN_QUEUE_STACK_SIZE, false, token_module_init,
+		      CONFIG_TESSERA_TOKEN_JOB_TIME_LIMIT_MS);
 
 /** The exchange of the operations. */
 static struct token_module_exchange token_module_exchange;
@@ -1195,7 +1196,8 @@ int token_request_setup(const struct token_setup_pins *pins, enum token_pin *inv
 	}
 	token_module_request.operation = TOKEN_MODULE_OPERATION_SETUP;
 
-	if (module_runtime_request_run(&token_module_request.request, end) != 0) {
+	if (module_runtime_request_run(&token_module_request.request, end,
+				       MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT) != 0) {
 		return -EAGAIN;
 	}
 
@@ -1238,7 +1240,8 @@ int token_read_setup(struct token_setup_state *state, k_timeout_t timeout)
 
 	token_module_request.operation = TOKEN_MODULE_OPERATION_READ_SETUP;
 
-	if (module_runtime_request_run(&token_module_request.request, end) != 0) {
+	if (module_runtime_request_run(&token_module_request.request, end,
+				       MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT) != 0) {
 		return -EAGAIN;
 	}
 

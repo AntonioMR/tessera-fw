@@ -110,8 +110,8 @@ static int security_key_module_init(void);
 /** The security key module: not essential. */
 MODULE_RUNTIME_DEFINE(security_key, SECURITY_KEY_MODULE_ORDER,
 		      CONFIG_TESSERA_SECURITY_KEY_QUEUE_PRIORITY,
-		      CONFIG_TESSERA_SECURITY_KEY_QUEUE_STACK_SIZE, false,
-		      security_key_module_init);
+		      CONFIG_TESSERA_SECURITY_KEY_QUEUE_STACK_SIZE, false, security_key_module_init,
+		      CONFIG_TESSERA_SECURITY_KEY_JOB_TIME_LIMIT_MS);
 
 /**
  * Output reports received from the host, waiting for the module queue. Initialised by the init of

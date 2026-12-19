@@ -55,7 +55,8 @@ static int application_module_init(void);
 /** The application module: essential, first in start order. */
 MODULE_RUNTIME_DEFINE(application, APPLICATION_MODULE_ORDER,
 		      CONFIG_TESSERA_APPLICATION_QUEUE_PRIORITY,
-		      CONFIG_TESSERA_APPLICATION_QUEUE_STACK_SIZE, true, application_module_init);
+		      CONFIG_TESSERA_APPLICATION_QUEUE_STACK_SIZE, true, application_module_init,
+		      CONFIG_TESSERA_APPLICATION_JOB_TIME_LIMIT_MS);
 
 /**
  * @brief Listener of the service channels: pass each message to the state machine.

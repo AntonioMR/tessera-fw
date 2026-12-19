@@ -117,6 +117,13 @@ BUILD_ASSERT(TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX ==
  */
 #define CRYPTO_MODULE_CONFIGURATION_TIMEOUT_MS 10000
 
+/**
+ * Job time limit of the configuration of the secure element: it runs as one work item, up to the
+ * wait of its caller, with a margin.
+ */
+#define CRYPTO_MODULE_CONFIGURATION_JOB_TIME_LIMIT_MS                                              \
+	(CRYPTO_MODULE_CONFIGURATION_TIMEOUT_MS + 2000)
+
 /** Zones whose access condition of Update the configuration restricts to the host session: those
  * of private key slots 1 to 4, and zones 9 to 11.
  */
@@ -156,7 +163,8 @@ static int crypto_module_init(void);
 
 /** The crypto service module: not essential. */
 MODULE_RUNTIME_DEFINE(crypto, CRYPTO_MODULE_ORDER, CONFIG_TESSERA_CRYPTO_QUEUE_PRIORITY,
-		      CONFIG_TESSERA_CRYPTO_QUEUE_STACK_SIZE, false, crypto_module_init);
+		      CONFIG_TESSERA_CRYPTO_QUEUE_STACK_SIZE, false, crypto_module_init,
+		      CONFIG_TESSERA_CRYPTO_JOB_TIME_LIMIT_MS);
 
 /** The secure element. */
 const struct device *const crypto_module_device = DEVICE_DT_GET_ONE(st_stsafe_a120);
@@ -955,12 +963,23 @@ psa_status_t crypto_module_take(k_timepoint_t end)
  *                                         outputs, then calls crypto_module_finish().
  * @retval PSA_ERROR_COMMUNICATION_FAILURE The caller gave up: the request runs later and
  *                                         releases the slot.
+ *
+ * @internal
+ * An operation runs with the job time limit of the module, CONFIG_TESSERA_CRYPTO_JOB_TIME_LIMIT_MS,
+ * and the configuration of the secure element with a longer limit of its own.
+ * @endinternal
  */
 psa_status_t crypto_module_run(enum crypto_module_operation operation, k_timepoint_t end)
 {
+	const k_timeout_t job_time_limit =
+		(operation == CRYPTO_MODULE_OPERATION_CONFIGURE)
+			? K_MSEC(CRYPTO_MODULE_CONFIGURATION_JOB_TIME_LIMIT_MS)
+			: MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT;
+
 	crypto_module_request.operation = operation;
 
-	return (module_runtime_request_run(&crypto_module_request.request, end) == 0)
+	return (module_runtime_request_run(&crypto_module_request.request, end, job_time_limit) ==
+		0)
 		       ? PSA_SUCCESS
 		       : PSA_ERROR_COMMUNICATION_FAILURE;
 }

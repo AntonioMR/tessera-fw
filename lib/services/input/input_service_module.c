@@ -125,7 +125,7 @@ static int input_service_module_init(void);
 MODULE_RUNTIME_DEFINE(input_service, INPUT_SERVICE_MODULE_ORDER,
 		      CONFIG_TESSERA_INPUT_SERVICE_QUEUE_PRIORITY,
 		      CONFIG_TESSERA_INPUT_SERVICE_QUEUE_STACK_SIZE, false,
-		      input_service_module_init);
+		      input_service_module_init, CONFIG_TESSERA_INPUT_SERVICE_JOB_TIME_LIMIT_MS);
 
 BUILD_ASSERT(sizeof(struct input_service_key_event_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,

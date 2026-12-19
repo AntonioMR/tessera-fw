@@ -86,7 +86,7 @@ static int usb_transport_module_init(void);
 MODULE_RUNTIME_DEFINE(usb_transport, USB_TRANSPORT_MODULE_ORDER,
 		      CONFIG_TESSERA_USB_TRANSPORT_QUEUE_PRIORITY,
 		      CONFIG_TESSERA_USB_TRANSPORT_QUEUE_STACK_SIZE, false,
-		      usb_transport_module_init);
+		      usb_transport_module_init, CONFIG_TESSERA_USB_TRANSPORT_JOB_TIME_LIMIT_MS);
 
 BUILD_ASSERT(sizeof(struct usb_transport_device_event_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,

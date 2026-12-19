@@ -56,12 +56,24 @@ extern "C" {
  * API calls from another module run as requests on the queue of the module (struct
  * module_runtime_request): one request at a time, in a static request slot of the module.
  *
+ * Every work item has a job time limit, which the supervisor checks: the default limit of its
+ * module (MODULE_RUNTIME_DEFINE()), or its own limit, given when the work item is initialised
+ * (module_runtime_work_init_with_limit()) or, for a request, when it is run
+ * (module_runtime_request_run()). The runtime records the limit of the running work item with its
+ * start time.
+ *
  * STRUCT_SECTION_FOREACH(module_runtime_module, module) iterates over the modules in start order.
  * @{
  */
 
 /** Maximum number of modules: one bit each in a module mask. */
 #define MODULE_RUNTIME_MODULE_COUNT_MAX 32
+
+/**
+ * Job time limit that stands for the default limit of the module, in the functions that take a
+ * limit.
+ */
+#define MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT K_NO_WAIT
 
 /** Run-time data of a module. Owned by the runtime: modules do not access its members. */
 struct module_runtime_record {
@@ -81,6 +93,8 @@ struct module_runtime_record {
 	atomic_t flags;
 	/** Start of the running work item, a k_uptime_get_32() value. */
 	atomic_t job_start_time;
+	/** Job time limit of the running work item, in milliseconds. */
+	atomic_t job_time_limit;
 	/** End of the last work item, a k_uptime_get_32() value. */
 	atomic_t last_activity_time;
 	/** Value returned by the init function. */
@@ -105,6 +119,11 @@ struct module_runtime_module {
 	bool essential;
 	/** Init function, run as the first work item of the module, or NULL. */
 	int (*init)(void);
+	/**
+	 * Default job time limit, in milliseconds: of the init function, the listener callbacks,
+	 * the pings and the work items without a limit of their own.
+	 */
+	uint32_t job_time_limit;
 };
 
 /** Link between a zbus async listener and the module that owns it. */
@@ -127,6 +146,8 @@ struct module_runtime_status {
 	bool ping_pending;
 	/** Start of the running work item. Valid while busy. */
 	uint32_t job_start_time;
+	/** Job time limit of the running work item, in milliseconds. Valid while busy. */
+	uint32_t job_time_limit;
 	/** End of the last work item. */
 	uint32_t last_activity_time;
 };
@@ -142,10 +163,15 @@ struct module_runtime_status {
  * @param _essential  true if the system cannot run without the module.
  * @param _init       Init function, run as the first work item of the module, or NULL. It
  *                    returns 0 on success or a negative errno value.
+ * @param _job_time_limit_ms Default job time limit, in milliseconds, greater than 0: of the init
+ *                    function, the listener callbacks, the pings and the work items without a
+ *                    limit of their own.
  */
 /* clang-format off */
-#define MODULE_RUNTIME_DEFINE(_name, _order, _priority, _stack_size, _essential, _init)            \
+#define MODULE_RUNTIME_DEFINE(_name, _order, _priority, _stack_size, _essential, _init,            \
+			      _job_time_limit_ms)                                                  \
 	BUILD_ASSERT((_order) <= 99999, "module order out of range: 0 to 99999");                  \
+	BUILD_ASSERT((_job_time_limit_ms) > 0, "job time limit of a module must be positive");     \
 	static K_THREAD_STACK_DEFINE(_CONCAT(module_runtime_stack_, _name), _stack_size);          \
 	static struct module_runtime_record _CONCAT(module_runtime_record_, _name);                \
 	const STRUCT_SECTION_ITERABLE_NAMED(module_runtime_module, _CONCAT(_, _order),             \
@@ -158,6 +184,7 @@ struct module_runtime_status {
 		.order = (_order),                                                                 \
 		.essential = (_essential),                                                         \
 		.init = (_init),                                                                   \
+		.job_time_limit = (_job_time_limit_ms),                                            \
 	}
 /* clang-format on */
 
@@ -221,9 +248,14 @@ struct module_runtime_work {
 	const struct module_runtime_module *module;
 	/** Function run by the work item. */
 	module_runtime_work_handler_t handler;
+	/** Job time limit of the work item, in milliseconds. */
+	uint32_t job_time_limit;
 };
 
-/** Delayable work item that runs on the queue of its module. Embed it and use CONTAINER_OF(). */
+/**
+ * Delayable work item that runs on the queue of its module, with the default job time limit of the
+ * module. Embed it and use CONTAINER_OF().
+ */
 struct module_runtime_delayable_work {
 	/** Kernel delayable work item. */
 	struct k_work_delayable work;
@@ -305,7 +337,7 @@ int module_runtime_prepare_all(uint32_t skipped_modules);
 int module_runtime_start(const struct module_runtime_module *module, k_timeout_t timeout);
 
 /**
- * @brief Initialise a work item of a module.
+ * @brief Initialise a work item of a module, with the default job time limit of the module.
  *
  * @param work    Work item to initialise.
  * @param module  Module whose queue runs the work item.
@@ -314,6 +346,21 @@ int module_runtime_start(const struct module_runtime_module *module, k_timeout_t
 void module_runtime_work_init(struct module_runtime_work *work,
 			      const struct module_runtime_module *module,
 			      module_runtime_work_handler_t handler);
+
+/**
+ * @brief Initialise a work item of a module, with a job time limit of its own.
+ *
+ * @param work           Work item to initialise.
+ * @param module         Module whose queue runs the work item.
+ * @param handler        Function run by the work item.
+ * @param job_time_limit Longest time the work item may run, or
+ *                       MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT for the limit of the module. Not
+ *                       K_FOREVER.
+ */
+void module_runtime_work_init_with_limit(struct module_runtime_work *work,
+					 const struct module_runtime_module *module,
+					 module_runtime_work_handler_t handler,
+					 k_timeout_t job_time_limit);
 
 /**
  * @brief Submit a work item to the queue of its module.
@@ -401,14 +448,18 @@ int module_runtime_request_take(struct module_runtime_request *request, k_timepo
 /**
  * @brief Queue the request of a held slot and wait for its end.
  *
- * @param request Request slot, held by the caller and filled.
- * @param end     End of the time the caller waits.
+ * @param request        Request slot, held by the caller and filled.
+ * @param end            End of the time the caller waits.
+ * @param job_time_limit Longest time the request may run on the queue of the module, or
+ *                       MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT for the limit of the module. Not
+ *                       K_FOREVER.
  *
  * @retval 0       The request ended: its result is in request->result, and the caller still
  *                 holds the slot and releases it with module_runtime_request_release().
  * @retval -EAGAIN The caller gave up: the request runs later and its handler releases the slot.
  */
-int module_runtime_request_run(struct module_runtime_request *request, k_timepoint_t end);
+int module_runtime_request_run(struct module_runtime_request *request, k_timepoint_t end,
+			       k_timeout_t job_time_limit);
 
 /**
  * @brief Release the request slot after module_runtime_request_run() returned 0.
@@ -474,6 +525,15 @@ size_t module_runtime_count(void);
  * @return The module, or NULL if no module has that name.
  */
 const struct module_runtime_module *module_runtime_get_by_name(const char *name);
+
+/**
+ * @brief Find the module whose queue runs in a thread.
+ *
+ * @param thread Thread.
+ *
+ * @return The module, or NULL if the thread is not the queue of a prepared module.
+ */
+const struct module_runtime_module *module_runtime_get_by_thread(k_tid_t thread);
 
 /**
  * @brief Run a listener callback as a work item of its module.

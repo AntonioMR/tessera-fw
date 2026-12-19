@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Unit tests of the module runtime: queue per module, two-phase start, work items, listeners,
- * request slots and supervision records.
+ * request slots and supervision records, with the job time limit of each work item.
  *
  * The suite setup runs the start-up sequence of the application Init once: it prepares every
  * module except "skipped", publishes a message, then starts the modules in order. The tests
@@ -28,6 +28,15 @@
 #define TEST_SLOW_INIT_TIME   K_MSEC(50)
 #define TEST_MESSAGE_VALUE    7
 
+/* Default job time limits of the modules, in milliseconds: different, to tell which applies. */
+#define TEST_CHARLIE_JOB_TIME_LIMIT_MS   100
+#define TEST_BRAVO_JOB_TIME_LIMIT_MS     300
+#define TEST_RESPONDER_JOB_TIME_LIMIT_MS 400
+#define TEST_OTHER_JOB_TIME_LIMIT_MS     250
+/* Limit of a work item of its own, and of a request given when it is run, in milliseconds. */
+#define TEST_WORK_JOB_TIME_LIMIT_MS      1234
+#define TEST_REQUEST_JOB_TIME_LIMIT_MS   12000
+
 /** Message of the test channel. */
 struct test_message {
 	uint32_t value;
@@ -40,6 +49,8 @@ struct test_module_observation {
 	uint32_t messages_at_init;
 	uint32_t messages_received;
 	uint32_t last_value;
+	/** Job time limit that the module recorded while the listener ran. */
+	uint32_t listener_job_time_limit;
 };
 
 static struct test_module_observation charlie_observation;
@@ -58,6 +69,13 @@ static int start_results[MODULE_RUNTIME_MODULE_COUNT_MAX];
 static void test_observe_message(struct test_module_observation *observation,
 				 const struct test_message *message)
 {
+	const struct module_runtime_module *module = module_runtime_get_by_thread(k_current_get());
+	struct module_runtime_status status;
+
+	if (module != NULL) {
+		module_runtime_status_get(module, &status);
+		observation->listener_job_time_limit = status.job_time_limit;
+	}
 	observation->listener_thread = k_current_get();
 	observation->messages_received++;
 	observation->last_value = message->value;
@@ -113,6 +131,8 @@ struct test_request {
 	k_tid_t thread;
 	/** Number of handled requests. */
 	unsigned int handled;
+	/** Job time limit that the module recorded while the handler ran. */
+	uint32_t job_time_limit;
 };
 
 static struct test_request responder_request;
@@ -127,11 +147,14 @@ static struct test_request responder_request;
 static int responder_handle_request(struct module_runtime_request *request)
 {
 	struct test_request *test_request = CONTAINER_OF(request, struct test_request, request);
+	struct module_runtime_status status;
 
 	if (test_request->hold) {
 		(void)k_sem_take(&test_request->release_handler, K_FOREVER);
 	}
 
+	module_runtime_status_get(request->work.module, &status);
+	test_request->job_time_limit = status.job_time_limit;
 	test_request->thread = k_current_get();
 	test_request->handled++;
 
@@ -145,14 +168,20 @@ static int responder_init(void);
  * order, so that neither a text sort of the orders (1, 10, 2) nor a sort by name gives the
  * expected order.
  */
-MODULE_RUNTIME_DEFINE(charlie, 1, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, true, charlie_init);
-MODULE_RUNTIME_DEFINE(bravo, 2, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, NULL);
-MODULE_RUNTIME_DEFINE(alpha, 10, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, NULL);
-MODULE_RUNTIME_DEFINE(failing, 20, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, failing_init);
-MODULE_RUNTIME_DEFINE(slow, 25, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, slow_init);
-MODULE_RUNTIME_DEFINE(skipped, 30, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, NULL);
+MODULE_RUNTIME_DEFINE(charlie, 1, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, true, charlie_init,
+		      TEST_CHARLIE_JOB_TIME_LIMIT_MS);
+MODULE_RUNTIME_DEFINE(bravo, 2, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, NULL,
+		      TEST_BRAVO_JOB_TIME_LIMIT_MS);
+MODULE_RUNTIME_DEFINE(alpha, 10, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, NULL,
+		      TEST_OTHER_JOB_TIME_LIMIT_MS);
+MODULE_RUNTIME_DEFINE(failing, 20, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, failing_init,
+		      TEST_OTHER_JOB_TIME_LIMIT_MS);
+MODULE_RUNTIME_DEFINE(slow, 25, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, slow_init,
+		      TEST_OTHER_JOB_TIME_LIMIT_MS);
+MODULE_RUNTIME_DEFINE(skipped, 30, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false, NULL,
+		      TEST_OTHER_JOB_TIME_LIMIT_MS);
 MODULE_RUNTIME_DEFINE(responder, 40, TEST_QUEUE_PRIORITY, TEST_QUEUE_STACK_SIZE, false,
-		      responder_init);
+		      responder_init, TEST_RESPONDER_JOB_TIME_LIMIT_MS);
 
 /**
  * @brief Init of "responder": initialise its request slot.
@@ -218,11 +247,18 @@ ZBUS_CHAN_DEFINE(failing_channel, struct test_message, NULL, NULL, ZBUS_OBSERVER
 
 /** Work items of the tests, run on "bravo". */
 struct test_work_context {
+	/** Work item with the default job time limit of the module. */
 	struct module_runtime_work work;
+	/** Work item with a job time limit of its own. */
+	struct module_runtime_work limited_work;
 	struct module_runtime_delayable_work delayable_work;
 	struct k_sem done;
 	k_tid_t thread;
 	bool busy_while_running;
+	/** Job time limit that the module recorded while the work item ran. */
+	uint32_t job_time_limit;
+	/** Module found from the thread of the work item. */
+	const struct module_runtime_module *module_of_thread;
 };
 
 static struct test_work_context work_context;
@@ -234,12 +270,14 @@ static struct test_work_context work_context;
  */
 static void test_work_handler(struct module_runtime_work *work)
 {
-	struct test_work_context *context = CONTAINER_OF(work, struct test_work_context, work);
+	struct test_work_context *context = &work_context;
 	struct module_runtime_status status;
 
-	module_runtime_status_get(MODULE_RUNTIME_GET(bravo), &status);
+	module_runtime_status_get(work->module, &status);
 	context->thread = k_current_get();
 	context->busy_while_running = status.busy;
+	context->job_time_limit = status.job_time_limit;
+	context->module_of_thread = module_runtime_get_by_thread(k_current_get());
 	k_sem_give(&context->done);
 }
 
@@ -252,9 +290,25 @@ static void test_delayable_work_handler(struct module_runtime_delayable_work *wo
 {
 	struct test_work_context *context =
 		CONTAINER_OF(work, struct test_work_context, delayable_work);
+	struct module_runtime_status status;
 
+	module_runtime_status_get(work->module, &status);
 	context->thread = k_current_get();
+	context->job_time_limit = status.job_time_limit;
 	k_sem_give(&context->done);
+}
+
+/**
+ * @brief Job time limit that the runtime records for a limit given as a time: rounded up to
+ * whole kernel ticks.
+ *
+ * @param milliseconds Limit given, in milliseconds.
+ *
+ * @return Limit recorded, in milliseconds.
+ */
+static uint32_t test_recorded_limit(uint32_t milliseconds)
+{
+	return k_ticks_to_ms_ceil32(k_ms_to_ticks_ceil32(milliseconds));
 }
 
 /**
@@ -296,6 +350,8 @@ static void *module_runtime_setup(void)
 
 	k_sem_init(&work_context.done, 0, 1);
 	module_runtime_work_init(&work_context.work, MODULE_RUNTIME_GET(bravo), test_work_handler);
+	module_runtime_work_init_with_limit(&work_context.limited_work, MODULE_RUNTIME_GET(bravo),
+					    test_work_handler, K_MSEC(TEST_WORK_JOB_TIME_LIMIT_MS));
 	module_runtime_delayable_work_init(&work_context.delayable_work, MODULE_RUNTIME_GET(bravo),
 					   test_delayable_work_handler);
 
@@ -505,7 +561,8 @@ static int test_run_responder_request(int input)
 	int result;
 
 	responder_request.input = input;
-	zassert_ok(module_runtime_request_run(&responder_request.request, end));
+	zassert_ok(module_runtime_request_run(&responder_request.request, end,
+					      MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT));
 	result = responder_request.request.result;
 	module_runtime_request_release(&responder_request.request);
 
@@ -542,7 +599,8 @@ ZTEST(module_runtime, test_abandoned_request_still_runs_and_frees_the_slot)
 	zassert_ok(module_runtime_request_take(&responder_request.request,
 					       sys_timepoint_calc(K_NO_WAIT)));
 	zassert_equal(module_runtime_request_run(&responder_request.request,
-						 sys_timepoint_calc(K_MSEC(10))),
+						 sys_timepoint_calc(K_MSEC(10)),
+						 MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT),
 		      -EAGAIN);
 
 	/* The abandoned request still holds the slot. */
@@ -583,4 +641,73 @@ ZTEST(module_runtime, test_module_is_found_by_name)
 	zassert_equal_ptr(module_runtime_get_by_name("skipped"), MODULE_RUNTIME_GET(skipped));
 	zassert_is_null(module_runtime_get_by_name("bravo2"));
 	zassert_is_null(module_runtime_get_by_name(""));
+}
+
+/** @verifies FW-04 */
+ZTEST(module_runtime, test_work_runs_with_the_job_time_limit_of_its_module)
+{
+	zassert_true(module_runtime_work_submit(&work_context.work) >= 0);
+	zassert_ok(k_sem_take(&work_context.done, K_MSEC(100)));
+
+	zassert_equal(work_context.job_time_limit, TEST_BRAVO_JOB_TIME_LIMIT_MS);
+}
+
+/** @verifies FW-04 */
+ZTEST(module_runtime, test_work_with_a_limit_of_its_own_runs_with_it)
+{
+	zassert_true(module_runtime_work_submit(&work_context.limited_work) >= 0);
+	zassert_ok(k_sem_take(&work_context.done, K_MSEC(100)));
+
+	zassert_equal(work_context.job_time_limit,
+		      test_recorded_limit(TEST_WORK_JOB_TIME_LIMIT_MS));
+
+	/* The next work item of the module runs with its own limit again. */
+	zassert_true(module_runtime_work_submit(&work_context.work) >= 0);
+	zassert_ok(k_sem_take(&work_context.done, K_MSEC(100)));
+	zassert_equal(work_context.job_time_limit, TEST_BRAVO_JOB_TIME_LIMIT_MS);
+}
+
+/** @verifies FW-04 */
+ZTEST(module_runtime, test_request_runs_with_the_limit_given_when_it_is_run)
+{
+	const k_timepoint_t end = sys_timepoint_calc(K_MSEC(100));
+
+	zassert_ok(module_runtime_request_take(&responder_request.request, end));
+	zassert_ok(module_runtime_request_run(&responder_request.request, end,
+					      K_MSEC(TEST_REQUEST_JOB_TIME_LIMIT_MS)));
+	zassert_equal(responder_request.job_time_limit,
+		      test_recorded_limit(TEST_REQUEST_JOB_TIME_LIMIT_MS));
+	module_runtime_request_release(&responder_request.request);
+
+	/* The next request of the slot runs with the limit of the module, unless it gives one. */
+	zassert_ok(module_runtime_request_take(&responder_request.request, end));
+	zassert_equal(test_run_responder_request(3), 6);
+	zassert_equal(responder_request.job_time_limit, TEST_RESPONDER_JOB_TIME_LIMIT_MS);
+}
+
+/** @verifies FW-04 */
+ZTEST(module_runtime, test_listener_and_delayable_work_run_with_the_limit_of_the_module)
+{
+	/* The message of the suite setup reached the listener of "charlie". */
+	zassert_equal(charlie_observation.listener_job_time_limit, TEST_CHARLIE_JOB_TIME_LIMIT_MS);
+
+	zassert_true(module_runtime_delayable_work_schedule(&work_context.delayable_work,
+							    K_NO_WAIT) >= 0);
+	zassert_ok(k_sem_take(&work_context.done, K_MSEC(100)));
+	zassert_equal(work_context.job_time_limit, TEST_BRAVO_JOB_TIME_LIMIT_MS);
+}
+
+ZTEST(module_runtime, test_module_is_found_by_its_queue_thread)
+{
+	zassert_true(module_runtime_work_submit(&work_context.work) >= 0);
+	zassert_ok(k_sem_take(&work_context.done, K_MSEC(100)));
+
+	zassert_equal_ptr(work_context.module_of_thread, MODULE_RUNTIME_GET(bravo));
+	zassert_equal_ptr(
+		module_runtime_get_by_thread(test_queue_thread(MODULE_RUNTIME_GET(alpha))),
+		MODULE_RUNTIME_GET(alpha));
+	/* Neither the test thread nor the queue of a module that was never prepared. */
+	zassert_is_null(module_runtime_get_by_thread(k_current_get()));
+	zassert_is_null(
+		module_runtime_get_by_thread(test_queue_thread(MODULE_RUNTIME_GET(skipped))));
 }

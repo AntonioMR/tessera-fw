@@ -73,7 +73,8 @@ static int nfc_module_init(void);
 
 /** The NFC content service module: not essential. */
 MODULE_RUNTIME_DEFINE(nfc, NFC_MODULE_ORDER, CONFIG_TESSERA_NFC_QUEUE_PRIORITY,
-		      CONFIG_TESSERA_NFC_QUEUE_STACK_SIZE, false, nfc_module_init);
+		      CONFIG_TESSERA_NFC_QUEUE_STACK_SIZE, false, nfc_module_init,
+		      CONFIG_TESSERA_NFC_JOB_TIME_LIMIT_MS);
 
 /** The request slot of the module, with the data of its request. */
 static struct nfc_module_request nfc_module_request;
@@ -305,7 +306,8 @@ static bool nfc_module_run_request(enum nfc_module_operation operation, k_timepo
 {
 	nfc_module_request.operation = operation;
 
-	return module_runtime_request_run(&nfc_module_request.request, end) == 0;
+	return module_runtime_request_run(&nfc_module_request.request, end,
+					  MODULE_RUNTIME_JOB_TIME_LIMIT_DEFAULT) == 0;
 }
 
 /**
