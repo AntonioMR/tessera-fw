@@ -19,16 +19,17 @@ does not model.
 
 | File | Contents |
 |------|----------|
-| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the USBD model, the TWIM models in place of the TWI ones, the UARTE models in place of the UART ones, the flash split at the settings partition, the LEDs and the board inputs |
+| `renode/tessera.repl` | Platform description: the Renode nRF52840 plus the UICR memory, the relocated clock model, the USBD model, the TWIM models in place of the TWI ones, the UARTE models in place of the UART ones, the WDT model in place of Renode's, the flash split at the settings partition, the LEDs and the board inputs |
 | `renode/tessera_boot_chain.repl` | `tessera.repl` with the flash also split at the b0 provision data page |
 | `renode/tessera_platform.resc` | Compiles the C# peripheral models, creates the machine, adds the Python peripheral models and the FICR values, loads the flash state and defines the board macros. Included by the image scripts |
 | `renode/tessera_application.resc` | Programs an application built without bootloaders (`--no-sysbuild`) |
 | `renode/tessera_boot_chain.resc` | Programs the merged image of a sysbuild build: b0, provision data, MCUboot S0 and S1, signed application |
-| `renode/models/nrf52840_power.py` | POWER peripheral model (VBUS, retention registers) |
+| `renode/models/nrf52840_power.py` | POWER peripheral model (VBUS, retention registers, reset reasons) |
 | `renode/models/nrf52840_nvmc.py` | NVMC peripheral model (page erase) |
 | `renode/models/nrf52840_flash_nor.py` | Flash model of the data partitions: a write only clears bits |
 | `renode/models/nrf52840_twim/` | TWIM model (C#): the I2C master with EasyDMA, and its fidelity sheet (`README.md`) |
 | `renode/models/nrf52840_uarte/` | UARTE model (C#): Renode's UART model with the reception into a full buffer corrected, and its fidelity sheet (`README.md`) |
+| `renode/models/nrf52840_wdt/` | WDT model (C#): the watchdog timer, which keeps counting across a soft reset, and its fidelity sheet (`README.md`) |
 | `renode/models/st25dv/` | ST25DV model (C#): the NFC tag on the I2C bus A, and its fidelity sheet (`README.md`) |
 | `renode/models/stsafe_a120/` | STSAFE-A120 model (C#): the secure element on the I2C bus B, and its fidelity sheet (`README.md`) |
 | `renode/flash_state.py` | Monitor commands that keep the flash and the UICR in files, and erase flash pages |
@@ -190,7 +191,8 @@ badge does after its first programming. The boot banner therefore appears after 
 Renode's nRF52840 platform models the CPU, RAM, flash, UARTE, the legacy TWI (without EasyDMA),
 SPI, GPIO, GPIOTE, RTC, TIMER, WDT, RADIO, ECB, RNG, PPI, EGU, I2S and PDM. The Tessera platform
 adds the models below, some FICR values (§5.5) and Renode's own USBD model, which its nRF52840
-platform leaves out (§5.6), and corrects the reception of the UARTE model (§5.10).
+platform leaves out (§5.6), corrects the reception of the UARTE model (§5.10) and replaces its WDT
+model (§5.11).
 
 ### 5.1 UICR
 
@@ -210,10 +212,17 @@ other offset to the clock model.
 | `USBDETECTED`, `USBREMOVED`, `USBPWRRDY` events | Raised when VBUS changes. `USBPWRRDY` follows `USBDETECTED` immediately. A reset with VBUS connected raises `USBDETECTED` and `USBPWRRDY` again, as on the SoC, so the firmware sees a cable that was plugged in before it started: Renode also resets the machine when the emulation starts |
 | `INTENSET`, `INTENCLR` | Shared with CLOCK: the POWER bits are kept here, the CLOCK bits are forwarded |
 | `POWER_CLOCK` interrupt | Pended on the NVIC when an event is raised and enabled |
-| `GPREGRET`, `GPREGRET2` | Kept across system resets, as on the SoC. The boot mode (`zephyr,boot-mode`) uses `GPREGRET`, devicetree node `gpregret1`; the update report of MCUboot uses `GPREGRET2`, node `update_report`. `Power Down The Badge` resets the machine and keeps them, where a power-on reset of the SoC clears them |
+| `GPREGRET`, `GPREGRET2` | Kept across a soft reset and cleared by a watchdog, pin or power-on reset, as on the SoC. The boot mode (`zephyr,boot-mode`) uses `GPREGRET`, devicetree node `gpregret1`; the update report of MCUboot uses `GPREGRET2`, node `update_report` |
+| `RESETREAS` | `DOG` after a reset by the WDT model (§5.11), `RESETPIN` after a pin reset, 0 after a power-on reset; the reasons accumulate until the firmware clears them by writing 1. `SREQ`, `LOCKUP` and `OFF` are not set: a soft reset reads 0 |
 | Other POWER registers | Plain storage: read back what was written, no effect |
 
 VBUS is controlled with `sysbus.power ControlWrite 0 <1|0>`, which `board_input "vbus"` calls.
+The next reset of the machine is a pin reset after `sysbus.power ControlWrite 1 0`, and a power-on
+reset after `sysbus.power ControlWrite 2 0`; both stop the watchdog. Any other reset of the machine
+is a soft reset. The test keywords send them before `machine Reset`: `Press The Reset Button` the
+pin reset, `Power Down The Badge` the power-on reset, after which it also clears the RAM
+(`sysbus.ram ZeroAll`): Renode keeps the RAM across a reset of the machine, where the chip loses
+its content when the power goes.
 
 ### 5.3 NVMC (`nrf52840_nvmc.py`)
 
@@ -367,6 +376,19 @@ cannot change the type of a peripheral that the Renode platform declares: `tesse
 The rest of the behaviour, the deviations and the monitor counter `BytesKeptBeforeStartRx` are
 in the fidelity sheet, `renode/models/nrf52840_uarte/README.md`.
 
+### 5.11 WDT (`nrf52840_wdt/`, C#)
+
+Renode's `NRF52840_Watchdog` is reset with the machine, so a soft reset stops it, and it does not
+tell the POWER model that it reset the machine. On the chip, the watchdog keeps counting across a
+soft reset: the application reboots with one after a fault and takes over the running watchdog,
+which MCUboot feeds meanwhile. The model of `models/nrf52840_wdt/` behaves as the chip: a soft
+reset leaves it running with its configuration, and only its own reset, a pin reset or a power-on
+reset stops it. `tessera.repl` leaves Renode's `wdt` off the bus and registers the model as
+`watchdog` at its address (`0x40010000`, IRQ 16).
+
+The registers, the timing, the deviations and the monitor members (`WatchdogResets`, `Reloads`,
+`Running`) are in the fidelity sheet, `renode/models/nrf52840_wdt/README.md`.
+
 ## 6. Gaps and workarounds
 
 | Feature | Renode 1.17 | Workaround | Effect on the tests |
@@ -378,7 +400,8 @@ in the fidelity sheet, `renode/models/nrf52840_uarte/README.md`.
 | ACL (flash protection) | Registers stored, protection not enforced | The tests read the ACL configuration back | The protection set by b0 (b0 and provision data) and by MCUboot (slots S0 and S1, and the pages of the key revocation and of the security counter), write-protected, is checked on Renode. Its enforcement is tested on hardware (`needs-hw`) |
 | APPROTECT | UICR value stored, no debug-port effect | None | Checked by inspection of the release build and on hardware |
 | System OFF | `SYSTEMOFF` stored, the CPU keeps running | None | Deep sleep entry is tested up to the `sys_poweroff()` call, with `SYSTEMOFF` and the sense configuration of the wake-up lines read back (`tests/system/power/power_source.robot`). Wake-up from System OFF is `needs-hw` |
-| `RESETREAS` | Reads 0 (power-on reset) after every reset | None | Reset-cause handling is tested on `native_sim` (`hwinfo`) and on hardware |
+| `RESETREAS` | Reads 0 (power-on reset) after every reset | POWER model (§5.2): `DOG` from the WDT model, `RESETPIN` from a pin reset | Watchdog and pin resets are read by the firmware as on the chip. A soft reset reads 0 instead of `SREQ`, which the fault service handles as it does `SREQ`: a planned reboot. A CPU lockup is not modelled |
+| RAM at power-on | Kept across every reset of the machine | `Power Down The Badge` clears it (§5.2) | Content kept in RAM, such as the fault record, is lost at power-on, as on the chip, where it is undefined. On the chip a watchdog or pin reset may also corrupt the RAM; on Renode it is kept |
 | Brown-out, sleep events | Not raised | None | Not tested virtually |
 | CryptoCell CC310 | Not modelled (`0x5002A000` unmapped). An image that initialises it fails its start-up and resets in a loop | The application keeps the CryptoCell driver off (`CONFIG_HW_CC3XX=n` in `app/boards/tessera_nrf52840.conf`) and takes its system entropy from the RNG peripheral, which Renode models. b0 verifies MCUboot with the Oberon software backend (`boards/tessera/Kconfig.sysbuild`), so Renode runs the same b0 as the badge, and MCUboot verifies the application with the functions of b0. Build without CryptoCell acceleration for Renode if a test needs crypto (to be decided with the crypto service and the MCUboot image decryption) | Crypto latency measured on Renode, including the boot verification, is not representative of the hardware |
 | Recovery mode of MCUboot | Runs at about the host time. MCUboot polls its interface (the USB stack needs multithreading, which turns its idle wait off), and the recovery supervision sleeps 1 ms between the polls that find no line (`lib/bootloader/recovery/recovery_supervision.c`). Without that sleep, every turn accessed peripheral registers and one millisecond of badge time took 0.2 s to 0.6 s | Renode has no USB host for serial recovery over CDC ACM. A test build of MCUboot serves serial recovery on `uart1` instead, bridged to a host pseudo-terminal | `tests/system/boot/recovery.robot` checks the entry and the ways out with the MCUboot of the product; `tests/system/boot/serial_recovery.robot` runs smpmgr against the test build. The USB transport of serial recovery is tested on hardware (`needs-hw`) |
@@ -387,7 +410,7 @@ in the fidelity sheet, `renode/models/nrf52840_uarte/README.md`.
 | NFC_INT edges | The GPIOTE row below applies to NFC_INT too: the first edge of the pin after its event channel is configured may be lost | None yet: no firmware handles the RF events of NFC_INT | `nfc_field.robot` counts the pulses of the tag model, not the interrupts that the firmware sees |
 | GPIOTE event channel, toggle polarity | The model takes the previous level of the pin as low when the channel is configured. The first falling edge after that is not reported: for BOOT, active low and high when released, the first press after every start of the firmware is lost. Later edges are reported | The test keywords prime the button before each press (`Prime Button`): a pulse of 1 ms ends with a rising edge, which the model reports, and the gpio-keys debounce then reads the button released, as before, so the pulse gives no input event | None with the keywords. A test that drives `boot_button` with `board_input` must prime it the same way. A press held at power-up is not affected: its first edge is the release, which is reported |
 | GPIO sense, PORT event | The `SENSE` field of `PIN_CNF` is stored and read back, but no DETECT signal or PORT event is raised: a pin configured for edge detection through the sense mechanism (`sense-edge-mask` of the GPIO node) gives no event | None: the board uses a GPIOTE event channel for BOOT. The charger outputs are sampled, not interrupt driven | The arming of the System OFF wake-up lines is checked through `PIN_CNF.SENSE`. If the board moves BOOT to the sense mechanism, for example to lower the idle current, the buttons stop working on Renode until a model is added |
-| Hardware watchdog | Renode has a WDT model (`NRF52840_Watchdog`) | — | To be validated when the supervisor feeds the watchdog; until then watchdog expiry tests are `needs-hw` |
+| Hardware watchdog | Renode's `NRF52840_Watchdog` stops at every reset of the machine, a soft reset included, and is not reported in `RESETREAS` | WDT model (§5.11) | A watchdog reset is tested on Renode. Its timing on the chip (the low-frequency clock) and the content of the RAM after it are tested on hardware (`needs-hw`) |
 | FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | Flash geometry and part information set (§5.5) | Code that reads other FICR values (device ID, variant) sees zeros |
 | Clock, RTC overflow | Some writes logged as unhandled (`TRACECONFIG`, RTC `OVRFLW`) | None | No effect seen on the application |
 | Timing | Instruction-accurate, not cycle-accurate. Virtual time advances with the emulation | None | Timing tests use virtual time and generous margins; real timing is measured on hardware |

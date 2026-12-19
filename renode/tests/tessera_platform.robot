@@ -43,6 +43,7 @@ ${POWER_EVENTS_USBPWRRDY}      0x40000124
 ${POWER_INTENSET}           0x40000304
 ${POWER_USBREGSTATUS}       0x40000438
 ${POWER_GPREGRET}           0x4000051C
+${POWER_RESETREAS}          0x40000400
 ${NVMC_CONFIG}              0x4001E504
 ${NVMC_ERASEPAGE}           0x4001E508
 ${NVIC_ISPR0}               0xE000E200
@@ -95,6 +96,23 @@ ${UARTE1_RXD_AMOUNT}        0x4002853C
 ${UARTE_ENABLED}            8
 ${RAM_BUFFER}               0x20000000
 ${RAM_RECEIVE_BUFFER}       0x20000100
+${WDT_TASKS_START}          0x40010000
+${WDT_RUNSTATUS}            0x40010400
+${WDT_CRV}                  0x40010504
+${WDT_RR0}                  0x40010600
+${WDT_RELOAD_VALUE}         0x6E524635
+# CRV of a 0.25 s timeout, (CRV + 1) cycles of the 32.768 kHz clock, and of a 1 s timeout; a run
+# just short of the 0.25 s timeout, and the run that then passes it by 200 µs
+${WDT_SHORT_CRV}            0x1FFF
+${WDT_LONG_CRV}             0x7FFF
+${BEFORE_WDT_TIMEOUT}       0.2
+${PAST_WDT_TIMEOUT}         0.0502
+# RESETREAS bits
+${RESETREAS_RESETPIN}       1
+${RESETREAS_DOG}            2
+# Control commands of the POWER model: the next reset is a pin reset, or a power-on reset
+${PIN_RESET_COMMAND}        1
+${POWER_ON_RESET_COMMAND}   2
 # I2C address with no device on either bus
 ${ABSENT_I2C_ADDRESS}       0x30
 # ST25DV: system area device select, address of its identification registers (bytes 00 14 in
@@ -342,6 +360,85 @@ General Purpose Retention Register Survives A Reset
     Execute Command    machine Reset
     Register Should Be    ${POWER_GPREGRET}    0x5A
 
+Watchdog Resets The Machine When It Is Not Fed
+    [Documentation]    The reset sets RESETREAS.DOG, which the firmware clears by writing 1,
+    ...    stops the watchdog and clears the retained registers.
+    Create Tessera Machine
+    Halt The Firmware
+    Execute Command    sysbus WriteDoubleWord ${POWER_GPREGRET} 0x5A
+    Start The Watchdog    ${WDT_SHORT_CRV}
+    Execute Command    emulation RunFor "${BEFORE_WDT_TIMEOUT}"
+    Watchdog Resets Should Be    0
+    Execute Command    emulation RunFor "${PAST_WDT_TIMEOUT}"
+    Watchdog Resets Should Be    1
+    Register Should Be    ${POWER_RESETREAS}    ${RESETREAS_DOG}
+    Register Should Be    ${WDT_RUNSTATUS}    0
+    Register Should Be    ${POWER_GPREGRET}    0
+    Execute Command    sysbus WriteDoubleWord ${POWER_RESETREAS} ${RESETREAS_DOG}
+    Register Should Be    ${POWER_RESETREAS}    0
+
+Fed Watchdog Does Not Reset The Machine
+    Create Tessera Machine
+    Halt The Firmware
+    Start The Watchdog    ${WDT_SHORT_CRV}
+    FOR    ${reload}    IN RANGE    4
+        Execute Command    emulation RunFor "${BEFORE_WDT_TIMEOUT}"
+        Execute Command    sysbus WriteDoubleWord ${WDT_RR0} ${WDT_RELOAD_VALUE}
+    END
+    Watchdog Resets Should Be    0
+    Register Should Be    ${WDT_RUNSTATUS}    1
+    ${reloads}=    Execute Command    sysbus.watchdog Reloads
+    Should Be Equal As Integers    ${reloads.strip()}    4    watchdog reloads
+
+Watchdog Keeps Counting Across A Soft Reset
+    [Documentation]    As on the chip: a soft reset does not stop the watchdog, its configuration
+    ...    cannot be written while it runs, and RESETREAS tells no reset reason.
+    Create Tessera Machine
+    Halt The Firmware
+    Execute Command    sysbus WriteDoubleWord ${POWER_GPREGRET} 0x5A
+    Start The Watchdog    ${WDT_SHORT_CRV}
+    Execute Command    machine Reset
+    Halt The Firmware
+    Register Should Be    ${WDT_RUNSTATUS}    1
+    Register Should Be    ${POWER_RESETREAS}    0
+    Register Should Be    ${POWER_GPREGRET}    0x5A
+    Execute Command    sysbus WriteDoubleWord ${WDT_CRV} ${WDT_LONG_CRV}
+    Register Should Be    ${WDT_CRV}    ${WDT_SHORT_CRV}
+    Execute Command    emulation RunFor "${BEFORE_WDT_TIMEOUT}"
+    Execute Command    emulation RunFor "${PAST_WDT_TIMEOUT}"
+    Watchdog Resets Should Be    1
+    Register Should Be    ${POWER_RESETREAS}    ${RESETREAS_DOG}
+
+Pin Reset Stops The Watchdog And Clears The Retained Registers
+    Create Tessera Machine
+    Halt The Firmware
+    Execute Command    sysbus WriteDoubleWord ${POWER_GPREGRET} 0x5A
+    Start The Watchdog    ${WDT_SHORT_CRV}
+    Execute Command    sysbus.power ControlWrite ${PIN_RESET_COMMAND} 0
+    Execute Command    machine Reset
+    Halt The Firmware
+    Register Should Be    ${WDT_RUNSTATUS}    0
+    Register Should Be    ${POWER_RESETREAS}    ${RESETREAS_RESETPIN}
+    Register Should Be    ${POWER_GPREGRET}    0
+    Execute Command    emulation RunFor "${BEFORE_WDT_TIMEOUT}"
+    Execute Command    emulation RunFor "${PAST_WDT_TIMEOUT}"
+    Watchdog Resets Should Be    0
+
+Power-On Reset Stops The Watchdog And Clears The Reset Reasons
+    Create Tessera Machine
+    Halt The Firmware
+    Execute Command    sysbus.power ControlWrite ${PIN_RESET_COMMAND} 0
+    Execute Command    machine Reset
+    Halt The Firmware
+    Execute Command    sysbus WriteDoubleWord ${POWER_GPREGRET} 0x5A
+    Start The Watchdog    ${WDT_SHORT_CRV}
+    Execute Command    sysbus.power ControlWrite ${POWER_ON_RESET_COMMAND} 0
+    Execute Command    machine Reset
+    Halt The Firmware
+    Register Should Be    ${WDT_RUNSTATUS}    0
+    Register Should Be    ${POWER_RESETREAS}    0
+    Register Should Be    ${POWER_GPREGRET}    0
+
 Page Erase Needs Erase Enable
     Create Tessera Machine
     Execute Command    sysbus WriteDoubleWord ${STORAGE_PAGE} 0x12345678
@@ -404,6 +501,20 @@ Halt The Firmware
     [Documentation]    Stops the CPU, so that the monitor drives a peripheral alone while the
     ...    emulation runs.
     Execute Command    cpu IsHalted true
+
+Start The Watchdog
+    [Documentation]    Sets the counter reload value and starts the watchdog, with reload
+    ...    request register 0 enabled (its reset value).
+    [Arguments]    ${counter_reload_value}
+    Execute Command    sysbus WriteDoubleWord ${WDT_CRV} ${counter_reload_value}
+    Execute Command    sysbus WriteDoubleWord ${WDT_TASKS_START} 1
+    Register Should Be    ${WDT_RUNSTATUS}    1
+
+Watchdog Resets Should Be
+    [Documentation]    Resets of the machine by the watchdog model since it was created.
+    [Arguments]    ${expected}
+    ${resets}=    Execute Command    sysbus.watchdog WatchdogResets
+    Should Be Equal As Integers    ${resets.strip()}    ${expected}    watchdog resets
 
 STSAFE-A120 State Should Be
     [Documentation]    A boolean property of the STSAFE-A120 model.

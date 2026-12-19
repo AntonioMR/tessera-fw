@@ -23,6 +23,9 @@ ${BOOT_CHAIN_BUILD}             ${CURDIR}/../../../../build/renode-boot-chain
 ${BOOT_CHAIN_RELEASE_BUILD}     ${CURDIR}/../../../../build/renode-boot-chain-release
 ${SERIAL_RECOVERY_BUILD}        ${CURDIR}/../../../../build/renode-serial-recovery
 ${MERGED_HEX}                   merged_tessera_nrf52840.hex
+# ELF of the application in a sysbuild build; the test images of make_boot_test_images.py are
+# signed copies of it, with the same addresses
+${BOOT_CHAIN_APPLICATION_ELF}    app/zephyr/zephyr.elf
 ${BOOT_TEST_IMAGES}             boot-test-images
 ${RENODE_PLATFORM}              ${CURDIR}/../../../../renode
 ${STATE_ROOT}                   ${OUTPUT DIR}/flash-state
@@ -31,6 +34,25 @@ ${HARDWARE_REVISION_STRAPS}     3
 
 # Virtual time after which the application has started, from power-up
 ${APPLICATION_START_TIME}       3
+
+# Fault injection (Make A Module Hang and the next keywords): CPU hooks on functions of the
+# application image, whose addresses this tool reads from its ELF
+${NM}                           arm-zephyr-eabi-nm
+# Busy wait of a hang, in microseconds of arch_busy_wait(): beyond every job time limit and the
+# watchdog timeout. On Renode it lasts about half that much virtual time
+${HANG_BUSY_WAIT_US}            60000000
+# Write through a null pointer: memset() of this many bytes of this value at address 0
+${NULL_WRITE_VALUE}             0x55
+${NULL_WRITE_SIZE}              4
+# Watchdog feed of the Zephyr driver, called by the supervisor once per check period, and a time
+# longer than the longest check period (on battery, 5 s)
+${WATCHDOG_FEED_FUNCTION}       wdt_nrf_feed
+${SUPERVISOR_CHECK_TIME}        6
+
+# Control commands of the POWER model (renode/models/nrf52840_power.py): the next reset of the
+# machine is a pin reset, or a power-on reset
+${PIN_RESET_COMMAND}            1
+${POWER_ON_RESET_COMMAND}       2
 
 # Virtual time that brings the machine to a synchronisation point (see Power Down The Badge): one
 # quantum. A shorter run overflows in Renode 1.17 when the machine was paused inside a quantum.
@@ -128,6 +150,7 @@ Prepare The Badge
     [Documentation]    Creates the machine with the application programmed and a private,
     ...    erased flash state. The emulation is not started: the badge is powered off.
     Create The Machine With An Erased Flash State
+    Set Test Variable    ${RUNNING_ELF}    ${APPLICATION_ELF}
     Execute Command    $bin=@${APPLICATION_ELF}
     Execute Command    include @${RENODE_PLATFORM}/tessera_application.resc
     Create Terminal Tester    sysbus.uarte0    timeout=${LOG_TIMEOUT}
@@ -141,6 +164,7 @@ Prepare The Badge With The Boot Chain
     ...    ${BOOT_CHAIN_RELEASE_BUILD}    ${BOOT_CHAIN_BUILD}
     Set Test Variable    ${BOOT_CHAIN}    ${build}
     Create The Machine With An Erased Flash State
+    Set Test Variable    ${RUNNING_ELF}    ${build}/${BOOT_CHAIN_APPLICATION_ELF}
     Execute Command    $hex=@${build}/${MERGED_HEX}
     Execute Command    include @${RENODE_PLATFORM}/tessera_boot_chain.resc
     Create Terminal Tester    sysbus.uarte0    timeout=${LOG_TIMEOUT}
@@ -152,6 +176,7 @@ Prepare The Badge For Serial Recovery
     ...    (${SERIAL_RECOVERY_PORT}). The emulation is not started: the badge is powered off.
     Set Test Variable    ${BOOT_CHAIN}    ${SERIAL_RECOVERY_BUILD}
     Create The Machine With An Erased Flash State
+    Set Test Variable    ${RUNNING_ELF}    ${SERIAL_RECOVERY_BUILD}/${BOOT_CHAIN_APPLICATION_ELF}
     Execute Command    $hex=@${SERIAL_RECOVERY_BUILD}/${MERGED_HEX}
     Execute Command    include @${RENODE_PLATFORM}/tessera_boot_chain.resc
     Execute Command
@@ -189,6 +214,7 @@ Prepare The Badge With A Test Image
     ...    started: the badge is powered off.
     [Arguments]    ${image}
     Create The Machine With An Erased Flash State
+    Set Test Variable    ${RUNNING_ELF}    ${image}
     Execute Command    $bin=@${image}
     Execute Command    include @${RENODE_PLATFORM}/tessera_application.resc
     Create Terminal Tester    sysbus.uarte0    timeout=${LOG_TIMEOUT}
@@ -256,16 +282,33 @@ Power Up The Badge
     Set Test Variable    ${BADGE_POWERED}    ${True}
 
 Power Down The Badge
-    [Documentation]    Stops the badge and resets the machine: the next power-up boots from the
-    ...    reset vector. The flash and the UICR keep their content. Before the reset the machine
-    ...    runs to its next synchronisation point, so that the actions its peripheral models
-    ...    deferred to that point act on the firmware that asked for them: the UART model of
-    ...    Renode defers the interrupt enables, which would otherwise reach the next firmware
-    ...    (docs/renode_platform.md, section 6).
+    [Documentation]    Removes the power: the next power-up is a power-on reset, from the reset
+    ...    vector. The flash and the UICR keep their content. The RAM loses it (cleared, where
+    ...    the chip leaves it undefined), and so do the retained registers of POWER; RESETREAS
+    ...    reads 0 and the watchdog stops. Before the reset the machine runs to its next
+    ...    synchronisation point, so that the actions its peripheral models deferred to that point
+    ...    act on the firmware that asked for them: the UART model of Renode defers the interrupt
+    ...    enables, which would otherwise reach the next firmware (docs/renode_platform.md,
+    ...    section 6).
     Execute Command    pause
     Execute Command    emulation RunFor "${SYNCHRONISATION_TIME}"
+    Execute Command    sysbus.power ControlWrite ${POWER_ON_RESET_COMMAND} 0
     Execute Command    machine Reset
+    Execute Command    sysbus.ram ZeroAll
     Set Test Variable    ${BADGE_POWERED}    ${False}
+
+Press The Reset Button
+    [Documentation]    Presses and releases the RESET switch (SW1, nRESET): a pin reset, and the
+    ...    badge starts again from the reset vector. RESETREAS reports it, the retained registers
+    ...    of POWER are cleared and the watchdog stops; the RAM keeps its content. The badge must
+    ...    be powered up. The machine runs to a synchronisation point first, as in Power Down The
+    ...    Badge.
+    Should Be True    ${BADGE_POWERED}    Power up the badge before pressing RESET
+    Execute Command    pause
+    Execute Command    emulation RunFor "${SYNCHRONISATION_TIME}"
+    Execute Command    sysbus.power ControlWrite ${PIN_RESET_COMMAND} 0
+    Execute Command    machine Reset
+    Start Emulation
 
 Let The Badge Run
     [Documentation]    The badge runs for the given seconds of virtual time. The badge must be
@@ -380,6 +423,81 @@ Act On The NFC Tag
     ${output}=    Execute Command    ${NFC_TAG} ${call}
     IF    ${BADGE_POWERED}    Start Emulation
     RETURN    ${output.strip()}
+
+Make A Module Hang
+    [Documentation]    From the next start of the module on, at every boot until Stop Injecting
+    ...    Faults, its init function never ends: it spins in a busy wait, so its work item runs
+    ...    beyond its job time limit. A CPU hook at the entry of the init function of the module
+    ...    (<module>_module_init) jumps to arch_busy_wait() instead.
+    [Arguments]    ${module}
+    ${busy_wait}=    Function Address    arch_busy_wait
+    Inject At Function    ${module}_module_init
+    ...    self.SetRegisterUnsafe(0, V.Create(${HANG_BUSY_WAIT_US}, 32))
+    ...    self.PC = V.Create(${busy_wait}, 32)
+
+Make A Module Fault
+    [Documentation]    From the next start of the module on, at every boot until Stop Injecting
+    ...    Faults, its init function writes through a null pointer: a CPU hook at the entry of
+    ...    the init function of the module (<module>_module_init) jumps to memset() on address 0.
+    [Arguments]    ${module}
+    ${memset}=    Function Address    memset
+    Inject At Function    ${module}_module_init
+    ...    self.SetRegisterUnsafe(0, V.Create(0, 32))
+    ...    self.SetRegisterUnsafe(1, V.Create(${NULL_WRITE_VALUE}, 32))
+    ...    self.SetRegisterUnsafe(2, V.Create(${NULL_WRITE_SIZE}, 32))
+    ...    self.PC = V.Create(${memset}, 32)
+
+Stop The Supervisor
+    [Documentation]    The supervisor stops at its next check, as if it hung, for this boot
+    ...    only: it no longer checks the modules nor feeds the watchdog. A CPU hook at the entry
+    ...    of the watchdog feed of the driver jumps to arch_busy_wait(); the badge runs for one
+    ...    check period, so that the hook acts, then the hook is removed. The badge must be
+    ...    powered up, with the application started.
+    Should Be True    ${BADGE_POWERED}    Power up the badge before stopping the supervisor
+    ${busy_wait}=    Function Address    arch_busy_wait
+    Execute Command    pause
+    ${feed}=    Inject At Function    ${WATCHDOG_FEED_FUNCTION}
+    ...    self.SetRegisterUnsafe(0, V.Create(${HANG_BUSY_WAIT_US}, 32))
+    ...    self.PC = V.Create(${busy_wait}, 32)
+    Execute Command    emulation RunFor "${SUPERVISOR_CHECK_TIME}"
+    Execute Command    sysbus.cpu RemoveHooksAt ${feed}
+    Start Emulation
+
+Stop Injecting Faults
+    [Documentation]    Removes every injected fault: the next starts of the modules run normally.
+    ...    A hang or a fault already under way goes on.
+    Execute Command    sysbus.cpu RemoveAllHooks
+
+Inject At Function
+    [Documentation]    Adds a CPU hook at the entry of a function of the application image: the
+    ...    Python statements run in order when the CPU reaches it, with RegisterValue imported as
+    ...    V (a register takes a RegisterValue, not an integer). Returns the address.
+    [Arguments]    ${function}    @{statements}
+    ${address}=    Function Address    ${function}
+    ${script}=    Catenate    SEPARATOR=;${SPACE}
+    ...    from Antmicro.Renode.Peripherals.CPU import RegisterValue as V    @{statements}
+    Execute Command    sysbus.cpu AddHook ${address} "${script}"
+    RETURN    ${address}
+
+Function Address
+    [Documentation]    Address of a function of the application image, read from its ELF with
+    ...    ${NM}: Renode cannot load the symbols of the image without breaking its boot. The Thumb
+    ...    bit is cleared: a CPU hook takes the address of the instruction.
+    [Arguments]    ${function}
+    # The symbols do not fit in a pipe, and Run Process reads it only once the process ends: nm
+    # writes them to a file, of this process (the tests may run in parallel).
+    ${process}=    Evaluate    os.getpid()    modules=os
+    ${symbol_file}=    Set Variable    ${TEMPDIR}/tessera-symbols-${process}.txt
+    ${result}=    Run Process    ${NM}    --defined-only    ${RUNNING_ELF}    stdout=${symbol_file}
+    Should Be Equal As Integers    ${result.rc}    0    ${NM} failed: ${result.stderr}
+    # The output is read from the file
+    ${symbols}=    Evaluate    [line.split() for line in $result.stdout.splitlines()]
+    Remove File    ${symbol_file}
+    ${addresses}=    Evaluate
+    ...    [int(fields[0], 16) & ~1 for fields in $symbols if fields[2:] == [$function]]
+    Length Should Be    ${addresses}    1    Function ${function} in ${RUNNING_ELF}
+    ${address}=    Evaluate    hex(${addresses}[0])
+    RETURN    ${address}
 
 Log Should Show
     [Documentation]    Waits for the next log line that contains the text, on the console UART.

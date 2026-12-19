@@ -7,7 +7,7 @@
 // Gaps and workarounds: docs/renode_platform.md.
 //
 // Load it with tessera_platform.resc, which first compiles the C# models of models/ that this
-// description uses (TWIM, UARTE, ST25DV, STSAFE-A120), and then adds the Python models of the
+// description uses (TWIM, UARTE, WDT, ST25DV, STSAFE-A120), and then adds the Python models of the
 // NVMC (0x4001E000) and POWER (0x40000000) peripherals and of the data partitions of the flash: a
 // platform description cannot locate their scripts relative to this directory.
 
@@ -77,6 +77,15 @@ uarte0: UART.NRF52840_UARTE @ sysbus 0x40002000
 uarte1: UART.NRF52840_UARTE @ sysbus 0x40028000
     easyDMA: true
     -> nvic@40
+
+// Watchdog: the model of models/nrf52840_wdt/, which keeps counting across a soft reset, as on
+// the chip, and tells the POWER model about its resets (RESETREAS.DOG). Renode's model, wdt, stops
+// at every reset of the machine: a platform description cannot change the type of a peripheral
+// that the Renode platform declares, so wdt is left off the bus and the model takes its address.
+wdt: @ none
+
+watchdog: Timers.NRF52840_WDT @ sysbus 0x40010000
+    -> nvic@16
 
 // ── Board devices ─────────────────────────────────────────────────────────────────────────────
 

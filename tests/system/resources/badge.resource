@@ -35,7 +35,10 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Make The Charger Report A Fault: the charger blinks its status output at
 ...                 1 Hz, as on a fault, for the given seconds of badge time, then reports the
 ...                 charge complete
-...                 - Power Up The Badge, Power Down The Badge
+...                 - Power Up The Badge, Power Down The Badge: power applied and removed; the
+...                 RAM loses its content while the badge is powered down
+...                 - Press The Reset Button: the RESET switch pressed and released while the
+...                 badge is powered: a pin reset
 ...                 - Let The Badge Run: the badge runs for the given seconds of badge time
 ...                 - Skip The Time While The Badge Sleeps: while the processor sleeps, the
 ...                 time jumps to its next timer, for the tests that wait for long timers. Set
@@ -79,6 +82,10 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 MCUboot, in order: none when it was never written
 ...                 - Key Revocation Should Be: the index of the first valid key stored by each
 ...                 key revocation of MCUboot, in order: none when no key was revoked
+...                 - Make A Module Hang, Make A Module Fault: from the next start of the module
+...                 on, at every boot, its init function spins forever, or writes through a null
+...                 pointer, until Stop Injecting Faults; Stop The Supervisor: the supervisor
+...                 stops, as if it hung, for this boot only. The badge itself holds no test code
 ...                 - Update Report Should Be Clear: the report of MCUboot to the application holds
 ...                 nothing, never written or read and cleared by the application
 Resource            ../backends/${BACKEND}/${BACKEND}.resource

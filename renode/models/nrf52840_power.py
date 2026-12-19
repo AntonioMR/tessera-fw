@@ -15,16 +15,25 @@
 #   connected raises USBDETECTED and USBPWRRDY again: the firmware sees the cable that was
 #   already plugged in.
 # - The POWER_CLOCK interrupt for those events, pended on the NVIC when enabled in INTENSET.
-# - GPREGRET and GPREGRET2, retained across system resets as on the SoC.
+# - GPREGRET and GPREGRET2, retained across a soft reset as on the SoC, and cleared by a
+#   watchdog, pin or power-on reset.
+# - RESETREAS: DOG after a reset by the watchdog model (sysbus.watchdog, models/nrf52840_wdt/),
+#   RESETPIN after a pin reset, 0 after a power-on reset. The reasons accumulate until the
+#   firmware clears them by writing 1.
 # - Every other POWER register is plain storage, so the firmware reads back what it wrote.
 #
-# Not modelled: brown-out (POFWARN), sleep events, RESETREAS (reads 0, power-on reset), System
-# OFF and RAM retention. USBPWRRDY and OUTPUTRDY follow VBUS immediately: the USB regulator is
-# not modelled.
+# Not modelled: brown-out (POFWARN), sleep events, the SREQ, LOCKUP and OFF reset reasons (a soft
+# reset reads 0), System OFF and RAM retention. USBPWRRDY and OUTPUTRDY follow VBUS immediately:
+# the USB regulator is not modelled.
 #
 # Control commands (sysbus.power ControlWrite <command> <value>; ControlRead is not supported,
 # the state is visible in the registers):
 #   0  VBUS: 1 connected, 0 removed
+#   1  The next reset of the machine is a pin reset (value ignored): RESETREAS.RESETPIN, the
+#      retained registers cleared, the watchdog stopped
+#   2  The next reset of the machine is a power-on reset (value ignored): RESETREAS 0, the
+#      retained registers cleared, the watchdog stopped. The RAM is not cleared here: the caller
+#      clears it, as the chip loses its content
 
 # NVIC SetPendingIRQ takes the exception number: external interrupt n is exception 16 + n
 POWER_CLOCK_EXCEPTION = 16 + 0
@@ -55,6 +64,14 @@ POWER_RAM_LAST = 0x98C
 RETAINED_REGISTERS = (0x51C, 0x520)                # GPREGRET, GPREGRET2
 
 CONTROL_VBUS = 0
+CONTROL_PIN_RESET = 1
+CONTROL_POWER_ON_RESET = 2
+
+RESETREAS_RESETPIN = 1 << 0
+RESETREAS_DOG = 1 << 1
+
+# Watchdog model, which counts its resets of the machine
+WATCHDOG = "sysbus.watchdog"
 
 
 def is_power_offset(offset):
@@ -95,7 +112,9 @@ def read(offset):
         return events[offset]
     if offset == INTENSET or offset == INTENCLR:
         return (clock.ReadDoubleWord(offset) & ~POWER_INTEN_MASK) | interrupt_enable
-    if offset in POWER_TASKS or offset == RESETREAS:
+    if offset == RESETREAS:
+        return reset_reason
+    if offset in POWER_TASKS:
         return 0
     if is_power_offset(offset):
         return storage.get(offset, 0)
@@ -103,8 +122,11 @@ def read(offset):
 
 
 def write(offset, value):
-    global interrupt_enable
-    if offset in EVENT_INTEN_BITS:
+    global interrupt_enable, reset_reason
+    if offset == RESETREAS:
+        # Write 1 to clear
+        reset_reason &= ~value
+    elif offset in EVENT_INTEN_BITS:
         events[offset] = value & 0x1
     elif offset == INTENSET:
         interrupt_enable |= value & POWER_INTEN_MASK
@@ -113,8 +135,8 @@ def write(offset, value):
     elif offset == INTENCLR:
         interrupt_enable &= ~(value & POWER_INTEN_MASK)
         clock.WriteDoubleWord(offset, value & ~POWER_INTEN_MASK)
-    elif offset in POWER_TASKS or offset in (RESETREAS, USBREGSTATUS):
-        # Tasks have no effect; RESETREAS (write 1 to clear) always reads 0
+    elif offset in POWER_TASKS or offset == USBREGSTATUS:
+        # Tasks have no effect; USBREGSTATUS is read-only
         pass
     elif is_power_offset(offset):
         storage[offset] = value
@@ -122,15 +144,50 @@ def write(offset, value):
         clock.WriteDoubleWord(offset, value)
 
 
+def note_reset_reason():
+    # Sets RESETREAS for the reset of the machine under way, and tells whether the retained
+    # registers are cleared: by a watchdog, pin or power-on reset, not by a soft reset.
+    global reset_reason, watchdog_resets_seen, pending_reset
+    clear_retained = False
+    watchdog_resets = machine[WATCHDOG].WatchdogResets
+    if watchdog_resets != watchdog_resets_seen:
+        watchdog_resets_seen = watchdog_resets
+        reset_reason |= RESETREAS_DOG
+        clear_retained = True
+    if pending_reset == CONTROL_PIN_RESET:
+        reset_reason |= RESETREAS_RESETPIN
+        clear_retained = True
+    elif pending_reset == CONTROL_POWER_ON_RESET:
+        reset_reason = 0
+        clear_retained = True
+    pending_reset = None
+    return clear_retained
+
+
+def prepare_reset(command):
+    # Control commands 1 and 2: the next reset of the machine is a pin or power-on reset, which
+    # also stops the watchdog.
+    global pending_reset
+    pending_reset = command
+    machine[WATCHDOG].PrepareFullReset()
+
+
 if request.IsInit:
-    # Also run on every machine reset. VBUS (an external input) and the retained registers keep
-    # their value, the rest of the state returns to its reset value.
+    # Also run on every machine reset. VBUS (an external input), the reset reasons and, after a
+    # soft reset, the retained registers keep their value; the rest of the state returns to its
+    # reset value.
+    machine = self.GetMachine()
     try:
         retained = dict((offset, storage.get(offset, 0)) for offset in RETAINED_REGISTERS)
     except NameError:
+        # Creation of the machine: a power-on reset
         retained = {}
         vbus_connected = False
-    machine = self.GetMachine()
+        reset_reason = 0
+        watchdog_resets_seen = machine[WATCHDOG].WatchdogResets
+        pending_reset = None
+    if note_reset_reason():
+        retained = {}
     clock = machine["sysbus.clock"]
     nvic = machine["sysbus.nvic"]
     interrupt_enable = 0
@@ -144,6 +201,8 @@ if request.IsInit:
 elif request.IsUser:
     if request.Offset == CONTROL_VBUS:
         set_vbus(request.Value != 0)
+    elif request.Offset in (CONTROL_PIN_RESET, CONTROL_POWER_ON_RESET):
+        prepare_reset(request.Offset)
     else:
         self.WarningLog("Unknown control command %d" % request.Offset)
 elif request.IsRead:
