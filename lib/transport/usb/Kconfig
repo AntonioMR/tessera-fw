@@ -181,6 +181,19 @@ config TESSERA_USB_TRANSPORT_MANAGEMENT_TOKEN
 	  button (no default PIN). The PINs cross the management interface in
 	  plaintext, once, in the setup request.
 
+config TESSERA_USB_TRANSPORT_MANAGEMENT_FAULT
+	bool "Fault commands"
+	default y
+	depends on TESSERA_FAULT
+	select MCUMGR_SMP_CBOR_MIN_ENCODING_LEVEL_3
+	help
+	  Read the fault report of the fault service (FW-05, FW-23): the
+	  reset reason, the last fault and the fault counters, and the stack
+	  uses measured by the supervisor (FW-21). The commands change
+	  nothing: they are allowed in every state, Error included. The
+	  counters and the stacks are CBOR lists of maps in the response
+	  map: three levels.
+
 config TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
 	bool "Image management commands and upload window"
 	default y

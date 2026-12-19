@@ -140,6 +140,10 @@ struct usb_transport_test_response {
 	bool has_offset;
 	/** Offset of an image upload: the bytes received. */
 	uint32_t offset;
+	/** CBOR map of the response, for the tests that decode it themselves. */
+	uint8_t payload[USB_TRANSPORT_TEST_PAYLOAD_SIZE_MAX];
+	/** Length of the CBOR map of the response. */
+	size_t payload_length;
 };
 
 /** Length of the small vCard of the tests, without its string terminator. */

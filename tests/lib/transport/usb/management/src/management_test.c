@@ -321,6 +321,11 @@ static void usb_transport_test_decode(const uint8_t *packet, size_t length)
 	response->group = sys_get_be16(&packet[4]);
 	response->command = packet[7];
 
+	response->payload_length = length - USB_TRANSPORT_TEST_HEADER_SIZE;
+	zassert_true(response->payload_length <= sizeof(response->payload), "response too long");
+	memcpy(response->payload, &packet[USB_TRANSPORT_TEST_HEADER_SIZE],
+	       response->payload_length);
+
 	zcbor_new_decode_state(states, ARRAY_SIZE(states), &packet[USB_TRANSPORT_TEST_HEADER_SIZE],
 			       length - USB_TRANSPORT_TEST_HEADER_SIZE, 1, NULL, 0);
 	zassert_ok(zcbor_map_decode_bulk(states, map, ARRAY_SIZE(map), &decoded),

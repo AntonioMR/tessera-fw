@@ -16,6 +16,8 @@ the device as soon as smpmgr has its response (fixture management_reset), and ru
 reboots_device).
 """
 
+import time
+
 import pytest
 
 # Logged by the application.
@@ -28,6 +30,10 @@ VCARD_WRITTEN = r"vCard written on the management interface"
 LOG_TIMEOUT = 10.0  # seconds
 # The reboot comes CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_REQUEST_DELAY_MS after the response.
 REBOOT_TIMEOUT = 20.0
+# The stacks are measured at the first check period of the supervisor (5 s on battery) after the
+# stable-boot time, 10 s in usbip.conf.
+STACKS_TIMEOUT = 30.0
+STACKS_POLL_INTERVAL = 2.0
 
 ECHO_MESSAGE = "tessera"
 VCARD = (
@@ -112,6 +118,31 @@ def test_bootloader_request_reaches_the_application(management, dut):
     dut.readlines_until(regex=BOOTLOADER_IGNORED_ON_BATTERY, timeout=LOG_TIMEOUT)
 
 
+@pytest.mark.verifies("FW-05", "FW-23")
+def test_fault_report_is_read_over_usb(management):
+    """The fault report of a start-up without a fault gives its reset reason, and no fault."""
+    result = management("tessera", "fault", "report")
+    assert_success(result)
+    assert "Reset reason:" in result.stdout
+    assert "Last fault: none" in result.stdout
+
+
+@pytest.mark.verifies("FW-21")
+def test_stacks_are_measured_once_the_boot_is_stable(management):
+    """Once the application has stayed in Run for the stable-boot time, the stack uses of the
+    module queues and of the supervisor are read over USB."""
+    deadline = time.monotonic() + STACKS_TIMEOUT
+    while True:
+        result = management("tessera", "fault", "stacks")
+        assert_success(result)
+        if "not measured yet" not in result.stdout or time.monotonic() > deadline:
+            break
+        time.sleep(STACKS_POLL_INTERVAL)
+
+    assert "application:" in result.stdout
+    assert "supervisor:" in result.stdout
+
+
 @pytest.mark.reboots_device
 def test_reset_reboots_the_application(management_reset, dut):
     """The reset is answered, then the application reboots through its Reboot state."""
@@ -137,6 +168,16 @@ def test_error_state_keeps_the_management_interface(management, dut):
 
     assert_success(management("tessera", "bootloader"))
     dut.readlines_until(regex=BOOTLOADER_IGNORED_ON_BATTERY, timeout=LOG_TIMEOUT)
+
+
+@pytest.mark.error_state
+@pytest.mark.verifies("FW-23")
+def test_error_state_gives_the_fault_report(management):
+    """In the Error state the fault report still answers: the badge tells why it is there. It
+    answers in Init too, should the test run before the application reaches Error."""
+    result = management("tessera", "fault", "report")
+    assert_success(result)
+    assert "Reset reason:" in result.stdout
 
 
 @pytest.mark.error_state

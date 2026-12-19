@@ -105,6 +105,26 @@ static const char *fault_service_kind_name(enum fault_kind kind)
 }
 
 /**
+ * @brief Name of a module of this image, from its start order.
+ *
+ * @param module_order Start order of the module (MODULE_RUNTIME_DEFINE()).
+ *
+ * @return Name of the module, or NULL if no module of this image has the order: a fault that no
+ *         module caused, or a module of another image.
+ */
+const char *fault_module_name(uint32_t module_order)
+{
+	/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-2: Zephyr section macro */
+	STRUCT_SECTION_FOREACH(module_runtime_module, module) {
+		if (module->order == module_order) {
+			return module->name;
+		}
+	}
+
+	return NULL;
+}
+
+/**
  * @brief Name of a module from its start order, for the log.
  *
  * @param module_order Start order of the module, or FAULT_MODULE_UNATTRIBUTABLE.
@@ -114,18 +134,15 @@ static const char *fault_service_kind_name(enum fault_kind kind)
  */
 static const char *fault_service_module_name(uint32_t module_order)
 {
+	const char *name;
+
 	if (module_order == FAULT_MODULE_UNATTRIBUTABLE) {
 		return "unattributable";
 	}
 
-	/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-2: Zephyr section macro */
-	STRUCT_SECTION_FOREACH(module_runtime_module, module) {
-		if (module->order == module_order) {
-			return module->name;
-		}
-	}
+	name = fault_module_name(module_order);
 
-	return "unknown";
+	return (name != NULL) ? name : "unknown";
 }
 
 #ifdef CONFIG_MCUBOOT_IMG_MANAGER

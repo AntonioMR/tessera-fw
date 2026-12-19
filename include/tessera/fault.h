@@ -151,6 +151,8 @@ struct fault_stack_usage {
 	 * supervisor (the main thread).
 	 */
 	uint32_t module_order;
+	/** Name of the module, or "supervisor". */
+	const char *name;
 	/** Size of the stack, in bytes. */
 	uint32_t size;
 	/** Least unused space since the start-up, in bytes. */
@@ -175,6 +177,16 @@ void fault_status_get(struct fault_status *status);
  * @return Number of counters written.
  */
 size_t fault_counters_get(struct fault_counter *counters, size_t size);
+
+/**
+ * @brief Name of a module of this image, from its start order.
+ *
+ * @param module_order Start order of the module (MODULE_RUNTIME_DEFINE()).
+ *
+ * @return Name of the module, or NULL if no module of this image has the order: a fault that no
+ *         module caused, or a module of another image.
+ */
+const char *fault_module_name(uint32_t module_order);
 
 /**
  * @brief Get the quarantined modules.

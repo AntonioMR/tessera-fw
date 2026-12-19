@@ -17,6 +17,9 @@ Groups and commands of the badge (SMP, the protocol of MCUmgr):
   password (1, write), clear (2, write), clear all (3, write).
 - token, group 103: the first use of the OpenPGP card, which has no default PIN: state (command
   0, read), setup of the first PINs (1, write), which the user confirms on a button.
+- fault, group 104: the fault report (command 0, read): the reset reason, the last fault and the
+  fault counters; the stack uses measured by the supervisor (1, read). Both change nothing and
+  answer in every state, Error included.
 
 The badge receives messages of up to 640 bytes, enough for a whole vCard. Without --line-length
 or --line-buffers, smpmgr sends at most two lines of 128 bytes, about 170 bytes of message, so
@@ -58,6 +61,11 @@ PASSWORD_CLEAR_COMMAND = 2
 PASSWORD_CLEAR_ALL_COMMAND = 3
 TOKEN_STATE_COMMAND = 0
 TOKEN_SETUP_COMMAND = 1
+FAULT_GROUP = 104
+FAULT_REPORT_COMMAND = 0
+FAULT_STACKS_COMMAND = 1
+# Module order of a fault that no module caused, and of the stack of the supervisor.
+FAULT_MODULE_UNATTRIBUTABLE = 0xFFFFFFFF
 VCARD_SIZE_MAX = 483
 """Largest vCard that the NFC tag holds, in bytes."""
 LINE_BUFFERS = 6
@@ -213,6 +221,70 @@ class TokenSetupStatus(IntEnum):
     """The user confirmed it, but the secure element did not store the PINs."""
 
 
+@unique
+class FaultGroupError(IntEnum):
+    """Errors of the fault group: none of its own, the generic SMP errors only."""
+
+    OK = 0
+
+
+@unique
+class FaultKind(IntEnum):
+    """Kind of a fault (enum fault_kind of include/tessera/fault.h)."""
+
+    NONE = 0
+    FATAL_ERROR = 1
+    JOB_TOO_LONG = 2
+    PING_NOT_ANSWERED = 3
+    WATCHDOG_EXPIRY = 4
+    CPU_LOCKUP = 5
+
+
+# Reasons of the fatal errors of Zephyr: enum k_fatal_error_reason (include/zephyr/fatal_types.h)
+# and the Cortex-M reasons of enum k_fatal_error_reason_arch (include/zephyr/arch/arm/arch.h).
+FATAL_REASONS = {
+    0: "CPU exception",
+    1: "spurious interrupt",
+    2: "stack check failure",
+    3: "kernel oops",
+    4: "kernel panic or assert",
+    16: "memory fault",
+    17: "memory fault while stacking",
+    18: "memory fault while unstacking",
+    19: "memory fault on a data access",
+    20: "memory fault on an instruction fetch",
+    21: "memory fault while saving the floating-point state",
+    22: "bus fault",
+    23: "bus fault while stacking",
+    24: "bus fault while unstacking",
+    25: "precise data bus fault",
+    26: "imprecise data bus fault",
+    27: "bus fault on an instruction fetch",
+    28: "bus fault while saving the floating-point state",
+    29: "usage fault",
+    30: "division by zero",
+    31: "unaligned access",
+    32: "stack overflow",
+    33: "no coprocessor",
+    34: "illegal exception return",
+    35: "illegal execution state",
+    36: "undefined instruction",
+}
+
+# Reset reasons: the RESET_* flags of the hwinfo API of Zephyr (include/zephyr/drivers/hwinfo.h),
+# those that the nRF52840 reports.
+RESET_CAUSES = {
+    0x0001: "pin",
+    0x0002: "software",
+    0x0004: "brownout",
+    0x0008: "power-on",
+    0x0010: "watchdog",
+    0x0020: "debug",
+    0x0080: "wake-up from System OFF",
+    0x0100: "CPU lockup",
+}
+
+
 def group_error_v2(errors: type[IntEnum]) -> type[smperror.ErrorV2]:
     """The SMP error response of a group, for its errors.
 
@@ -274,6 +346,18 @@ class TokenErrorV2(group_error_v2(TokenGroupError)):
 
     pin: str | None = None
     """The PIN of the wrong length: "pw1", "pw3" or "rc"."""
+
+
+class FaultErrorV1(smperror.ErrorV1):
+    """Error of the fault group, SMP version 1: the generic MCUmgr error."""
+
+    _GROUP_ID = FAULT_GROUP
+
+
+class FaultErrorV2(group_error_v2(FaultGroupError)):
+    """Error of the fault group, SMP version 2."""
+
+    _GROUP_ID = FAULT_GROUP
 
 
 class BootloaderWriteRequest(smpmessage.WriteRequest):
@@ -483,6 +567,114 @@ class TokenSetupWriteResponse(smpmessage.WriteResponse):
     _COMMAND_ID = TOKEN_SETUP_COMMAND
 
 
+class FaultCounter(BaseModel):
+    """Faults of a module in consecutive unstable boots."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    module: int
+    """Start order of the module."""
+    name: str
+    """Name of the module, empty for a module that the image lacks."""
+    faults: int
+    """Number of faults."""
+
+
+class FaultReport(BaseModel):
+    """The last fault: no memory content and no data register."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: int
+    """Kind of the fault, a value of FaultKind."""
+    module: int | None = None
+    """Start order of the module that caused it, left out when no module caused it."""
+    name: str | None = None
+    """Name of the module, left out for a module that the image lacks."""
+    reason: int
+    """Fatal errors: reason given by Zephyr, a key of FATAL_REASONS."""
+    elapsed: int
+    """Supervision faults: time the work item had run, or since the ping, in milliseconds."""
+    pc: int
+    """Fatal errors on ARM: program counter."""
+    lr: int
+    """Fatal errors on ARM: link register."""
+    xpsr: int
+    """Fatal errors on ARM: program status register."""
+    uptime: int
+    """Time since the start-up of the image, in milliseconds; 0 when found from the reset reason."""
+    version: str
+    """Version of the image that faulted, major.minor.revision+build."""
+    size: int
+    """Size of the image that faulted, in bytes."""
+
+
+class FaultReportReadRequest(smpmessage.ReadRequest):
+    """Read the fault report."""
+
+    _GROUP_ID = FAULT_GROUP
+    _COMMAND_ID = FAULT_REPORT_COMMAND
+
+
+class FaultReportReadResponse(smpmessage.ReadResponse):
+    """The reset reason of this start-up, the fault counters and the last fault."""
+
+    _GROUP_ID = FAULT_GROUP
+    _COMMAND_ID = FAULT_REPORT_COMMAND
+
+    reset: int
+    """Reset reason: RESET_* flags, keys of RESET_CAUSES."""
+    boot: int
+    """Start-ups since the fault record was created."""
+    faulted: bool
+    """The last fault caused the reset of this start-up."""
+    unattributable: int
+    """Faults that no module caused, in consecutive unstable boots."""
+    counters: list[FaultCounter]
+    report: FaultReport | None = None
+    """The last fault, if one is recorded."""
+
+
+class FaultStack(BaseModel):
+    """Stack use of a thread, as measured by the supervisor."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    module: int
+    """Start order of the module of the queue, FAULT_MODULE_UNATTRIBUTABLE for the supervisor."""
+    name: str
+    """Name of the module, or "supervisor"."""
+    size: int
+    """Size of the stack, in bytes."""
+    unused: int
+    """Least unused space since the start-up, in bytes."""
+    low: bool
+    """The free space is below the limit of the firmware."""
+
+
+class FaultStacksReadRequest(smpmessage.ReadRequest):
+    """Read the stack uses."""
+
+    _GROUP_ID = FAULT_GROUP
+    _COMMAND_ID = FAULT_STACKS_COMMAND
+
+
+class FaultStacksReadResponse(smpmessage.ReadResponse):
+    """The stack uses, empty before the boot is stable."""
+
+    _GROUP_ID = FAULT_GROUP
+    _COMMAND_ID = FAULT_STACKS_COMMAND
+
+    stacks: list[FaultStack]
+
+
+# As for PasswordSlotsReadResponse: pydantic looks the member models up by name.
+FaultReportReadResponse.model_rebuild(
+    _types_namespace={"FaultCounter": FaultCounter, "FaultReport": FaultReport}
+)
+FaultStacksReadResponse.model_rebuild(_types_namespace={"FaultStack": FaultStack})
+
+
 class BootloaderWrite(BootloaderWriteRequest):
     """Bootloader request, with its responses for smpclient."""
 
@@ -571,10 +763,26 @@ class TokenSetupWrite(TokenSetupWriteRequest):
     _ErrorV2 = TokenErrorV2
 
 
+class FaultReportRead(FaultReportReadRequest):
+    """Fault report read, with its responses for smpclient."""
+
+    _Response = FaultReportReadResponse
+    _ErrorV1 = FaultErrorV1
+    _ErrorV2 = FaultErrorV2
+
+
+class FaultStacksRead(FaultStacksReadRequest):
+    """Stack uses read, with its responses for smpclient."""
+
+    _Response = FaultStacksReadResponse
+    _ErrorV1 = FaultErrorV1
+    _ErrorV2 = FaultErrorV2
+
+
 app = typer.Typer(
     name="tessera",
-    help="Command groups of the Tessera badge: system (100), vCard (101), password (102) and "
-    "token (103).",
+    help="Command groups of the Tessera badge: system (100), vCard (101), password (102), "
+    "token (103) and fault (104).",
 )
 upload_window_app = typer.Typer(
     name="upload-window",
@@ -592,6 +800,11 @@ token_app = typer.Typer(
     help="The first use of the OpenPGP card (group 103): no default PIN.",
 )
 app.add_typer(token_app)
+fault_app = typer.Typer(
+    name="fault",
+    help="The fault report and the stack uses (group 104), in every state, Error included.",
+)
+app.add_typer(fault_app)
 
 
 def badge_client(context: typer.Context) -> SMPClient:
@@ -918,3 +1131,86 @@ def token_setup(
     typer.echo(describe_token_state(state))
     if state.factory or state.request != TokenSetupStatus.DONE:
         raise typer.Exit(code=1)
+
+
+def describe_reset(reset: int) -> str:
+    """Text of the RESET_* flags of a reset reason."""
+    names = [name for flag, name in RESET_CAUSES.items() if reset & flag]
+    others = reset & ~sum(RESET_CAUSES)
+    if others:
+        names.append(f"0x{others:x}")
+    return ", ".join(names) if names else "none (power-on or a soft reset that sets no flag)"
+
+
+def describe_module(module: int | None, name: str | None) -> str:
+    """Text of the module of a fault."""
+    if module is None or module == FAULT_MODULE_UNATTRIBUTABLE:
+        return "no module (unattributable)"
+    return f"module {name} ({module})" if name else f"module {module}, not in this image"
+
+
+def describe_fault(report: FaultReport) -> str:
+    """Text of the last fault."""
+    try:
+        kind = FaultKind(report.kind).name.lower().replace("_", " ")
+    except ValueError:
+        kind = f"kind {report.kind}"
+    text = f"{kind}, {describe_module(report.module, report.name)}"
+    if report.kind == FaultKind.FATAL_ERROR:
+        reason = FATAL_REASONS.get(report.reason, "unknown reason")
+        text += (
+            f", reason {report.reason} ({reason}), pc 0x{report.pc:08x}, lr 0x{report.lr:08x}, "
+            f"xpsr 0x{report.xpsr:08x}"
+        )
+    elif report.kind in (FaultKind.JOB_TOO_LONG, FaultKind.PING_NOT_ANSWERED):
+        text += f", after {report.elapsed} ms"
+    if report.uptime:
+        text += f", {report.uptime} ms after the start-up"
+    return f"{text}, image {report.version} ({report.size} bytes)"
+
+
+def describe_fault_report(response: FaultReportReadResponse) -> list[str]:
+    """Lines of text of a fault report."""
+    lines = [
+        f"Reset reason: {describe_reset(response.reset)}, start-up {response.boot}",
+        "Last fault: " + (describe_fault(response.report) if response.report else "none"),
+    ]
+    if response.report:
+        lines.append(
+            "The last fault caused this reset"
+            if response.faulted
+            else "The last fault is from an earlier reset"
+        )
+    counters = [
+        f"{counter.name or counter.module}: {counter.faults}" for counter in response.counters
+    ]
+    counters.append(f"unattributable: {response.unattributable}")
+    lines.append("Faults in consecutive unstable boots: " + ", ".join(counters))
+    return lines
+
+
+def describe_stacks(response: FaultStacksReadResponse) -> list[str]:
+    """Lines of text of the stack uses."""
+    if not response.stacks:
+        return ["Stacks not measured yet: the boot is not stable"]
+    return [
+        f"{stack.name}: {stack.size - stack.unused} of {stack.size} bytes used, "
+        f"{stack.unused} unused" + (" (low)" if stack.low else "")
+        for stack in response.stacks
+    ]
+
+
+@fault_app.command("report")
+def fault_report(context: typer.Context) -> None:
+    """Show the reset reason, the last fault and the fault counters."""
+    response = cast(FaultReportReadResponse, send(context, FaultReportRead()))
+    for line in describe_fault_report(response):
+        typer.echo(line)
+
+
+@fault_app.command("stacks")
+def fault_stacks(context: typer.Context) -> None:
+    """Show the stack uses, as measured by the supervisor once the boot is stable."""
+    response = cast(FaultStacksReadResponse, send(context, FaultStacksRead()))
+    for line in describe_stacks(response):
+        typer.echo(line)

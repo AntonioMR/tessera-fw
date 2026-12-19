@@ -323,3 +323,11 @@ ZTEST(fault_service, test_fault_of_a_module_this_image_lacks_quarantines_nothing
 	zassert_equal(fault_quarantined_modules(), 0U);
 	zassert_false(fault_unattributable_limit_reached());
 }
+
+ZTEST(fault_service, test_module_name_comes_from_its_order)
+{
+	zassert_str_equal(fault_module_name(TEST_ALPHA_ORDER), "alpha");
+	zassert_str_equal(fault_module_name(TEST_BETA_ORDER), "beta");
+	zassert_is_null(fault_module_name(TEST_UNKNOWN_ORDER), "a module of another image");
+	zassert_is_null(fault_module_name(FAULT_MODULE_UNATTRIBUTABLE));
+}

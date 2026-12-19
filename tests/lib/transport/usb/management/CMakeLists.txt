@@ -10,12 +10,16 @@ project(tessera_test_usb_transport_management)
 # The application state channel, which the command policy reads.
 set(APPLICATION_SOURCE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../app/src)
 
-# Module-internal header of the USB transport: groups, commands and errors of the management
-# interface.
-target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/transport/usb)
+# Module-internal headers of the USB transport (groups, commands and errors of the management
+# interface) and of the fault service (start-ups and faults simulated by the fault tests).
+target_include_directories(app PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/transport/usb
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/platform/fault
+)
 target_sources(app PRIVATE
   src/management_test.c
   src/test_management.c
+  src/test_management_fault.c
   src/test_management_image.c
   src/test_management_password.c
   src/test_management_token.c

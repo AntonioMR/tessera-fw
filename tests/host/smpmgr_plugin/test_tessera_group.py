@@ -65,6 +65,8 @@ def test_error_codes_match_the_firmware(tessera_group):
     assert [error.value for error in tessera_group.PasswordGroupError] == list(range(14))
     assert [error.value for error in tessera_group.TokenGroupError] == list(range(9))
     assert [status.value for status in tessera_group.TokenSetupStatus] == list(range(8))
+    assert [error.value for error in tessera_group.FaultGroupError] == [0]
+    assert [kind.value for kind in tessera_group.FaultKind] == list(range(6))
 
 
 def test_plugin_is_an_smpmgr_command_group(tessera_group):
@@ -296,3 +298,123 @@ def test_token_commands_are_in_the_plugin(tessera_group):
     names = {command.name for command in tessera_group.token_app.registered_commands}
 
     assert names == {"state", "setup"}
+
+
+def test_fault_report_and_stacks_are_reads_of_the_fault_group(tessera_group):
+    assert header(tessera_group.FaultReportRead()) == (SMP_OPERATION_READ, SMP_VERSION_2, 104, 0)
+    assert header(tessera_group.FaultStacksRead()) == (SMP_OPERATION_READ, SMP_VERSION_2, 104, 1)
+
+
+FAULT_REPORT_WITHOUT_A_FAULT = {
+    "reset": 0x08,
+    "boot": 1,
+    "faulted": False,
+    "unattributable": 0,
+    "counters": [],
+}
+
+FATAL_ERROR_REPORT = {
+    "kind": 1,
+    "module": 300,
+    "name": "usb_transport",
+    "reason": 3,
+    "elapsed": 0,
+    "pc": 0x31234,
+    "lr": 0x35679,
+    "xpsr": 0x21000000,
+    "uptime": 1500,
+    "version": "1.2.3+4",
+    "size": 214492,
+}
+
+
+@pytest.mark.verifies("FW-23")
+def test_fault_report_without_a_fault_gives_the_reset_reason(tessera_group):
+    response = tessera_group.FaultReportReadResponse.loads(
+        response_bytes(1, 104, 0, FAULT_REPORT_WITHOUT_A_FAULT)
+    )
+
+    assert response.report is None
+    assert tessera_group.describe_fault_report(response) == [
+        "Reset reason: power-on, start-up 1",
+        "Last fault: none",
+        "Faults in consecutive unstable boots: unattributable: 0",
+    ]
+
+
+@pytest.mark.verifies("FW-05", "FW-23")
+def test_fault_report_describes_a_fatal_error_and_the_counters(tessera_group):
+    body = dict(
+        FAULT_REPORT_WITHOUT_A_FAULT,
+        reset=0x02,
+        boot=2,
+        faulted=True,
+        counters=[{"module": 300, "name": "usb_transport", "faults": 1}],
+        report=FATAL_ERROR_REPORT,
+    )
+
+    response = tessera_group.FaultReportReadResponse.loads(response_bytes(1, 104, 0, body))
+
+    assert tessera_group.describe_fault_report(response) == [
+        "Reset reason: software, start-up 2",
+        "Last fault: fatal error, module usb_transport (300), reason 3 (kernel oops), "
+        "pc 0x00031234, lr 0x00035679, xpsr 0x21000000, 1500 ms after the start-up, "
+        "image 1.2.3+4 (214492 bytes)",
+        "The last fault caused this reset",
+        "Faults in consecutive unstable boots: usb_transport: 1, unattributable: 0",
+    ]
+
+
+def test_fault_report_describes_supervision_and_watchdog_faults(tessera_group):
+    supervision = dict(FATAL_ERROR_REPORT, kind=2, name=None, module=4242, elapsed=3100)
+    del supervision["name"]
+    watchdog = dict(FATAL_ERROR_REPORT, kind=4, uptime=0)
+    del watchdog["module"]
+    del watchdog["name"]
+
+    assert tessera_group.describe_fault(tessera_group.FaultReport(**supervision)) == (
+        "job too long, module 4242, not in this image, after 3100 ms, 1500 ms after the "
+        "start-up, image 1.2.3+4 (214492 bytes)"
+    )
+    assert tessera_group.describe_fault(tessera_group.FaultReport(**watchdog)) == (
+        "watchdog expiry, no module (unattributable), image 1.2.3+4 (214492 bytes)"
+    )
+    assert tessera_group.describe_reset(0x10) == "watchdog"
+    assert tessera_group.describe_reset(0x11 | 0x10000) == "pin, watchdog, 0x10000"
+
+
+def test_fault_report_refuses_any_other_member(tessera_group):
+    """The report holds no data register: a member that the firmware does not send is refused."""
+    body = dict(FAULT_REPORT_WITHOUT_A_FAULT, report=dict(FATAL_ERROR_REPORT, r0=0x1234))
+
+    with pytest.raises(ValueError):
+        tessera_group.FaultReportReadResponse.loads(response_bytes(1, 104, 0, body))
+
+
+@pytest.mark.verifies("FW-21")
+def test_stacks_are_described_once_measured(tessera_group):
+    stacks = [
+        {"module": 300, "name": "usb_transport", "size": 2048, "unused": 1200, "low": False},
+        {"module": 0xFFFFFFFF, "name": "supervisor", "size": 1536, "unused": 200, "low": True},
+    ]
+
+    response = tessera_group.FaultStacksReadResponse.loads(
+        response_bytes(1, 104, 1, {"stacks": stacks})
+    )
+    assert tessera_group.describe_stacks(response) == [
+        "usb_transport: 848 of 2048 bytes used, 1200 unused",
+        "supervisor: 1336 of 1536 bytes used, 200 unused (low)",
+    ]
+
+    response = tessera_group.FaultStacksReadResponse.loads(
+        response_bytes(1, 104, 1, {"stacks": []})
+    )
+    assert tessera_group.describe_stacks(response) == [
+        "Stacks not measured yet: the boot is not stable"
+    ]
+
+
+def test_fault_commands_are_in_the_plugin(tessera_group):
+    names = {command.name for command in tessera_group.fault_app.registered_commands}
+
+    assert names == {"report", "stacks"}

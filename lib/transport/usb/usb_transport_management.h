@@ -37,6 +37,9 @@
 /** Group of the token commands: the first use of the OpenPGP card. */
 #define USB_TRANSPORT_MANAGEMENT_GROUP_TOKEN 103U
 
+/** Group of the fault commands: the fault report and the diagnostics. */
+#define USB_TRANSPORT_MANAGEMENT_GROUP_FAULT 104U
+
 /** System group: enter the bootloader (write, empty map). */
 #define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_BOOTLOADER 0U
 
@@ -87,6 +90,24 @@
  * "pw1"}.
  */
 #define USB_TRANSPORT_MANAGEMENT_TOKEN_COMMAND_SETUP 1U
+
+/**
+ * Fault group: the fault report. Read: response {"reset": uint, "boot": uint, "faulted": bool,
+ * "unattributable": uint, "counters": [{"module": uint, "name": text, "faults": uint}, ...],
+ * "report": {"kind": uint, "module": uint, "name": text, "reason": uint, "elapsed": uint, "pc":
+ * uint, "lr": uint, "xpsr": uint, "uptime": uint, "version": text, "size": uint}}. "reset" holds
+ * the RESET_* flags of the hwinfo API and "kind" an enum fault_kind. "report" is there when a
+ * fault is recorded; in it "module" is left out for a fault that no module caused, and "name" for
+ * a module that this image lacks, whose name is empty in "counters".
+ */
+#define USB_TRANSPORT_MANAGEMENT_FAULT_COMMAND_REPORT 0U
+
+/**
+ * Fault group: the stack uses, as last measured by the supervisor. Read: response {"stacks":
+ * [{"module": uint, "name": text, "size": uint, "unused": uint, "low": bool}, ...]}, empty before
+ * the boot is stable; the supervisor has the module 4294967295 and the name "supervisor".
+ */
+#define USB_TRANSPORT_MANAGEMENT_FAULT_COMMAND_STACKS 1U
 
 /** Errors of the system group. */
 enum usb_transport_management_system_error {

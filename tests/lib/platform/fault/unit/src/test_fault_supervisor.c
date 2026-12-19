@@ -302,8 +302,11 @@ ZTEST(fault_supervisor, test_stacks_of_the_queues_and_of_the_supervisor_are_meas
 
 	zassert_equal(count, 3U, "alpha, beta and the calling thread");
 	zassert_equal(usages[0].module_order, TEST_ALPHA_ORDER);
+	zassert_str_equal(usages[0].name, "alpha");
 	zassert_equal(usages[1].module_order, TEST_BETA_ORDER);
+	zassert_str_equal(usages[1].name, "beta");
 	zassert_equal(usages[2].module_order, FAULT_MODULE_UNATTRIBUTABLE);
+	zassert_str_equal(usages[2].name, "supervisor");
 	for (size_t index = 0U; index < count; index++) {
 		zassert_true(usages[index].unused > 0U, "entry %zu", index);
 		zassert_true(usages[index].unused < usages[index].size, "entry %zu", index);

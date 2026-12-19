@@ -278,7 +278,7 @@ bool fault_stack_is_low(size_t size, size_t unused)
  * @param[out] usage        Stack use.
  * @param      module_order Start order of the module, or FAULT_MODULE_UNATTRIBUTABLE for the
  *                          supervisor.
- * @param      name         Name of the thread, for the log.
+ * @param      name         Name of the module, or "supervisor".
  * @param      size         Size of the stack, in bytes.
  * @param      unused       Least unused space, in bytes.
  */
@@ -287,6 +287,7 @@ static void fault_supervisor_stack_usage_fill(struct fault_stack_usage *usage,
 					      size_t unused)
 {
 	usage->module_order = module_order;
+	usage->name = name;
 	usage->size = (uint32_t)size;
 	usage->unused = (uint32_t)unused;
 	usage->low = fault_stack_is_low(size, unused);
@@ -320,7 +321,7 @@ void fault_supervisor_stacks_measure(void)
 
 	if (k_thread_stack_space_get(supervisor, &unused) == 0) {
 		fault_supervisor_stack_usage_fill(&usages[count], FAULT_MODULE_UNATTRIBUTABLE,
-						  "the supervisor", supervisor->stack_info.size,
+						  "supervisor", supervisor->stack_info.size,
 						  unused);
 		count++;
 	}
