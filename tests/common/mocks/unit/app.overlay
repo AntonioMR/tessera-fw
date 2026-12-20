@@ -27,6 +27,11 @@
 		status = "okay";
 	};
 
+	fake_bootloader_slots: fake-bootloader-slots {
+		compatible = "tessera,fake-bootloader-slots";
+		status = "okay";
+	};
+
 	zephyr,user {
 		active-high-gpios = <&fake_gpio 3 GPIO_ACTIVE_HIGH>;
 		active-low-gpios = <&fake_gpio 5 GPIO_ACTIVE_LOW>;

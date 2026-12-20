@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Bootloader slots drivers: the slots of the updatable bootloader, as the first-stage bootloader
+# sees them.
+
+config TESSERA_BOOTLOADER_SLOTS
+	bool "Bootloader slots drivers"
+	help
+	  Bootloader slots driver class: which slots of the updatable
+	  bootloader (S0, S1) hold a bootloader, its firmware version, whether
+	  the first-stage bootloader accepts it, and which slot runs. The
+	  application enables it to report the version of MCUboot.
+
+if TESSERA_BOOTLOADER_SLOTS
+
+config TESSERA_BOOTLOADER_SLOTS_NRF
+	bool "nRF bootloader slots"
+	default y
+	depends on DT_HAS_TESSERA_NRF_BOOTLOADER_SLOTS_ENABLED
+	select FW_INFO
+	select FW_INFO_API
+	help
+	  The slots of the nRF Secure Immutable Bootloader (b0) of the nRF
+	  Connect SDK, read from the fw_info structure of each slot: the API
+	  that finds the structures only, without a structure of the image
+	  that reads them (FW_INFO_API). Enabled when the devicetree has a
+	  "tessera,nrf-bootloader-slots" node.
+
+endif # TESSERA_BOOTLOADER_SLOTS

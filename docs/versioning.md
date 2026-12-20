@@ -131,6 +131,19 @@ Every image, the application and both MCUboot images, carries its version inform
   `version` prints it in the builds with a shell. Other modules read it through the API of
   `<tessera/version.h>`.
 
+**The bootloader that runs.** b0 starts the valid MCUboot with the higher firmware version, S0 when
+both are equal, and invalidates for good a slot that fails its checks, a version lower than its
+counter included. The application applies the same rule to the `fw_info` structures of S0 and S1,
+which MCUboot leaves readable (`drivers/bootloader_slots`), and reads the version information of
+the MCUboot of the slot that runs at its fixed place (`version_bootloader_read()`). The update tool
+needs the slot: an MCUboot update is the variant of the slot that does not run. The application
+logs both at start-up, for example after an MCUboot update to S1:
+
+```text
+Bootloader slots: S0 version 1, S1 version 2; S1 runs
+Bootloader: MCUboot S1 version 2, built with 0.1.1, commit 8886381e of 2026-12-25, ...
+```
+
 ## 6. Release
 
 1. Raise the version in `app/VERSION` (section 1): the revision for a release of the same line.

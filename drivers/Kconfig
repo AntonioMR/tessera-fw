@@ -4,6 +4,7 @@
 #
 # Out-of-tree drivers. Add one rsource per driver class.
 
+rsource "bootloader_slots/Kconfig"
 rsource "charger/Kconfig"
 rsource "crypto/Kconfig"
 rsource "flash_write_protect/Kconfig"

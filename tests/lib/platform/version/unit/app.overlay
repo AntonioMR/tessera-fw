@@ -14,6 +14,12 @@
 		status = "okay";
 	};
 
+	/* Slots of the bootloader, read by version_bootloader_read(). */
+	bootloader_slots: bootloader-slots {
+		compatible = "tessera,fake-bootloader-slots";
+		status = "okay";
+	};
+
 	/* Same pins as the tessera/nrf52840 board: HW_VER_0, HW_VER_1, HW_VER_2. */
 	zephyr,user {
 		hw-ver-gpios = <&fake_gpio 29 GPIO_ACTIVE_HIGH>,

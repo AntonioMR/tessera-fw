@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Fake bootloader slots driver for unit tests (L1) of the modules that use the bootloader slots
+  driver.
+
+  Every driver API function is an FFF fake declared in <tessera/test/fake_bootloader_slots.h>. Test
+  builds only (tests/common/mocks/).
+
+compatible: "tessera,fake-bootloader-slots"
+
+include: base.yaml

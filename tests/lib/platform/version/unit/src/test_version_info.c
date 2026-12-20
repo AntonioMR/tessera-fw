@@ -276,6 +276,7 @@ ZTEST(version_info, test_shell_command_prints_the_version_information)
 	output = shell_backend_dummy_get_output(shell, &size);
 	zassert_not_null(strstr(output, "Firmware: application "), "%s", output);
 	zassert_not_null(strstr(output, "Hardware revision: "), "%s", output);
+	zassert_not_null(strstr(output, "Bootloader: "), "%s", output);
 }
 
 ZTEST_SUITE(version_info, NULL, NULL, NULL, NULL, NULL);

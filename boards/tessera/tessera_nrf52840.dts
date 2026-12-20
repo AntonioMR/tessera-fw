@@ -97,6 +97,12 @@
 		compatible = "tessera,nrf-flash-write-protect";
 	};
 
+	/* Slots of MCUboot that b0 starts, read by the application to report the version */
+	bootloader_slots: bootloader-slots {
+		compatible = "tessera,nrf-bootloader-slots";
+		slots = <&s0_partition &s1_partition>;
+	};
+
 	/* Board signals without a dedicated driver binding */
 	zephyr,user {
 		/* Hardware revision straps HW_VER_0..2 (510k pull-down fitted = 0) */

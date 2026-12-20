@@ -124,6 +124,28 @@ struct version_info {
 	char branch[VERSION_INFO_BRANCH_SIZE];
 };
 
+/** Slots of the bootloader that the application reports: S0 and S1. */
+#define VERSION_BOOTLOADER_SLOT_COUNT 2U
+
+/** Slot of the bootloader that runs when no slot holds a valid bootloader. */
+#define VERSION_BOOTLOADER_SLOT_NONE 0xFFU
+
+/** Version information of the bootloader, as the application reads it. */
+struct version_bootloader {
+	/** Slot that runs: 0 (S0), 1 (S1) or VERSION_BOOTLOADER_SLOT_NONE. */
+	uint8_t active_slot;
+	/** Whether each slot holds a bootloader that the first-stage bootloader accepts. */
+	bool valid[VERSION_BOOTLOADER_SLOT_COUNT];
+	/** Firmware version of the bootloader of each slot, which the first-stage bootloader
+	 * checks; 0 when the slot holds none.
+	 */
+	uint32_t firmware_versions[VERSION_BOOTLOADER_SLOT_COUNT];
+	/** Whether info holds the version information of the bootloader that runs. */
+	bool info_known;
+	/** Version information of the bootloader that runs, when info_known. */
+	struct version_info info;
+};
+
 /**
  * @brief Get the version information of the running image.
  *
@@ -171,6 +193,22 @@ int version_describe(const struct version_info *info, char *text, size_t size);
 
 /** Number of hardware-revision straps (HW_VER[2:0]). */
 #define VERSION_HARDWARE_REVISION_STRAP_COUNT 3
+
+/**
+ * @brief Read the version information of the bootloader: the slots, the slot that runs and the
+ * version information of the bootloader that runs.
+ *
+ * The version information is read from the code of the bootloader of the slot that runs; it is
+ * known when it is valid (version_info_is_valid()) and describes the MCUboot of that slot.
+ *
+ * @param[out] bootloader Version information of the bootloader.
+ *
+ * @retval 0        Success.
+ * @retval -ENOTSUP The image has no bootloader slots driver, as on native_sim.
+ * @retval -ENODEV  The bootloader slots device is not ready.
+ * @retval <0       Error from the bootloader slots driver.
+ */
+int version_bootloader_read(struct version_bootloader *bootloader);
 
 /**
  * @brief Read the hardware revision from the HW_VER[2:0] straps.

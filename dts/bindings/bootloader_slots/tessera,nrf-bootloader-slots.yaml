@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Bootloader slots of the nRF Secure Immutable Bootloader (b0) of the nRF Connect SDK.
+
+  b0 starts the MCUboot of one of two slots, S0 or S1: the valid one with the higher firmware
+  version of its fw_info structure, S0 when both are equal. The driver reads the fw_info structure
+  of each slot to tell which one runs.
+
+compatible: "tessera,nrf-bootloader-slots"
+
+include: base.yaml
+
+properties:
+  slots:
+    type: phandles
+    required: true
+    description: The partitions of S0 and S1, in this order.

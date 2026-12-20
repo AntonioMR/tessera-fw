@@ -12,6 +12,9 @@
 #include <zephyr/fff.h>
 #include <zephyr/ztest.h>
 
+#ifdef CONFIG_TESSERA_FAKE_BOOTLOADER_SLOTS
+#include <tessera/test/fake_bootloader_slots.h>
+#endif
 #ifdef CONFIG_TESSERA_FAKE_GPIO
 #include <tessera/test/fake_gpio.h>
 #endif
@@ -29,6 +32,9 @@ static void test_common_reset_shared_fakes(const struct ztest_unit_test *test, v
 	ARG_UNUSED(test);
 	ARG_UNUSED(fixture);
 
+#ifdef CONFIG_TESSERA_FAKE_BOOTLOADER_SLOTS
+	fake_bootloader_slots_reset();
+#endif
 #ifdef CONFIG_TESSERA_FAKE_GPIO
 	fake_gpio_reset();
 #endif

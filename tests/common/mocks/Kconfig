@@ -5,6 +5,16 @@
 # Shared FFF mocks of the Zephyr driver APIs, for unit tests (L1) only.
 # A fake is enabled when the test devicetree has a node with its compatible.
 
+config TESSERA_FAKE_BOOTLOADER_SLOTS
+	bool "Fake bootloader slots driver"
+	default y
+	depends on TESSERA_TEST_COMMON
+	depends on DT_HAS_TESSERA_FAKE_BOOTLOADER_SLOTS_ENABLED
+	depends on TESSERA_BOOTLOADER_SLOTS
+	help
+	  FFF-based bootloader slots driver (compatible
+	  "tessera,fake-bootloader-slots").
+
 config TESSERA_FAKE_GPIO
 	bool "Fake GPIO controller"
 	default y
