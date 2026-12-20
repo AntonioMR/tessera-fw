@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Unit tests of the version module: hardware-revision straps.
+ * Unit tests of the version module: hardware-revision straps and the revision of the last read.
  *
  * The straps are on the fake GPIO controller, at the board pins: HW_VER_0 = 29,
  * HW_VER_1 = 28, HW_VER_2 = 30. The image is built for revision 0.
@@ -149,6 +149,24 @@ ZTEST(version_hardware_revision, test_check_fails_when_straps_cannot_be_read)
 	fake_gpio_port_get_raw_fake.return_val = -EIO;
 
 	zassert_equal(version_hardware_revision_check(), -EIO);
+}
+
+ZTEST(version_hardware_revision, test_revision_of_the_last_read_is_kept)
+{
+	uint8_t revision;
+
+	fake_gpio_set_input(strap_port, BIT(HW_VER_0_PIN) | BIT(HW_VER_2_PIN));
+	zassert_ok(version_hardware_revision_read(&revision));
+
+	zassert_ok(version_hardware_revision_get(&revision));
+	zassert_equal(revision, 5);
+
+	fake_gpio_set_input(strap_port, 0);
+	fake_gpio_port_get_raw_fake.return_val = -EIO;
+	zassert_equal(version_hardware_revision_read(&revision), -EIO);
+
+	zassert_ok(version_hardware_revision_get(&revision));
+	zassert_equal(revision, 5, "a failed read keeps the revision of the last read");
 }
 
 ZTEST_SUITE(version_hardware_revision, NULL, NULL, NULL, NULL, NULL);

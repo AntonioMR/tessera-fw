@@ -245,3 +245,164 @@ def test_show_fails_without_a_version_file(firmware_version, tmp_path, capsys):
 
     assert result == 1
     assert "firmware_version:" in capsys.readouterr().err
+
+
+def information_of(firmware_version, repository, **overrides):
+    """The version information of an application of the repository, with the fields given."""
+    fields = {
+        "image": "application",
+        "version": firmware_version.read_version(repository / "VERSION"),
+        "identity": firmware_version.read_identity(repository, environment={}),
+        "counter": None,
+        "release": False,
+        "hardware_revision": 0,
+        "signing_keys": "none",
+    }
+    fields.update(overrides)
+    return firmware_version.image_information(**fields)
+
+
+def test_source_of_a_clean_application(firmware_version, checkout):
+    commit = git(checkout, "rev-parse", "HEAD").strip()
+
+    source = firmware_version.generated_source(information_of(firmware_version, checkout))
+
+    assert ".image = VERSION_IMAGE_APPLICATION," in source
+    assert ".version = 1U,\n\t.subversion = 2U,\n\t.revision = 0U," in source
+    assert ".flags = 0U," in source
+    assert ".counter = 0x01020000U," in source
+    assert f".commit_date = {COMMIT_DATE}U," in source
+    assert f".commit = 0x{commit[:8]}U," in source
+    assert ".signing_keys = VERSION_SIGNING_KEYS_NONE," in source
+    assert '.branch = "master",' in source
+    assert "Z_GENERIC_SECTION(.tessera_version_info)" in source
+
+
+def test_source_of_a_release_with_changes_not_committed(firmware_version, checkout):
+    write_version_file(checkout / "VERSION", "VERSION_MAJOR = 1\nVERSION_MINOR = 2\n# changed\n")
+
+    information = information_of(firmware_version, checkout, release=True)
+    source = firmware_version.generated_source(information)
+
+    assert ".flags = VERSION_INFO_FLAG_DIRTY | VERSION_INFO_FLAG_RELEASE," in source
+
+
+def test_mcuboot_carries_its_firmware_version_as_counter(firmware_version, checkout):
+    information = information_of(firmware_version, checkout, image="mcuboot_s1", counter=3)
+    source = firmware_version.generated_source(information)
+
+    assert ".image = VERSION_IMAGE_MCUBOOT_S1," in source
+    assert ".counter = 0x00000003U," in source
+
+
+def test_mcuboot_without_a_firmware_version_has_counter_zero(firmware_version, checkout):
+    information = information_of(firmware_version, checkout, image="mcuboot_s0")
+
+    assert information.counter == 0
+
+
+def test_source_of_a_build_without_git(firmware_version, tmp_path):
+    write_version_file(tmp_path / "VERSION", "VERSION_MINOR = 1\n")
+
+    source = firmware_version.generated_source(information_of(firmware_version, tmp_path))
+
+    assert ".flags = VERSION_INFO_FLAG_NO_COMMIT," in source
+    assert ".commit_date = 0U," in source
+    assert ".commit = 0x00000000U," in source
+    assert '.branch = "",' in source
+
+
+@pytest.mark.parametrize("verdict", ["development", "production"])
+def test_signing_keys_are_the_verdict_of_the_key_check(firmware_version, tmp_path, verdict):
+    path = tmp_path / "signing_keys.json"
+    path.write_text(f'{{"build_type": "release", "verdict": "{verdict}"}}', encoding="utf-8")
+
+    assert firmware_version.read_signing_keys(path) == verdict
+
+
+def test_build_without_a_key_check_has_no_signing_keys(firmware_version, tmp_path):
+    assert firmware_version.read_signing_keys(None) == "none"
+    assert firmware_version.read_signing_keys(tmp_path / "signing_keys.json") == "none"
+
+
+@pytest.mark.parametrize("text", ['{"verdict": "refused"}', '{"keys": []}', "not json"])
+def test_record_of_the_key_check_without_a_key_class_is_refused(firmware_version, tmp_path, text):
+    path = tmp_path / "signing_keys.json"
+    path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(firmware_version.VersionError):
+        firmware_version.read_signing_keys(path)
+
+
+@pytest.mark.parametrize(
+    "overrides", [{"hardware_revision": 8}, {"counter": 1 << 32}, {"counter": -1}]
+)
+def test_field_out_of_its_range_is_refused(firmware_version, checkout, overrides):
+    with pytest.raises(firmware_version.VersionError):
+        information_of(firmware_version, checkout, **overrides)
+
+
+def test_generate_writes_the_source_and_the_record(firmware_version, checkout, tmp_path):
+    records = tmp_path / "signing_keys.json"
+    records.write_text('{"verdict": "development"}', encoding="utf-8")
+    source = tmp_path / "out" / "version_image_info.c"
+    record = tmp_path / "out" / "tessera_version.json"
+
+    result = firmware_version.main(
+        [
+            "generate",
+            "--version-file", str(checkout / "VERSION"),
+            "--repository", str(checkout),
+            "--image", "application",
+            "--release",
+            "--hardware-revision", "1",
+            "--signing-keys-record", str(records),
+            "--source", str(source),
+            "--record", str(record),
+        ]
+    )  # fmt: skip
+
+    assert result == 0
+    assert ".signing_keys = VERSION_SIGNING_KEYS_DEVELOPMENT," in source.read_text()
+    content = firmware_version.json.loads(record.read_text())
+    assert content["image"] == "application"
+    assert (content["version"], content["subversion"], content["revision"]) == (1, 2, 0)
+    assert content["counter"] == 0x01020000
+    assert content["release"] is True
+    assert content["hardware_revision"] == 1
+    assert content["signing_keys"] == "development"
+    assert content["commit"] == git(checkout, "rev-parse", "HEAD").strip()
+    assert content["branch"] == "master"
+    assert content["dirty"] is False
+
+
+def test_unchanged_source_is_not_written_again(firmware_version, tmp_path):
+    path = tmp_path / "version_image_info.c"
+    firmware_version.write_if_changed(path, "same\n")
+    os.utime(path, (1, 1))
+
+    firmware_version.write_if_changed(path, "same\n")
+    assert path.stat().st_mtime == 1
+
+    firmware_version.write_if_changed(path, "other\n")
+    assert path.read_text() == "other\n"
+
+
+def test_generate_fails_on_a_wrong_record_of_the_key_check(firmware_version, checkout, tmp_path):
+    records = tmp_path / "signing_keys.json"
+    records.write_text('{"verdict": "refused"}', encoding="utf-8")
+
+    result = firmware_version.main(
+        [
+            "generate",
+            "--version-file", str(checkout / "VERSION"),
+            "--repository", str(checkout),
+            "--image", "application",
+            "--hardware-revision", "0",
+            "--signing-keys-record", str(records),
+            "--source", str(tmp_path / "version_image_info.c"),
+            "--record", str(tmp_path / "tessera_version.json"),
+        ]
+    )  # fmt: skip
+
+    assert result == 1

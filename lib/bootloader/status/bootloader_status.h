@@ -16,6 +16,13 @@
 #include <bootutil/mcuboot_status.h>
 
 /**
+ * @brief Step of MCUboot for the version: log the version information of MCUboot at start-up.
+ *
+ * @param status Step that MCUboot has reached.
+ */
+void version_handle_status(mcuboot_status_type_t status);
+
+/**
  * @brief Step of MCUboot for the security counter: write-protect the counter page when MCUboot
  * starts the application or serves serial recovery, after its last write of the counter.
  *

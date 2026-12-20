@@ -14,6 +14,7 @@ import pickle
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -100,15 +101,32 @@ def mcuboot_elf(request, release_build) -> Path:
     return path
 
 
+class MCUbootImage(NamedTuple):
+    """An MCUboot image of the release build."""
+
+    # Name of the image: mcuboot (slot S0) or mcuboot_s1_variant (slot S1)
+    name: str
+    # Final Kconfig configuration
+    configuration: dict[str, str]
+    # Unsigned binary, from the start of its slot
+    binary: bytes
+    # Build directory of the image
+    directory: Path
+
+
 @pytest.fixture(scope="session", params=["mcuboot", "mcuboot_s1_variant"])
-def mcuboot_image(request, release_build) -> tuple[dict[str, str], bytes]:
-    """Final Kconfig configuration and unsigned binary of each MCUboot image of the release build:
-    slots S0 and S1. The binary starts at the start of its slot."""
-    directory = release_build / request.param / "zephyr"
-    binary = directory / "zephyr.bin"
+def mcuboot_image(request, release_build) -> MCUbootImage:
+    """Each MCUboot image of the release build: slots S0 and S1."""
+    directory = release_build / request.param
+    binary = directory / "zephyr" / "zephyr.bin"
     if not binary.is_file():
         pytest.fail(f"{binary} not found: the release build has no {request.param} image")
-    return read_configuration(directory / ".config"), binary.read_bytes()
+    return MCUbootImage(
+        name=request.param,
+        configuration=read_configuration(directory / "zephyr" / ".config"),
+        binary=binary.read_bytes(),
+        directory=directory,
+    )
 
 
 def read_devicetree(release_build: Path, image: str):

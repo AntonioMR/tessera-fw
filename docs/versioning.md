@@ -11,6 +11,7 @@ development units.
 | Changed | by hand, in the commit of a release |
 | Firmware version of MCUboot | `SB_CONFIG_TESSERA_MCUBOOT_VERSION`, in `app/sysbuild.conf` |
 | Identity of a build | from git: commit, commit date, branch, changes not committed |
+| Version information of an image | `struct version_info` of `<tessera/version.h>`, in every image |
 | Tool | `scripts/firmware_version.py show` |
 
 ---
@@ -27,8 +28,8 @@ The version is **version.subversion.revision**, written as a semantic version MA
 
 - The USB device release holds the version and the subversion in two decimal digits each, hence
   99. The build of Zephyr refuses a revision above 255: after that, the subversion rises.
-- The version changes only in releases. Between two releases, every build carries the version of
-  the last change of the file; its identity (section 4) tells the builds apart.
+- The version changes only in releases. Every build carries the version written in the file at
+  that moment; builds of the same version are told apart by their identity (section 4).
 - `scripts/firmware_version.py` refuses a version file out of these ranges.
 
 ## 2. Where the version is written
@@ -92,7 +93,45 @@ version 0.1.0 (security counter 0x00010000, USB device release 0x0001)
 commit 1dc48002 of 2026-12-19, branch master, no changes
 ```
 
-## 5. Release
+## 5. Version information of an image
+
+Every image, the application and both MCUboot images, carries its version information, the
+60 bytes of `struct version_info` (`<tessera/version.h>`), whose layout host tools rely on:
+
+| Offset | Size | Field | Content |
+|--------|------|-------|---------|
+| 0 | 4 | `magic` | `0x56534554`, "TESV" in memory |
+| 4 | 1 | `layout` | 1, raised when the structure changes |
+| 5 | 1 | `image` | 0 application, 1 MCUboot for S0, 2 MCUboot for S1 |
+| 6 | 1 | `version` | Version |
+| 7 | 1 | `subversion` | Subversion |
+| 8 | 2 | `revision` | Revision |
+| 10 | 2 | `flags` | Bit 0: changes not committed. Bit 1: release build. Bit 2: no commit (no git) |
+| 12 | 4 | `counter` | Application: its security counter. MCUboot: its firmware version |
+| 16 | 4 | `commit_date` | Committer date of the commit, seconds since 1970 (UTC) |
+| 20 | 4 | `commit` | First 32 bits of the commit |
+| 24 | 1 | `signing_keys` | 0 not signed by the build, 1 development keys, 2 production keys |
+| 25 | 1 | `hardware_revision` | Hardware revision the image is built for |
+| 26 | 2 | `reserved` | 0 |
+| 28 | 32 | `branch` | Branch, terminated; empty without a branch |
+
+- **Where:** at `VERSION_INFO_OFFSET` (0x100) from the start of the code of the image, after the
+  vector table (`lib/platform/version/version_info.ld`): in the file of a signed application after
+  its header (0x300 with the header of 0x200 bytes), in MCUboot at 0x8300 (S0) and 0x1C300 (S1),
+  before the `fw_info` structure. On `native_sim` it is an ordinary constant.
+- **How:** `scripts/firmware_version.py generate` writes it at every build
+  (`lib/platform/version/CMakeLists.txt`), and writes the source again only when it changes: a
+  build without changes compiles nothing, a new commit or a change of the working tree compiles
+  one file. Each image build directory also gets its record, `zephyr/tessera_version.json`.
+- **Signing keys:** the verdict of the key check of sysbuild (`signing_keys.json`,
+  [key_management.md](key_management.md) §3).
+- **Shown:** the application logs it at start-up (`Firmware: application 0.1.0, commit 1dc48002
+  of 2026-12-19, branch master, debug, no changes, development keys, hardware revision 0`), a
+  debug MCUboot too (`Tessera MCUboot S0 version 1, built with 0.1.0, ...`), and the shell command
+  `version` prints it in the builds with a shell. Other modules read it through the API of
+  `<tessera/version.h>`.
+
+## 6. Release
 
 1. Raise the version in `app/VERSION` (section 1): the revision for a release of the same line.
 2. If MCUboot changed since the last release, raise `SB_CONFIG_TESSERA_MCUBOOT_VERSION` by one in
@@ -101,7 +140,7 @@ commit 1dc48002 of 2026-12-19, branch master, no changes
 4. Build the release from the tag on the offline signing machine
    ([key_management.md](key_management.md) §4.3).
 
-## 6. Development units
+## 7. Development units
 
 A development unit keeps the counters of b0 and MCUboot like a product does:
 

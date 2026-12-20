@@ -18,12 +18,13 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/__assert.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
 #include <tessera/version.h>
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
-LOG_MODULE_REGISTER(version, CONFIG_TESSERA_VERSION_LOG_LEVEL);
+LOG_MODULE_DECLARE(version, CONFIG_TESSERA_VERSION_LOG_LEVEL);
 
 /** The devicetree "zephyr,user" node, which lists the straps in its "hw-ver-gpios" property. */
 #define VERSION_USER_NODE DT_PATH(zephyr_user)
@@ -34,6 +35,12 @@ static const struct gpio_dt_spec version_straps[] = {
 
 BUILD_ASSERT(ARRAY_SIZE(version_straps) == VERSION_HARDWARE_REVISION_STRAP_COUNT,
 	     "hw-ver-gpios must list exactly the HW_VER[2:0] straps");
+
+/** Strap value of the last successful read. Written once at Init, read from any thread. */
+static atomic_t version_last_revision;
+
+/** Whether the straps have been read successfully. */
+static atomic_t version_revision_known;
 
 /**
  * @brief Read the straps, each configured as an input first.
@@ -110,6 +117,8 @@ int version_hardware_revision_read(uint8_t *revision)
 	}
 
 	*revision = value;
+	(void)atomic_set(&version_last_revision, value);
+	(void)atomic_set(&version_revision_known, 1);
 
 	return 0;
 }
@@ -142,6 +151,30 @@ int version_hardware_revision_check(void)
 	}
 
 	LOG_INF("Hardware revision %u", revision);
+
+	return 0;
+}
+
+/**
+ * @brief Get the hardware revision of the last successful read of the straps.
+ *
+ * The straps are read by version_hardware_revision_read() and version_hardware_revision_check(),
+ * which the self-test of Init calls: this function does not touch them.
+ *
+ * @param[out] revision Strap value, HW_VER_0 in bit 0.
+ *
+ * @retval 0        Success.
+ * @retval -ENODATA The straps have not been read yet.
+ */
+int version_hardware_revision_get(uint8_t *revision)
+{
+	__ASSERT_NO_MSG(revision != NULL);
+
+	if (atomic_get(&version_revision_known) == 0) {
+		return -ENODATA;
+	}
+
+	*revision = (uint8_t)atomic_get(&version_last_revision);
 
 	return 0;
 }
