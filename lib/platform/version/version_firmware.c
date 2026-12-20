@@ -90,6 +90,15 @@ BUILD_ASSERT(sizeof(struct version_info) == 60U, "the layout of the version info
  */
 #define VERSION_COMMIT_TEXT_SIZE 52U
 
+/** Base of the decimal digits of the device release. */
+#define VERSION_DECIMAL_BASE 10U
+
+/** Bits of one decimal digit in binary-coded decimal. */
+#define VERSION_DIGIT_BITS 4U
+
+/** Position of the version in the device release, above the subversion. */
+#define VERSION_DEVICE_RELEASE_VERSION_SHIFT 8U
+
 /** A date of the civil calendar (UTC). */
 struct version_date {
 	/** Year. */
@@ -163,6 +172,19 @@ static void version_civil_date(uint32_t seconds, struct version_date *date)
 }
 
 /**
+ * @brief Two decimal digits in binary-coded decimal: one digit in each four bits.
+ *
+ * @param value Value, 0 to 99.
+ *
+ * @return The value in binary-coded decimal.
+ */
+static uint8_t version_binary_coded_decimal(uint8_t value)
+{
+	return (uint8_t)(((value / VERSION_DECIMAL_BASE) << VERSION_DIGIT_BITS) |
+			 (value % VERSION_DECIMAL_BASE));
+}
+
+/**
  * @brief Result of a formatting function from the result of snprintk().
  *
  * @param length Result of snprintk().
@@ -198,6 +220,25 @@ int version_format(const struct version_info *info, char *text, size_t size)
 					    (unsigned int)info->subversion,
 					    (unsigned int)info->revision),
 				   size);
+}
+
+/**
+ * @brief Get the USB device release of a version information (bcdDevice): the version and the
+ * subversion in binary-coded decimal, 0xVVSS.
+ *
+ * The build keeps the version and the subversion within 99 (scripts/firmware_version.py).
+ *
+ * @param info Version information.
+ *
+ * @return The device release.
+ */
+uint16_t version_device_release(const struct version_info *info)
+{
+	__ASSERT_NO_MSG(info != NULL);
+
+	return (uint16_t)((version_binary_coded_decimal(info->version)
+			   << VERSION_DEVICE_RELEASE_VERSION_SHIFT) |
+			  version_binary_coded_decimal(info->subversion));
 }
 
 /**

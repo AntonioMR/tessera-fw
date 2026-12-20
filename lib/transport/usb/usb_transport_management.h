@@ -40,6 +40,9 @@
 /** Group of the fault commands: the fault report and the diagnostics. */
 #define USB_TRANSPORT_MANAGEMENT_GROUP_FAULT 104U
 
+/** Group of the version commands: the version information of the firmware and the hardware. */
+#define USB_TRANSPORT_MANAGEMENT_GROUP_VERSION 105U
+
 /** System group: enter the bootloader (write, empty map). */
 #define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_BOOTLOADER 0U
 
@@ -108,6 +111,19 @@
  * the boot is stable; the supervisor has the module 4294967295 and the name "supervisor".
  */
 #define USB_TRANSPORT_MANAGEMENT_FAULT_COMMAND_STACKS 1U
+
+/**
+ * Version group: the version information. Read: response {"application": <image>, "hardware":
+ * uint, "bootloader": {"slot": uint, "valid": [bool, bool], "versions": [uint, uint], "image":
+ * <image>}}, where <image> is the version information of an image (struct version_info of
+ * <tessera/version.h>): {"image": uint, "version": text, "counter": uint, "date": uint, "commit":
+ * uint, "branch": text, "flags": uint, "keys": uint, "hardware": uint}. "hardware" in the response
+ * map is the revision of the straps of the board, left out before they are read. "bootloader" is
+ * left out in an image without bootloader slots (native_sim): "slot" is the slot that runs, 0 (S0)
+ * or 1 (S1), 255 when none does, "valid" and "versions" are those of S0 and S1, and "image" is
+ * left out when the bootloader that runs has no version information.
+ */
+#define USB_TRANSPORT_MANAGEMENT_VERSION_COMMAND_VERSION 0U
 
 /** Errors of the system group. */
 enum usb_transport_management_system_error {

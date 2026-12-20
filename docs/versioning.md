@@ -130,6 +130,12 @@ Every image, the application and both MCUboot images, carries its version inform
   debug MCUboot too (`Tessera MCUboot S0 version 1, built with 0.1.0, ...`), and the shell command
   `version` prints it in the builds with a shell. Other modules read it through the API of
   `<tessera/version.h>`.
+- **Over USB:** the version command of the management interface (SMP group 105, command 0,
+  read; `lib/transport/usb/usb_transport_management.h`) returns the version information of the
+  application, the hardware revision of the straps and the bootloader (below), in every state of
+  the application, Error included. The device release of the USB device descriptor (`bcdDevice`)
+  is the version and the subversion in binary-coded decimal: `0x0001` for 0.1. The bootloader
+  keeps the device release of the USB device stack it uses, the version of the Zephyr kernel.
 
 **The bootloader that runs.** b0 starts the valid MCUboot with the higher firmware version, S0 when
 both are equal, and invalidates for good a slot that fails its checks, a version lower than its

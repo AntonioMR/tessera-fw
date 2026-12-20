@@ -152,6 +152,22 @@ ZTEST(version_info, test_version_in_a_short_buffer_is_cut)
 	zassert_str_equal(text, "1.2");
 }
 
+ZTEST(version_info, test_device_release_is_binary_coded_decimal)
+{
+	struct version_info info = test_application;
+
+	zassert_equal(version_device_release(&info), 0x0102U);
+	info.version = 0U;
+	info.subversion = 1U;
+	zassert_equal(version_device_release(&info), 0x0001U);
+	info.version = 12U;
+	info.subversion = 34U;
+	zassert_equal(version_device_release(&info), 0x1234U);
+	info.version = 99U;
+	info.subversion = 99U;
+	zassert_equal(version_device_release(&info), 0x9999U);
+}
+
 ZTEST(version_info, test_application_is_described)
 {
 	char text[VERSION_DESCRIPTION_SIZE];

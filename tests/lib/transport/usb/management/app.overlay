@@ -5,12 +5,35 @@
  *
  * Virtual USB device controller, full speed, with endpoint 0 and 7 IN and 7 OUT endpoints as the
  * nRF52840 USBD, on the virtual host controller that it needs. No class instance: the tests send
- * the commands of the management interface through the dummy SMP transport.
+ * the commands of the management interface through the dummy SMP transport. The version commands
+ * read the hardware-revision straps on the fake GPIO controller and the slots of the bootloader
+ * through the fake bootloader slots driver.
  */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
 
 /delete-node/ &zephyr_udc0;
 
 / {
+	fake_gpio: fake-gpio {
+		compatible = "tessera,fake-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+		status = "okay";
+	};
+
+	bootloader_slots: bootloader-slots {
+		compatible = "tessera,fake-bootloader-slots";
+		status = "okay";
+	};
+
+	/* Same pins as the tessera/nrf52840 board: HW_VER_0, HW_VER_1, HW_VER_2. */
+	zephyr,user {
+		hw-ver-gpios = <&fake_gpio 29 GPIO_ACTIVE_HIGH>,
+			       <&fake_gpio 28 GPIO_ACTIVE_HIGH>,
+			       <&fake_gpio 30 GPIO_ACTIVE_HIGH>;
+	};
+
 	zephyr_uhc0: uhc_vrt0 {
 		compatible = "zephyr,uhc-virtual";
 

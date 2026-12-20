@@ -22,6 +22,7 @@ can run at a time (it needs the TAP interface and port 3240): each session takes
 """
 
 import fcntl
+import json
 import os
 import re
 import shutil
@@ -198,6 +199,14 @@ def usbip_network():
 def application_configuration(dut) -> dict[str, str]:
     """Final Kconfig configuration of the application under test."""
     return read_configuration(dut.device_config.app_build_dir / "zephyr" / ".config")
+
+
+@pytest.fixture(scope="session")
+def version_record(dut) -> dict:
+    """Record of the version information of the application under test, written by the build
+    (scripts/firmware_version.py generate)."""
+    path = dut.device_config.app_build_dir / "zephyr" / "tessera_version.json"
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="session")

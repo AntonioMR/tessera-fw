@@ -73,18 +73,20 @@ def bytes_waiting_to_be_sent(file_descriptor: int) -> int:
     return count[0]
 
 
-def test_linux_reads_the_identity_of_the_badge(usb_device, application_configuration):
-    """Vendor and product IDs, release number and strings are those of the configuration."""
+def test_linux_reads_the_identity_of_the_badge(
+    usb_device, application_configuration, version_record
+):
+    """Vendor and product IDs and strings are those of the configuration, the release number
+    (bcdDevice) the version and the subversion in binary-coded decimal."""
     configuration = application_configuration
+    device_release = f"{version_record['version']:02d}{version_record['subversion']:02d}"
     assert usb_device.attribute("idVendor") == kconfig_hex(
         configuration, "CONFIG_TESSERA_USB_TRANSPORT_VENDOR_ID"
     )
     assert usb_device.attribute("idProduct") == kconfig_hex(
         configuration, "CONFIG_TESSERA_USB_TRANSPORT_PRODUCT_ID"
     )
-    assert usb_device.attribute("bcdDevice") == kconfig_hex(
-        configuration, "CONFIG_TESSERA_USB_TRANSPORT_DEVICE_RELEASE"
-    )
+    assert usb_device.attribute("bcdDevice") == device_release
     assert usb_device.attribute("manufacturer") == kconfig_string(
         configuration, "CONFIG_TESSERA_USB_TRANSPORT_MANUFACTURER"
     )

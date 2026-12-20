@@ -11,9 +11,10 @@
  *
  * See usb_transport_device.h.
  *
- * - Device descriptor: USB 2.0, full speed, the vendor and product IDs and the device release
- *   number of the Kconfig options, and the class triple of a composite device whose functions
- *   are grouped by interface association descriptors.
+ * - Device descriptor: USB 2.0, full speed, the vendor and product IDs of the Kconfig options,
+ *   the device release from the version of the firmware (version_device_release()), and the
+ *   class triple of a composite device whose functions are grouped by interface association
+ *   descriptors.
  * - Strings: US English only, manufacturer, product and serial number.
  * - Serial number: the product serial number of the provisioning data, as 8 decimal digits. A
  *   unit without one (a development unit, or a unit before production) uses its device ID,
@@ -38,6 +39,7 @@
 #include <zephyr/usb/usb_ch9.h>
 
 #include <tessera/drivers/provisioning_data.h>
+#include <tessera/version.h>
 
 /* Also the API of the USB device stack, <zephyr/usb/usbd.h>. */
 #include "usb_transport_device.h"
@@ -256,7 +258,7 @@ int usb_transport_device_init(usbd_msg_cb_t callback)
 	}
 	if (result == 0) {
 		result = usbd_device_set_bcd_device(context,
-						    CONFIG_TESSERA_USB_TRANSPORT_DEVICE_RELEASE);
+						    version_device_release(version_firmware()));
 	}
 	if (result == 0) {
 		result = usbd_msg_register_cb(context, callback);

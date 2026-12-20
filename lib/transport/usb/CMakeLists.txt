@@ -30,6 +30,9 @@ zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_TOKEN
 zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_FAULT
   usb_transport_management_fault.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_VERSION
+  usb_transport_management_version.c
+)
 zephyr_library_sources_ifdef(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
   usb_transport_management_image.c
 )

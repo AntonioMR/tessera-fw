@@ -21,12 +21,14 @@ config TESSERA_USB_TRANSPORT_MODULE
 	default y
 	depends on USB_DEVICE_STACK_NEXT
 	select HWINFO
+	select TESSERA_VERSION_INFO
 	help
 	  Work queue of the USB transport, which owns the USB device:
 	  descriptors, enabling on USB power (VBUS) and device state.
 	  The serial number of a unit without a product serial number
-	  comes from the device ID (HWINFO). Without the USB device
-	  stack only the zbus channels of the transport are built.
+	  comes from the device ID (HWINFO), and the device release
+	  (bcdDevice) from the version of the firmware. Without the USB
+	  device stack only the zbus channels of the transport are built.
 
 if TESSERA_USB_TRANSPORT_MODULE
 
@@ -69,15 +71,6 @@ config TESSERA_USB_TRANSPORT_PRODUCT_ID
 	  bootloader has its own product ID. Default: the pid.codes test
 	  product ID 0x0001, shared with other projects: development
 	  only, until the product has its own product ID.
-
-config TESSERA_USB_TRANSPORT_DEVICE_RELEASE
-	hex "USB device release number"
-	default 0x0001
-	range 0x0000 0xffff
-	help
-	  bcdDevice of the device descriptor, in binary-coded decimal.
-	  A development value until it is derived from the firmware
-	  version.
 
 config TESSERA_USB_TRANSPORT_MANUFACTURER
 	string "USB manufacturer string"
@@ -180,6 +173,20 @@ config TESSERA_USB_TRANSPORT_MANAGEMENT_TOKEN
 	  and the setup of its first PINs, which the user confirms on a
 	  button (no default PIN). The PINs cross the management interface in
 	  plaintext, once, in the setup request.
+
+config TESSERA_USB_TRANSPORT_MANAGEMENT_VERSION
+	bool "Version commands"
+	default y
+	depends on TESSERA_VERSION
+	select MCUMGR_SMP_CBOR_MIN_ENCODING_LEVEL_3
+	help
+	  Read the version information (MU-04): the version of the
+	  application and the identity of its build, the hardware revision,
+	  and the slots of the bootloader with the one that runs and the
+	  version information of its MCUboot, which the update tool needs to
+	  send the variant of the other slot. The command changes nothing:
+	  it is allowed in every state. The version information of the
+	  bootloader is a map in a map in the response map: three levels.
 
 config TESSERA_USB_TRANSPORT_MANAGEMENT_FAULT
 	bool "Fault commands"

@@ -34,6 +34,7 @@
 #include <tessera/drivers/provisioning_data_emulated.h>
 #include <tessera/module_runtime.h>
 #include <tessera/usb_transport.h>
+#include <tessera/version.h>
 
 #include "usbh_ch9.h"
 #include "usbh_device.h"
@@ -350,7 +351,7 @@ ZTEST(usb_transport_enumeration, test_host_configures_the_device_at_full_speed)
 	zassert_equal(device->actual_cfg, 1);
 }
 
-/** @verifies COM-03 */
+/** @verifies COM-03, MU-04 */
 ZTEST(usb_transport_enumeration, test_device_descriptor_identifies_a_composite_device)
 {
 	const struct usb_device *device = usb_transport_test_wait_for_configuration();
@@ -363,7 +364,7 @@ ZTEST(usb_transport_enumeration, test_device_descriptor_identifies_a_composite_d
 	zassert_equal(descriptor->bMaxPacketSize0, 64);
 	zassert_equal(descriptor->idVendor, CONFIG_TESSERA_USB_TRANSPORT_VENDOR_ID);
 	zassert_equal(descriptor->idProduct, CONFIG_TESSERA_USB_TRANSPORT_PRODUCT_ID);
-	zassert_equal(descriptor->bcdDevice, CONFIG_TESSERA_USB_TRANSPORT_DEVICE_RELEASE);
+	zassert_equal(descriptor->bcdDevice, version_device_release(version_firmware()));
 	zassert_not_equal(descriptor->iManufacturer, 0);
 	zassert_not_equal(descriptor->iProduct, 0);
 	zassert_not_equal(descriptor->iSerialNumber, 0);

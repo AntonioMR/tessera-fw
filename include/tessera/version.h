@@ -176,6 +176,18 @@ bool version_info_is_valid(const struct version_info *info);
 int version_format(const struct version_info *info, char *text, size_t size);
 
 /**
+ * @brief Get the USB device release of a version information (bcdDevice): the version and the
+ * subversion in binary-coded decimal, 0xVVSS.
+ *
+ * The build keeps the version and the subversion within 99 (scripts/firmware_version.py).
+ *
+ * @param info Version information.
+ *
+ * @return The device release.
+ */
+uint16_t version_device_release(const struct version_info *info);
+
+/**
  * @brief Describe a version information in one line, for the log and the shell.
  *
  * For example "application 0.1.0, commit 1dc48002 of 2026-12-19, branch master, debug, no
