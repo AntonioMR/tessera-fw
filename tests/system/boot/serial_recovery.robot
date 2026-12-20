@@ -35,12 +35,12 @@ Test Tags           serial-recovery    debug-image
 
 
 *** Variables ***
-# Version of the application of the build, and of the uploads (revision one above)
-${BUILD_VERSION}            0.0.0
-${UPLOAD_VERSION}           0.0.1
+# Version of the application of the build (app/VERSION), and of the uploads (revision one above)
+${BUILD_VERSION}            0.1.0
+${UPLOAD_VERSION}           0.1.1
 # Security counters of these versions: major << 24 + minor << 16 + revision
-${BUILD_SECURITY_COUNTER}     0
-${UPLOAD_SECURITY_COUNTER}    1
+${BUILD_SECURITY_COUNTER}     65536
+${UPLOAD_SECURITY_COUNTER}    65537
 # Refusal of an image older than the stored counter, in the log of MCUboot
 ${COUNTER_REFUSAL}
 ...    Image security counter value ${BUILD_SECURITY_COUNTER} lower than monotonic value

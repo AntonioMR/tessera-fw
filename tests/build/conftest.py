@@ -100,6 +100,17 @@ def mcuboot_elf(request, release_build) -> Path:
     return path
 
 
+@pytest.fixture(scope="session", params=["mcuboot", "mcuboot_s1_variant"])
+def mcuboot_image(request, release_build) -> tuple[dict[str, str], bytes]:
+    """Final Kconfig configuration and unsigned binary of each MCUboot image of the release build:
+    slots S0 and S1. The binary starts at the start of its slot."""
+    directory = release_build / request.param / "zephyr"
+    binary = directory / "zephyr.bin"
+    if not binary.is_file():
+        pytest.fail(f"{binary} not found: the release build has no {request.param} image")
+    return read_configuration(directory / ".config"), binary.read_bytes()
+
+
 def read_devicetree(release_build: Path, image: str):
     """Devicetree of an image of the release build (an edtlib EDT).
 

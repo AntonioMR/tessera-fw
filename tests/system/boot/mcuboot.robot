@@ -53,12 +53,12 @@ Test Tags           boot-chain    debug-image
 
 
 *** Variables ***
-# Version of the application of the build, and of the updates (revision one above)
-${BUILD_VERSION}            v0.0.0
-${UPDATE_VERSION}           v0.0.1
+# Version of the application of the build (app/VERSION), and of the updates (revision one above)
+${BUILD_VERSION}            v0.1.0
+${UPDATE_VERSION}           v0.1.1
 # Security counters of these versions: major << 24 + minor << 16 + revision
-${BUILD_SECURITY_COUNTER}     0
-${UPDATE_SECURITY_COUNTER}    1
+${BUILD_SECURITY_COUNTER}     65536
+${UPDATE_SECURITY_COUNTER}    65537
 # Refusal of an image older than the stored counter, in the log of MCUboot
 ${COUNTER_REFUSAL}
 ...    Image security counter value ${BUILD_SECURITY_COUNTER} lower than monotonic value
@@ -229,8 +229,9 @@ Healthy Update On Trial Is Confirmed And Kept
 Failing Update On Trial Is Reverted And Reported
     [Documentation]    An update on trial whose self-test fails is not confirmed: the badge reboots,
     ...    MCUboot goes back to the previous image and reports the revert, which the application
-    ...    logs once. The counter stays. The straps of another board fail the self-test of the
-    ...    update; the right straps are back before the previous image starts.
+    ...    logs once. MCUboot confirms the previous image again, so the counter takes its
+    ...    version, never the one of the update. The straps of another board fail the self-test of
+    ...    the update; the right straps are back before the previous image starts.
     [Tags]    verifies:FW-13    verifies:SW-04    virtual-only
     Set Hardware Revision Straps    ${OTHER_HARDWARE_REVISION}
     Program Boot Test Image    application_update.hex
@@ -245,7 +246,7 @@ Failing Update On Trial Is Reverted And Reported
     Log Should Show    Update ${UPDATE_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
     Update Report Should Be Clear
-    Security Counter Should Be
+    Security Counter Should Be    ${BUILD_SECURITY_COUNTER}
     Power Down The Badge
     Power Up The Badge
     Log Should Show    Image index: 0, Swap type: none
@@ -274,7 +275,8 @@ Update On Trial That Hangs Is Reverted And Reported
     [Documentation]    The init of the application of the update never ends, so the update is
     ...    never confirmed: the supervisor reboots the badge, MCUboot goes back to the previous
     ...    image and reports the revert, and the previous image reports the fault and the revert.
-    ...    The counter stays. The hang is injected during the boot of the update only.
+    ...    The counter takes the version of the previous image, never the one of the update. The
+    ...    hang is injected during the boot of the update only.
     [Tags]    verifies:FW-13    verifies:FW-04    verifies:FW-05    verifies:SW-04
     Program Boot Test Image    application_update.hex
     Make A Module Hang    application
@@ -289,7 +291,7 @@ Update On Trial That Hangs Is Reverted And Reported
     Log Should Show    Reset by a fault: job too long in module application
     Log Should Show    Update ${UPDATE_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
-    Security Counter Should Be
+    Security Counter Should Be    ${BUILD_SECURITY_COUNTER}
 
 Programmed Application Failing Its Self-Test Goes To Error
     [Documentation]    An application programmed in the primary slot, not installed as an update,

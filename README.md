@@ -70,6 +70,7 @@ west build -b native_sim       -d build/native_sim app
 | [docs/requirements.md](docs/requirements.md) | Product and firmware requirements, traced to the tests |
 | [docs/led_indication_scheme.md](docs/led_indication_scheme.md) | LED patterns and their priorities |
 | [docs/key_management.md](docs/key_management.md) | Signing keys, the key check of the build, production keys and builds, revocation |
+| [docs/versioning.md](docs/versioning.md) | The version of the firmware and of MCUboot, the identity of a build, releases |
 | [API reference](https://antoniomr.github.io/tessera-fw/) | Modules, files and functions, generated with Doxygen from `master` |
 
 ## Coding standard
@@ -140,10 +141,11 @@ nets must update the table and the board devicetree
   and the hook resets the device after 5 minutes without a command (when the
   application is valid) or when USB power goes away; a reset from the RESET pin
   alone does not enter it.
-- **Anti-rollback:** b0 boots an MCUboot only if its firmware version is not
-  lower than the monotonic counter of the provision data (240 slots, one per
-  MCUboot update). MCUboot refuses an application whose security counter,
-  signed in the image and derived from its version (`app/Kconfig`), is lower
+- **Anti-rollback:** b0 boots an MCUboot only if its firmware version
+  (`SB_CONFIG_TESSERA_MCUBOOT_VERSION`) is not lower than the monotonic counter
+  of the provision data (240 slots, one per MCUboot update). MCUboot refuses an
+  application whose security counter, signed in the image and derived from its
+  version (`app/VERSION`, [docs/versioning.md](docs/versioning.md)), is lower
   than the counter it keeps in a flash page of its own
   (`lib/bootloader/security_counter`): an older update, and on every boot an
   older image written by serial recovery. The counter rises when an update is

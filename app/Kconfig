@@ -14,4 +14,10 @@ rsource "Kconfig.application"
 configdefault MCUBOOT_EXTRA_IMGTOOL_ARGS
 	default "--security-counter auto"
 
+# The version of the image header is the version of VERSION (docs/versioning.md):
+# VERSION_MAJOR.VERSION_MINOR.PATCHLEVEL+VERSION_TWEAK. The default of Zephyr never applies: it
+# tests VERSION_MAJOR, which the build does not give to Kconfig.
+configdefault MCUBOOT_IMGTOOL_SIGN_VERSION
+	default "$(APP_VERSION_TWEAK_STRING)"
+
 source "Kconfig.zephyr"

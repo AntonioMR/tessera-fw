@@ -25,3 +25,18 @@ config TESSERA_MCUBOOT_VERIFICATION_KEY_FILES
 	  Paths are absolute, or start with ${ZEPHYR_TESSERA_MODULE_DIR}, the
 	  root of tessera-fw. Empty: MCUboot builds in the public key of
 	  BOOT_SIGNATURE_KEY_FILE only, as sysbuild does by default.
+
+config TESSERA_MCUBOOT_VERSION
+	int "Firmware version of MCUboot"
+	range 1 32767
+	default 1
+	depends on BOOTLOADER_MCUBOOT && SECURE_BOOT_APPCORE
+	help
+	  Firmware version of the fw_info structure of both MCUboot images, S0
+	  and S1 (FW_INFO_FIRMWARE_VERSION of MCUboot), which b0 compares with
+	  its monotonic counter. b0 boots the valid MCUboot with the higher
+	  version, S0 when both are equal, and refuses one lower than its
+	  counter: every release that changes MCUboot raises it by one, and
+	  each raise takes one slot of the counter
+	  (SECURE_BOOT_NUM_VER_COUNTER_SLOTS). The range is the 15 bits of the
+	  version in the counter of b0. See docs/versioning.md.

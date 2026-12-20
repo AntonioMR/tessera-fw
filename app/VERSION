@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Version of the firmware, version.subversion.revision (docs/versioning.md), in the format of the
+# VERSION file of Zephyr: VERSION_MAJOR is the version and VERSION_MINOR the subversion, from 0 to
+# 99 (the USB device release holds them in decimal digits), PATCHLEVEL the revision, from 0 to 255.
+# Changed by hand, in the commit of a release: the revision rises in every release and returns to 0
+# when the subversion or the version changes. VERSION_TWEAK stays 0. Every build signs the version
+# written here, in the working tree.
+
+VERSION_MAJOR = 0
+VERSION_MINOR = 1
+PATCHLEVEL = 0
+VERSION_TWEAK = 0
+EXTRAVERSION =
