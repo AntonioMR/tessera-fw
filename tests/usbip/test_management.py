@@ -127,6 +127,23 @@ def test_fault_report_is_read_over_usb(management):
     assert "Last fault: none" in result.stdout
 
 
+@pytest.mark.verifies("MU-04")
+def test_version_is_read_over_usb(management, version_record):
+    """The version command gives the version information of the build under test: its version,
+    commit and branch, the hardware revision of the straps, and no bootloader on native_sim."""
+    result = management("tessera", "version")
+    assert_success(result)
+
+    record = version_record
+    version = f"{record['version']}.{record['subversion']}.{record['revision']}"
+    assert f"Firmware: application {version}, " in result.stdout
+    if record["commit"]:
+        assert f"commit {record['commit'][:8]} of " in result.stdout
+    assert f"branch {record['branch'] or 'none'}, " in result.stdout
+    assert "Hardware revision: 0" in result.stdout
+    assert "Bootloader: none" in result.stdout
+
+
 @pytest.mark.verifies("FW-21")
 def test_stacks_are_measured_once_the_boot_is_stable(management):
     """Once the application has stayed in Run for the stable-boot time, the stack uses of the
@@ -168,6 +185,18 @@ def test_error_state_keeps_the_management_interface(management, dut):
 
     assert_success(management("tessera", "bootloader"))
     dut.readlines_until(regex=BOOTLOADER_IGNORED_ON_BATTERY, timeout=LOG_TIMEOUT)
+
+
+@pytest.mark.error_state
+@pytest.mark.verifies("MU-04", "FW-23")
+def test_error_state_gives_the_version(management):
+    """In the Error state the version command still answers, and tells why: the image is built
+    for hardware revision 1, the straps of the board read 0."""
+    result = management("tessera", "version")
+    assert_success(result)
+    assert "Firmware: application " in result.stdout
+    assert ", hardware revision 1" in result.stdout
+    assert "Hardware revision: 0" in result.stdout
 
 
 @pytest.mark.error_state

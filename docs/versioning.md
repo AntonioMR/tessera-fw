@@ -136,6 +136,11 @@ Every image, the application and both MCUboot images, carries its version inform
   the application, Error included. The device release of the USB device descriptor (`bcdDevice`)
   is the version and the subversion in binary-coded decimal: `0x0001` for 0.1. The bootloader
   keeps the device release of the USB device stack it uses, the version of the Zephyr kernel.
+  The plugin of smpmgr prints it, with the variant of MCUboot that an update must be:
+
+  ```bash
+  smpmgr --port /dev/ttyACM0 --plugin-path=scripts/smpmgr tessera version
+  ```
 
 **The bootloader that runs.** b0 starts the valid MCUboot with the higher firmware version, S0 when
 both are equal, and invalidates for good a slot that fails its checks, a version lower than its

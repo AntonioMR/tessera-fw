@@ -67,6 +67,7 @@ def test_error_codes_match_the_firmware(tessera_group):
     assert [status.value for status in tessera_group.TokenSetupStatus] == list(range(8))
     assert [error.value for error in tessera_group.FaultGroupError] == [0]
     assert [kind.value for kind in tessera_group.FaultKind] == list(range(6))
+    assert [error.value for error in tessera_group.VersionGroupError] == [0]
 
 
 def test_plugin_is_an_smpmgr_command_group(tessera_group):
@@ -418,3 +419,117 @@ def test_fault_commands_are_in_the_plugin(tessera_group):
     names = {command.name for command in tessera_group.fault_app.registered_commands}
 
     assert names == {"report", "stacks"}
+
+
+APPLICATION_VERSION = {
+    "image": 0,
+    "version": "0.1.0",
+    "counter": 0x00010000,
+    "date": 1797707024,
+    "commit": 0x1DC48002,
+    "branch": "master",
+    "flags": 0x0001,
+    "keys": 1,
+    "hardware": 0,
+}
+
+MCUBOOT_S1_VERSION = {
+    "image": 2,
+    "version": "0.1.1",
+    "counter": 2,
+    "date": 1798192800,
+    "commit": 0x8886381E,
+    "branch": "",
+    "flags": 0x0002,
+    "keys": 2,
+    "hardware": 0,
+}
+
+
+def test_version_is_a_read_of_the_version_group(tessera_group):
+    request = tessera_group.VersionRead()
+
+    assert header(request) == (SMP_OPERATION_READ, SMP_VERSION_2, 105, 0)
+    assert payload(request) == {}
+
+
+@pytest.mark.verifies("MU-04")
+def test_version_of_an_image_without_bootloader(tessera_group):
+    response = tessera_group.VersionReadResponse.loads(
+        response_bytes(1, 105, 0, {"application": APPLICATION_VERSION, "hardware": 0})
+    )
+
+    assert tessera_group.describe_version(response) == [
+        "Firmware: application 0.1.0, commit 1dc48002 of 2026-12-19, branch master, debug, "
+        "changes not committed, development keys, hardware revision 0",
+        "Hardware revision: 0",
+        "Bootloader: none",
+    ]
+
+
+@pytest.mark.verifies("MU-04")
+def test_version_gives_the_bootloader_that_runs_and_the_variant_to_send(tessera_group):
+    body = {
+        "application": APPLICATION_VERSION,
+        "hardware": 1,
+        "bootloader": {
+            "slot": 1,
+            "valid": [True, True],
+            "versions": [1, 2],
+            "image": MCUBOOT_S1_VERSION,
+        },
+    }
+
+    response = tessera_group.VersionReadResponse.loads(response_bytes(1, 105, 0, body))
+
+    assert tessera_group.describe_version(response)[1:] == [
+        "Hardware revision: 1",
+        "Bootloader slots: S0 version 1, S1 version 2; S1 runs",
+        "Bootloader: MCUboot S1 version 2, built with 0.1.1, commit 8886381e of 2026-12-25, "
+        "branch none, release, no changes, production keys, hardware revision 0",
+        "An MCUboot update is the variant for S0, the slot that does not run",
+    ]
+
+
+def test_version_without_a_valid_bootloader(tessera_group):
+    body = {
+        "application": APPLICATION_VERSION,
+        "bootloader": {"slot": 255, "valid": [False, False], "versions": [3, 0]},
+    }
+
+    response = tessera_group.VersionReadResponse.loads(response_bytes(1, 105, 0, body))
+
+    assert tessera_group.describe_version(response)[1:] == [
+        "Hardware revision: not read yet",
+        "Bootloader slots: S0 version 3, invalidated, S1 empty; none runs",
+    ]
+
+
+def test_version_of_a_bootloader_without_version_information(tessera_group):
+    body = {
+        "application": dict(APPLICATION_VERSION, flags=0x0004, commit=0, date=0, branch=""),
+        "bootloader": {"slot": 0, "valid": [True, False], "versions": [1, 0]},
+    }
+
+    response = tessera_group.VersionReadResponse.loads(response_bytes(1, 105, 0, body))
+    lines = tessera_group.describe_version(response)
+
+    assert lines[0] == (
+        "Firmware: application 0.1.0, no commit, branch none, debug, no changes, "
+        "development keys, hardware revision 0"
+    )
+    assert lines[3] == "Bootloader: no version information"
+    assert lines[4] == "An MCUboot update is the variant for S1, the slot that does not run"
+
+
+def test_version_image_refuses_any_other_member(tessera_group):
+    body = {"application": dict(APPLICATION_VERSION, extra=1)}
+
+    with pytest.raises(ValueError):
+        tessera_group.VersionReadResponse.loads(response_bytes(1, 105, 0, body))
+
+
+def test_version_command_is_in_the_plugin(tessera_group):
+    names = {command.name for command in tessera_group.app.registered_commands}
+
+    assert "version" in names

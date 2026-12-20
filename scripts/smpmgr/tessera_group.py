@@ -20,6 +20,8 @@ Groups and commands of the badge (SMP, the protocol of MCUmgr):
 - fault, group 104: the fault report (command 0, read): the reset reason, the last fault and the
   fault counters; the stack uses measured by the supervisor (1, read). Both change nothing and
   answer in every state, Error included.
+- version, group 105: the version information (command 0, read) of the application, the hardware
+  revision and the bootloader, with the slot of MCUboot that runs. In every state, Error included.
 
 The badge receives messages of up to 640 bytes, enough for a whole vCard. Without --line-length
 or --line-buffers, smpmgr sends at most two lines of 128 bytes, about 170 bytes of message, so
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import datetime
 import sys
 import time
 from enum import IntEnum, unique
@@ -66,6 +69,21 @@ FAULT_REPORT_COMMAND = 0
 FAULT_STACKS_COMMAND = 1
 # Module order of a fault that no module caused, and of the stack of the supervisor.
 FAULT_MODULE_UNATTRIBUTABLE = 0xFFFFFFFF
+VERSION_GROUP = 105
+VERSION_COMMAND = 0
+# Images of a version information (enum version_image of include/tessera/version.h).
+VERSION_IMAGES = {0: "application", 1: "MCUboot S0", 2: "MCUboot S1"}
+VERSION_IMAGE_APPLICATION = 0
+VERSION_IMAGE_MCUBOOT_S1 = 2
+# Classes of the signing keys (enum version_signing_keys of include/tessera/version.h).
+VERSION_SIGNING_KEYS = {0: "not signed by the build", 1: "development keys", 2: "production keys"}
+# Flags of a version information (VERSION_INFO_FLAG_ of include/tessera/version.h).
+VERSION_FLAG_DIRTY = 0x0001
+VERSION_FLAG_RELEASE = 0x0002
+VERSION_FLAG_NO_COMMIT = 0x0004
+# Slot of the bootloader when no slot runs one, and the names of the slots.
+VERSION_NO_SLOT = 255
+BOOTLOADER_SLOT_NAMES = ("S0", "S1")
 VCARD_SIZE_MAX = 483
 """Largest vCard that the NFC tag holds, in bytes."""
 LINE_BUFFERS = 6
@@ -229,6 +247,13 @@ class FaultGroupError(IntEnum):
 
 
 @unique
+class VersionGroupError(IntEnum):
+    """Errors of the version group: none of its own, the generic SMP errors only."""
+
+    OK = 0
+
+
+@unique
 class FaultKind(IntEnum):
     """Kind of a fault (enum fault_kind of include/tessera/fault.h)."""
 
@@ -358,6 +383,18 @@ class FaultErrorV2(group_error_v2(FaultGroupError)):
     """Error of the fault group, SMP version 2."""
 
     _GROUP_ID = FAULT_GROUP
+
+
+class VersionErrorV1(smperror.ErrorV1):
+    """Error of the version group, SMP version 1: the generic MCUmgr error."""
+
+    _GROUP_ID = VERSION_GROUP
+
+
+class VersionErrorV2(group_error_v2(VersionGroupError)):
+    """Error of the version group, SMP version 2."""
+
+    _GROUP_ID = VERSION_GROUP
 
 
 class BootloaderWriteRequest(smpmessage.WriteRequest):
@@ -668,7 +705,71 @@ class FaultStacksReadResponse(smpmessage.ReadResponse):
     stacks: list[FaultStack]
 
 
+class VersionImage(BaseModel):
+    """The version information of an image (struct version_info of include/tessera/version.h)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    image: int
+    """Image: a key of VERSION_IMAGES."""
+    version: str
+    """Version, version.subversion.revision."""
+    counter: int
+    """Application: its security counter. MCUboot: its firmware version, which b0 checks."""
+    date: int
+    """Committer date of the commit, in seconds since 1970 (UTC)."""
+    commit: int
+    """First 32 bits of the commit."""
+    branch: str
+    """Branch, empty without one."""
+    flags: int
+    """VERSION_FLAG_ bits."""
+    keys: int
+    """Signing keys: a key of VERSION_SIGNING_KEYS."""
+    hardware: int
+    """Hardware revision the image is built for."""
+
+
+class VersionBootloader(BaseModel):
+    """The slots of the bootloader, the one that runs and the version information of its MCUboot."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    slot: int
+    """Slot that runs, 0 (S0) or 1 (S1), VERSION_NO_SLOT when none does."""
+    valid: list[bool]
+    """Whether S0 and S1 hold a bootloader that b0 accepts."""
+    versions: list[int]
+    """Firmware versions of the MCUboot of S0 and S1, 0 for an empty slot."""
+    image: VersionImage | None = None
+    """Version information of the MCUboot that runs, left out without one."""
+
+
+class VersionReadRequest(smpmessage.ReadRequest):
+    """Read the version information."""
+
+    _GROUP_ID = VERSION_GROUP
+    _COMMAND_ID = VERSION_COMMAND
+
+
+class VersionReadResponse(smpmessage.ReadResponse):
+    """The version information of the application, the hardware revision and the bootloader."""
+
+    _GROUP_ID = VERSION_GROUP
+    _COMMAND_ID = VERSION_COMMAND
+
+    application: VersionImage
+    hardware: int | None = None
+    """Revision of the straps of the board, left out before they are read."""
+    bootloader: VersionBootloader | None = None
+    """Left out in an image without bootloader (native_sim)."""
+
+
 # As for PasswordSlotsReadResponse: pydantic looks the member models up by name.
+VersionBootloader.model_rebuild(_types_namespace={"VersionImage": VersionImage})
+VersionReadResponse.model_rebuild(
+    _types_namespace={"VersionImage": VersionImage, "VersionBootloader": VersionBootloader}
+)
 FaultReportReadResponse.model_rebuild(
     _types_namespace={"FaultCounter": FaultCounter, "FaultReport": FaultReport}
 )
@@ -779,10 +880,18 @@ class FaultStacksRead(FaultStacksReadRequest):
     _ErrorV2 = FaultErrorV2
 
 
+class VersionRead(VersionReadRequest):
+    """Version information read, with its responses for smpclient."""
+
+    _Response = VersionReadResponse
+    _ErrorV1 = VersionErrorV1
+    _ErrorV2 = VersionErrorV2
+
+
 app = typer.Typer(
     name="tessera",
     help="Command groups of the Tessera badge: system (100), vCard (101), password (102), "
-    "token (103) and fault (104).",
+    "token (103), fault (104) and version (105).",
 )
 upload_window_app = typer.Typer(
     name="upload-window",
@@ -1213,4 +1322,64 @@ def fault_stacks(context: typer.Context) -> None:
     """Show the stack uses, as measured by the supervisor once the boot is stable."""
     response = cast(FaultStacksReadResponse, send(context, FaultStacksRead()))
     for line in describe_stacks(response):
+        typer.echo(line)
+
+
+def describe_image(image: VersionImage) -> str:
+    """Text of the version information of an image, as the firmware logs it."""
+    if image.image == VERSION_IMAGE_APPLICATION:
+        text = f"application {image.version}"
+    else:
+        slot = "S1" if image.image == VERSION_IMAGE_MCUBOOT_S1 else "S0"
+        text = f"MCUboot {slot} version {image.counter}, built with {image.version}"
+    if image.flags & VERSION_FLAG_NO_COMMIT:
+        text += ", no commit"
+    else:
+        day = datetime.datetime.fromtimestamp(image.date, datetime.UTC).date()
+        text += f", commit {image.commit:08x} of {day}"
+    text += f", branch {image.branch or 'none'}"
+    text += ", release" if image.flags & VERSION_FLAG_RELEASE else ", debug"
+    text += ", changes not committed" if image.flags & VERSION_FLAG_DIRTY else ", no changes"
+    text += ", " + VERSION_SIGNING_KEYS.get(image.keys, "unknown keys")
+    return f"{text}, hardware revision {image.hardware}"
+
+
+def describe_slot(bootloader: VersionBootloader, slot: int) -> str:
+    """Text of one slot of the bootloader."""
+    if bootloader.versions[slot] == 0:
+        return f"{BOOTLOADER_SLOT_NAMES[slot]} empty"
+    text = f"{BOOTLOADER_SLOT_NAMES[slot]} version {bootloader.versions[slot]}"
+    return text if bootloader.valid[slot] else text + ", invalidated"
+
+
+def describe_version(response: VersionReadResponse) -> list[str]:
+    """Lines of text of the version information."""
+    lines = [f"Firmware: {describe_image(response.application)}"]
+    lines.append(
+        "Hardware revision: "
+        + (str(response.hardware) if response.hardware is not None else "not read yet")
+    )
+    bootloader = response.bootloader
+    if bootloader is None:
+        lines.append("Bootloader: none")
+        return lines
+    slots = ", ".join(describe_slot(bootloader, slot) for slot in range(len(bootloader.versions)))
+    if bootloader.slot == VERSION_NO_SLOT:
+        lines.append(f"Bootloader slots: {slots}; none runs")
+        return lines
+    other = BOOTLOADER_SLOT_NAMES[1 - bootloader.slot]
+    lines.append(f"Bootloader slots: {slots}; {BOOTLOADER_SLOT_NAMES[bootloader.slot]} runs")
+    lines.append(
+        "Bootloader: "
+        + (describe_image(bootloader.image) if bootloader.image else "no version information")
+    )
+    lines.append(f"An MCUboot update is the variant for {other}, the slot that does not run")
+    return lines
+
+
+@app.command("version")
+def version(context: typer.Context) -> None:
+    """Show the version information of the firmware, the hardware revision and the bootloader."""
+    response = cast(VersionReadResponse, send(context, VersionRead()))
+    for line in describe_version(response):
         typer.echo(line)

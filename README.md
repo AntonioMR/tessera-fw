@@ -23,8 +23,8 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
 - **NFC business card:** a vCard in the NDEF message of the ST25DV tag, read by phones.
 - **Management:** SMP (MCUmgr) over USB CDC ACM, with a plugin for `smpmgr`
   ([scripts/smpmgr/](scripts/smpmgr)); firmware images are accepted only while an upload window,
-  opened on the badge, is open. The fault report and the stack uses are read in every state,
-  Error included (`smpmgr ... tessera fault report`).
+  opened on the badge, is open. The fault report, the stack uses and the version information are
+  read in every state, Error included (`smpmgr ... tessera fault report`, `tessera version`).
 - **Crypto service:** one PSA-shaped interface for every key, held in the STSAFE-A120 (over its
   secure channel) or in the nRF52840.
 - **Secure boot:** b0 (NSIB) → MCUboot → application, ECDSA P-256 signatures, MCUboot hardened
