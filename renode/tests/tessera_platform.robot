@@ -30,7 +30,7 @@ Test Tags           virtual-only
 *** Variables ***
 ${APPLICATION_ELF}          ${CURDIR}/../../build/renode/zephyr/zephyr.elf
 ${STATE_ROOT}               ${OUTPUT DIR}/flash-state
-${BOOT_BANNER}              Booting nRF Connect SDK
+${BOOT_BANNER}              Booting Tessera
 
 # nRF52840 registers
 ${GPIO0_OUT_SET}            0x50000508
