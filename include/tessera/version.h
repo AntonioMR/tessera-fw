@@ -70,6 +70,11 @@ extern "C" {
 /** Size of the description of a version information (version_describe()), terminator included. */
 #define VERSION_DESCRIPTION_SIZE 192U
 
+/** Size of the description of the slots of the bootloader (version_describe_slots()), terminator
+ * included.
+ */
+#define VERSION_SLOTS_DESCRIPTION_SIZE 96U
+
 /** Image that a version information describes. */
 enum version_image {
 	/** The application. */
@@ -222,6 +227,29 @@ int version_describe(const struct version_info *info, char *text, size_t size);
  * @retval <0       Error from the bootloader slots driver.
  */
 int version_bootloader_read(struct version_bootloader *bootloader);
+
+/**
+ * @brief Describe the slots of the bootloader in one line, for the log and the shell.
+ *
+ * For example "S0 version 1, S1 version 2; S1 runs", or "S0 version 3, invalidated, S1 empty; none
+ * runs".
+ *
+ * @param bootloader Version information of the bootloader.
+ * @param[out] text Buffer for the text, terminated.
+ * @param size Size of the buffer: VERSION_SLOTS_DESCRIPTION_SIZE is always enough.
+ *
+ * @retval >=0     Length of the text, terminator excluded.
+ * @retval -ENOSPC The buffer is too small: the text is cut.
+ */
+int version_describe_slots(const struct version_bootloader *bootloader, char *text, size_t size);
+
+/**
+ * @brief Log the version information of the application and of the bootloader.
+ *
+ * The application logs it once at start-up. An image without bootloader slots logs nothing about
+ * the bootloader.
+ */
+void version_log(void);
 
 /**
  * @brief Read the hardware revision from the HW_VER[2:0] straps.

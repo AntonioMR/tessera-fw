@@ -10,6 +10,8 @@
 #include <errno.h>
 #include <string.h>
 
+#include <zephyr/shell/shell.h>
+#include <zephyr/shell/shell_dummy.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -26,6 +28,13 @@
 
 /** A wrong magic of a version information. */
 #define TEST_WRONG_MAGIC 0x12345678U
+
+/** Size of a buffer too small for any description of the slots. */
+#define TEST_SHORT_BUFFER_SIZE 8U
+
+/** Longest wait for the shell to be ready, and the time between two checks. */
+#define TEST_SHELL_READY_US 1000000U
+#define TEST_SHELL_POLL_MS  1
 
 /** State of the slots that the fake driver reports. */
 static struct bootloader_slots_state test_state;
@@ -214,6 +223,141 @@ ZTEST(version_bootloader, test_code_that_cannot_be_read_leaves_the_information_u
 
 	zassert_equal(bootloader.active_slot, 0U);
 	zassert_false(bootloader.info_known);
+}
+
+/**
+ * @brief Read the version information of the bootloader that the fake driver reports, and
+ * describe its slots.
+ *
+ * @param[out] text Buffer of VERSION_SLOTS_DESCRIPTION_SIZE bytes.
+ */
+static void describe_reported_slots(char *text)
+{
+	struct version_bootloader bootloader;
+
+	zassert_ok(version_bootloader_read(&bootloader));
+	zassert_true(version_describe_slots(&bootloader, text, VERSION_SLOTS_DESCRIPTION_SIZE) > 0);
+}
+
+/**
+ * @brief Run the shell command "version" on the dummy shell backend.
+ *
+ * @return The output of the command.
+ */
+static const char *run_version_command(void)
+{
+	const struct shell *shell = shell_backend_dummy_get_ptr();
+	size_t size;
+
+	zassert_true(
+		WAIT_FOR(shell_ready(shell), TEST_SHELL_READY_US, k_msleep(TEST_SHELL_POLL_MS)));
+	shell_backend_dummy_clear_output(shell);
+	zassert_ok(shell_execute_cmd(shell, "version"));
+
+	return shell_backend_dummy_get_output(shell, &size);
+}
+
+ZTEST(version_bootloader, test_slots_with_s0_running_are_described)
+{
+	char text[VERSION_SLOTS_DESCRIPTION_SIZE];
+
+	report_slots(BOOTLOADER_SLOTS_S0, TEST_FIRMWARE_VERSION, VERSION_IMAGE_MCUBOOT_S0);
+
+	describe_reported_slots(text);
+
+	zassert_str_equal(text, "S0 version 1, S1 version 1; S0 runs");
+}
+
+/** @verifies MU-04 */
+ZTEST(version_bootloader, test_slots_after_an_update_are_described)
+{
+	char text[VERSION_SLOTS_DESCRIPTION_SIZE];
+
+	report_slots(BOOTLOADER_SLOTS_S1, TEST_UPDATE_FIRMWARE_VERSION, VERSION_IMAGE_MCUBOOT_S1);
+
+	describe_reported_slots(text);
+
+	zassert_str_equal(text, "S0 version 1, S1 version 2; S1 runs");
+}
+
+ZTEST(version_bootloader, test_slots_without_a_valid_bootloader_are_described)
+{
+	char text[VERSION_SLOTS_DESCRIPTION_SIZE];
+
+	report_slots(BOOTLOADER_SLOTS_NONE, TEST_FIRMWARE_VERSION, VERSION_IMAGE_MCUBOOT_S0);
+	test_state.slots[0].valid = false;
+	test_state.slots[1] = (struct bootloader_slot_state){0};
+
+	describe_reported_slots(text);
+
+	zassert_str_equal(text, "S0 version 1, invalidated, S1 empty; none runs");
+}
+
+ZTEST(version_bootloader, test_slots_in_a_short_buffer_are_cut)
+{
+	struct version_bootloader bootloader;
+	char text[TEST_SHORT_BUFFER_SIZE];
+
+	report_slots(BOOTLOADER_SLOTS_S0, TEST_FIRMWARE_VERSION, VERSION_IMAGE_MCUBOOT_S0);
+	zassert_ok(version_bootloader_read(&bootloader));
+
+	zassert_equal(version_describe_slots(&bootloader, text, sizeof(text)), -ENOSPC);
+	zassert_str_equal(text, "S0 vers");
+}
+
+ZTEST(version_bootloader, test_log_reads_the_bootloader_of_each_case)
+{
+	report_slots(BOOTLOADER_SLOTS_S1, TEST_UPDATE_FIRMWARE_VERSION, VERSION_IMAGE_MCUBOOT_S1);
+	version_log();
+	zassert_equal(fake_bootloader_slots_read_code_fake.call_count, 1);
+
+	test_code.magic = TEST_WRONG_MAGIC;
+	version_log();
+	zassert_equal(fake_bootloader_slots_read_code_fake.call_count, 2);
+
+	fake_bootloader_slots_read_fake.custom_fake = NULL;
+	fake_bootloader_slots_read_fake.return_val = -EIO;
+	version_log();
+	zassert_equal(fake_bootloader_slots_read_fake.call_count, 3);
+	zassert_equal(fake_bootloader_slots_read_code_fake.call_count, 2);
+}
+
+/** @verifies MU-04 */
+ZTEST(version_bootloader, test_shell_command_gives_the_bootloader_that_runs)
+{
+	const char *output;
+
+	report_slots(BOOTLOADER_SLOTS_S1, TEST_UPDATE_FIRMWARE_VERSION, VERSION_IMAGE_MCUBOOT_S1);
+
+	output = run_version_command();
+
+	zassert_not_null(strstr(output, "Bootloader slots: S0 version 1, S1 version 2; S1 runs"),
+			 "%s", output);
+	zassert_not_null(strstr(output, "Bootloader: MCUboot S1 version 2, built with "), "%s",
+			 output);
+}
+
+ZTEST(version_bootloader, test_shell_command_without_version_information_of_the_bootloader)
+{
+	const char *output;
+
+	report_slots(BOOTLOADER_SLOTS_S1, TEST_UPDATE_FIRMWARE_VERSION, VERSION_IMAGE_MCUBOOT_S1);
+	test_code.magic = TEST_WRONG_MAGIC;
+
+	output = run_version_command();
+
+	zassert_not_null(strstr(output, "Bootloader: no version information in S1"), "%s", output);
+}
+
+ZTEST(version_bootloader, test_shell_command_tells_an_error_of_the_driver)
+{
+	const char *output;
+
+	fake_bootloader_slots_read_fake.return_val = -EIO;
+
+	output = run_version_command();
+
+	zassert_not_null(strstr(output, "Bootloader: not read (-5)"), "%s", output);
 }
 
 ZTEST_SUITE(version_bootloader, NULL, NULL, NULL, NULL, NULL);

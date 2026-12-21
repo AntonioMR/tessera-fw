@@ -144,8 +144,7 @@ int version_bootloader_read(struct version_bootloader *bootloader)
 #endif
 
 /**
- * @brief Describe one slot of the bootloader for the log: "version 1", "version 1, invalidated" or
- * "empty".
+ * @brief Describe one slot of the bootloader: "version 1", "version 1, invalidated" or "empty".
  *
  * @param bootloader Version information of the bootloader.
  * @param slot Slot, VERSION_BOOTLOADER_SLOT_S0 or VERSION_BOOTLOADER_SLOT_S1.
@@ -163,14 +162,46 @@ static void version_slot_text(const struct version_bootloader *bootloader, size_
 }
 
 /**
+ * @brief Describe the slots of the bootloader in one line, for the log and the shell.
+ *
+ * For example "S0 version 1, S1 version 2; S1 runs", or "S0 version 3, invalidated, S1 empty; none
+ * runs".
+ *
+ * @param bootloader Version information of the bootloader.
+ * @param[out] text Buffer for the text, terminated.
+ * @param size Size of the buffer: VERSION_SLOTS_DESCRIPTION_SIZE is always enough.
+ *
+ * @retval >=0     Length of the text, terminator excluded.
+ * @retval -ENOSPC The buffer is too small: the text is cut.
+ */
+int version_describe_slots(const struct version_bootloader *bootloader, char *text, size_t size)
+{
+	char s0_text[VERSION_SLOT_TEXT_SIZE];
+	char s1_text[VERSION_SLOT_TEXT_SIZE];
+	int length;
+
+	__ASSERT_NO_MSG((bootloader != NULL) && (text != NULL) && (size > 0U));
+
+	version_slot_text(bootloader, VERSION_BOOTLOADER_SLOT_S0, s0_text);
+	version_slot_text(bootloader, VERSION_BOOTLOADER_SLOT_S1, s1_text);
+	if (bootloader->active_slot == VERSION_BOOTLOADER_SLOT_NONE) {
+		length = snprintk(text, size, "S0 %s, S1 %s; none runs", s0_text, s1_text);
+	} else {
+		length = snprintk(text, size, "S0 %s, S1 %s; S%u runs", s0_text, s1_text,
+				  (unsigned int)bootloader->active_slot);
+	}
+
+	return ((length < 0) || ((size_t)length >= size)) ? -ENOSPC : length;
+}
+
+/**
  * @brief Log the version information of the bootloader: the slots, the one that runs, and the
  * version information of its MCUboot. Nothing without a bootloader slots driver.
  */
 static void version_log_bootloader(void)
 {
 	char description[VERSION_DESCRIPTION_SIZE];
-	char s0_text[VERSION_SLOT_TEXT_SIZE];
-	char s1_text[VERSION_SLOT_TEXT_SIZE];
+	char slots[VERSION_SLOTS_DESCRIPTION_SIZE];
 	struct version_bootloader bootloader;
 	int result;
 
@@ -183,36 +214,42 @@ static void version_log_bootloader(void)
 		return;
 	}
 
-	version_slot_text(&bootloader, VERSION_BOOTLOADER_SLOT_S0, s0_text);
-	version_slot_text(&bootloader, VERSION_BOOTLOADER_SLOT_S1, s1_text);
-	if (bootloader.active_slot == VERSION_BOOTLOADER_SLOT_NONE) {
-		LOG_INF("Bootloader slots: S0 %s, S1 %s; none runs", s0_text, s1_text);
-		return;
-	}
-	LOG_INF("Bootloader slots: S0 %s, S1 %s; S%u runs", s0_text, s1_text,
-		(unsigned int)bootloader.active_slot);
-
+	(void)version_describe_slots(&bootloader, slots, sizeof(slots));
+	LOG_INF("Bootloader slots: %s", slots);
 	if (bootloader.info_known) {
 		(void)version_describe(&bootloader.info, description, sizeof(description));
 		LOG_INF("Bootloader: %s", description);
-	} else {
+	} else if (bootloader.active_slot != VERSION_BOOTLOADER_SLOT_NONE) {
 		LOG_WRN("Bootloader: no version information in S%u",
 			(unsigned int)bootloader.active_slot);
+	} else {
+		/* No slot runs a bootloader: the slots say it. */
 	}
 }
 
 /**
- * @brief Log the version information of the application and of the bootloader, once, at start-up.
+ * @brief Log the version information of the application and of the bootloader.
  *
- * @retval 0 Always: a description that does not fit is logged cut.
+ * The application logs it once at start-up. An image without bootloader slots logs nothing about
+ * the bootloader.
  */
-static int version_log_at_startup(void)
+void version_log(void)
 {
 	char description[VERSION_DESCRIPTION_SIZE];
 
 	(void)version_describe(version_firmware(), description, sizeof(description));
 	LOG_INF("Firmware: %s", description);
 	version_log_bootloader();
+}
+
+/**
+ * @brief Log the version information once, at start-up.
+ *
+ * @retval 0 Always.
+ */
+static int version_log_at_startup(void)
+{
+	version_log();
 
 	return 0;
 }
