@@ -21,6 +21,7 @@ target_sources(app PRIVATE
   src/test_management.c
   src/test_management_fault.c
   src/test_management_image.c
+  src/test_management_parameter.c
   src/test_management_password.c
   src/test_management_token.c
   src/test_management_version.c

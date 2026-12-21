@@ -43,6 +43,9 @@
 /** Group of the version commands: the version information of the firmware and the hardware. */
 #define USB_TRANSPORT_MANAGEMENT_GROUP_VERSION 105U
 
+/** Group of the parameter commands: the runtime parameters of the settings service. */
+#define USB_TRANSPORT_MANAGEMENT_GROUP_PARAMETER 106U
+
 /** System group: enter the bootloader (write, empty map). */
 #define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_BOOTLOADER 0U
 
@@ -124,6 +127,26 @@
  * left out when the bootloader that runs has no version information.
  */
 #define USB_TRANSPORT_MANAGEMENT_VERSION_COMMAND_VERSION 0U
+
+/**
+ * Parameter group: the runtime parameters. Read: response {"parameters": [{"name": text, "value":
+ * uint, "default": uint, "minimum": uint, "maximum": uint, "stored": bool}, ...]}, one map per
+ * parameter, in the order of enum settings_service_parameter: a new parameter comes last.
+ * "stored" tells a value set on the badge, which overrides the default.
+ */
+#define USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_PARAMETERS 0U
+
+/**
+ * Parameter group: set a parameter. Write: request {"name": text, "value": uint}. A value out of
+ * range comes back with the range: {"err": {...}, "minimum": uint, "maximum": uint}.
+ */
+#define USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_SET 1U
+
+/**
+ * Parameter group: give a parameter its default back, or every parameter without "name". Write:
+ * request {"name": text}, or an empty map.
+ */
+#define USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_RESET 2U
 
 /** Errors of the system group. */
 enum usb_transport_management_system_error {
@@ -233,6 +256,22 @@ enum usb_transport_management_token_error {
 	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_INVALID_PIN = 7,
 	/** The OpenPGP area holds data of another format or a damaged record. */
 	USB_TRANSPORT_MANAGEMENT_TOKEN_ERROR_INVALID_AREA = 8,
+};
+
+/** Errors of the parameter group. */
+enum usb_transport_management_parameter_error {
+	/** Success. */
+	USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_OK = 0,
+	/** Another error. */
+	USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_UNKNOWN = 1,
+	/** No parameter has this name. */
+	USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_NO_SUCH_PARAMETER = 2,
+	/** The value is outside the range of the parameter. */
+	USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_OUT_OF_RANGE = 3,
+	/** The settings service did not answer in time; the change may still apply. */
+	USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_BUSY = 4,
+	/** The settings service does not run. */
+	USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_UNAVAILABLE = 5,
 };
 
 /**

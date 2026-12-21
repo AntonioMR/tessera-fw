@@ -188,6 +188,18 @@ config TESSERA_USB_TRANSPORT_MANAGEMENT_VERSION
 	  it is allowed in every state. The version information of the
 	  bootloader is a map in a map in the response map: three levels.
 
+config TESSERA_USB_TRANSPORT_MANAGEMENT_PARAMETER
+	bool "Parameter commands"
+	default y
+	depends on TESSERA_SETTINGS_SERVICE_MODULE
+	select MCUMGR_SMP_CBOR_MIN_ENCODING_LEVEL_3
+	help
+	  List, set and reset the runtime parameters of the settings
+	  service (FW-12). The list changes nothing: it is allowed in every
+	  state. A set or a reset changes the settings storage: Run only.
+	  The list is a CBOR list of maps in the response map: three
+	  levels.
+
 config TESSERA_USB_TRANSPORT_MANAGEMENT_FAULT
 	bool "Fault commands"
 	default y
