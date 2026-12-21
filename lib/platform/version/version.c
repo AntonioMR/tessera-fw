@@ -217,4 +217,5 @@ static int version_log_at_startup(void)
 	return 0;
 }
 
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-9: Zephyr init macro */
 SYS_INIT(version_log_at_startup, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

@@ -118,7 +118,9 @@ Every image, the application and both MCUboot images, carries its version inform
 - **Where:** at `VERSION_INFO_OFFSET` (0x100) from the start of the code of the image, after the
   vector table (`lib/platform/version/version_info.ld`): in the file of a signed application after
   its header (0x300 with the header of 0x200 bytes), in MCUboot at 0x8300 (S0) and 0x1C300 (S1),
-  before the `fw_info` structure. On `native_sim` it is an ordinary constant.
+  before the `fw_info` structure. An image without bootloader, which starts at the start of the
+  flash, where the MPU region that catches null pointers lies, and `native_sim` keep it as an
+  ordinary constant.
 - **How:** `scripts/firmware_version.py generate` writes it at every build
   (`lib/platform/version/CMakeLists.txt`), and writes the source again only when it changes: a
   build without changes compiles nothing, a new commit or a change of the working tree compiles

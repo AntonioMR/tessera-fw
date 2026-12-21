@@ -113,9 +113,9 @@
 #define USB_TRANSPORT_MANAGEMENT_FAULT_COMMAND_STACKS 1U
 
 /**
- * Version group: the version information. Read: response {"application": <image>, "hardware":
+ * Version group: the version information. Read: response {"application": image map, "hardware":
  * uint, "bootloader": {"slot": uint, "valid": [bool, bool], "versions": [uint, uint], "image":
- * <image>}}, where <image> is the version information of an image (struct version_info of
+ * image map}}, where an image map is the version information of an image (struct version_info of
  * <tessera/version.h>): {"image": uint, "version": text, "counter": uint, "date": uint, "commit":
  * uint, "branch": text, "flags": uint, "keys": uint, "hardware": uint}. "hardware" in the response
  * map is the revision of the straps of the board, left out before they are read. "bootloader" is

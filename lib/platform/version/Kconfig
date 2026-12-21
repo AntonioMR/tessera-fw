@@ -20,13 +20,17 @@ if TESSERA_VERSION_INFO
 
 config TESSERA_VERSION_INFO_IN_ROM_START
 	bool
-	default y if CPU_CORTEX_M
+	default y if CPU_CORTEX_M && (BOOTLOADER_MCUBOOT || MCUBOOT)
 	help
 	  The version information is placed at VERSION_INFO_OFFSET from the
 	  start of the code of the image, after the vector table
 	  (version_info.ld), where the application finds the one of MCUboot
-	  and host tools the one of an image file. Without it, as on
-	  native_sim, the structure is an ordinary constant.
+	  and host tools the one of an image file: in the images of the boot
+	  chain, the application signed for MCUboot and MCUboot. Without it,
+	  as on native_sim, the structure is an ordinary constant. An image
+	  without bootloader starts at the start of the flash, where the MPU
+	  region that catches null pointers covers the first bytes: it keeps
+	  the structure as an ordinary constant.
 
 config TESSERA_HARDWARE_REVISION
 	int "Hardware revision the image is built for"
