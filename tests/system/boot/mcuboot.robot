@@ -28,10 +28,14 @@ without an update operation: an update on trial revokes nothing until it is conf
 one nothing. MCUboot then refuses any image signed with a revoked key. The checks read the index of
 the first valid key that MCUboot stores in its own flash page.
 
+MCUboot and the application log their version information at start-up: the application its own,
+the firmware version of the MCUboot of each slot of b0, which slot runs, and the version
+information of that MCUboot, read from its slot.
+
 The badge runs the merged image of the debug sysbuild build. The other images come from
-scripts/make_boot_test_images.py; each covers its whole slot, and the updates are marked for
-installation at the next boot. MCUboot verifies with the signing key of the MCUboot build. The
-checks read the log of b0, MCUboot and the application.
+scripts/make_boot_test_images.py, with the file of their versions; each covers its whole slot, and
+the updates are marked for installation at the next boot. MCUboot verifies with the signing key of
+the MCUboot build. The checks read the log of b0, MCUboot and the application.
 
 Run on Renode with scripts/run_renode_tests.sh, which builds the images, or by hand from the
 repository root:
@@ -44,7 +48,7 @@ repository root:
 *** Settings ***
 Resource            ../resources/badge.resource
 
-Suite Setup         Start The Test Bench
+Suite Setup         Start The Test Bench With The Image Versions
 Suite Teardown      Stop The Test Bench
 Test Setup          Prepare The Badge With The Boot Chain
 Test Teardown       Release The Badge
@@ -53,18 +57,9 @@ Test Tags           boot-chain    debug-image
 
 
 *** Variables ***
-# Version of the application of the build (app/VERSION), and of the updates (revision one above)
-${BUILD_VERSION}            v0.1.0
-${UPDATE_VERSION}           v0.1.1
-# Security counters of these versions: major << 24 + minor << 16 + revision
-${BUILD_SECURITY_COUNTER}     65536
-${UPDATE_SECURITY_COUNTER}    65537
-# Refusal of an image older than the stored counter, in the log of MCUboot
-${COUNTER_REFUSAL}
-...    Image security counter value ${BUILD_SECURITY_COUNTER} lower than monotonic value
-...    ${UPDATE_SECURITY_COUNTER}
-# Firmware version that b0 reads in the MCUboot update (one above the build)
-${MCUBOOT_UPDATE_FIRMWARE_VERSION}    2
+# The versions of the images come from make_boot_test_images.py (suite setup): BUILD_VERSION and
+# NEWER_VERSION of the application of the build and of the images one revision above, their
+# security counters, and the firmware versions of the MCUboot of the build and of the MCUboot update
 # Time for MCUboot to start the application after the refusal, if it wrongly went on
 ${NO_BOOT_TIME}             2
 # Time for the application to report a revert, if it wrongly reported it again
@@ -111,11 +106,13 @@ Application Signed With Another Key Is Refused
     Log Should Not Show    Jumping to the first image slot    ${NO_BOOT_TIME}
 
 Signed Update Is Installed And Started
-    [Tags]    verifies:SW-04
+    [Documentation]    The application of the update reports its own version.
+    [Tags]    verifies:SW-04    verifies:MU-04
     Program Boot Test Image    application_update.hex
     Power Up The Badge
     Log Should Show    Starting swap using move algorithm.
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
+    Log Should Show    Firmware: application ${NEWER_VERSION},
     Log Should Show    State: Init -> Run.Battery
 
 Update Signed With Another Key Is Refused
@@ -124,7 +121,7 @@ Update Signed With Another Key Is Refused
     Program Boot Test Image    application_update_wrong_key.hex
     Power Up The Badge
     Log Should Show    Image in the secondary slot is not valid!
-    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    Image version: v${BUILD_VERSION}
     Log Should Show    State: Init -> Run.Battery
 
 MCUboot Write-Protects Its Slots Before The Application Starts
@@ -135,17 +132,42 @@ MCUboot Write-Protects Its Slots Before The Application Starts
     Log Should Show    State: Init -> Run.Battery
     Flash Region Should Be Write Protected    ${MCUBOOT_SLOTS_START}    ${MCUBOOT_SLOTS_SIZE}
 
+Boot Chain Reports Its Versions At Start-Up
+    [Documentation]    MCUboot of S0 logs its version information. The application logs its own,
+    ...    then the slots of b0, both with the MCUboot of the build, S0 running, and the version
+    ...    information of the MCUboot of S0.
+    [Tags]    verifies:MU-04
+    Power Up The Badge
+    ${mcuboot}=    Catenate    MCUboot S0 version ${MCUBOOT_FIRMWARE_VERSION},
+    ...    built with ${BUILD_VERSION},
+    ${slots}=    Catenate    Bootloader slots: S0 version ${MCUBOOT_FIRMWARE_VERSION},
+    ...    S1 version ${MCUBOOT_FIRMWARE_VERSION}; S0 runs
+    Log Should Show    Tessera ${mcuboot}
+    Log Should Show    Jumping to the first image slot
+    Log Should Show    Firmware: application ${BUILD_VERSION},
+    Log Should Show    ${slots}
+    Log Should Show    Bootloader: ${mcuboot}
+    Log Should Show    State: Init -> Run.Battery
+
 MCUboot Update Is Installed In The Other Slot And Booted
     [Documentation]    MCUboot runs from S0, copies the update to S1 and restarts. b0 then boots
-    ...    S1, whose firmware version is higher, and the application starts.
-    [Tags]    verifies:SW-02
+    ...    S1, whose firmware version is higher, and the application starts. The MCUboot of S1
+    ...    and the application report the firmware version of the update, and that S1 runs.
+    [Tags]    verifies:SW-02    verifies:MU-04
     Program Boot Test Image    mcuboot_update.hex
     Power Up The Badge
+    ${mcuboot}=    Catenate    MCUboot S1 version ${MCUBOOT_UPDATE_FIRMWARE_VERSION},
+    ...    built with ${BUILD_VERSION},
+    ${slots}=    Catenate    Bootloader slots: S0 version ${MCUBOOT_FIRMWARE_VERSION},
+    ...    S1 version ${MCUBOOT_UPDATE_FIRMWARE_VERSION}; S1 runs
     Log Should Show    Attempting to boot slot 0.
     Log Should Show    Starting swap using nsib algorithm.
     Log Should Show    Attempting to boot slot 1.
     Log Should Show    Firmware version ${MCUBOOT_UPDATE_FIRMWARE_VERSION}
+    Log Should Show    Tessera ${mcuboot}
     Log Should Show    Jumping to the first image slot
+    Log Should Show    ${slots}
+    Log Should Show    Bootloader: ${mcuboot}
     Log Should Show    State: Init -> Run.Battery
 
 Permanent Update Raises The Security Counter Once
@@ -155,14 +177,14 @@ Permanent Update Raises The Security Counter Once
     Program Boot Test Image    application_update_permanent.hex
     Power Up The Badge
     Log Should Show    Starting swap using move algorithm.
-    Log Should Show    Security counter raised to ${UPDATE_SECURITY_COUNTER}
+    Log Should Show    Security counter raised to ${NEWER_SECURITY_COUNTER}
     Log Should Show    State: Init -> Run.Battery
-    Security Counter Should Be    ${UPDATE_SECURITY_COUNTER}
+    Security Counter Should Be    ${NEWER_SECURITY_COUNTER}
     Power Down The Badge
     Power Up The Badge
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Log Should Show    State: Init -> Run.Battery
-    Security Counter Should Be    ${UPDATE_SECURITY_COUNTER}
+    Security Counter Should Be    ${NEWER_SECURITY_COUNTER}
 
 Update Older Than The Security Counter Is Refused
     [Documentation]    MCUboot erases the older update and starts the installed application.
@@ -172,7 +194,7 @@ Update Older Than The Security Counter Is Refused
     Power Up The Badge
     Log Should Show    ${COUNTER_REFUSAL}
     Log Should Show    Image in the secondary slot is not valid!
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Log Should Show    State: Init -> Run.Battery
 
 Update To The Installed Version Is Accepted
@@ -182,7 +204,7 @@ Update To The Installed Version Is Accepted
     Program Boot Test Image    application_update.hex
     Power Up The Badge
     Log Should Show    Starting swap using move algorithm.
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Log Should Show    State: Init -> Run.Battery
 
 Application Older Than The Security Counter Is Refused
@@ -213,7 +235,7 @@ Healthy Update On Trial Is Confirmed And Kept
     Program Boot Test Image    application_update.hex
     Power Up The Badge
     Log Should Show    Image index: 0, Swap type: test
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Log Should Show    Image in test mode confirmed
     Log Should Show    State: Init -> Run.Battery
     Security Counter Should Be
@@ -221,10 +243,10 @@ Healthy Update On Trial Is Confirmed And Kept
     Power Down The Badge
     Power Up The Badge
     Log Should Show    Image index: 0, Swap type: none
-    Log Should Show    Security counter raised to ${UPDATE_SECURITY_COUNTER}
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Security counter raised to ${NEWER_SECURITY_COUNTER}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Log Should Show    State: Init -> Run.Battery
-    Security Counter Should Be    ${UPDATE_SECURITY_COUNTER}
+    Security Counter Should Be    ${NEWER_SECURITY_COUNTER}
 
 Failing Update On Trial Is Reverted And Reported
     [Documentation]    An update on trial whose self-test fails is not confirmed: the badge reboots,
@@ -236,21 +258,21 @@ Failing Update On Trial Is Reverted And Reported
     Set Hardware Revision Straps    ${OTHER_HARDWARE_REVISION}
     Program Boot Test Image    application_update.hex
     Power Up The Badge
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Pause The Badge At The Log Line    State: Init -> Revert
     Set Hardware Revision Straps    ${BUILD_HARDWARE_REVISION}
     Resume The Badge
     Log Should Show    Image index: 0, Swap type: revert
     Log Should Show    Revert reported to the application
-    Log Should Show    Image version: ${BUILD_VERSION}
-    Log Should Show    Update ${UPDATE_VERSION}+0 reverted by the bootloader
+    Log Should Show    Image version: v${BUILD_VERSION}
+    Log Should Show    Update v${NEWER_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
     Update Report Should Be Clear
     Security Counter Should Be    ${BUILD_SECURITY_COUNTER}
     Power Down The Badge
     Power Up The Badge
     Log Should Show    Image index: 0, Swap type: none
-    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    Image version: v${BUILD_VERSION}
     Log Should Not Show    reverted by the bootloader    ${NO_REPORT_TIME}
 
 Update On Trial Is Reverted When The Secure Element Does Not Answer
@@ -261,14 +283,14 @@ Update On Trial Is Reverted When The Secure Element Does Not Answer
     Program Boot Test Image    application_update.hex
     Make The Secure Element Stop Answering
     Power Up The Badge
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Log Should Show    Secure element did not answer the self-test
     Pause The Badge At The Log Line    State: Init -> Revert
     Make The Secure Element Answer Again
     Resume The Badge
     Log Should Show    Image index: 0, Swap type: revert
-    Log Should Show    Image version: ${BUILD_VERSION}
-    Log Should Show    Update ${UPDATE_VERSION}+0 reverted by the bootloader
+    Log Should Show    Image version: v${BUILD_VERSION}
+    Log Should Show    Update v${NEWER_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
 
 Update On Trial That Hangs Is Reverted And Reported
@@ -281,15 +303,15 @@ Update On Trial That Hangs Is Reverted And Reported
     Program Boot Test Image    application_update.hex
     Make A Module Hang    application
     Power Up The Badge
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Pause The Badge At The Log Line    Supervision fault of module application: job too long
     Stop Injecting Faults
     Resume The Badge
     Log Should Show    Image index: 0, Swap type: revert
     Log Should Show    Revert reported to the application
-    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    Image version: v${BUILD_VERSION}
     Log Should Show    Reset by a fault: job too long in module application
-    Log Should Show    Update ${UPDATE_VERSION}+0 reverted by the bootloader
+    Log Should Show    Update v${NEWER_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
     Security Counter Should Be    ${BUILD_SECURITY_COUNTER}
 
@@ -342,7 +364,7 @@ Update Signed With A Revoked Key Is Refused
     Power Up The Badge
     Log Should Show    Key ${SIGNING_KEY} is revoked
     Log Should Show    Image in the secondary slot is not valid!
-    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    Image version: v${BUILD_VERSION}
     Log Should Show    State: Init -> Run.Battery
 
 Update Signed With A Reserve Key Revokes The Signing Key Once Confirmed
@@ -352,7 +374,7 @@ Update Signed With A Reserve Key Revokes The Signing Key Once Confirmed
     Program Boot Test Image    application_update_reserve_key_1.hex
     Power Up The Badge
     Log Should Show    Image index: 0, Swap type: test
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Log Should Show    Image in test mode confirmed
     Log Should Show    State: Init -> Run.Battery
     Key Revocation Should Be
@@ -370,11 +392,11 @@ Failing Update Signed With A Reserve Key Is Reverted Without A Revocation
     Set Hardware Revision Straps    ${OTHER_HARDWARE_REVISION}
     Program Boot Test Image    application_update_reserve_key_1.hex
     Power Up The Badge
-    Log Should Show    Image version: ${UPDATE_VERSION}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Pause The Badge At The Log Line    State: Init -> Revert
     Set Hardware Revision Straps    ${BUILD_HARDWARE_REVISION}
     Resume The Badge
-    Log Should Show    Image version: ${BUILD_VERSION}
+    Log Should Show    Image version: v${BUILD_VERSION}
     Log Should Show    State: Init -> Run.Battery
     Key Revocation Should Be
     Power Down The Badge
@@ -405,6 +427,16 @@ MCUboot Write-Protects The Key Revocation Page Before The Application Starts
 
 
 *** Keywords ***
+Start The Test Bench With The Image Versions
+    [Documentation]    Starts the test bench and imports the versions of the boot test images,
+    ...    with the refusal that MCUboot logs for the application of the build once the newer one
+    ...    has raised the security counter.
+    Start The Test Bench
+    Import Boot Test Image Versions
+    ${refusal}=    Catenate    Image security counter value ${BUILD_SECURITY_COUNTER} lower
+    ...    than monotonic value ${NEWER_SECURITY_COUNTER}
+    Set Suite Variable    ${COUNTER_REFUSAL}    ${refusal}
+
 Install The Application Signed With The First Reserve Key
     [Documentation]    The application of the build signed with the first reserve key, in the
     ...    primary slot: its first boot revokes the signing key. The badge ends powered off.
@@ -419,6 +451,6 @@ Install The Newer Application
     ...    recovery writes it: its first boot raises the counter. The badge ends powered off.
     Program Boot Test Image    application_newer.hex
     Power Up The Badge
-    Log Should Show    Security counter raised to ${UPDATE_SECURITY_COUNTER}
+    Log Should Show    Security counter raised to ${NEWER_SECURITY_COUNTER}
     Log Should Show    State: Init -> Run.Battery
     Power Down The Badge

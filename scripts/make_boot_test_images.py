@@ -26,6 +26,11 @@ Every application image carries a security counter derived from its version, as 
 it (imgtool --security-counter auto), unless its name says otherwise. MCUboot refuses an
 application whose counter is lower than the stored one.
 
+An image of another version than the build carries that version in its version information too
+(struct version_info of include/tessera/version.h), as a build of that version would: an
+application one revision above, its version and security counter; the MCUboot update, its firmware
+version.
+
 Application images verified by MCUboot (primary slot)
   application_tampered.hex     signed application with one byte of its code inverted
   application_unsigned.hex     application without the MCUboot header and signature
@@ -65,6 +70,13 @@ Uploads in recovery mode (binary files, written by serial recovery into the prim
                                      application_newer.hex
   application_recovery_reserve_key_1.bin
                                      the upload, signed with the first reserve key of MCUboot
+
+Versions of the images (a Robot Framework variable file, for the system suites)
+  versions.py                  BUILD_VERSION and BUILD_SECURITY_COUNTER of the application of the
+                               build, NEWER_VERSION and NEWER_SECURITY_COUNTER of the application
+                               images one revision above, MCUBOOT_FIRMWARE_VERSION of the MCUboot
+                               of the build and MCUBOOT_UPDATE_FIRMWARE_VERSION of
+                               mcuboot_update.hex
 
 Runs with the Python of the nRF Connect SDK toolchain (intelhex, cryptography), in the
 development container.
@@ -112,6 +124,17 @@ IMAGE_ALIGNMENT = 4
 # Security counter of the application images, derived from the version, as the build signs
 # (app/Kconfig): major << 24 + minor << 16 + revision.
 SECURITY_COUNTER_FROM_VERSION = "auto"
+SECURITY_COUNTER_MAJOR_SHIFT = 24
+SECURITY_COUNTER_MINOR_SHIFT = 16
+
+# Version information of an image (struct version_info of include/tessera/version.h), at
+# VERSION_INFO_OFFSET from the start of its code. Its first fields, the ones the test images change:
+# magic, layout, image, version, subversion, revision, flags, counter.
+VERSION_INFO_OFFSET = 0x100
+VERSION_INFO_MAGIC = 0x56534554
+VERSION_INFO_HEAD_FORMAT = "<IBBBBHHI"
+# Robot Framework variable file with the versions of the images, in the output directory
+VERSIONS_FILE = "versions.py"
 
 
 class BootImageError(Exception):
@@ -139,6 +162,34 @@ class Slot(Partition):
 ImageWriter = Callable[[IntelHex, Partition, str], None]
 
 
+@dataclass(frozen=True)
+class VersionInformation:
+    """The fields of the version information of an image that the test images change."""
+
+    version: int
+    subversion: int
+    revision: int
+    # Application: its security counter. MCUboot: its firmware version, which b0 checks.
+    counter: int
+
+    def text(self) -> str:
+        """The version as version.subversion.revision, as the application logs it."""
+        return f"{self.version}.{self.subversion}.{self.revision}"
+
+
+def application_version_information(
+    version: int, subversion: int, revision: int
+) -> VersionInformation:
+    """The version information of an application version, with the security counter that imgtool
+    --security-counter auto derives from it."""
+    counter = (
+        (version << SECURITY_COUNTER_MAJOR_SHIFT)
+        + (subversion << SECURITY_COUNTER_MINOR_SHIFT)
+        + revision
+    )
+    return VersionInformation(version, subversion, revision, counter)
+
+
 @dataclass
 class ImageHeader:
     """The fields of an MCUboot image header that the test images use."""
@@ -157,6 +208,14 @@ class ImageHeader:
     def next_revision(self) -> str:
         """The version with the revision one above."""
         return f"{self.major}.{self.minor}.{self.revision + 1}+{self.build_number}"
+
+    def version_information(self) -> VersionInformation:
+        """The version information of the application signed with this header."""
+        return application_version_information(self.major, self.minor, self.revision)
+
+    def next_revision_information(self) -> VersionInformation:
+        """The version information of the application one revision above (next_revision())."""
+        return application_version_information(self.major, self.minor, self.revision + 1)
 
 
 def module_directory(build_directory: Path, module: str) -> Path:
@@ -333,6 +392,44 @@ def with_firmware_version(image: IntelHex, fw_info_address: int, version: int) -
     return result
 
 
+def version_information_fields(image: IntelHex, address: int) -> tuple[int, ...]:
+    """The first fields of the version information at the address (VERSION_INFO_HEAD_FORMAT)."""
+    size = struct.calcsize(VERSION_INFO_HEAD_FORMAT)
+    fields = struct.unpack(VERSION_INFO_HEAD_FORMAT, image.tobinstr(start=address, size=size))
+    if fields[0] != VERSION_INFO_MAGIC:
+        raise BootImageError(f"no version information at 0x{address:x}")
+    return fields
+
+
+def version_information(image: IntelHex, address: int) -> VersionInformation:
+    """The version information of the image at the address."""
+    _, _, _, version, subversion, revision, _, counter = version_information_fields(image, address)
+    return VersionInformation(version, subversion, revision, counter)
+
+
+def with_version_information(
+    image: IntelHex, address: int, information: VersionInformation
+) -> IntelHex:
+    """A copy of the image whose version information at the address carries another version and
+    counter, its other fields unchanged."""
+    magic, layout, kind, _, _, _, flags, _ = version_information_fields(image, address)
+    head = struct.pack(
+        VERSION_INFO_HEAD_FORMAT,
+        magic,
+        layout,
+        kind,
+        information.version,
+        information.subversion,
+        information.revision,
+        flags,
+        information.counter,
+    )
+    result = IntelHex()
+    result.merge(image)
+    result.puts(address, head)
+    return result
+
+
 def relocated(image: bytes, address: int) -> IntelHex:
     """A binary image placed at the address."""
     result = IntelHex()
@@ -490,10 +587,24 @@ def application_signature(build_directory: Path) -> tuple[MCUbootSignature, Imag
     return signature, header
 
 
+def newer_application(build_directory: Path, work: Path) -> Path:
+    """The unsigned application of the build with the version information of the application one
+    revision above: its version and security counter. Returns the path of its binary file."""
+    signature, header = application_signature(build_directory)
+    binary = build_directory / "app" / "zephyr" / "zephyr.bin"
+    image = relocated(read_binary(binary), signature.load_address)
+    address = signature.load_address + header.header_size + VERSION_INFO_OFFSET
+    newer = with_version_information(image, address, header.next_revision_information())
+    path = work / "application_newer_unsigned.bin"
+    newer.tobinfile(str(path), start=signature.load_address)
+    return path
+
+
 def write_application_images(
-    build_directory: Path, unknown_key: Path, work: Path, write: ImageWriter
+    build_directory: Path, unknown_key: Path, newer_binary: Path, work: Path, write: ImageWriter
 ) -> None:
-    """The application images that MCUboot verifies, in the primary slot, and the updates."""
+    """The application images that MCUboot verifies, in the primary slot, and the updates. The
+    images one revision above are signed from newer_binary (newer_application())."""
     application = build_directory / "app" / "zephyr"
     unsigned_binary = application / "zephyr.bin"
     primary, secondary = read_application_slots(build_directory)
@@ -509,33 +620,55 @@ def write_application_images(
     )
     write(read_hex(application / "zephyr.hex"), primary, "application_unsigned.hex")
     write(signed_application, primary, "application_older.hex")
-    for primary_signature, name in (
-        (unknown_signature, "application_wrong_key"),
-        (replace(signature, version=header.next_revision()), "application_newer"),
-        (replace(signature, security_counter=False), "application_without_security_counter"),
-        (replace(signature, key=MCUBOOT_RESERVE_KEYS[0]), "application_reserve_key_1"),
-        (replace(signature, key=MCUBOOT_RESERVE_KEYS[1]), "application_reserve_key_2"),
+    newer_signature = replace(signature, version=header.next_revision())
+    for primary_signature, binary, name in (
+        (unknown_signature, unsigned_binary, "application_wrong_key"),
+        (newer_signature, newer_binary, "application_newer"),
+        (
+            replace(signature, security_counter=False),
+            unsigned_binary,
+            "application_without_security_counter",
+        ),
+        (
+            replace(signature, key=MCUBOOT_RESERVE_KEYS[0]),
+            unsigned_binary,
+            "application_reserve_key_1",
+        ),
+        (
+            replace(signature, key=MCUBOOT_RESERVE_KEYS[1]),
+            unsigned_binary,
+            "application_reserve_key_2",
+        ),
     ):
-        image = mcuboot_signed(
-            primary_signature, unsigned_binary, work / f"{name}.bin", pending=False
-        )
+        image = mcuboot_signed(primary_signature, binary, work / f"{name}.bin", pending=False)
         write(relocated(image, primary.address), primary, f"{name}.hex")
 
-    update_signature = replace(signature, version=header.next_revision(), slot_size=secondary.size)
-    for secondary_signature, permanent, name in (
-        (update_signature, False, "application_update"),
-        (replace(update_signature, key=unknown_key), False, "application_update_wrong_key"),
-        (update_signature, True, "application_update_permanent"),
-        (replace(signature, slot_size=secondary.size), False, "application_downgrade"),
+    update_signature = replace(newer_signature, slot_size=secondary.size)
+    for secondary_signature, binary, permanent, name in (
+        (update_signature, newer_binary, False, "application_update"),
+        (
+            replace(update_signature, key=unknown_key),
+            newer_binary,
+            False,
+            "application_update_wrong_key",
+        ),
+        (update_signature, newer_binary, True, "application_update_permanent"),
+        (
+            replace(signature, slot_size=secondary.size),
+            unsigned_binary,
+            False,
+            "application_downgrade",
+        ),
         (
             replace(update_signature, key=MCUBOOT_RESERVE_KEYS[0]),
+            newer_binary,
             False,
             "application_update_reserve_key_1",
         ),
     ):
         update = mcuboot_signed(
             secondary_signature,
-            unsigned_binary,
+            binary,
             work / f"{name}.bin",
             pending=True,
             permanent=permanent,
@@ -544,40 +677,65 @@ def write_application_images(
 
 
 def write_recovery_uploads(
-    build_directory: Path, unknown_key: Path, output_directory: Path
+    build_directory: Path, unknown_key: Path, newer_binary: Path, output_directory: Path
 ) -> list[Path]:
     """The application images that a host uploads in recovery mode, returns their paths. Serial
-    recovery writes them into the primary slot as they are: binary files, not padded."""
+    recovery writes them into the primary slot as they are: binary files, not padded. The images
+    one revision above are signed from newer_binary (newer_application())."""
     unsigned_binary = build_directory / "app" / "zephyr" / "zephyr.bin"
     signature, header = application_signature(build_directory)
     upload_signature = replace(signature, version=header.next_revision())
     paths = []
-    for upload, name in (
-        (upload_signature, "application_recovery.bin"),
-        (replace(upload_signature, key=unknown_key), "application_recovery_wrong_key.bin"),
-        (signature, "application_recovery_older.bin"),
+    for upload, binary, name in (
+        (upload_signature, newer_binary, "application_recovery.bin"),
+        (
+            replace(upload_signature, key=unknown_key),
+            newer_binary,
+            "application_recovery_wrong_key.bin",
+        ),
+        (signature, unsigned_binary, "application_recovery_older.bin"),
         (
             replace(upload_signature, key=MCUBOOT_RESERVE_KEYS[0]),
+            newer_binary,
             "application_recovery_reserve_key_1.bin",
         ),
     ):
         path = output_directory / name
-        mcuboot_signed(upload, unsigned_binary, path, pending=False)
+        mcuboot_signed(upload, binary, path, pending=False)
         paths.append(path)
     return paths
 
 
-def write_mcuboot_update(build_directory: Path, work: Path, write: ImageWriter) -> None:
-    """An update of MCUboot for slot S1, in the secondary application slot."""
+def mcuboot_fw_info_address(build_directory: Path, slot: Partition) -> int:
+    """The address of the fw_info structure of the MCUboot of the slot, which b0 reads."""
+    configuration = read_configuration_of(build_directory / "mcuboot")
+    fw_info_offset = int(configuration.get("CONFIG_FW_INFO_OFFSET", "0"), 0)
+    return slot.address + header_size(build_directory) + fw_info_offset
+
+
+def mcuboot_firmware_version(build_directory: Path) -> int:
+    """The firmware version of the MCUboot of the build, the same in S0 and S1."""
+    _, s1 = read_slots(build_directory)
+    return firmware_version(read_hex(s1.unsigned_hex), mcuboot_fw_info_address(build_directory, s1))
+
+
+def write_mcuboot_update(
+    build_directory: Path, update_version: int, work: Path, write: ImageWriter
+) -> None:
+    """An update of MCUboot for slot S1, in the secondary application slot, with the firmware
+    version given: in its fw_info structure, and as the counter of its version information."""
     scripts = bootloader_scripts(build_directory)
     _, s1 = read_slots(build_directory)
     _, secondary = read_application_slots(build_directory)
     skip = header_size(build_directory)
-    configuration = read_configuration_of(build_directory / "mcuboot")
-    fw_info_address = s1.address + skip + int(configuration.get("CONFIG_FW_INFO_OFFSET", "0"), 0)
+    fw_info_address = mcuboot_fw_info_address(build_directory, s1)
+    information_address = s1.address + skip + VERSION_INFO_OFFSET
     unsigned = read_hex(s1.unsigned_hex)
-    newer = with_firmware_version(
-        unsigned, fw_info_address, firmware_version(unsigned, fw_info_address) + 1
+    newer = with_firmware_version(unsigned, fw_info_address, update_version)
+    newer = with_version_information(
+        newer,
+        information_address,
+        replace(version_information(newer, information_address), counter=update_version),
     )
     newer_hex = work / "mcuboot_update_unsigned.hex"
     newer.write_hex_file(str(newer_hex))
@@ -603,8 +761,34 @@ def write_mcuboot_update(build_directory: Path, work: Path, write: ImageWriter) 
     write(relocated(update, secondary.address), secondary, "mcuboot_update.hex")
 
 
+def image_versions(
+    header: ImageHeader, mcuboot_version: int, mcuboot_update_version: int
+) -> dict[str, str | int]:
+    """The versions of the images, by the name of their variable in VERSIONS_FILE."""
+    build = header.version_information()
+    newer = header.next_revision_information()
+    return {
+        "BUILD_VERSION": build.text(),
+        "BUILD_SECURITY_COUNTER": build.counter,
+        "NEWER_VERSION": newer.text(),
+        "NEWER_SECURITY_COUNTER": newer.counter,
+        "MCUBOOT_FIRMWARE_VERSION": mcuboot_version,
+        "MCUBOOT_UPDATE_FIRMWARE_VERSION": mcuboot_update_version,
+    }
+
+
+def write_versions(path: Path, versions: dict[str, str | int]) -> None:
+    """Writes the versions of the images as a Robot Framework variable file (Python)."""
+    lines = [
+        "# Versions of the boot test images, written by scripts/make_boot_test_images.py: a Robot",
+        "# Framework variable file.",
+        *(f"{name} = {value!r}" for name, value in versions.items()),
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def make_images(build_directory: Path, output_directory: Path) -> list[Path]:
-    """Writes every test image, returns their paths."""
+    """Writes every test image and the file of their versions, returns their paths."""
     output_directory.mkdir(parents=True, exist_ok=True)
     images = []
 
@@ -619,10 +803,20 @@ def make_images(build_directory: Path, output_directory: Path) -> list[Path]:
         unknown_key = work / "unknown_private.pem"
         keygen = bootloader_scripts(build_directory) / "keygen.py"
         run_tool(keygen, "--private", "--out", unknown_key)
+        newer_binary = newer_application(build_directory, work)
+        mcuboot_version = mcuboot_firmware_version(build_directory)
+        mcuboot_update_version = mcuboot_version + 1
         write_mcuboot_images(build_directory, unknown_key, work, write)
-        write_application_images(build_directory, unknown_key, work, write)
-        write_mcuboot_update(build_directory, work, write)
-        images.extend(write_recovery_uploads(build_directory, unknown_key, output_directory))
+        write_application_images(build_directory, unknown_key, newer_binary, work, write)
+        write_mcuboot_update(build_directory, mcuboot_update_version, work, write)
+        images.extend(
+            write_recovery_uploads(build_directory, unknown_key, newer_binary, output_directory)
+        )
+
+    _, header = application_signature(build_directory)
+    versions = output_directory / VERSIONS_FILE
+    write_versions(versions, image_versions(header, mcuboot_version, mcuboot_update_version))
+    images.append(versions)
     return images
 
 

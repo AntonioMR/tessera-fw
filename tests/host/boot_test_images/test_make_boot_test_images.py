@@ -228,6 +228,95 @@ def test_missing_fw_info_structure_is_rejected(boot_images):
         boot_images.firmware_version(image_with_fw_info(boot_images), FW_INFO_ADDRESS + 4)
 
 
+INFORMATION_ADDRESS = SLOT_ADDRESS + 0x300
+# Offsets in the version information: version, subversion and revision, then the counter
+INFORMATION_VERSION_FIELDS = range(6, 10)
+INFORMATION_COUNTER_FIELD = range(12, 16)
+# Security counters of the versions 1.2.3 and 1.2.4: major << 24 + minor << 16 + revision
+COUNTER_OF_1_2_3 = 0x01020003
+COUNTER_OF_1_2_4 = 0x01020004
+
+
+def image_with_version_information(boot_images, version=(1, 2, 3), counter=COUNTER_OF_1_2_3):
+    """An image with a version information: magic, layout, image, version, flags (release), the
+    counter, then the rest of the structure."""
+    from intelhex import IntelHex
+
+    head = struct.pack(
+        boot_images.VERSION_INFO_HEAD_FORMAT,
+        boot_images.VERSION_INFO_MAGIC,
+        1,
+        0,
+        *version,
+        0x0002,
+        counter,
+    )
+    image = IntelHex()
+    image.puts(SLOT_ADDRESS, bytes(0x400))
+    image.puts(INFORMATION_ADDRESS, head + b"rest of the structure")
+    return image
+
+
+def test_version_information_is_read_from_the_image(boot_images):
+    information = boot_images.version_information(
+        image_with_version_information(boot_images), INFORMATION_ADDRESS
+    )
+    assert information == boot_images.VersionInformation(1, 2, 3, COUNTER_OF_1_2_3)
+    assert information.text() == "1.2.3"
+
+
+def test_new_version_information_changes_only_the_version_and_the_counter(boot_images):
+    original = image_with_version_information(boot_images)
+    newer = boot_images.VersionInformation(1, 2, 4, COUNTER_OF_1_2_4)
+    changed = boot_images.with_version_information(original, INFORMATION_ADDRESS, newer)
+    assert boot_images.version_information(changed, INFORMATION_ADDRESS) == newer
+    assert boot_images.version_information(original, INFORMATION_ADDRESS).revision == 3
+    changed_offsets = {
+        address - INFORMATION_ADDRESS
+        for address in original.addresses()
+        if original[address] != changed[address]
+    }
+    assert changed_offsets
+    assert changed_offsets <= set(INFORMATION_VERSION_FIELDS) | set(INFORMATION_COUNTER_FIELD)
+
+
+def test_missing_version_information_is_rejected(boot_images):
+    image = image_with_version_information(boot_images)
+    with pytest.raises(boot_images.BootImageError, match="no version information"):
+        boot_images.version_information(image, INFORMATION_ADDRESS + 4)
+    with pytest.raises(boot_images.BootImageError, match="no version information"):
+        boot_images.with_version_information(
+            image, INFORMATION_ADDRESS + 4, boot_images.VersionInformation(1, 2, 4, 0)
+        )
+
+
+def test_version_information_of_an_application_carries_its_security_counter(boot_images):
+    header = boot_images.read_image_header(mcuboot_header(boot_images, version=(1, 2, 3, 4)))
+    assert header.version_information() == boot_images.VersionInformation(1, 2, 3, COUNTER_OF_1_2_3)
+    assert header.next_revision_information() == boot_images.VersionInformation(
+        1, 2, 4, COUNTER_OF_1_2_4
+    )
+
+
+def test_versions_are_written_as_a_robot_framework_variable_file(boot_images, tmp_path):
+    import runpy
+
+    header = boot_images.read_image_header(mcuboot_header(boot_images, version=(1, 2, 3, 4)))
+    path = tmp_path / boot_images.VERSIONS_FILE
+    boot_images.write_versions(path, boot_images.image_versions(header, 1, 2))
+    variables = {
+        name: value for name, value in runpy.run_path(str(path)).items() if not name.startswith("_")
+    }
+    assert variables == {
+        "BUILD_VERSION": "1.2.3",
+        "BUILD_SECURITY_COUNTER": COUNTER_OF_1_2_3,
+        "NEWER_VERSION": "1.2.4",
+        "NEWER_SECURITY_COUNTER": COUNTER_OF_1_2_4,
+        "MCUBOOT_FIRMWARE_VERSION": 1,
+        "MCUBOOT_UPDATE_FIRMWARE_VERSION": 2,
+    }
+
+
 def test_inverted_byte_is_halfway_between_the_addresses(boot_images):
     original = signed_image(boot_images)
     start = SLOT_ADDRESS + 0x10

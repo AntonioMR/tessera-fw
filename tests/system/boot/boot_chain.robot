@@ -27,7 +27,8 @@ repository root:
 *** Settings ***
 Resource            ../resources/badge.resource
 
-Suite Setup         Start The Test Bench
+Suite Setup         Run Keywords    Start The Test Bench
+...                 AND    Import Boot Test Image Versions
 Suite Teardown      Stop The Test Bench
 Test Setup          Prepare The Badge With The Boot Chain
 Test Teardown       Release The Badge
@@ -41,9 +42,8 @@ ${B0_START}                 0x0
 ${B0_SIZE}                  0x7000
 ${PROVISION_START}          0x7000
 ${PROVISION_SIZE}           0x1000
-# Firmware versions that b0 reads in MCUboot: the build, and the MCUboot update (one above)
-${MCUBOOT_FIRMWARE_VERSION}    1
-${MCUBOOT_UPDATE_FIRMWARE_VERSION}    2
+# The firmware versions that b0 reads in MCUboot, of the build and of the MCUboot update, come
+# from make_boot_test_images.py (suite setup)
 # Time for b0 to boot after the refusal, if it wrongly went on
 ${NO_BOOT_TIME}             2
 # Time for the release boot chain to reach the application

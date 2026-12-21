@@ -26,6 +26,9 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 built for the board (Ztest suites) instead of the application
 ...                 - Program Boot Test Image: one of the images of make_boot_test_images.py over
 ...                 the flash, the badge powered off
+...                 - Import Boot Test Image Versions: the versions of those images as suite
+...                 variables (see the script), in the suite setup: of the boot chain, or with the
+...                 argument serial recovery, of the serial recovery build
 ...                 - Set Hardware Revision Straps: revision read by the firmware, set before
 ...                 power-up
 ...                 - Connect USB Power, Disconnect USB Power: plug and unplug the USB cable,

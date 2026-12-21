@@ -11,7 +11,8 @@ Renode has no USB host for the CDC ACM interface of the product. The suite runs 
 build whose MCUboot serves serial recovery on uart1 instead, bridged to a pseudo-terminal of the
 host, with the idle timeout shortened to 10 s (tests/system/boot/serial_recovery_uart.conf and
 .overlay). The rest of MCUboot is the product one. The uploads are images of
-scripts/make_boot_test_images.py. The USB transport is tested on hardware.
+scripts/make_boot_test_images.py, which also gives their versions. The USB transport is tested on
+hardware.
 
 Run on Renode with scripts/run_renode_tests.sh, which builds the images, or by hand from the
 repository root (the MCUboot fragments of the command line replace those of app/sysbuild/):
@@ -26,7 +27,7 @@ repository root (the MCUboot fragments of the command line replace those of app/
 *** Settings ***
 Resource            ../resources/badge.resource
 
-Suite Setup         Start The Test Bench
+Suite Setup         Start The Test Bench With The Image Versions
 Suite Teardown      Stop The Test Bench
 Test Setup          Prepare The Badge For Serial Recovery
 Test Teardown       Release The Badge
@@ -35,16 +36,9 @@ Test Tags           serial-recovery    debug-image
 
 
 *** Variables ***
-# Version of the application of the build (app/VERSION), and of the uploads (revision one above)
-${BUILD_VERSION}            0.1.0
-${UPLOAD_VERSION}           0.1.1
-# Security counters of these versions: major << 24 + minor << 16 + revision
-${BUILD_SECURITY_COUNTER}     65536
-${UPLOAD_SECURITY_COUNTER}    65537
-# Refusal of an image older than the stored counter, in the log of MCUboot
-${COUNTER_REFUSAL}
-...    Image security counter value ${BUILD_SECURITY_COUNTER} lower than monotonic value
-...    ${UPLOAD_SECURITY_COUNTER}
+# The versions of the images come from make_boot_test_images.py (suite setup): BUILD_VERSION and
+# NEWER_VERSION of the application of the build and of the uploads one revision above, and their
+# security counters
 # Idle timeout of the serial recovery build, in seconds of badge time, and the badge time allowed
 # for it to end recovery mode from the entry
 ${IDLE_TIMEOUT}             10
@@ -81,11 +75,12 @@ Badge Without A Valid Application Is Recovered With An Upload
     Log Should Show    No valid application: waiting for an image
     Log Should Show    Enter the serial recovery mode
     Upload In Recovery Mode    application_recovery.bin
-    Image List Should Show Version    ${UPLOAD_VERSION}
+    Image List Should Show Version    ${NEWER_VERSION}
     Send To Serial Recovery    os    reset
-    Log Should Show    Security counter raised to ${UPLOAD_SECURITY_COUNTER}
-    Log Should Show    Image version: v${UPLOAD_VERSION}
+    Log Should Show    Security counter raised to ${NEWER_SECURITY_COUNTER}
+    Log Should Show    Image version: v${NEWER_VERSION}
     Log Should Show    Jumping to the first image slot
+    Log Should Show    Firmware: application ${NEWER_VERSION},
     Log Should Show    State: Init -> Run.UsbPowered
 
 Image Uploaded With Another Key Is Not Started
@@ -107,7 +102,7 @@ Application Older Than The Security Counter Is Not Started After An Upload
     Program Boot Test Image    application_newer.hex
     Connect USB Power
     Power Up The Badge
-    Log Should Show    Security counter raised to ${UPLOAD_SECURITY_COUNTER}
+    Log Should Show    Security counter raised to ${NEWER_SECURITY_COUNTER}
     Log Should Show    State: Init -> Run.UsbPowered
     Power Down The Badge
     Enter Recovery Mode With BOOT
@@ -154,6 +149,16 @@ Commands Keep Recovery Mode Open
 
 
 *** Keywords ***
+Start The Test Bench With The Image Versions
+    [Documentation]    Starts the test bench and imports the versions of the images of the serial
+    ...    recovery build, with the refusal that MCUboot logs for the application of the build once
+    ...    the newer one has raised the security counter.
+    Start The Test Bench
+    Import Boot Test Image Versions    serial recovery
+    ${refusal}=    Catenate    Image security counter value ${BUILD_SECURITY_COUNTER} lower
+    ...    than monotonic value ${NEWER_SECURITY_COUNTER}
+    Set Suite Variable    ${COUNTER_REFUSAL}    ${refusal}
+
 Enter Recovery Mode With BOOT
     Connect USB Power
     Hold Button    BOOT

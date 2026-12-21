@@ -27,6 +27,8 @@ ${MERGED_HEX}                   merged_tessera_nrf52840.hex
 # signed copies of it, with the same addresses
 ${BOOT_CHAIN_APPLICATION_ELF}    app/zephyr/zephyr.elf
 ${BOOT_TEST_IMAGES}             boot-test-images
+# Robot Framework variable file of make_boot_test_images.py with the versions of the images
+${BOOT_TEST_IMAGE_VERSIONS}     versions.py
 ${RENODE_PLATFORM}              ${CURDIR}/../../../../renode
 ${STATE_ROOT}                   ${OUTPUT DIR}/flash-state
 ${LOG_TIMEOUT}                  10
@@ -233,6 +235,15 @@ Program Boot Test Image
     ...    addresses change. The badge must be powered off.
     [Arguments]    ${image}
     Execute Command    sysbus LoadHEX @${BOOT_CHAIN}/${BOOT_TEST_IMAGES}/${image}
+
+Import Boot Test Image Versions
+    [Documentation]    Imports the versions of the images of make_boot_test_images.py as suite
+    ...    variables: those of the debug boot chain build, or with the argument serial recovery,
+    ...    those of the serial recovery build.
+    [Arguments]    ${build_type}=boot chain
+    ${build}=    Set Variable If    "${build_type}" == "serial recovery"
+    ...    ${SERIAL_RECOVERY_BUILD}    ${BOOT_CHAIN_BUILD}
+    Import Variables    ${build}/${BOOT_TEST_IMAGES}/${BOOT_TEST_IMAGE_VERSIONS}
 
 Release The Badge
     Test Teardown
