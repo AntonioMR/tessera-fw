@@ -21,6 +21,14 @@ written again only when it changes:
 
     python3 scripts/firmware_version.py generate --image application --hardware-revision 0 \
         --source version_image_info.c --record tessera_version.json
+
+Copy the images of a sysbuild build under names that carry their version and identity, in
+<build>/images/ (the sysbuild extension of the module runs it at the end of every build):
+
+    python3 scripts/firmware_version.py name-images --build-directory build/tessera
+
+The production build (scripts/build_production.py) gives the official names of a release, without
+branch or build type, with --official and an output directory.
 """
 
 from __future__ import annotations
@@ -30,6 +38,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -95,6 +104,35 @@ FLAG_NO_COMMIT = "VERSION_INFO_FLAG_NO_COMMIT"
 # Limits of the counter and of the hardware revision of an image.
 COUNTER_MAXIMUM = 0xFFFFFFFF
 HARDWARE_REVISION_MAXIMUM = 7
+
+# Names of the images (docs/versioning.md): prefixes, the branch of a build without one, the date of
+# the commit, and the names of the build types and of a build with changes not committed.
+APPLICATION_NAME_PREFIX = "tessera"
+MCUBOOT_NAME_PREFIX = "tessera_mcuboot"
+DETACHED_BRANCH_NAME = "detached"
+NAME_DATE_FORMAT = "%y%m%d"
+RELEASE_NAME = "release"
+DEBUG_NAME = "debug"
+DIRTY_NAME = "dirty"
+NAME_SEPARATOR = "_"
+# Record of the version information of an image, in its build directory.
+RECORD_PATH = Path("zephyr") / "tessera_version.json"
+# Directory of the named copies, in the sysbuild build directory.
+IMAGES_DIRECTORY = "images"
+# Files of a sysbuild build that are copied, from the build directory, with the suffix of their
+# copy: those of the application (the merged image of the device among them), then those of MCUboot.
+APPLICATION_FILES = {
+    "{application}/zephyr/zephyr.signed.bin": ".bin",
+    "dfu_application.zip": ".zip",
+    "merged_*.hex": "_merged.hex",
+    "app_provision.hex": "_provision.hex",
+}
+MCUBOOT_FILES = {
+    "signed_by_mcuboot_and_b0_mcuboot.bin": "_s0.bin",
+    "signed_by_mcuboot_and_b0_mcuboot_s1_variant.bin": "_s1.bin",
+    "dfu_mcuboot.zip": ".zip",
+}
+MCUBOOT_IMAGE = "mcuboot"
 
 
 class VersionError(Exception):
@@ -382,6 +420,93 @@ def write_if_changed(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def read_record(path: Path) -> dict:
+    """The record of the version information of an image, written by the generate command."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise VersionError(f"{path}: no record of the version information ({error})") from error
+
+
+def record_version(record: dict) -> str:
+    """The version of a record, "version.subversion.revision"."""
+    return f"{record['version']}.{record['subversion']}.{record['revision']}"
+
+
+def record_commit_day(record: dict) -> str:
+    """The day of the commit of a record, in the format of the names."""
+    day = datetime.datetime.fromtimestamp(record["commit_date"], datetime.UTC)
+    return day.strftime(NAME_DATE_FORMAT)
+
+
+def image_name(prefix: str, record: dict, official: bool, mcuboot_version: int | None) -> str:
+    """The name of the files of an image, without suffix (docs/versioning.md).
+
+    Development: prefix, branch, version, MCUboot version, commit date, commit, build type and
+    dirty. Official: prefix, v and version, MCUboot version, commit date and commit. A build
+    without a commit has no branch, date or commit.
+    """
+    parts = [prefix]
+    if official:
+        if record["commit"] is None or record["dirty"]:
+            raise VersionError("an official image comes from a clean commit")
+        parts.append(f"v{record_version(record)}")
+    else:
+        if record["commit"] is not None:
+            parts.append(record["branch"] or DETACHED_BRANCH_NAME)
+        parts.append(record_version(record))
+    if mcuboot_version is not None:
+        parts.append(f"b{mcuboot_version}")
+    if record["commit"] is not None:
+        parts.append(record_commit_day(record))
+        parts.append(record["commit"][:COMMIT_PREFIX_LENGTH])
+    if not official:
+        parts.append(RELEASE_NAME if record["release"] else DEBUG_NAME)
+        if record["dirty"]:
+            parts.append(DIRTY_NAME)
+    return NAME_SEPARATOR.join(parts)
+
+
+def find_build_file(build_directory: Path, pattern: str) -> Path | None:
+    """The file of the build that matches a pattern, None when there is none."""
+    matches = sorted(build_directory.glob(pattern))
+    if len(matches) > 1:
+        raise VersionError(f"{build_directory}: several files match {pattern}")
+    return matches[0] if matches else None
+
+
+def name_images(
+    build_directory: Path,
+    output_directory: Path,
+    official: bool = False,
+    application: str = "app",
+) -> list[Path]:
+    """Copy the images of a sysbuild build under their names into an output directory, emptied
+    first; returns the copies. A file that the build lacks, as MCUboot in a build without it, is
+    left out."""
+    application_record = read_record(build_directory / application / RECORD_PATH)
+    application_name = image_name(APPLICATION_NAME_PREFIX, application_record, official, None)
+    groups = [(APPLICATION_FILES, application_name)]
+    mcuboot_record_path = build_directory / MCUBOOT_IMAGE / RECORD_PATH
+    if mcuboot_record_path.is_file():
+        mcuboot_record = read_record(mcuboot_record_path)
+        mcuboot_version = mcuboot_record["counter"]
+        mcuboot_name = image_name(MCUBOOT_NAME_PREFIX, mcuboot_record, official, mcuboot_version)
+        groups.append((MCUBOOT_FILES, mcuboot_name))
+    shutil.rmtree(output_directory, ignore_errors=True)
+    output_directory.mkdir(parents=True)
+    copies = []
+    for files, name in groups:
+        for pattern, suffix in files.items():
+            source = find_build_file(build_directory, pattern.format(application=application))
+            if source is None:
+                continue
+            copy = output_directory / f"{name}{suffix}"
+            shutil.copyfile(source, copy)
+            copies.append(copy)
+    return copies
+
+
 def describe(version: Version, identity: Identity) -> str:
     """The version and the identity of a build, for a reader."""
     lines = [
@@ -429,12 +554,37 @@ def parse_arguments(arguments: list[str] | None) -> argparse.Namespace:
     )
     generate.add_argument("--source", type=Path, required=True, help="C source to write")
     generate.add_argument("--record", type=Path, required=True, help="JSON record to write")
+    name = commands.add_parser(
+        "name-images", help="copy the images of a sysbuild build under their names"
+    )
+    name.add_argument(
+        "--build-directory", type=Path, required=True, help="sysbuild build directory"
+    )
+    name.add_argument(
+        "--output-directory",
+        type=Path,
+        help=f"directory of the copies, emptied first (default: {IMAGES_DIRECTORY}/ of the build)",
+    )
+    name.add_argument("--official", action="store_true", help="official names of a release")
+    name.add_argument("--application", default="app", help="name of the application image")
     return parser.parse_args(arguments)
 
 
 def main(arguments: list[str] | None = None) -> int:
     """Run the command; 1 when the version or the identity cannot be read."""
     options = parse_arguments(arguments)
+    if options.command == "name-images":
+        output = options.output_directory or options.build_directory / IMAGES_DIRECTORY
+        try:
+            copies = name_images(
+                options.build_directory, output, options.official, options.application
+            )
+        except VersionError as error:
+            print(f"firmware_version: {error}", file=sys.stderr)
+            return 1
+        for copy in copies:
+            print(copy)
+        return 0
     try:
         version = read_version(options.version_file)
         identity = read_identity(options.repository)

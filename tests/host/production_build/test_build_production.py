@@ -54,6 +54,71 @@ def write_provision(production_build, path, public_keys):
     image.write_hex_file(str(path))
 
 
+# Firmware version of the MCUboot of the release build of the tests
+RELEASE_MCUBOOT_VERSION = 3
+# Start of the code of MCUboot in its binary (CONFIG_ROM_START_OFFSET), and the place of its version
+# information (VERSION_INFO_OFFSET of include/tessera/version.h)
+ROM_START_OFFSET = 0x200
+VERSION_INFO_OFFSET = 0x100
+# Committer date of the release commit: 2026-12-25 10:00:00 UTC
+RELEASE_COMMIT_DATE = 1798192800
+
+
+def write_mcuboot_image(directory, code: bytes, information: bytes = bytes(60)):
+    """An MCUboot image directory: its configuration and an unsigned binary with the code after its
+    version information."""
+    (directory / "zephyr").mkdir(parents=True)
+    (directory / "zephyr" / ".config").write_text(
+        f"CONFIG_ROM_START_OFFSET=0x{ROM_START_OFFSET:x}\n", encoding="utf-8"
+    )
+    binary = bytes(ROM_START_OFFSET + VERSION_INFO_OFFSET) + information + code
+    (directory / "zephyr" / "zephyr.bin").write_bytes(binary)
+    return directory
+
+
+def write_release_build(directory) -> None:
+    """A release build directory: the release files, the records of the version information of the
+    application and of MCUboot, and both MCUboot images."""
+    for name in RELEASE_FILES_OF_THE_BUILD:
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+    record = {
+        "image": "application",
+        "version": 1,
+        "subversion": 2,
+        "revision": 3,
+        "tweak": 0,
+        "counter": 0x01020003,
+        "release": True,
+        "hardware_revision": 0,
+        "signing_keys": "production",
+        "commit": "abcdef12" + "0" * 32,
+        "commit_date": RELEASE_COMMIT_DATE,
+        "branch": "",
+        "dirty": False,
+    }
+    (directory / "app" / "zephyr" / "tessera_version.json").write_text(json.dumps(record))
+    for image in ("mcuboot", "mcuboot_s1_variant"):
+        write_mcuboot_image(directory / image, image.encode())
+    mcuboot_record = dict(record, image="mcuboot_s0", counter=RELEASE_MCUBOOT_VERSION)
+    (directory / "mcuboot" / "zephyr" / "tessera_version.json").write_text(
+        json.dumps(mcuboot_record)
+    )
+
+
+# Files of the build that a release takes
+RELEASE_FILES_OF_THE_BUILD = (
+    "merged_tessera_nrf52840.hex",
+    "app_provision.hex",
+    "dfu_application.zip",
+    "dfu_mcuboot.zip",
+    "app/zephyr/zephyr.signed.bin",
+    "signed_by_mcuboot_and_b0_mcuboot.bin",
+    "signed_by_mcuboot_and_b0_mcuboot_s1_variant.bin",
+)
+
+
 @pytest.mark.verifies("FW-19")
 def test_keys_of_a_release_with_the_signing_keys(production_build, keys_directory):
     keys = production_build.production_keys(keys_directory, 0, 0)
@@ -134,10 +199,20 @@ def test_missing_keys_directory_is_refused(production_build, tmp_path, checkout)
         production_build.check_keys_directory(tmp_path / "missing", checkout)
 
 
+@pytest.mark.verifies("SW-13")
 def test_tagged_clean_checkout_gives_its_commit_and_tag(production_build, checkout):
     git(checkout, "tag", "v1.2.3")
-    commit, tag = production_build.check_checkout(checkout, rehearsal=False)
+    commit, tag = production_build.check_checkout(checkout, rehearsal=False, tag="v1.2.3")
     assert len(commit) == 40
+    assert tag == "v1.2.3"
+
+
+def test_tag_of_the_version_is_found_among_other_tags(production_build, checkout):
+    git(checkout, "tag", "documentation-review")
+    git(checkout, "tag", "v1.2.3")
+
+    _, tag = production_build.check_checkout(checkout, rehearsal=False, tag="v1.2.3")
+
     assert tag == "v1.2.3"
 
 
@@ -145,14 +220,31 @@ def test_checkout_with_changes_is_refused(production_build, checkout):
     git(checkout, "tag", "v1.2.3")
     (checkout / "README.md").write_text("changed\n", encoding="utf-8")
     with pytest.raises(production_build.ProductionBuildError, match="has changes"):
-        production_build.check_checkout(checkout, rehearsal=True)
+        production_build.check_checkout(checkout, rehearsal=True, tag="v1.2.3")
 
 
 def test_untagged_commit_is_refused_outside_a_rehearsal(production_build, checkout):
     with pytest.raises(production_build.ProductionBuildError, match="has no tag"):
-        production_build.check_checkout(checkout, rehearsal=False)
-    _, tag = production_build.check_checkout(checkout, rehearsal=True)
+        production_build.check_checkout(checkout, rehearsal=False, tag="v1.2.3")
+    _, tag = production_build.check_checkout(checkout, rehearsal=True, tag="v1.2.3")
     assert tag is None
+
+
+@pytest.mark.verifies("SW-13")
+def test_tag_of_another_version_is_refused(production_build, checkout):
+    git(checkout, "tag", "v1.2.2")
+
+    with pytest.raises(production_build.ProductionBuildError, match="has no tag v1.2.3"):
+        production_build.check_checkout(checkout, rehearsal=False, tag="v1.2.3")
+
+
+def test_release_tag_is_the_version_of_the_version_file(production_build, tmp_path):
+    (tmp_path / "VERSION").write_text(
+        "VERSION_MAJOR = 0\nVERSION_MINOR = 1\nPATCHLEVEL = 4\nVERSION_TWEAK = 0\n",
+        encoding="utf-8",
+    )
+
+    assert production_build.release_tag(tmp_path / "VERSION") == "v0.1.4"
 
 
 def test_provision_with_the_b0_keys_in_order_passes(production_build, keys_directory, tmp_path):
@@ -181,24 +273,89 @@ def test_record_of_a_development_build_is_refused(production_build, tmp_path):
         production_build.check_record(tmp_path)
 
 
-def test_release_record_lists_every_file_with_its_hash(production_build, tmp_path):
-    for name in production_build.RELEASE_FILES:
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(name.encode())
+@pytest.mark.verifies("SW-13")
+def test_release_holds_the_files_under_their_official_names(production_build, tmp_path):
+    write_release_build(tmp_path)
     keys_record = {"keys": [{"role": "b0 signing key", "public_key_sha256": "00"}]}
-    production_build.write_release_record(tmp_path, "a" * 40, "v1.2.3", keys_record)
 
-    record = json.loads((tmp_path / "release_record.json").read_text(encoding="utf-8"))
+    release = production_build.write_release_record(tmp_path, "a" * 40, "v1.2.3", keys_record)
+
+    record = json.loads((release / "release_record.json").read_text(encoding="utf-8"))
+    assert release == tmp_path / "release"
     assert record["tag"] == "v1.2.3"
     assert not record["rehearsal"]
+    assert record["version"] == "1.2.3"
     assert record["keys"] == keys_record["keys"]
-    assert (
-        record["files"]["merged_tessera_nrf52840.hex"]
-        == hashlib.sha256(b"merged_tessera_nrf52840.hex").hexdigest()
+    assert record["mcuboot"]["version"] == RELEASE_MCUBOOT_VERSION
+    assert set(record["mcuboot"]["digests"]) == {"s0", "s1"}
+    assert record["mcuboot"]["changed"] is None
+    assert record["files"]["tessera_v1.2.3_261225_abcdef12_merged.hex"] == (
+        hashlib.sha256(b"merged_tessera_nrf52840.hex").hexdigest()
     )
-    sums = (tmp_path / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
-    assert len(sums) == len(production_build.RELEASE_FILES)
+    assert set(record["files"]) == {
+        "tessera_v1.2.3_261225_abcdef12.bin",
+        "tessera_v1.2.3_261225_abcdef12.zip",
+        "tessera_v1.2.3_261225_abcdef12_merged.hex",
+        "tessera_v1.2.3_261225_abcdef12_provision.hex",
+        "tessera_mcuboot_v1.2.3_b3_261225_abcdef12_s0.bin",
+        "tessera_mcuboot_v1.2.3_b3_261225_abcdef12_s1.bin",
+        "tessera_mcuboot_v1.2.3_b3_261225_abcdef12.zip",
+    }
+    sums = (release / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    assert len(sums) == len(record["files"])
+
+
+def test_digest_of_mcuboot_leaves_out_its_version_information(production_build, tmp_path):
+    first = write_mcuboot_image(tmp_path / "first", b"code", information=b"\x01" * 60)
+    second = write_mcuboot_image(tmp_path / "second", b"code", information=b"\x02" * 60)
+    other = write_mcuboot_image(tmp_path / "other", b"edoc", information=b"\x01" * 60)
+
+    assert production_build.mcuboot_digest(first) == production_build.mcuboot_digest(second)
+    assert production_build.mcuboot_digest(first) != production_build.mcuboot_digest(other)
+
+
+@pytest.mark.parametrize(
+    "version, digests, changed",
+    [(3, {"s0": "a", "s1": "b"}, False), (4, {"s0": "c", "s1": "d"}, True)],
+)
+def test_mcuboot_compared_with_the_previous_release(production_build, version, digests, changed):
+    previous = {"mcuboot": {"version": 3, "digests": {"s0": "a", "s1": "b"}}}
+    mcuboot = {"version": version, "digests": digests}
+
+    assert production_build.check_mcuboot_version(mcuboot, previous) is changed
+
+
+def test_first_release_has_no_previous_mcuboot(production_build):
+    assert production_build.check_mcuboot_version({"version": 1, "digests": {}}, None) is None
+
+
+@pytest.mark.verifies("SW-04")
+def test_changed_mcuboot_with_the_same_version_is_refused(production_build):
+    previous = {"mcuboot": {"version": 3, "digests": {"s0": "a", "s1": "b"}}}
+    mcuboot = {"version": 3, "digests": {"s0": "c", "s1": "b"}}
+
+    with pytest.raises(production_build.ProductionBuildError, match="raise SB_CONFIG"):
+        production_build.check_mcuboot_version(mcuboot, previous)
+
+
+def test_lower_mcuboot_version_is_refused(production_build):
+    previous = {"mcuboot": {"version": 3, "digests": {"s0": "a", "s1": "b"}}}
+
+    with pytest.raises(production_build.ProductionBuildError, match="lower"):
+        production_build.check_mcuboot_version({"version": 2, "digests": {}}, previous)
+
+
+def test_raised_version_of_an_unchanged_mcuboot_warns(production_build, capsys):
+    previous = {"mcuboot": {"version": 3, "digests": {"s0": "a", "s1": "b"}}}
+    mcuboot = {"version": 4, "digests": {"s0": "a", "s1": "b"}}
+
+    assert production_build.check_mcuboot_version(mcuboot, previous) is False
+    assert "spends a slot" in capsys.readouterr().err
+
+
+def test_previous_record_without_mcuboot_is_refused(production_build):
+    with pytest.raises(production_build.ProductionBuildError, match="no MCUboot"):
+        production_build.check_mcuboot_version({"version": 1, "digests": {}}, {"tag": "v0.1.0"})
 
 
 def test_release_with_a_missing_file_is_refused(production_build, tmp_path):

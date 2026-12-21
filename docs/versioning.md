@@ -155,16 +155,47 @@ Bootloader slots: S0 version 1, S1 version 2; S1 runs
 Bootloader: MCUboot S1 version 2, built with 0.1.1, commit 8886381e of 2026-12-25, ...
 ```
 
-## 6. Release
+## 6. Names of the images
+
+At the end of every sysbuild build, the images are copied into `images/` of the build directory
+under names that carry their version and identity (`scripts/firmware_version.py name-images`, run
+by the sysbuild extension of the module). The production build gives the official names of a
+release in `release/` instead.
+
+| Images | Name |
+|--------|------|
+| Application, development | `tessera_<branch>_<version>_<date>_<commit>_<debug\|release>[_dirty]` |
+| Application, official | `tessera_v<version>_<date>_<commit>` |
+| MCUboot, development | `tessera_mcuboot_<branch>_<version>_b<N>_<date>_<commit>_<debug\|release>[_dirty]` |
+| MCUboot, official | `tessera_mcuboot_v<version>_b<N>_<date>_<commit>` |
+
+- `<version>` is version.subversion.revision, `<N>` the firmware version of MCUboot, `<date>` the
+  day of the commit (`YYMMDD`, UTC), `<commit>` its first 8 hexadecimal digits. A build without a
+  branch (a detached head) has `detached`; a build without git has no branch, date or commit.
+- Suffixes: `.bin` the update image of the application, `.zip` the update package,
+  `_merged.hex` the whole device (b0, provision data, MCUboot, application), `_provision.hex` the
+  provision data; for MCUboot `_s0.bin` and `_s1.bin`, its update images for each slot, and
+  `.zip`.
+
+For example `tessera_master_0.1.0_261219_1dc48002_debug_dirty.bin` and
+`tessera_mcuboot_v0.1.1_b2_261225_8886381e_s1.bin`.
+
+## 7. Release
 
 1. Raise the version in `app/VERSION` (section 1): the revision for a release of the same line.
 2. If MCUboot changed since the last release, raise `SB_CONFIG_TESSERA_MCUBOOT_VERSION` by one in
    `app/sysbuild.conf`.
 3. Commit, and tag the commit `v<version>.<subversion>.<revision>`, for example `v0.1.1`.
 4. Build the release from the tag on the offline signing machine
-   ([key_management.md](key_management.md) §4.3).
+   ([key_management.md](key_management.md) §4.3), with the `release_record.json` of the previous
+   release. `scripts/build_production.py` refuses a commit without the tag of its version, and an
+   MCUboot that changed since the previous release without a higher firmware version: it compares
+   a digest of each MCUboot image with its version information cleared, which is the same for an
+   unchanged MCUboot because the build is reproducible.
+5. Publish the files of `build/production/release/`, `SHA256SUMS` and `release_record.json`
+   included.
 
-## 7. Development units
+## 8. Development units
 
 A development unit keeps the counters of b0 and MCUboot like a product does:
 

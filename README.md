@@ -70,7 +70,7 @@ west build -b native_sim       -d build/native_sim app
 | [docs/requirements.md](docs/requirements.md) | Product and firmware requirements, traced to the tests |
 | [docs/led_indication_scheme.md](docs/led_indication_scheme.md) | LED patterns and their priorities |
 | [docs/key_management.md](docs/key_management.md) | Signing keys, the key check of the build, production keys and builds, revocation |
-| [docs/versioning.md](docs/versioning.md) | The version of the firmware and of MCUboot, the identity of a build, releases |
+| [docs/versioning.md](docs/versioning.md) | The version of the firmware and of MCUboot, the identity of a build, the names of the images, releases |
 | [API reference](https://antoniomr.github.io/tessera-fw/) | Modules, files and functions, generated with Doxygen from `master` |
 
 ## Coding standard

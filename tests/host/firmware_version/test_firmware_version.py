@@ -2,8 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests of scripts/firmware_version.py: the version file and the identity of a build."""
+"""Tests of scripts/firmware_version.py: the version file, the identity of a build and the names of
+the images."""
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -406,3 +408,153 @@ def test_generate_fails_on_a_wrong_record_of_the_key_check(firmware_version, che
     )  # fmt: skip
 
     assert result == 1
+
+
+# Record of the version information of an application, as the generate command writes it
+APPLICATION_RECORD = {
+    "image": "application",
+    "version": 0,
+    "subversion": 1,
+    "revision": 2,
+    "tweak": 0,
+    "counter": 0x00010002,
+    "release": False,
+    "hardware_revision": 0,
+    "signing_keys": "development",
+    "commit": "abcdef12" + "0" * 32,
+    "commit_date": COMMIT_DATE,
+    "branch": "master",
+    "dirty": False,
+}
+# Files of a sysbuild build that the named copies take
+APPLICATION_BUILD_FILES = (
+    "app/zephyr/zephyr.signed.bin",
+    "dfu_application.zip",
+    "merged_tessera_nrf52840.hex",
+    "app_provision.hex",
+)
+MCUBOOT_BUILD_FILES = (
+    "signed_by_mcuboot_and_b0_mcuboot.bin",
+    "signed_by_mcuboot_and_b0_mcuboot_s1_variant.bin",
+    "dfu_mcuboot.zip",
+)
+
+
+def write_build(directory: Path, mcuboot: bool = True, **fields) -> Path:
+    """A sysbuild build directory with the records of the version information and the files that
+    the named copies take; the fields given change the records."""
+    record = dict(APPLICATION_RECORD, **fields)
+    files = list(APPLICATION_BUILD_FILES)
+    (directory / "app" / "zephyr").mkdir(parents=True)
+    (directory / "app" / "zephyr" / "tessera_version.json").write_text(json.dumps(record))
+    if mcuboot:
+        (directory / "mcuboot" / "zephyr").mkdir(parents=True)
+        mcuboot_record = dict(record, image="mcuboot_s0", counter=3)
+        (directory / "mcuboot" / "zephyr" / "tessera_version.json").write_text(
+            json.dumps(mcuboot_record)
+        )
+        files += MCUBOOT_BUILD_FILES
+    for name in files:
+        (directory / name).write_bytes(name.encode())
+    return directory
+
+
+@pytest.mark.parametrize(
+    "fields, name",
+    [
+        ({}, "tessera_master_0.1.2_261225_abcdef12_debug"),
+        ({"release": True, "dirty": True}, "tessera_master_0.1.2_261225_abcdef12_release_dirty"),
+        ({"branch": ""}, "tessera_detached_0.1.2_261225_abcdef12_debug"),
+        ({"commit": None, "commit_date": 0, "branch": ""}, "tessera_0.1.2_debug"),
+    ],
+)
+def test_development_name_of_an_application(firmware_version, fields, name):
+    record = dict(APPLICATION_RECORD, **fields)
+
+    assert firmware_version.image_name("tessera", record, False, None) == name
+
+
+def test_development_name_of_mcuboot_carries_its_version(firmware_version):
+    record = dict(APPLICATION_RECORD, release=True)
+
+    name = firmware_version.image_name("tessera_mcuboot", record, False, 3)
+
+    assert name == "tessera_mcuboot_master_0.1.2_b3_261225_abcdef12_release"
+
+
+def test_official_names_have_no_branch_and_no_build_type(firmware_version):
+    record = dict(APPLICATION_RECORD, release=True, branch="")
+
+    assert firmware_version.image_name("tessera", record, True, None) == (
+        "tessera_v0.1.2_261225_abcdef12"
+    )
+    assert firmware_version.image_name("tessera_mcuboot", record, True, 3) == (
+        "tessera_mcuboot_v0.1.2_b3_261225_abcdef12"
+    )
+
+
+@pytest.mark.parametrize("fields", [{"dirty": True}, {"commit": None, "commit_date": 0}])
+def test_official_name_needs_a_clean_commit(firmware_version, fields):
+    record = dict(APPLICATION_RECORD, **fields)
+
+    with pytest.raises(firmware_version.VersionError, match="clean commit"):
+        firmware_version.image_name("tessera", record, True, None)
+
+
+def test_images_are_copied_under_their_names(firmware_version, tmp_path):
+    build = write_build(tmp_path / "build")
+    output = build / "images"
+    output.mkdir()
+    (output / "stale.bin").write_bytes(b"old")
+
+    copies = firmware_version.name_images(build, output)
+
+    assert sorted(copy.name for copy in copies) == sorted(
+        [
+            "tessera_master_0.1.2_261225_abcdef12_debug.bin",
+            "tessera_master_0.1.2_261225_abcdef12_debug.zip",
+            "tessera_master_0.1.2_261225_abcdef12_debug_merged.hex",
+            "tessera_master_0.1.2_261225_abcdef12_debug_provision.hex",
+            "tessera_mcuboot_master_0.1.2_b3_261225_abcdef12_debug_s0.bin",
+            "tessera_mcuboot_master_0.1.2_b3_261225_abcdef12_debug_s1.bin",
+            "tessera_mcuboot_master_0.1.2_b3_261225_abcdef12_debug.zip",
+        ]
+    )
+    assert not (output / "stale.bin").exists()
+    assert (output / "tessera_master_0.1.2_261225_abcdef12_debug.bin").read_bytes() == (
+        b"app/zephyr/zephyr.signed.bin"
+    )
+
+
+def test_build_without_mcuboot_gives_the_application_only(firmware_version, tmp_path):
+    build = write_build(tmp_path / "build", mcuboot=False)
+
+    copies = firmware_version.name_images(build, build / "images")
+
+    assert len(copies) == len(APPLICATION_BUILD_FILES)
+    assert all(copy.name.startswith("tessera_master_") for copy in copies)
+
+
+def test_several_merged_images_are_refused(firmware_version, tmp_path):
+    build = write_build(tmp_path / "build")
+    (build / "merged_other.hex").write_bytes(b"other")
+
+    with pytest.raises(firmware_version.VersionError, match="several files"):
+        firmware_version.name_images(build, build / "images")
+
+
+def test_name_images_writes_into_images_of_the_build(firmware_version, tmp_path, capsys):
+    build = write_build(tmp_path / "build", release=True)
+
+    result = firmware_version.main(["name-images", "--build-directory", str(build)])
+
+    assert result == 0
+    assert (build / "images" / "tessera_master_0.1.2_261225_abcdef12_release.bin").is_file()
+    assert "tessera_mcuboot_master_0.1.2_b3_" in capsys.readouterr().out
+
+
+def test_name_images_fails_without_a_record(firmware_version, tmp_path, capsys):
+    result = firmware_version.main(["name-images", "--build-directory", str(tmp_path)])
+
+    assert result == 1
+    assert "no record" in capsys.readouterr().err

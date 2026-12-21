@@ -34,6 +34,24 @@ function(tessera_key_path output path base_directory)
   set(${output} "${path}" PARENT_SCOPE)
 endfunction()
 
+# Named copies of the images at the end of every build, in images/ of the build directory
+# (scripts/firmware_version.py name-images, docs/versioning.md). Called at the end of the configure
+# of sysbuild, once the targets of the outputs exist; the arguments carry the values, which the
+# variables no longer hold then.
+function(tessera_add_named_images python script application images merged_target)
+  add_custom_target(tessera_named_images ALL
+    COMMAND ${python} ${script} name-images --build-directory ${CMAKE_BINARY_DIR}
+            --application ${application}
+    COMMENT "Named copies of the images (images/)"
+  )
+  foreach(target ${images} ${merged_target} dfu_application_zip dfu_mcuboot_zip
+                 mcuboot_signed_packaged_target mcuboot_s1_variant_signed_packaged_target)
+    if(TARGET ${target})
+      add_dependencies(tessera_named_images ${target})
+    endif()
+  endforeach()
+endfunction()
+
 # Once every image is configured, before the build signs anything: check the signing keys of the
 # configuration (scripts/check_signing_keys.py, docs/key_management.md). A debug build is signed with
 # the development keys of keys/dev/ only; a release build with development keys only, or with
@@ -41,6 +59,17 @@ endfunction()
 # signing_keys.json of the build directory.
 function(${SYSBUILD_CURRENT_MODULE_NAME}_post_cmake)
   cmake_parse_arguments(POST_CMAKE "" "" "IMAGES" ${ARGN})
+
+  # The merged image of the device, named after the board target as sysbuild names it
+  # (sysbuild_merged_hex.cmake).
+  unset(board_target)
+  sysbuild_get(board_target IMAGE ${DEFAULT_IMAGE} VAR CONFIG_BOARD_TARGET KCONFIG)
+  string(REPLACE "/" "_" board_target "${board_target}")
+  cmake_language(EVAL CODE
+    "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL tessera_add_named_images
+       [[${PYTHON_EXECUTABLE}]] [[${ZEPHYR_TESSERA_MODULE_DIR}/scripts/firmware_version.py]]
+       [[${DEFAULT_IMAGE}]] [[${POST_CMAKE_IMAGES}]] [[merged_${board_target}_target]])"
+  )
 
   if(NOT SB_CONFIG_SECURE_BOOT_APPCORE AND NOT SB_CONFIG_BOOTLOADER_MCUBOOT)
     return()

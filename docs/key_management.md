@@ -140,9 +140,12 @@ repository or CI.
 The offline signing machine has no network connection. It runs the development container image
 that CI uses for the tag.
 
-1. On a networked machine: tag the release, wait for CI to pass on the tag. Prepare the workspace
-   (`west update`, `west patch apply`, [dev_environment_setup.md](dev_environment_setup.md)) and
-   copy it, with the container image (`docker save`), to a USB medium.
+1. On a networked machine: raise the version of the release and, if MCUboot changed, its firmware
+   version ([versioning.md](versioning.md) §7), commit, tag the commit `v<version>`, and wait for
+   CI to pass on it. Prepare the workspace (`west update`, `west patch apply`,
+   [dev_environment_setup.md](dev_environment_setup.md)) and copy it, with the container image
+   (`docker save`) and the `release_record.json` of the previous release (an asset of its
+   GitHub release), to a USB medium.
 2. On the offline machine: load the image (`docker load`), copy the workspace, check out the tag.
 3. Decrypt the keys of the build into a tmpfs directory, private keys of the signing keys only:
 
@@ -158,26 +161,32 @@ that CI uses for the tag.
    ```bash
    docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
        -v "$PWD":/w -v /run/tessera-keys:/run/tessera-keys:ro -w /w/firmware <image> \
-       "test-python scripts/build_production.py --keys /run/tessera-keys"
+       "test-python scripts/build_production.py --keys /run/tessera-keys \
+        --previous-record /w/previous/release_record.json"
    ```
 
-   The script checks that the checkout is clean and at a tag, that the keys pass the rules of §3
-   with no development key, builds the release from scratch, and checks the output: the build
-   checks of `tests/build`, the signatures of the application and of the MCUboot update images,
-   the b0 key of S0 and S1, and the b0 key hashes of the provision data.
+   The script checks that the checkout is clean and that its commit carries the tag of its
+   version (`v` and the version of `app/VERSION`), that the keys pass the rules of §3 with no
+   development key, builds the release from scratch, and checks the output: the build checks of
+   `tests/build`, the signatures of the application and of the MCUboot update images, the b0 key
+   of S0 and S1, and the b0 key hashes of the provision data. Against the previous record, an
+   MCUboot that changed must have a higher firmware version; the first release has no previous
+   record.
 
 5. Unmount the tmpfs directory: `sudo umount /run/tessera-keys`.
-6. Copy out the files listed in `build/production/SHA256SUMS`, with `release_record.json` (commit,
-   tag, public key hashes, file hashes):
+6. Copy out `build/production/release/`: the files under their official names
+   ([versioning.md](versioning.md) §6), `SHA256SUMS`, and `release_record.json` (commit, tag,
+   version, firmware version and digests of MCUboot, public key hashes, file hashes). Publish
+   them all with the release, the record included: the next release checks MCUboot against it.
 
    | File | Use |
    |------|-----|
-   | `merged_tessera_nrf52840.hex` | Production programming: b0, provision data, MCUboot, application |
-   | `app_provision.hex` | The provision data alone |
-   | `dfu_application.zip`, `app/zephyr/zephyr.signed.bin` | Update of the application |
-   | `dfu_mcuboot.zip`, `signed_by_mcuboot_and_b0_mcuboot*.bin` | Update of MCUboot |
+   | `tessera_v<version>_<date>_<commit>_merged.hex` | Production programming: b0, provision data, MCUboot, application |
+   | `tessera_v<version>_<date>_<commit>_provision.hex` | The provision data alone |
+   | `tessera_v<version>_<date>_<commit>.zip`, `.bin` | Update of the application |
+   | `tessera_mcuboot_v<version>_b<N>_<date>_<commit>.zip`, `_s0.bin`, `_s1.bin` | Update of MCUboot: the variant of the slot that does not run |
 
-`--rehearsal` builds a clean commit without a tag, to rehearse the procedure; its record says so.
+`--rehearsal` builds a clean commit without the tag, to rehearse the procedure; its record says so.
 
 ## 5. Revocation and rotation
 
