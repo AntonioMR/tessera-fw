@@ -95,6 +95,15 @@ bool application_platform_unattributable_faults_exceeded(void);
 void application_platform_run_state_set(bool running);
 
 /**
+ * @brief Give the fault records the faults before quarantine (K) and the stable-boot time (T).
+ *
+ * @param quarantine_faults K, from the settings service.
+ * @param stable_boot_time_s T in seconds, from the settings service.
+ */
+void application_platform_fault_parameters_set(uint32_t quarantine_faults,
+					       uint32_t stable_boot_time_s);
+
+/**
  * @brief Reboot the device.
  *
  * Does not return on a real target.

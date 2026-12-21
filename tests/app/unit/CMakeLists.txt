@@ -10,7 +10,10 @@ project(tessera_test_application_unit)
 # The application sources, without the platform hooks, which the suite replaces with fakes.
 set(APPLICATION_SOURCE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../../app/src)
 
-target_include_directories(app PRIVATE ${APPLICATION_SOURCE_DIRECTORY})
+# Module-internal header of the settings service: the tests change the values in use.
+set(SETTINGS_SOURCE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../../lib/platform/settings)
+
+target_include_directories(app PRIVATE ${APPLICATION_SOURCE_DIRECTORY} ${SETTINGS_SOURCE_DIRECTORY})
 target_sources(app PRIVATE
   src/test_application.c
   src/test_gesture_map.c

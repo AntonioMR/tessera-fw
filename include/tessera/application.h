@@ -93,6 +93,11 @@ enum application_error_code {
 	 * The secure element stays in use for the other services.
 	 */
 	APPLICATION_ERROR_CODE_SECURITY_KEY = 8,
+	/**
+	 * Settings service: the settings storage cannot keep the runtime parameters, which have
+	 * their defaults or the values set since the start-up.
+	 */
+	APPLICATION_ERROR_CODE_SETTINGS = 9,
 };
 
 /**

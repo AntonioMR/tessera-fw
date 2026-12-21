@@ -62,15 +62,6 @@ config TESSERA_APPLICATION_MODULE_START_TIMEOUT_MS
 	  milliseconds. A module that does not finish in time is reported
 	  as failed.
 
-config TESSERA_APPLICATION_QUIESCE_TIMEOUT_MS
-	int "Quiesce timeout"
-	default 2000
-	range 500 10000
-	help
-	  Time the application waits for the services to quiesce before a
-	  reboot or System OFF, in milliseconds. On timeout a reboot
-	  proceeds and System OFF is aborted.
-
 config TESSERA_APPLICATION_SELF_TEST_TIMEOUT_MS
 	int "Self-test timeout of an image in test mode"
 	default 5000
@@ -80,14 +71,6 @@ config TESSERA_APPLICATION_SELF_TEST_TIMEOUT_MS
 	  the services with a self-test to report its result, in
 	  milliseconds. On timeout the image is not confirmed: the device
 	  reboots and the bootloader reverts it.
-
-config TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S
-	int "Inactivity before deep sleep"
-	default 900
-	range 0 86400
-	help
-	  Time without activity on battery before the device enters System
-	  OFF, in seconds. 0 disables the timeout.
 
 config TESSERA_APPLICATION_CONFIRMATION_TIMEOUT_S
 	int "Wait for a user confirmation"

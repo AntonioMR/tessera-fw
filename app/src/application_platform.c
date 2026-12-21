@@ -238,6 +238,24 @@ void application_platform_run_state_set(bool running)
 {
 	fault_run_state_set(running);
 }
+
+/**
+ * @brief Give the fault records the faults before quarantine (K) and the stable-boot time (T).
+ *
+ * @param quarantine_faults K, from the settings service.
+ * @param stable_boot_time_s T in seconds, from the settings service.
+ *
+ * @internal
+ * The fault service accepts every value of the settings service: the ranges are the same, which
+ * the unit tests of the application check.
+ * @endinternal
+ */
+void application_platform_fault_parameters_set(uint32_t quarantine_faults,
+					       uint32_t stable_boot_time_s)
+{
+	(void)fault_quarantine_faults_set(quarantine_faults);
+	(void)fault_stable_boot_time_set(stable_boot_time_s);
+}
 #else
 /**
  * @brief Get the quarantined modules.
@@ -281,6 +299,23 @@ bool application_platform_unattributable_faults_exceeded(void)
 void application_platform_run_state_set(bool running)
 {
 	ARG_UNUSED(running);
+}
+
+/**
+ * @brief Give the fault records the faults before quarantine (K) and the stable-boot time (T).
+ *
+ * @param quarantine_faults K, from the settings service.
+ * @param stable_boot_time_s T in seconds, from the settings service.
+ *
+ * @internal
+ * Without the fault service: no fault records.
+ * @endinternal
+ */
+void application_platform_fault_parameters_set(uint32_t quarantine_faults,
+					       uint32_t stable_boot_time_s)
+{
+	ARG_UNUSED(quarantine_faults);
+	ARG_UNUSED(stable_boot_time_s);
 }
 #endif
 

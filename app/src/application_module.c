@@ -32,6 +32,7 @@
 #include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/security_key.h>
+#include <tessera/settings_service.h>
 #include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
@@ -90,6 +91,10 @@ static void application_module_on_message(const struct zbus_channel *channel, co
 		application_state_machine_on_security_key_state(message);
 	} else if (channel == &token_state_channel) {
 		application_state_machine_on_token_state(message);
+	} else if (channel == &settings_state_channel) {
+		application_state_machine_on_settings_state(message);
+	} else if (channel == &parameter_change_channel) {
+		application_state_machine_on_parameter_change(message);
 	} else {
 		LOG_WRN("Message of an unexpected channel");
 	}
@@ -118,6 +123,10 @@ ZBUS_CHAN_ADD_OBS(password_event_channel, application_listener,
 ZBUS_CHAN_ADD_OBS(security_key_state_channel, application_listener,
 		  APPLICATION_MODULE_OBSERVER_PRIORITY);
 ZBUS_CHAN_ADD_OBS(token_state_channel, application_listener, APPLICATION_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(settings_state_channel, application_listener,
+		  APPLICATION_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(parameter_change_channel, application_listener,
+		  APPLICATION_MODULE_OBSERVER_PRIORITY);
 
 /**
  * @brief Start every module except the application and the quarantined ones, in order.
@@ -175,6 +184,14 @@ static int application_module_init(void)
 	}
 
 	result.failed_modules = application_module_start_modules(result.quarantined_modules);
+
+	/*
+	 * The settings service has started, or keeps the defaults: K for the next start-up (the
+	 * quarantine of this one is decided) and T for this one.
+	 */
+	application_platform_fault_parameters_set(
+		settings_service_parameter_get(SETTINGS_SERVICE_PARAMETER_FAULTS_BEFORE_QUARANTINE),
+		settings_service_parameter_get(SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME));
 	result.self_test_result =
 		(prepare_result < 0) ? prepare_result : application_platform_self_test();
 	result.image_confirmed = application_platform_image_is_confirmed();

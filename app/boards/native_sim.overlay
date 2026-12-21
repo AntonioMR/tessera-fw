@@ -28,6 +28,8 @@
  * - Password keyboard: the HID boot keyboard of the badge, as on tessera/nrf52840.
  * - Security key: the FIDO HID interface of the badge, as on tessera/nrf52840.
  * - Token: the CCID interface of the badge, as on tessera/nrf52840.
+ * - Settings storage: NVS on the storage partition of native_sim (16 KB, 4 pages), on the flash
+ *   simulator, kept in RAM (native_sim.conf).
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
@@ -40,6 +42,7 @@
 	chosen {
 		tessera,provisioning-data = &provisioning_data;
 		zephyr,uart-mcumgr = &management_cdc_acm;
+		zephyr,settings-partition = &storage_partition;
 	};
 
 	zephyr_uhc0: uhc_vrt0 {

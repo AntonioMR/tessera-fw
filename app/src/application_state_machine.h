@@ -32,6 +32,7 @@
 #include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/security_key.h>
+#include <tessera/settings_service.h>
 #include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
@@ -92,6 +93,23 @@ void application_state_machine_on_crypto_state(const struct crypto_state_message
  * @param message NFC content health and quiesce state.
  */
 void application_state_machine_on_nfc_state(const struct nfc_state_message *message);
+
+/**
+ * @brief Handle a message of settings_state_channel.
+ *
+ * @param message Settings health, quiesce state and self-test of Init.
+ */
+void application_state_machine_on_settings_state(const struct settings_state_message *message);
+
+/**
+ * @brief Handle a message of parameter_change_channel: apply the new value of a parameter.
+ *
+ * The faults before quarantine and the stable-boot time go to the fault records. A new inactivity
+ * timeout restarts a running inactivity timer. The quiesce timeout applies to the next quiesce.
+ *
+ * @param message Changed parameter.
+ */
+void application_state_machine_on_parameter_change(const struct parameter_change_message *message);
 
 /**
  * @brief Handle a message of nfc_event_channel: an RF event is an activity.

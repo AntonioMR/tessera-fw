@@ -39,6 +39,7 @@
 #include <tessera/application.h>
 #include <tessera/module_runtime.h>
 #include <tessera/password.h>
+#include <tessera/settings_service.h>
 #include <tessera/usb_transport.h>
 
 #include "application_gesture_map.h"
@@ -69,6 +70,8 @@ enum application_service {
 	APPLICATION_SERVICE_PASSWORD,
 	/** Security key service. */
 	APPLICATION_SERVICE_SECURITY_KEY,
+	/** Settings service. */
+	APPLICATION_SERVICE_SETTINGS,
 	/** Number of services. */
 	APPLICATION_SERVICE_COUNT,
 };
@@ -109,6 +112,8 @@ static const struct application_service_description
 		[APPLICATION_SERVICE_SECURITY_KEY] = {"security_key",
 						      APPLICATION_ERROR_CODE_SECURITY_KEY, false,
 						      false},
+		[APPLICATION_SERVICE_SETTINGS] = {"settings_service",
+						  APPLICATION_ERROR_CODE_SETTINGS, true, true},
 };
 
 /** Event handled by the run functions of the states. */
@@ -667,7 +672,7 @@ static void application_state_machine_transition(struct application_state_machin
  */
 static bool application_state_machine_inactivity_applies(void)
 {
-	if ((CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S == 0) ||
+	if ((settings_service_parameter_get(SETTINGS_SERVICE_PARAMETER_INACTIVITY_TIMEOUT) == 0U) ||
 	    application_context.ble_connected || application_context.crypto_busy) {
 		return false;
 	}
@@ -698,7 +703,8 @@ static void application_state_machine_inactivity_update(bool activity)
 	if (!application_context.inactivity_running || activity) {
 		(void)module_runtime_delayable_work_reschedule(
 			&application_inactivity_work,
-			K_SECONDS(CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S));
+			K_SECONDS(settings_service_parameter_get(
+				SETTINGS_SERVICE_PARAMETER_INACTIVITY_TIMEOUT)));
 		application_context.inactivity_running = true;
 	}
 }
@@ -1187,7 +1193,8 @@ static void application_state_shutdown_entry(void *object)
 
 	context->shutdown_completed = false;
 	(void)module_runtime_delayable_work_schedule(
-		&application_quiesce_work, K_MSEC(CONFIG_TESSERA_APPLICATION_QUIESCE_TIMEOUT_MS));
+		&application_quiesce_work,
+		K_MSEC(settings_service_parameter_get(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT)));
 }
 
 /**
@@ -1561,6 +1568,48 @@ void application_state_machine_on_nfc_state(const struct nfc_state_message *mess
 {
 	application_state_machine_on_service_state(APPLICATION_SERVICE_NFC, message->healthy,
 						   message->quiesced, false);
+}
+
+/**
+ * @brief Handle a message of settings_state_channel.
+ *
+ * @param message Settings health, quiesce state and self-test of Init.
+ */
+void application_state_machine_on_settings_state(const struct settings_state_message *message)
+{
+	application_state_machine_on_service_state(APPLICATION_SERVICE_SETTINGS, message->healthy,
+						   message->quiesced, message->self_test_done);
+}
+
+/**
+ * @brief Handle a message of parameter_change_channel: apply the new value of a parameter.
+ *
+ * The faults before quarantine and the stable-boot time go to the fault records. A new inactivity
+ * timeout restarts a running inactivity timer. The quiesce timeout applies to the next quiesce.
+ *
+ * @param message Changed parameter.
+ */
+void application_state_machine_on_parameter_change(const struct parameter_change_message *message)
+{
+	switch (message->parameter) {
+	case SETTINGS_SERVICE_PARAMETER_FAULTS_BEFORE_QUARANTINE:
+	case SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME:
+		application_platform_fault_parameters_set(
+			settings_service_parameter_get(
+				SETTINGS_SERVICE_PARAMETER_FAULTS_BEFORE_QUARANTINE),
+			settings_service_parameter_get(
+				SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME));
+		break;
+	case SETTINGS_SERVICE_PARAMETER_INACTIVITY_TIMEOUT:
+		if (application_context.inactivity_running) {
+			(void)module_runtime_delayable_work_cancel(&application_inactivity_work);
+			application_context.inactivity_running = false;
+		}
+		application_state_machine_inactivity_update(false);
+		break;
+	default:
+		break;
+	}
 }
 
 /**

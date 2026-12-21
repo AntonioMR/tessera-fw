@@ -6,8 +6,9 @@
  * Unit tests of the application: start-up sequence, state machine and its zbus wiring.
  *
  * The suite builds the application sources with the platform hooks replaced by fakes, and
- * defines three empty modules with the names of the crypto, BLE transport and NFC services, so
- * that their health and quiesce state count. Each test acts as the services: it publishes on
+ * defines empty modules with the names of the services, so that their health and quiesce state
+ * count. The runtime parameters keep their defaults unless a test changes the values in use of
+ * the settings service. Each test acts as the services: it publishes on
  * their channels and checks the application states published on application_state_channel.
  *
  * The suite setup runs the real start-up sequence once. Each test then restarts the state
@@ -28,17 +29,20 @@
 #include <tessera/application.h>
 #include <tessera/ble_transport.h>
 #include <tessera/crypto.h>
+#include <tessera/fault.h>
 #include <tessera/input_service.h>
 #include <tessera/module_runtime.h>
 #include <tessera/nfc.h>
 #include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/security_key.h>
+#include <tessera/settings_service.h>
 #include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
 #include "application_platform.h"
 #include "application_state_machine.h"
+#include "settings_service_internal.h"
 
 #define TEST_SERVICE_QUEUE_PRIORITY    6
 #define TEST_SERVICE_QUEUE_STACK_SIZE  1024
@@ -48,11 +52,11 @@
 #define TEST_RECORDED_EVENTS_MAX       8
 
 /* Past the quiesce timeout and the inactivity timeout of prj.conf. */
-#define TEST_AFTER_QUIESCE_TIMEOUT K_MSEC(CONFIG_TESSERA_APPLICATION_QUIESCE_TIMEOUT_MS + 100)
+#define TEST_AFTER_QUIESCE_TIMEOUT K_MSEC(CONFIG_TESSERA_SETTINGS_SERVICE_QUIESCE_TIMEOUT_MS + 100)
 #define TEST_AFTER_INACTIVITY_TIMEOUT                                                              \
-	K_MSEC((CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S * 1000) + 100)
+	K_MSEC((CONFIG_TESSERA_SETTINGS_SERVICE_INACTIVITY_TIMEOUT_S * 1000) + 100)
 #define TEST_BEFORE_INACTIVITY_TIMEOUT                                                             \
-	K_MSEC((CONFIG_TESSERA_APPLICATION_INACTIVITY_TIMEOUT_S * 1000) * 7 / 10)
+	K_MSEC((CONFIG_TESSERA_SETTINGS_SERVICE_INACTIVITY_TIMEOUT_S * 1000) * 7 / 10)
 
 /* Past the self-test timeout of an image in test mode of prj.conf. */
 #define TEST_AFTER_SELF_TEST_TIMEOUT K_MSEC(CONFIG_TESSERA_APPLICATION_SELF_TEST_TIMEOUT_MS + 100)
@@ -75,6 +79,7 @@ FAKE_VOID_FUNC(application_platform_reboot, enum application_platform_reboot_tar
 FAKE_VALUE_FUNC(int, application_platform_prepare_power_off);
 FAKE_VOID_FUNC(application_platform_power_off);
 FAKE_VOID_FUNC(application_platform_quiesce_failed);
+FAKE_VOID_FUNC(application_platform_fault_parameters_set, uint32_t, uint32_t);
 
 /* Empty modules with the names of the services: crypto is essential, the others are not. */
 MODULE_RUNTIME_DEFINE(crypto, 10, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE, true,
@@ -89,6 +94,8 @@ MODULE_RUNTIME_DEFINE(security_key, 50, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVIC
 		      false, NULL, TEST_SERVICE_JOB_TIME_LIMIT_MS);
 MODULE_RUNTIME_DEFINE(token, 60, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE, false,
 		      NULL, TEST_SERVICE_JOB_TIME_LIMIT_MS);
+MODULE_RUNTIME_DEFINE(settings_service, 70, TEST_SERVICE_QUEUE_PRIORITY,
+		      TEST_SERVICE_QUEUE_STACK_SIZE, false, NULL, TEST_SERVICE_JOB_TIME_LIMIT_MS);
 
 MODULE_RUNTIME_DECLARE(application);
 
@@ -102,6 +109,13 @@ static size_t startup_state_count;
 
 /** Calls of application_platform_take_update_report() by the real start-up sequence. */
 static unsigned int startup_update_report_calls;
+
+/** Calls of application_platform_fault_parameters_set() by the real start-up sequence. */
+static unsigned int startup_fault_parameter_calls;
+
+/** Faults before quarantine and stable-boot time given by the real start-up sequence. */
+static uint32_t startup_quarantine_faults;
+static uint32_t startup_stable_boot_time_s;
 
 /**
  * @brief Record each application state. Runs in the publisher context: the application queue.
@@ -362,10 +376,57 @@ static void test_publish_services(bool healthy, bool quiesced)
 		.quiesced = quiesced,
 	};
 	const struct nfc_state_message nfc = {.healthy = healthy, .quiesced = quiesced};
+	const struct settings_state_message settings = {
+		.healthy = healthy,
+		.storage = SETTINGS_SERVICE_STORAGE_LOADED,
+		.quiesced = quiesced,
+	};
 
 	zassert_ok(zbus_chan_pub(&crypto_state_channel, &crypto, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&ble_transport_state_channel, &ble, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&nfc_state_channel, &nfc, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&settings_state_channel, &settings, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the state of the settings service and wait until the application handled it.
+ *
+ * @param healthy        Health of the service.
+ * @param quiesced       The service is quiesced.
+ * @param self_test_done In Init, the self-test of the service has run: its result is the health.
+ */
+static void test_publish_settings_state(bool healthy, bool quiesced, bool self_test_done)
+{
+	const struct settings_state_message message = {
+		.healthy = healthy,
+		.storage = SETTINGS_SERVICE_STORAGE_LOADED,
+		.quiesced = quiesced,
+		.self_test_done = self_test_done,
+	};
+
+	zassert_ok(zbus_chan_pub(&settings_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Change the value in use of a parameter, publish the change and wait until the
+ * application handled it, as the settings service does.
+ *
+ * @param parameter Parameter.
+ * @param value New value.
+ */
+static void test_change_parameter(enum settings_service_parameter parameter, uint32_t value)
+{
+	struct settings_service_values values;
+	const struct parameter_change_message message = {.parameter = parameter};
+
+	settings_service_values_read(&values);
+	values.values[parameter] = value;
+	values.stored |= BIT(parameter);
+	settings_service_values_apply(&values);
+
+	zassert_ok(zbus_chan_pub(&parameter_change_channel, &message, TEST_PUBLISH_TIMEOUT));
 	test_application_drain();
 }
 
@@ -459,7 +520,17 @@ static void test_reset_platform_fakes(void)
 	RESET_FAKE(application_platform_prepare_power_off);
 	RESET_FAKE(application_platform_power_off);
 	RESET_FAKE(application_platform_quiesce_failed);
+	RESET_FAKE(application_platform_fault_parameters_set);
 	application_platform_image_is_confirmed_fake.return_val = true;
+}
+
+/** @brief Give every parameter its default back in use. */
+static void test_reset_parameters(void)
+{
+	struct settings_service_values defaults;
+
+	settings_service_values_set_defaults(&defaults);
+	settings_service_values_apply(&defaults);
 }
 
 /**
@@ -696,6 +767,9 @@ static void *application_setup(void)
 	test_application_drain();
 
 	startup_update_report_calls = application_platform_take_update_report_fake.call_count;
+	startup_fault_parameter_calls = application_platform_fault_parameters_set_fake.call_count;
+	startup_quarantine_faults = application_platform_fault_parameters_set_fake.arg0_val;
+	startup_stable_boot_time_s = application_platform_fault_parameters_set_fake.arg1_val;
 	startup_state_count = MIN(recorded_state_count, ARRAY_SIZE(startup_states));
 	memcpy(startup_states, recorded_states, startup_state_count * sizeof(startup_states[0]));
 
@@ -703,7 +777,7 @@ static void *application_setup(void)
 }
 
 /**
- * @brief Before each test: healthy platform fakes and no recorded state.
+ * @brief Before each test: healthy platform fakes, no recorded state and the default parameters.
  *
  * @param fixture Unused.
  */
@@ -711,6 +785,7 @@ static void application_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 	test_reset_platform_fakes();
+	test_reset_parameters();
 }
 
 ZTEST_SUITE(application, NULL, application_setup, application_before, NULL, NULL);
@@ -752,12 +827,16 @@ ZTEST(application, test_image_in_test_mode_is_confirmed_when_the_self_tests_pass
 	startup.image_confirmed = false;
 	test_restart(&startup);
 
-	/* Init waits for the self-test of the crypto service. */
+	/* Init waits for the self-tests of the crypto and settings services. */
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_INIT, APPLICATION_RUN_SUBSTATE_NONE);
 	zassert_true(test_last_state()->image_in_test_mode);
 	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
 
 	test_publish_crypto_self_test(true);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_INIT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
+
+	test_publish_settings_state(true, false, true);
 
 	zassert_equal(application_platform_image_confirm_fake.call_count, 1);
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
@@ -773,6 +852,7 @@ ZTEST(application, test_image_in_test_mode_failing_the_self_test_of_crypto_is_re
 	startup.image_confirmed = false;
 	test_restart(&startup);
 	test_publish_crypto_self_test(false);
+	test_publish_settings_state(true, false, true);
 
 	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_REVERT, APPLICATION_RUN_SUBSTATE_NONE);
@@ -816,6 +896,7 @@ ZTEST(application, test_image_in_test_mode_runs_when_its_confirmation_fails)
 	startup.image_confirmed = false;
 	test_restart(&startup);
 	test_publish_crypto_self_test(true);
+	test_publish_settings_state(true, false, true);
 
 	zassert_equal(application_platform_image_confirm_fake.call_count, 1);
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
@@ -1828,4 +1909,163 @@ ZTEST(application, test_upload_window_request_during_the_user_presence_is_busy)
 	test_assert_outcome(1, APPLICATION_EVENT_TYPE_CONFIRMATION_TIMED_OUT,
 			    APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
 			    APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+}
+
+/** @verifies FW-06, FW-12 */
+ZTEST(application, test_startup_gives_the_fault_records_the_stored_k_and_t)
+{
+	zassert_equal(startup_fault_parameter_calls, 1U);
+	zassert_equal(startup_quarantine_faults,
+		      CONFIG_TESSERA_SETTINGS_SERVICE_FAULTS_BEFORE_QUARANTINE);
+	zassert_equal(startup_stable_boot_time_s,
+		      CONFIG_TESSERA_SETTINGS_SERVICE_STABLE_BOOT_TIME_S);
+}
+
+/** @verifies FW-06, FW-12 */
+ZTEST(application, test_change_of_k_or_t_goes_to_the_fault_records)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+
+	test_change_parameter(SETTINGS_SERVICE_PARAMETER_FAULTS_BEFORE_QUARANTINE, 5U);
+	zassert_equal(application_platform_fault_parameters_set_fake.call_count, 1);
+	zassert_equal(application_platform_fault_parameters_set_fake.arg0_val, 5U);
+	zassert_equal(application_platform_fault_parameters_set_fake.arg1_val,
+		      CONFIG_TESSERA_SETTINGS_SERVICE_STABLE_BOOT_TIME_S);
+
+	test_change_parameter(SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME, 120U);
+	zassert_equal(application_platform_fault_parameters_set_fake.call_count, 2);
+	zassert_equal(application_platform_fault_parameters_set_fake.arg0_val, 5U);
+	zassert_equal(application_platform_fault_parameters_set_fake.arg1_val, 120U);
+
+	/* The other parameters do not concern the fault records. */
+	test_change_parameter(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT, 1000U);
+	zassert_equal(application_platform_fault_parameters_set_fake.call_count, 2);
+}
+
+ZTEST(application, test_ranges_of_k_and_t_are_the_ones_of_the_fault_records)
+{
+	const struct settings_service_parameter_information *faults =
+		settings_service_parameter_information(
+			SETTINGS_SERVICE_PARAMETER_FAULTS_BEFORE_QUARANTINE);
+	const struct settings_service_parameter_information *time =
+		settings_service_parameter_information(SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME);
+
+	zassert_equal(faults->minimum, FAULT_QUARANTINE_FAULTS_MINIMUM);
+	zassert_equal(faults->maximum, FAULT_QUARANTINE_FAULTS_MAXIMUM);
+	zassert_equal(time->minimum, FAULT_STABLE_BOOT_TIME_MINIMUM_S);
+	zassert_equal(time->maximum, FAULT_STABLE_BOOT_TIME_MAXIMUM_S);
+}
+
+/** @verifies FW-10, FW-12 */
+ZTEST(application, test_new_inactivity_timeout_restarts_the_timer)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_sleep(TEST_BEFORE_INACTIVITY_TIMEOUT);
+
+	/* Three times the timeout of prj.conf, from the change. */
+	test_change_parameter(SETTINGS_SERVICE_PARAMETER_INACTIVITY_TIMEOUT,
+			      CONFIG_TESSERA_SETTINGS_SERVICE_INACTIVITY_TIMEOUT_S * 3U);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+	test_assert_state_published(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF);
+}
+
+/** @verifies FW-12 */
+ZTEST(application, test_inactivity_timeout_of_zero_disables_deep_sleep)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_change_parameter(SETTINGS_SERVICE_PARAMETER_INACTIVITY_TIMEOUT, 0U);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+	test_sleep(TEST_AFTER_INACTIVITY_TIMEOUT);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_equal(recorded_state_count, 2, "deep sleep despite the disabled timeout");
+}
+
+/** @verifies FW-12 */
+ZTEST(application, test_quiesce_timeout_comes_from_the_settings)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_change_parameter(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT,
+			      CONFIG_TESSERA_SETTINGS_SERVICE_QUIESCE_TIMEOUT_MS * 3U);
+	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
+
+	test_sleep(TEST_AFTER_QUIESCE_TIMEOUT);
+	zassert_equal(application_platform_reboot_fake.call_count, 0, "the default timeout used");
+
+	test_sleep(TEST_AFTER_QUIESCE_TIMEOUT);
+	test_sleep(TEST_AFTER_QUIESCE_TIMEOUT);
+	zassert_equal(application_platform_reboot_fake.call_count, 1);
+}
+
+ZTEST(application, test_reboot_waits_for_the_settings_to_quiesce)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+	const struct crypto_state_message crypto = {.healthy = true, .quiesced = true};
+	const struct ble_transport_state_message ble = {
+		.state = BLE_TRANSPORT_STATE_OFF,
+		.healthy = true,
+		.quiesced = true,
+	};
+	const struct nfc_state_message nfc = {.healthy = true, .quiesced = true};
+
+	test_restart(&startup);
+	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
+	zassert_ok(zbus_chan_pub(&crypto_state_channel, &crypto, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&ble_transport_state_channel, &ble, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&nfc_state_channel, &nfc, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+	zassert_equal(application_platform_reboot_fake.call_count, 0, "settings not quiesced");
+
+	test_publish_settings_state(true, true, false);
+	zassert_equal(application_platform_reboot_fake.call_count, 1);
+}
+
+/** @verifies FW-13 */
+ZTEST(application, test_image_in_test_mode_failing_the_self_test_of_settings_is_reverted)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.image_confirmed = false;
+	test_restart(&startup);
+	test_publish_crypto_self_test(true);
+	test_publish_settings_state(false, false, true);
+
+	zassert_equal(application_platform_image_confirm_fake.call_count, 0);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_REVERT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_SETTINGS);
+}
+
+ZTEST(application, test_fault_of_the_settings_runs_degraded_with_the_lowest_priority)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_settings_state(false, false, false);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_SETTINGS);
+
+	/* A fault of any other module shows its own code. */
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_OFF, false);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_BLE);
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_ADVERTISING, true);
+
+	test_publish_settings_state(true, false, false);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
 }
