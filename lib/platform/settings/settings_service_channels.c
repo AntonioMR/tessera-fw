@@ -28,3 +28,14 @@ BUILD_ASSERT(sizeof(struct parameter_change_message) <=
 ZBUS_CHAN_DEFINE(parameter_change_channel, struct parameter_change_message, NULL, NULL,
 		 ZBUS_OBSERVERS_EMPTY,
 		 ZBUS_MSG_INIT(.parameter = SETTINGS_SERVICE_PARAMETER_FAULTS_BEFORE_QUARANTINE));
+
+BUILD_ASSERT(sizeof(struct settings_state_message) <=
+		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
+	     "settings_state_message larger than a zbus message buffer");
+
+/** State of the settings service. Published by the settings service only. */
+/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
+ZBUS_CHAN_DEFINE(settings_state_channel, struct settings_state_message, NULL, NULL,
+		 ZBUS_OBSERVERS_EMPTY,
+		 ZBUS_MSG_INIT(.healthy = true, .storage = SETTINGS_SERVICE_STORAGE_EMPTY,
+			       .writes_pending = false, .self_test_done = false));

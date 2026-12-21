@@ -1,0 +1,40 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# The settings service on NVS, on the flash simulator of native_sim. Each scenario starts the
+# service on another content of the storage.
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - integration
+    - settings
+
+tests:
+  # Empty storage, the application enters Run once the service has started.
+  tessera.platform.settings.integration: {}
+  # Empty storage, the application stays in Init: an image in test mode.
+  tessera.platform.settings.integration.test_mode:
+    extra_configs:
+      - CONFIG_SETTINGS_TEST_APPLICATION_RUNS=n
+  # Values of this firmware, values that cannot be used and keys of another firmware.
+  tessera.platform.settings.integration.stored_values:
+    extra_configs:
+      - CONFIG_SETTINGS_TEST_STORAGE_STORED_VALUES=y
+  # A storage whose content is lost: the image in test mode fails its self-test.
+  tessera.platform.settings.integration.unreadable:
+    extra_configs:
+      - CONFIG_SETTINGS_TEST_STORAGE_UNREADABLE=y
+      - CONFIG_SETTINGS_TEST_APPLICATION_RUNS=n
+  # Values of an earlier schema.
+  tessera.platform.settings.integration.older_schema:
+    extra_configs:
+      - CONFIG_SETTINGS_TEST_STORAGE_OLDER_SCHEMA=y
+  # Values of a later firmware, after a rollback.
+  tessera.platform.settings.integration.newer_schema:
+    extra_configs:
+      - CONFIG_SETTINGS_TEST_STORAGE_NEWER_SCHEMA=y

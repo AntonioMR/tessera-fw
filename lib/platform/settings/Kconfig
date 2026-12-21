@@ -11,4 +11,119 @@ config TESSERA_SETTINGS_SERVICE
 	select TESSERA_MODULE_RUNTIME
 	help
 	  Persistent storage and runtime parameters. Defines the zbus
-	  channels of the module; it runs on the module runtime.
+	  channels and the runtime parameters of the service; the module
+	  (TESSERA_SETTINGS_SERVICE_MODULE) keeps them in the settings
+	  storage.
+
+if TESSERA_SETTINGS_SERVICE
+
+config TESSERA_SETTINGS_SERVICE_FAULTS_BEFORE_QUARANTINE
+	int "Default faults before quarantine (K)"
+	default TESSERA_FAULT_QUARANTINE_FAULTS if TESSERA_FAULT
+	default 3
+	range 2 10
+	help
+	  Default of the runtime parameter faults_before_quarantine: the
+	  number of fatal faults of a module, in consecutive unstable
+	  boots, before the application quarantines it. The default of the
+	  fault service, by default.
+
+config TESSERA_SETTINGS_SERVICE_STABLE_BOOT_TIME_S
+	int "Default stable-boot time (T), in seconds"
+	default TESSERA_FAULT_STABLE_BOOT_TIME_S if TESSERA_FAULT
+	default 60
+	range 10 600
+	help
+	  Default of the runtime parameter stable_boot_time_s: the time
+	  the application stays in Run without a fault before the fault
+	  counters are cleared. The default of the fault service, by
+	  default.
+
+config TESSERA_SETTINGS_SERVICE_INACTIVITY_TIMEOUT_S
+	int "Default inactivity before deep sleep, in seconds"
+	default 900
+	range 0 86400
+	help
+	  Default of the runtime parameter inactivity_timeout_s: the time
+	  without activity on battery before the device enters System OFF.
+	  0 disables the timeout.
+
+config TESSERA_SETTINGS_SERVICE_QUIESCE_TIMEOUT_MS
+	int "Default quiesce timeout, in milliseconds"
+	default 2000
+	range 500 10000
+	help
+	  Default of the runtime parameter quiesce_timeout_ms: the time the
+	  application waits for the services to quiesce before a reboot or
+	  System OFF. On timeout a reboot proceeds and System OFF is
+	  aborted.
+
+config TESSERA_SETTINGS_SERVICE_MODULE
+	bool "Settings service module"
+	default y
+	select FLASH
+	select FLASH_MAP
+	select NVS
+	select NVS_DATA_CRC
+	select SETTINGS
+	help
+	  Work queue of the settings service. It keeps the runtime
+	  parameters in the settings storage of Zephyr, on NVS in the
+	  storage partition of the devicetree, with a CRC on each value.
+	  Without it only the zbus channels and the parameters are built,
+	  and the parameters keep their defaults.
+
+if TESSERA_SETTINGS_SERVICE_MODULE
+
+config TESSERA_SETTINGS_SERVICE_QUEUE_PRIORITY
+	int "Priority of the settings service queue"
+	default 7
+	help
+	  Priority of the work queue of the settings service. Below the
+	  application and the transports: the parameters change seldom and
+	  the writes are deferred.
+
+config TESSERA_SETTINGS_SERVICE_QUEUE_STACK_SIZE
+	int "Stack size of the settings service queue"
+	default 1536
+	help
+	  Stack size of the work queue of the settings service, in bytes.
+
+config TESSERA_SETTINGS_SERVICE_JOB_TIME_LIMIT_MS
+	int "Job time limit of the settings queue"
+	default 500
+	range 10 60000
+	help
+	  Default longest time a work item of the settings queue may run
+	  before the supervisor resets the device, in milliseconds: the
+	  init function, the zbus listener and the requests that do not
+	  write the storage.
+
+config TESSERA_SETTINGS_SERVICE_STORAGE_TIME_LIMIT_MS
+	int "Job time limit of a write or an erase of the storage"
+	default 3000
+	range 100 60000
+	help
+	  Longest time a work item that writes or erases the settings
+	  storage may run, in milliseconds. A write may run the garbage
+	  collector of NVS, which erases a page; an erase or a recovery
+	  erases every page of the partition (85 ms each at most on the
+	  nRF52840).
+
+config TESSERA_SETTINGS_SERVICE_WRITE_DELAY_MS
+	int "Delay of the writes after a change, in milliseconds"
+	default 1000
+	range 0 60000
+	help
+	  A change of a parameter is written to the storage this long
+	  after it, so that a burst of changes makes one write. A flush,
+	  and every reboot or System OFF of the application, writes the
+	  pending changes at once.
+
+module = TESSERA_SETTINGS_SERVICE
+module-str = Settings service
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_SETTINGS_SERVICE_MODULE
+
+endif # TESSERA_SETTINGS_SERVICE

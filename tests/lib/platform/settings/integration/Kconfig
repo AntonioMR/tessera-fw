@@ -1,0 +1,50 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Kconfig of the integration tests of the settings service: the content of the storage when the
+# service starts, and the application state, and Zephyr.
+
+choice SETTINGS_TEST_STORAGE
+	prompt "Content of the settings storage when the service starts"
+	default SETTINGS_TEST_STORAGE_EMPTY
+
+config SETTINGS_TEST_STORAGE_EMPTY
+	bool "Empty storage"
+	help
+	  A new storage: no value, no schema.
+
+config SETTINGS_TEST_STORAGE_STORED_VALUES
+	bool "Values of this firmware and keys of another firmware"
+	help
+	  The schema of this firmware, two valid values, a value out of
+	  its range, a value of another size, and keys that this firmware
+	  does not know: a parameter of a later firmware, another subtree
+	  of the service and a key of another user.
+
+config SETTINGS_TEST_STORAGE_UNREADABLE
+	bool "Unreadable storage"
+	help
+	  Every byte of the partition is 0: the storage does not mount.
+
+config SETTINGS_TEST_STORAGE_OLDER_SCHEMA
+	bool "Values of an earlier schema"
+	help
+	  Schema 0 and a value.
+
+config SETTINGS_TEST_STORAGE_NEWER_SCHEMA
+	bool "Values of a later firmware"
+	help
+	  A later schema, a value and a parameter of the later firmware.
+
+endchoice
+
+config SETTINGS_TEST_APPLICATION_RUNS
+	bool "The application enters Run once the service has started"
+	default y
+	help
+	  The suite publishes the Run state after the start of the
+	  service: the storage may be written. Without it the application
+	  stays in Init, as with an image in test mode.
+
+source "Kconfig.zephyr"

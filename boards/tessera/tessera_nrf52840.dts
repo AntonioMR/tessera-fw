@@ -24,6 +24,8 @@
 		zephyr,boot-mode = &boot_mode0;
 		/* System entropy: RNG peripheral, which Renode models (it has no CryptoCell) */
 		zephyr,entropy = &rng;
+		/* Settings storage: NVS on the storage partition of the flash layout */
+		zephyr,settings-partition = &storage_partition;
 	};
 
 	/* LEDs are driven through N-MOSFETs (Q3, Q2) with 510k gate pull-downs */

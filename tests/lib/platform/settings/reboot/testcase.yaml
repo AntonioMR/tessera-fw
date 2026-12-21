@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# The values of the settings service survive a reboot of native_sim: the process starts again on
+# the same flash file.
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - integration
+    - settings
+  harness: console
+
+tests:
+  tessera.platform.settings.reboot:
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "Settings written: rebooting"
+        - "Settings after the reboot: faults_before_quarantine 7, inactivity_timeout_s 1234"
