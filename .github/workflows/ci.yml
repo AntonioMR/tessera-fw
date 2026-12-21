@@ -36,9 +36,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# ccache keeps its files in the workspace, where actions/cache can save them.
+# ccache keeps its files in the workspace, where actions/cache can save them. The checkout has no
+# branch: the version information and the names of the images take the branch of the pull request,
+# or of the push (scripts/firmware_version.py, docs/versioning.md).
 env:
   CCACHE_MAXSIZE: 400M
+  TESSERA_BRANCH: ${{ github.head_ref || github.ref_name }}
 
 jobs:
   commit-checks:
@@ -149,9 +152,12 @@ jobs:
         shell: bash
 
     steps:
+      # The head of the pull request, not the merge commit GitHub creates: the images carry a
+      # commit of the branch.
       - uses: actions/checkout@v4
         with:
           path: firmware
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Restore west modules
         uses: actions/cache@v4
@@ -191,9 +197,12 @@ jobs:
         shell: bash
 
     steps:
+      # The head of the pull request, not the merge commit GitHub creates: the images carry a
+      # commit of the branch.
       - uses: actions/checkout@v4
         with:
           path: firmware
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Restore west modules
         uses: actions/cache@v4
@@ -251,17 +260,14 @@ jobs:
           name: firmware-images-development-keys
           path: |
             firmware/build/static-checks/licenses/
-            firmware/build/static-checks/tessera*/merged_tessera_nrf52840.hex
+            firmware/build/static-checks/tessera*/images/
             firmware/build/static-checks/tessera*/app/zephyr/zephyr.elf
-            firmware/build/static-checks/tessera*/app/zephyr/zephyr.signed.bin
             firmware/build/static-checks/tessera*/app/zephyr/zephyr.signed.hex
             firmware/build/static-checks/tessera*/mcuboot/zephyr/zephyr.elf
             firmware/build/static-checks/tessera*/mcuboot_s1_variant/zephyr/zephyr.elf
             firmware/build/static-checks/tessera*/b0/zephyr/zephyr.elf
             firmware/build/static-checks/tessera*/b0/zephyr/zephyr.hex
             firmware/build/static-checks/tessera*/signed_by_*
-            firmware/build/static-checks/tessera*/app_provision.hex
-            firmware/build/static-checks/tessera*/dfu_*.zip
 
       - name: Upload footprint report
         uses: actions/upload-artifact@v4
@@ -287,9 +293,12 @@ jobs:
         shell: bash
 
     steps:
+      # The head of the pull request, not the merge commit GitHub creates: the images carry a
+      # commit of the branch.
       - uses: actions/checkout@v4
         with:
           path: firmware
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Restore west modules
         uses: actions/cache@v4
@@ -376,9 +385,12 @@ jobs:
         shell: bash
 
     steps:
+      # The head of the pull request, not the merge commit GitHub creates: the images carry a
+      # commit of the branch.
       - uses: actions/checkout@v4
         with:
           path: firmware
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Restore west modules
         uses: actions/cache@v4

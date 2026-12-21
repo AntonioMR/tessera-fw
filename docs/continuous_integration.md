@@ -26,6 +26,9 @@ The image of the development container is built by its own workflow, `container.
   `zephyr/patches.yml`, as in a local workspace. The cached modules may hold the patches of an
   earlier run: `west patch clean` reverts them first. `documentation` and `traceability` need this
   repository only.
+- **The commit of the branch.** The jobs that build check out the head of a pull request, not the
+  merge commit that GitHub creates, and set `TESSERA_BRANCH` to its branch (or to the branch of
+  the push): the images carry a commit and a branch that exist ([versioning.md](versioning.md)).
 - **CI only checks.** No job commits, formats or fixes anything.
 - **One result.** `ci-result` fails when any job fails or is cancelled. It is the check to
   require for merging (§5).
@@ -119,7 +122,7 @@ The absolute targets of each layer (`summarize --enforce-targets`) are not enfor
 
 | Artefact | Job | Contents |
 |----------|-----|----------|
-| `firmware-images-development-keys` | `builds` | For the debug (`tessera/`) and release (`tessera-release/`) builds: the merged hex file of all images (`merged_tessera_nrf52840.hex`), the ELF files of every image, the signed application, MCUboot signed for b0 (`signed_by_*`), b0, the provisioning data and the DFU packages; `licenses/`, the licenses and notices of the code in the images (README.md, License) |
+| `firmware-images-development-keys` | `builds` | For the debug (`tessera/`) and release (`tessera-release/`) builds: `images/`, the images under their names ([versioning.md](versioning.md) §6: the merged image of the device, the application and MCUboot update images, the DFU packages and the provisioning data), the ELF files of every image, the signed application in Intel HEX, MCUboot signed for b0 (`signed_by_*`) and b0; `licenses/`, the licenses and notices of the code in the images (README.md, License) |
 | `footprint-report` | `builds` | `footprint.md` and `.json`, ROM and RAM reports of the application (`<build>-app-rom.json`, `-ram.json`, `-rom-ram.txt`) |
 | `api-documentation` | `documentation`, also on failure | HTML API documentation (`html/index.html`) and the Doxygen warnings (`warnings.log`) |
 | `github-pages` | `pages-site` | The `html/` folder of `api-documentation`, as deployed on GitHub Pages by `pages` |
