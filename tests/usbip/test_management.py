@@ -16,6 +16,7 @@ the device as soon as smpmgr has its response (fixture management_reset), and ru
 reboots_device).
 """
 
+import re
 import time
 
 import pytest
@@ -27,6 +28,10 @@ STATE_INIT_TO_ERROR = r"State: Init -> Error"
 BOOTLOADER_IGNORED_ON_BATTERY = r"Bootloader request ignored on battery"
 # Logged by the USB transport.
 VCARD_WRITTEN = r"vCard written on the management interface"
+INACTIVITY_SET = r"Parameter inactivity_timeout_s set to 600 on the management interface"
+# A line of `tessera parameter list`: the name of the parameter, then its value and origin. smpmgr
+# prints its connection lines on the same output.
+PARAMETER_LINE = r"^([a-z_]+): \d+ \("
 LOG_TIMEOUT = 10.0  # seconds
 # The reboot comes CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_REQUEST_DELAY_MS after the response.
 REBOOT_TIMEOUT = 20.0
@@ -160,6 +165,61 @@ def test_stacks_are_measured_once_the_boot_is_stable(management):
     assert "supervisor:" in result.stdout
 
 
+@pytest.fixture
+def parameter_defaults(management):
+    """Every parameter gets its default back after the test, for the tests that follow."""
+    yield
+    assert_success(management("tessera", "parameter", "reset", "--yes"))
+
+
+@pytest.mark.verifies("FW-12")
+def test_parameters_are_listed_over_usb(management):
+    """The list gives every runtime parameter, in the order of the firmware, at its default."""
+    result = management("tessera", "parameter", "list")
+    assert_success(result)
+
+    names = re.findall(PARAMETER_LINE, result.stdout, re.MULTILINE)
+    assert names == [
+        "faults_before_quarantine",
+        "stable_boot_time_s",
+        "inactivity_timeout_s",
+        "quiesce_timeout_ms",
+    ]
+    assert "faults_before_quarantine: 3 (default), default 3, range 2 to 10" in result.stdout
+
+
+@pytest.mark.verifies("FW-12")
+def test_parameter_set_over_usb_reaches_the_settings(management, dut, parameter_defaults):
+    """A value set over USB is in use and stored, and a reset gives the default back."""
+    result = management("tessera", "parameter", "set", "inactivity_timeout_s", "600")
+    assert_success(result)
+    dut.readlines_until(regex=INACTIVITY_SET, timeout=LOG_TIMEOUT)
+
+    result = management("tessera", "parameter", "list")
+    assert_success(result)
+    assert "inactivity_timeout_s: 600 (set on the badge)" in result.stdout
+
+    assert_success(management("tessera", "parameter", "reset", "inactivity_timeout_s"))
+    result = management("tessera", "parameter", "list")
+    assert "inactivity_timeout_s: 900 (default)" in result.stdout
+
+
+@pytest.mark.verifies("FW-12")
+def test_parameter_out_of_range_is_refused_with_the_range(management):
+    """A value outside the range is refused, and the badge tells the range."""
+    result = management("tessera", "parameter", "set", "faults_before_quarantine", "11")
+
+    assert result.returncode == 1
+    assert "OUT_OF_RANGE: the range is 2 to 10" in result.stderr
+
+
+def test_unknown_parameter_is_refused(management):
+    result = management("tessera", "parameter", "set", "faults_before", "3")
+
+    assert result.returncode == 1
+    assert "NO_SUCH_PARAMETER" in result.stderr
+
+
 @pytest.mark.reboots_device
 def test_reset_reboots_the_application(management_reset, dut):
     """The reset is answered, then the application reboots through its Reboot state."""
@@ -207,6 +267,20 @@ def test_error_state_gives_the_fault_report(management):
     result = management("tessera", "fault", "report")
     assert_success(result)
     assert "Reset reason:" in result.stdout
+
+
+@pytest.mark.error_state
+@pytest.mark.verifies("FW-12", "FW-23")
+def test_error_state_lists_the_parameters_and_refuses_changes(management):
+    """In the Error state the parameters are listed, and a change is refused: the badge writes its
+    settings in Run only."""
+    result = management("tessera", "parameter", "list")
+    assert_success(result)
+    assert "faults_before_quarantine: " in result.stdout
+
+    result = management("tessera", "parameter", "set", "quiesce_timeout_ms", "3000")
+    assert result.returncode == 1
+    assert "EBADSTATE" in result.stderr
 
 
 @pytest.mark.error_state

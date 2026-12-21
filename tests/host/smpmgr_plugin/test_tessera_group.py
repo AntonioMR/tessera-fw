@@ -68,6 +68,7 @@ def test_error_codes_match_the_firmware(tessera_group):
     assert [error.value for error in tessera_group.FaultGroupError] == [0]
     assert [kind.value for kind in tessera_group.FaultKind] == list(range(6))
     assert [error.value for error in tessera_group.VersionGroupError] == [0]
+    assert [error.value for error in tessera_group.ParameterGroupError] == list(range(6))
 
 
 def test_plugin_is_an_smpmgr_command_group(tessera_group):
@@ -533,3 +534,99 @@ def test_version_command_is_in_the_plugin(tessera_group):
     names = {command.name for command in tessera_group.app.registered_commands}
 
     assert "version" in names
+
+
+PARAMETERS = [
+    {
+        "name": "faults_before_quarantine",
+        "value": 3,
+        "default": 3,
+        "minimum": 2,
+        "maximum": 10,
+        "stored": False,
+    },
+    {
+        "name": "stable_boot_time_s",
+        "value": 120,
+        "default": 60,
+        "minimum": 10,
+        "maximum": 600,
+        "stored": True,
+    },
+]
+
+
+@pytest.mark.verifies("FW-12")
+def test_parameters_is_a_read_of_the_parameter_group(tessera_group):
+    request = tessera_group.ParametersRead()
+
+    assert header(request) == (SMP_OPERATION_READ, SMP_VERSION_2, 106, 0)
+    assert payload(request) == {}
+
+
+@pytest.mark.verifies("FW-12")
+def test_parameters_response_gives_value_default_and_range(tessera_group):
+    response = tessera_group.ParametersReadResponse.loads(
+        response_bytes(1, 106, 0, {"parameters": PARAMETERS})
+    )
+
+    assert [parameter.name for parameter in response.parameters] == [
+        "faults_before_quarantine",
+        "stable_boot_time_s",
+    ]
+    assert [tessera_group.describe_parameter(parameter) for parameter in response.parameters] == [
+        "faults_before_quarantine: 3 (default), default 3, range 2 to 10",
+        "stable_boot_time_s: 120 (set on the badge), default 60, range 10 to 600",
+    ]
+
+
+def test_parameter_refuses_any_other_member(tessera_group):
+    parameters = [dict(PARAMETERS[0], unit="s")]
+
+    with pytest.raises(ValueError):
+        tessera_group.ParametersReadResponse.loads(
+            response_bytes(1, 106, 0, {"parameters": parameters})
+        )
+
+
+@pytest.mark.verifies("FW-12")
+def test_parameter_set_carries_the_name_and_the_value(tessera_group):
+    request = tessera_group.ParameterSet(name="stable_boot_time_s", value=120)
+
+    assert header(request) == (SMP_OPERATION_WRITE, SMP_VERSION_2, 106, 1)
+    assert payload(request) == {"name": "stable_boot_time_s", "value": 120}
+
+
+def test_parameter_reset_of_one_parameter_or_of_every_one(tessera_group):
+    one = tessera_group.ParameterReset(name="quiesce_timeout_ms")
+    every = tessera_group.ParameterReset()
+
+    assert header(one) == (SMP_OPERATION_WRITE, SMP_VERSION_2, 106, 2)
+    assert payload(one) == {"name": "quiesce_timeout_ms"}
+    assert header(every) == (SMP_OPERATION_WRITE, SMP_VERSION_2, 106, 2)
+    assert payload(every) == {}
+
+
+@pytest.mark.verifies("FW-12")
+def test_value_out_of_range_is_described_with_the_range(tessera_group):
+    body = {"err": {"group": 106, "rc": 3}, "minimum": 2, "maximum": 10}
+
+    response = tessera_group.ParameterErrorV2.loads(response_bytes(3, 106, 1, body))
+
+    assert tessera_group.describe_error(response) == (
+        "group 106 error OUT_OF_RANGE: the range is 2 to 10"
+    )
+
+
+def test_unknown_parameter_is_described(tessera_group):
+    body = {"err": {"group": 106, "rc": 2}}
+
+    response = tessera_group.ParameterErrorV2.loads(response_bytes(3, 106, 1, body))
+
+    assert tessera_group.describe_error(response) == "group 106 error NO_SUCH_PARAMETER"
+
+
+def test_parameter_commands_are_in_the_plugin(tessera_group):
+    names = {command.name for command in tessera_group.parameter_app.registered_commands}
+
+    assert names == {"list", "set", "reset"}

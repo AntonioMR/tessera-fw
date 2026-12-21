@@ -22,6 +22,10 @@ Groups and commands of the badge (SMP, the protocol of MCUmgr):
   answer in every state, Error included.
 - version, group 105: the version information (command 0, read) of the application, the hardware
   revision and the bootloader, with the slot of MCUboot that runs. In every state, Error included.
+- parameter, group 106: the runtime parameters of the settings service: parameters (command 0,
+  read), in every state; set (1, write) and reset (2, write), in Run only. A parameter is named by
+  its name, which never changes; the list keeps the order of the firmware, where a new parameter
+  comes last.
 
 The badge receives messages of up to 640 bytes, enough for a whole vCard. Without --line-length
 or --line-buffers, smpmgr sends at most two lines of 128 bytes, about 170 bytes of message, so
@@ -84,6 +88,10 @@ VERSION_FLAG_NO_COMMIT = 0x0004
 # Slot of the bootloader when no slot runs one, and the names of the slots.
 VERSION_NO_SLOT = 255
 BOOTLOADER_SLOT_NAMES = ("S0", "S1")
+PARAMETER_GROUP = 106
+PARAMETERS_COMMAND = 0
+PARAMETER_SET_COMMAND = 1
+PARAMETER_RESET_COMMAND = 2
 VCARD_SIZE_MAX = 483
 """Largest vCard that the NFC tag holds, in bytes."""
 LINE_BUFFERS = 6
@@ -254,6 +262,22 @@ class VersionGroupError(IntEnum):
 
 
 @unique
+class ParameterGroupError(IntEnum):
+    """Errors of the parameter group."""
+
+    OK = 0
+    UNKNOWN = 1
+    NO_SUCH_PARAMETER = 2
+    """No parameter has this name: see the names with `tessera parameter list`."""
+    OUT_OF_RANGE = 3
+    """The value is outside the range of the parameter."""
+    BUSY = 4
+    """The settings service did not answer in time; the change may still apply."""
+    UNAVAILABLE = 5
+    """The settings service does not run."""
+
+
+@unique
 class FaultKind(IntEnum):
     """Kind of a fault (enum fault_kind of include/tessera/fault.h)."""
 
@@ -395,6 +419,23 @@ class VersionErrorV2(group_error_v2(VersionGroupError)):
     """Error of the version group, SMP version 2."""
 
     _GROUP_ID = VERSION_GROUP
+
+
+class ParameterErrorV1(smperror.ErrorV1):
+    """Error of the parameter group, SMP version 1: the generic MCUmgr error."""
+
+    _GROUP_ID = PARAMETER_GROUP
+
+
+class ParameterErrorV2(group_error_v2(ParameterGroupError)):
+    """Error of the parameter group, with the range of a refused value."""
+
+    _GROUP_ID = PARAMETER_GROUP
+
+    minimum: int | None = None
+    """Smallest valid value: OUT_OF_RANGE."""
+    maximum: int | None = None
+    """Largest valid value: OUT_OF_RANGE."""
 
 
 class BootloaderWriteRequest(smpmessage.WriteRequest):
@@ -776,6 +817,80 @@ FaultReportReadResponse.model_rebuild(
 FaultStacksReadResponse.model_rebuild(_types_namespace={"FaultStack": FaultStack})
 
 
+class Parameter(BaseModel):
+    """A runtime parameter: its value, default and range."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    """Name of the parameter, with the unit of its value."""
+    value: int
+    """Value in use."""
+    default: int
+    """Default of the firmware."""
+    minimum: int
+    """Smallest valid value."""
+    maximum: int
+    """Largest valid value."""
+    stored: bool
+    """A value set on the badge overrides the default."""
+
+
+class ParametersReadRequest(smpmessage.ReadRequest):
+    """List the runtime parameters."""
+
+    _GROUP_ID = PARAMETER_GROUP
+    _COMMAND_ID = PARAMETERS_COMMAND
+
+
+class ParametersReadResponse(smpmessage.ReadResponse):
+    """The runtime parameters, in the order of the firmware."""
+
+    _GROUP_ID = PARAMETER_GROUP
+    _COMMAND_ID = PARAMETERS_COMMAND
+
+    parameters: list[Parameter]
+
+
+# The annotations are strings: pydantic looks Parameter up in sys.modules, where smpmgr does not
+# register its plugins, so it is given here.
+ParametersReadResponse.model_rebuild(_types_namespace={"Parameter": Parameter})
+
+
+class ParameterSetWriteRequest(smpmessage.WriteRequest):
+    """Set a runtime parameter."""
+
+    _GROUP_ID = PARAMETER_GROUP
+    _COMMAND_ID = PARAMETER_SET_COMMAND
+
+    name: str
+    value: int
+
+
+class ParameterSetWriteResponse(smpmessage.WriteResponse):
+    """The parameter has the value."""
+
+    _GROUP_ID = PARAMETER_GROUP
+    _COMMAND_ID = PARAMETER_SET_COMMAND
+
+
+class ParameterResetWriteRequest(smpmessage.WriteRequest):
+    """Give a runtime parameter, or every one, its default back."""
+
+    _GROUP_ID = PARAMETER_GROUP
+    _COMMAND_ID = PARAMETER_RESET_COMMAND
+
+    name: str | None = None
+    """Parameter, or left out of the request for every parameter."""
+
+
+class ParameterResetWriteResponse(smpmessage.WriteResponse):
+    """The parameter, or every one, has its default."""
+
+    _GROUP_ID = PARAMETER_GROUP
+    _COMMAND_ID = PARAMETER_RESET_COMMAND
+
+
 class BootloaderWrite(BootloaderWriteRequest):
     """Bootloader request, with its responses for smpclient."""
 
@@ -888,10 +1003,34 @@ class VersionRead(VersionReadRequest):
     _ErrorV2 = VersionErrorV2
 
 
+class ParametersRead(ParametersReadRequest):
+    """Parameters list, with its responses for smpclient."""
+
+    _Response = ParametersReadResponse
+    _ErrorV1 = ParameterErrorV1
+    _ErrorV2 = ParameterErrorV2
+
+
+class ParameterSet(ParameterSetWriteRequest):
+    """Parameter set, with its responses for smpclient."""
+
+    _Response = ParameterSetWriteResponse
+    _ErrorV1 = ParameterErrorV1
+    _ErrorV2 = ParameterErrorV2
+
+
+class ParameterReset(ParameterResetWriteRequest):
+    """Parameter reset, with its responses for smpclient."""
+
+    _Response = ParameterResetWriteResponse
+    _ErrorV1 = ParameterErrorV1
+    _ErrorV2 = ParameterErrorV2
+
+
 app = typer.Typer(
     name="tessera",
     help="Command groups of the Tessera badge: system (100), vCard (101), password (102), "
-    "token (103), fault (104) and version (105).",
+    "token (103), fault (104), version (105) and parameter (106).",
 )
 upload_window_app = typer.Typer(
     name="upload-window",
@@ -914,6 +1053,11 @@ fault_app = typer.Typer(
     help="The fault report and the stack uses (group 104), in every state, Error included.",
 )
 app.add_typer(fault_app)
+parameter_app = typer.Typer(
+    name="parameter",
+    help="The runtime parameters (group 106): listed in every state, set and reset in Run.",
+)
+app.add_typer(parameter_app)
 
 
 def badge_client(context: typer.Context) -> SMPClient:
@@ -934,6 +1078,10 @@ def describe_error(response: smperror.ErrorV1 | smperror.ErrorV2) -> str:
         pin = getattr(response, "pin", None)
         if pin is not None:
             text += f" for {pin}"
+        minimum = getattr(response, "minimum", None)
+        maximum = getattr(response, "maximum", None)
+        if minimum is not None and maximum is not None:
+            text += f": the range is {minimum} to {maximum}"
         return text
     return f"SMP error {response.rc.name}"
 
@@ -1383,3 +1531,46 @@ def version(context: typer.Context) -> None:
     response = cast(VersionReadResponse, send(context, VersionRead()))
     for line in describe_version(response):
         typer.echo(line)
+
+
+def describe_parameter(parameter: Parameter) -> str:
+    """Text of a parameter: its value, where it comes from, its default and range."""
+    origin = "set on the badge" if parameter.stored else "default"
+    return (
+        f"{parameter.name}: {parameter.value} ({origin}), default {parameter.default}, "
+        f"range {parameter.minimum} to {parameter.maximum}"
+    )
+
+
+@parameter_app.command("list")
+def parameter_list(context: typer.Context) -> None:
+    """List the runtime parameters: value, default and range of each."""
+    response = cast(ParametersReadResponse, send(context, ParametersRead()))
+    for parameter in response.parameters:
+        typer.echo(describe_parameter(parameter))
+
+
+@parameter_app.command("set")
+def parameter_set(
+    context: typer.Context,
+    name: Annotated[str, typer.Argument(help="Name of the parameter, as listed.")],
+    value: Annotated[int, typer.Argument(help="New value, within the range of the parameter.")],
+) -> None:
+    """Set a runtime parameter. The badge keeps it across resets and power losses."""
+    send(context, ParameterSet(name=name, value=value))
+    typer.echo(f"{name} set to {value}")
+
+
+@parameter_app.command("reset")
+def parameter_reset(
+    context: typer.Context,
+    name: Annotated[
+        str | None, typer.Argument(help="Name of the parameter; every parameter without it.")
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for a confirmation.")] = False,
+) -> None:
+    """Give a runtime parameter, or every one, its default back."""
+    if name is None and not yes:
+        typer.confirm("Give every parameter its default back?", abort=True)
+    send(context, ParameterReset(name=name))
+    typer.echo(f"{name} has its default" if name is not None else "Every parameter has its default")
