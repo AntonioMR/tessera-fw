@@ -35,10 +35,15 @@ extern "C" {
  * interface. A reset of the hardware watchdog or a lockup of the CPU, found from the reset reason,
  * counts as a fault that no module caused.
  *
- * A module that causes CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS faults in consecutive unstable boots
- * is quarantined: the application does not start it. A boot is stable once the application has
- * stayed in Run for CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S without a fault: the counters are
- * cleared. The faults that no module caused have a counter of their own.
+ * A module that causes K faults in consecutive unstable boots is quarantined: the application does
+ * not start it. A boot is stable once the application has stayed in Run for T seconds without a
+ * fault: the counters are cleared. The faults that no module caused have a counter of their own.
+ * K and T are runtime parameters, given by fault_quarantine_faults_set() and
+ * fault_stable_boot_time_set(); until then K is the value of the record and T is
+ * CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S. K is kept in the record with the counters it applies
+ * to: a new record starts with CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS, and the quarantine of a
+ * start-up, decided before any module starts, uses the K of the start-ups that counted the
+ * faults.
  *
  * The record survives the soft resets of the firmware and System OFF. A power-on reset clears it.
  * After a watchdog or pin reset the content of the RAM is not guaranteed (nRF52840 product
@@ -56,6 +61,18 @@ extern "C" {
  * and then periodically, it measures the unused space of every stack.
  * @{
  */
+
+/** Smallest number of faults before quarantine (K). */
+#define FAULT_QUARANTINE_FAULTS_MINIMUM 2U
+
+/** Largest number of faults before quarantine (K). */
+#define FAULT_QUARANTINE_FAULTS_MAXIMUM 10U
+
+/** Shortest stable-boot time (T), in seconds. */
+#define FAULT_STABLE_BOOT_TIME_MINIMUM_S 10U
+
+/** Longest stable-boot time (T), in seconds. */
+#define FAULT_STABLE_BOOT_TIME_MAXIMUM_S 600U
 
 /** Module order of a fault that no module caused. */
 #define FAULT_MODULE_UNATTRIBUTABLE UINT32_MAX
@@ -133,6 +150,10 @@ struct fault_status {
 	bool fault_caused_reset;
 	/** Faults that no module caused, in consecutive unstable boots. */
 	uint8_t unattributable_faults;
+	/** Faults before quarantine in force (K), kept in the record. */
+	uint8_t quarantine_faults;
+	/** Stable-boot time in force (T), in seconds. */
+	uint32_t stable_boot_time_s;
 	/** Last fault. Valid when report_valid. */
 	struct fault_report report;
 };
@@ -189,11 +210,35 @@ size_t fault_counters_get(struct fault_counter *counters, size_t size);
 const char *fault_module_name(uint32_t module_order);
 
 /**
+ * @brief Set the number of faults before quarantine (K), kept in the record.
+ *
+ * Applies to the next decision on the quarantine, at the next start-up.
+ *
+ * @param faults K, FAULT_QUARANTINE_FAULTS_MINIMUM to FAULT_QUARANTINE_FAULTS_MAXIMUM.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Out of range: K is unchanged.
+ */
+int fault_quarantine_faults_set(uint32_t faults);
+
+/**
+ * @brief Set the stable-boot time (T).
+ *
+ * Applies to the next check of the stable boot.
+ *
+ * @param seconds T, FAULT_STABLE_BOOT_TIME_MINIMUM_S to FAULT_STABLE_BOOT_TIME_MAXIMUM_S.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Out of range: T is unchanged.
+ */
+int fault_stable_boot_time_set(uint32_t seconds);
+
+/**
  * @brief Get the quarantined modules.
  *
- * @return Mask of the modules that caused CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS faults in
- *         consecutive unstable boots, one bit per module_runtime_index(). An essential module
- *         is never quarantined: its faults count as faults that no module caused.
+ * @return Mask of the modules that caused K faults in consecutive unstable boots, one bit per
+ *         module_runtime_index(). An essential module is never quarantined: its faults count as
+ *         faults that no module caused.
  */
 uint32_t fault_quarantined_modules(void);
 
@@ -202,8 +247,8 @@ uint32_t fault_quarantined_modules(void);
  *
  * The faults of the essential modules count as faults that no module caused.
  *
- * @retval true  CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS faults that no module caused, in
- *               consecutive unstable boots: the application stays in Error.
+ * @retval true  K faults that no module caused, in consecutive unstable boots: the application
+ *               stays in Error.
  * @retval false Fewer.
  */
 bool fault_unattributable_limit_reached(void);
@@ -219,8 +264,8 @@ void fault_run_state_set(bool running);
  * @brief Clear the counters once the boot is stable.
  *
  * Called periodically by the supervisor. The boot is stable once the application has stayed in
- * Run for CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S: the counters of the faults are cleared, once per
- * start-up. The last report is kept.
+ * Run for T seconds: the counters of the faults are cleared, once per start-up. The last report is
+ * kept.
  *
  * @retval true  The counters were cleared by this call.
  * @retval false The boot is not stable yet, or the counters were already cleared.

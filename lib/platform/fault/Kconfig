@@ -43,8 +43,10 @@ config TESSERA_FAULT_QUARANTINE_FAULTS
 	  A module that causes this number of fatal faults in consecutive
 	  unstable boots is quarantined: the application does not start it.
 	  The same number of faults that no module caused keeps the
-	  application in Error. Runtime parameter of the settings service,
-	  of which this is the default.
+	  application in Error. The value of a new record: the runtime
+	  parameter of the settings service changes it
+	  (fault_quarantine_faults_set()), and the record keeps it with the
+	  counters.
 
 config TESSERA_FAULT_STABLE_BOOT_TIME_S
 	int "Stable-boot time (T), in seconds"
@@ -52,8 +54,9 @@ config TESSERA_FAULT_STABLE_BOOT_TIME_S
 	range 10 600
 	help
 	  A boot is stable once the application has stayed in Run for this
-	  time without a fault: the fault counters are cleared. Runtime
-	  parameter of the settings service, of which this is the default.
+	  time without a fault: the fault counters are cleared. The value
+	  until the runtime parameter of the settings service changes it
+	  (fault_stable_boot_time_set()).
 
 config TESSERA_FAULT_INIT_PRIORITY
 	int "Init priority of the fault service"

@@ -43,9 +43,12 @@ LOG_MODULE_REGISTER(fault, CONFIG_TESSERA_FAULT_LOG_LEVEL);
 /** Milliseconds in a second. */
 #define FAULT_SERVICE_MILLISECONDS_PER_SECOND 1000U
 
-/** Time in Run that makes a boot stable, in milliseconds. */
-#define FAULT_SERVICE_STABLE_BOOT_TIME_MS                                                          \
-	((uint32_t)CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S * FAULT_SERVICE_MILLISECONDS_PER_SECOND)
+BUILD_ASSERT((CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS >= FAULT_QUARANTINE_FAULTS_MINIMUM) &&
+		     (CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS <= FAULT_QUARANTINE_FAULTS_MAXIMUM),
+	     "default faults before quarantine outside the range");
+BUILD_ASSERT((CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S >= FAULT_STABLE_BOOT_TIME_MINIMUM_S) &&
+		     (CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S <= FAULT_STABLE_BOOT_TIME_MAXIMUM_S),
+	     "default stable-boot time outside the range");
 
 /** Retained RAM region of the board, which keeps the record across soft resets. */
 #define FAULT_SERVICE_RETAINED_RAM DT_NODELABEL(retained_ram)
@@ -78,6 +81,9 @@ static atomic_t fault_service_flags;
 static uint32_t fault_service_reset_cause;
 /** Entry into Run, a k_uptime_get_32() value. Valid with FAULT_SERVICE_FLAG_IN_RUN. */
 static atomic_t fault_service_run_start_time;
+/** Stable-boot time in force (T), in seconds. */
+static atomic_t fault_service_stable_boot_time_s =
+	ATOMIC_INIT(CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S);
 
 /**
  * @brief Name of a fault kind, for the log.
@@ -294,6 +300,8 @@ void fault_status_get(struct fault_status *status)
 	status->fault_caused_reset =
 		atomic_test_bit(&fault_service_flags, (int)FAULT_SERVICE_FLAG_FAULT_CAUSED_RESET);
 	status->unattributable_faults = fault_service_record.unattributable_faults;
+	status->quarantine_faults = fault_service_record.quarantine_faults;
+	status->stable_boot_time_s = (uint32_t)atomic_get(&fault_service_stable_boot_time_s);
 	status->report = fault_service_record.report;
 	irq_unlock(key);
 }
@@ -325,11 +333,61 @@ size_t fault_counters_get(struct fault_counter *counters, size_t size)
 }
 
 /**
+ * @brief Set the number of faults before quarantine (K), kept in the record.
+ *
+ * Applies to the next decision on the quarantine, at the next start-up.
+ *
+ * @param faults K, FAULT_QUARANTINE_FAULTS_MINIMUM to FAULT_QUARANTINE_FAULTS_MAXIMUM.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Out of range: K is unchanged.
+ */
+int fault_quarantine_faults_set(uint32_t faults)
+{
+	unsigned int key;
+
+	if ((faults < FAULT_QUARANTINE_FAULTS_MINIMUM) ||
+	    (faults > FAULT_QUARANTINE_FAULTS_MAXIMUM)) {
+		return -EINVAL;
+	}
+
+	key = irq_lock();
+	if (fault_service_record.quarantine_faults != faults) {
+		fault_record_set_quarantine_faults(&fault_service_record, (uint8_t)faults);
+	}
+	irq_unlock(key);
+
+	return 0;
+}
+
+/**
+ * @brief Set the stable-boot time (T).
+ *
+ * Applies to the next check of the stable boot.
+ *
+ * @param seconds T, FAULT_STABLE_BOOT_TIME_MINIMUM_S to FAULT_STABLE_BOOT_TIME_MAXIMUM_S.
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Out of range: T is unchanged.
+ */
+int fault_stable_boot_time_set(uint32_t seconds)
+{
+	if ((seconds < FAULT_STABLE_BOOT_TIME_MINIMUM_S) ||
+	    (seconds > FAULT_STABLE_BOOT_TIME_MAXIMUM_S)) {
+		return -EINVAL;
+	}
+
+	(void)atomic_set(&fault_service_stable_boot_time_s, (atomic_val_t)seconds);
+
+	return 0;
+}
+
+/**
  * @brief Get the quarantined modules.
  *
- * @return Mask of the modules that caused CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS faults in
- *         consecutive unstable boots, one bit per module_runtime_index(). An essential module
- *         is never quarantined: its faults count as faults that no module caused.
+ * @return Mask of the modules that caused K faults in consecutive unstable boots, one bit per
+ *         module_runtime_index(). An essential module is never quarantined: its faults count as
+ *         faults that no module caused.
  */
 uint32_t fault_quarantined_modules(void)
 {
@@ -341,7 +399,7 @@ uint32_t fault_quarantined_modules(void)
 			fault_record_module_faults(&fault_service_record, module->order);
 		const size_t index = module_runtime_index(module);
 
-		if (!module->essential && (faults >= CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS) &&
+		if (!module->essential && (faults >= fault_service_record.quarantine_faults) &&
 		    (index < MODULE_RUNTIME_MODULE_COUNT_MAX)) {
 			quarantined |= BIT(index);
 			LOG_WRN("Module %s quarantined: %u faults", module->name, faults);
@@ -356,8 +414,8 @@ uint32_t fault_quarantined_modules(void)
  *
  * The faults of the essential modules count as faults that no module caused.
  *
- * @retval true  CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS faults that no module caused, in
- *               consecutive unstable boots: the application stays in Error.
+ * @retval true  K faults that no module caused, in consecutive unstable boots: the application
+ *               stays in Error.
  * @retval false Fewer.
  */
 bool fault_unattributable_limit_reached(void)
@@ -375,7 +433,7 @@ bool fault_unattributable_limit_reached(void)
 		}
 	}
 
-	return faults >= CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS;
+	return faults >= fault_service_record.quarantine_faults;
 }
 
 /**
@@ -401,8 +459,8 @@ void fault_run_state_set(bool running)
  * @brief Clear the counters once the boot is stable.
  *
  * Called periodically by the supervisor. The boot is stable once the application has stayed in
- * Run for CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S: the counters of the faults are cleared, once per
- * start-up. The last report is kept.
+ * Run for T seconds: the counters of the faults are cleared, once per start-up. The last report is
+ * kept.
  *
  * @retval true  The counters were cleared by this call.
  * @retval false The boot is not stable yet, or the counters were already cleared.
@@ -414,7 +472,9 @@ bool fault_stable_boot_check(void)
 
 	if (!atomic_test_bit(&fault_service_flags, (int)FAULT_SERVICE_FLAG_IN_RUN) ||
 	    atomic_test_bit(&fault_service_flags, (int)FAULT_SERVICE_FLAG_STABLE) ||
-	    ((k_uptime_get_32() - run_start_time) < FAULT_SERVICE_STABLE_BOOT_TIME_MS)) {
+	    ((k_uptime_get_32() - run_start_time) <
+	     ((uint32_t)atomic_get(&fault_service_stable_boot_time_s) *
+	      FAULT_SERVICE_MILLISECONDS_PER_SECOND))) {
 		return false;
 	}
 

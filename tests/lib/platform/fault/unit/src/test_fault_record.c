@@ -342,3 +342,29 @@ ZTEST(fault_record, test_boot_count_stays_at_its_highest_value)
 	zassert_false(test_boot(RESET_SOFTWARE).record_created);
 	zassert_equal(test_record.boot_count, UINT32_MAX);
 }
+
+/** @verifies FW-06 */
+ZTEST(fault_record, test_new_record_has_the_default_faults_before_quarantine)
+{
+	zassert_equal(test_record.quarantine_faults, CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS);
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_record, test_faults_before_quarantine_stay_with_the_counters)
+{
+	const uint8_t faults = CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS + 2U;
+
+	fault_record_set_quarantine_faults(&test_record, faults);
+	zassert_true(fault_record_is_valid(&test_record));
+
+	(void)test_fault_and_reboot(TEST_MODULE_ORDER);
+	zassert_equal(test_record.quarantine_faults, faults);
+
+	/* A fresh start clears the counters and keeps the setting. */
+	(void)test_boot(RESET_PIN);
+	zassert_equal(test_record.quarantine_faults, faults);
+
+	/* A power-on reset gives a new record. */
+	(void)test_boot(RESET_POR);
+	zassert_equal(test_record.quarantine_faults, CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS);
+}

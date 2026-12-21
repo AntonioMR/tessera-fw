@@ -127,7 +127,8 @@ static void *fault_service_setup(void)
 }
 
 /**
- * @brief Before each test: a power-on reset, which clears the record.
+ * @brief Before each test: a power-on reset, which clears the record, and the default stable-boot
+ * time.
  *
  * @param fixture Unused.
  */
@@ -135,6 +136,7 @@ static void fault_service_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 	fault_service_boot(RESET_POR);
+	zassert_ok(fault_stable_boot_time_set(CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S));
 }
 
 ZTEST_SUITE(fault_service, NULL, fault_service_setup, fault_service_before, NULL, NULL);
@@ -407,4 +409,87 @@ ZTEST(fault_service, test_report_of_an_unknown_kind_is_kept)
 	fault_status_get(&status);
 	zassert_true(status.fault_caused_reset);
 	zassert_equal(status.report.kind, FAULT_KIND_CPU_LOCKUP + 1);
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_quarantine_follows_the_faults_before_quarantine_that_are_set)
+{
+	const uint32_t alpha_bit = BIT(module_runtime_index(MODULE_RUNTIME_GET(alpha)));
+	const uint32_t faults = CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS + 2U;
+	struct fault_status status;
+
+	zassert_ok(fault_quarantine_faults_set(faults));
+	for (uint32_t fault = 1U; fault < faults; fault++) {
+		test_alpha_fault_and_reboot();
+		zassert_equal(fault_quarantined_modules(), 0U, "after %u faults", fault);
+	}
+
+	/* The setting stays in the record across the resets. */
+	fault_status_get(&status);
+	zassert_equal(status.quarantine_faults, faults);
+
+	test_alpha_fault_and_reboot();
+	zassert_equal(fault_quarantined_modules(), alpha_bit);
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_lower_faults_before_quarantine_apply_to_the_counted_faults)
+{
+	const uint32_t alpha_bit = BIT(module_runtime_index(MODULE_RUNTIME_GET(alpha)));
+
+	test_alpha_fault_and_reboot();
+	test_unattributable_fault_and_reboot();
+	test_unattributable_fault_and_reboot();
+	zassert_equal(fault_quarantined_modules(), 0U);
+
+	zassert_ok(fault_quarantine_faults_set(FAULT_QUARANTINE_FAULTS_MINIMUM));
+	zassert_equal(fault_quarantined_modules(), 0U, "one fault of alpha");
+	zassert_true(fault_unattributable_limit_reached());
+
+	test_alpha_fault_and_reboot();
+	zassert_equal(fault_quarantined_modules(), alpha_bit);
+}
+
+ZTEST(fault_service, test_faults_before_quarantine_out_of_range_are_refused)
+{
+	struct fault_status status;
+
+	zassert_equal(fault_quarantine_faults_set(FAULT_QUARANTINE_FAULTS_MINIMUM - 1U), -EINVAL);
+	zassert_equal(fault_quarantine_faults_set(FAULT_QUARANTINE_FAULTS_MAXIMUM + 1U), -EINVAL);
+	zassert_ok(fault_quarantine_faults_set(FAULT_QUARANTINE_FAULTS_MAXIMUM));
+	zassert_ok(fault_quarantine_faults_set(FAULT_QUARANTINE_FAULTS_MAXIMUM));
+
+	fault_status_get(&status);
+	zassert_equal(status.quarantine_faults, FAULT_QUARANTINE_FAULTS_MAXIMUM);
+}
+
+/** @verifies FW-06 */
+ZTEST(fault_service, test_stable_boot_follows_the_stable_boot_time_that_is_set)
+{
+	const uint32_t seconds = CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S * 2U;
+	struct fault_status status;
+
+	zassert_ok(fault_stable_boot_time_set(seconds));
+	fault_status_get(&status);
+	zassert_equal(status.stable_boot_time_s, seconds);
+
+	test_alpha_fault_and_reboot();
+	fault_run_state_set(true);
+	k_sleep(K_MSEC(TEST_STABLE_BOOT_TIME_MS));
+	zassert_false(fault_stable_boot_check(), "after the default time only");
+
+	k_sleep(K_MSEC(TEST_STABLE_BOOT_TIME_MS));
+	zassert_true(fault_stable_boot_check());
+	fault_run_state_set(false);
+}
+
+ZTEST(fault_service, test_stable_boot_time_out_of_range_is_refused)
+{
+	struct fault_status status;
+
+	zassert_equal(fault_stable_boot_time_set(FAULT_STABLE_BOOT_TIME_MINIMUM_S - 1U), -EINVAL);
+	zassert_equal(fault_stable_boot_time_set(FAULT_STABLE_BOOT_TIME_MAXIMUM_S + 1U), -EINVAL);
+
+	fault_status_get(&status);
+	zassert_equal(status.stable_boot_time_s, CONFIG_TESSERA_FAULT_STABLE_BOOT_TIME_S);
 }

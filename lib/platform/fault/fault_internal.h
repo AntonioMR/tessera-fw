@@ -30,7 +30,7 @@
 #define FAULT_RECORD_MAGIC 0x544C4654U
 
 /** Layout of the record: changed with every change of struct fault_record. */
-#define FAULT_RECORD_LAYOUT 1U
+#define FAULT_RECORD_LAYOUT 2U
 
 /** Counters of the record: one per module that can be defined. */
 #define FAULT_RECORD_COUNTER_COUNT MODULE_RUNTIME_MODULE_COUNT_MAX
@@ -59,8 +59,8 @@ struct fault_record {
 	uint8_t report_valid;
 	/** report holds a fault not counted yet: it caused the next reset. */
 	uint8_t report_pending;
-	/** Padding, 0. */
-	uint8_t reserved;
+	/** Faults before quarantine (K) of the counters. */
+	uint8_t quarantine_faults;
 	/** Last fault. */
 	struct fault_report report;
 	/** Module order of each counter. Meaningful when its faults are not 0. */
@@ -127,6 +127,14 @@ uint8_t fault_record_module_faults(const struct fault_record *record, uint32_t m
  * @param record Valid record.
  */
 void fault_record_clear_counters(struct fault_record *record);
+
+/**
+ * @brief Set the faults before quarantine (K) of a record.
+ *
+ * @param record Valid record.
+ * @param faults K.
+ */
+void fault_record_set_quarantine_faults(struct fault_record *record, uint8_t faults);
 
 /**
  * @brief Process the record of the device at start-up.

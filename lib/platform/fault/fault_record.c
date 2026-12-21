@@ -69,7 +69,8 @@ bool fault_record_is_valid(const struct fault_record *record)
 }
 
 /**
- * @brief Fill a record as a new, empty one. The caller seals it.
+ * @brief Fill a record as a new, empty one, with the default faults before quarantine. The caller
+ * seals it.
  *
  * @param record Record.
  */
@@ -79,6 +80,7 @@ static void fault_record_create(struct fault_record *record)
 	record->magic = FAULT_RECORD_MAGIC;
 	record->layout = FAULT_RECORD_LAYOUT;
 	record->size = sizeof(struct fault_record);
+	record->quarantine_faults = CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS;
 }
 
 /**
@@ -261,5 +263,17 @@ uint8_t fault_record_module_faults(const struct fault_record *record, uint32_t m
 void fault_record_clear_counters(struct fault_record *record)
 {
 	fault_record_clear_counters_unsealed(record);
+	fault_record_seal(record);
+}
+
+/**
+ * @brief Set the faults before quarantine (K) of a record.
+ *
+ * @param record Valid record.
+ * @param faults K.
+ */
+void fault_record_set_quarantine_faults(struct fault_record *record, uint8_t faults)
+{
+	record->quarantine_faults = faults;
 	fault_record_seal(record);
 }
