@@ -290,7 +290,7 @@ All other GPIOs are unconnected.
 | `include/tessera/` | Public headers, one per module |
 | `tests/` | Test suites, mirroring `lib/` and `drivers/`. How to run and write them: [tests/README.md](tests/README.md) |
 | `renode/` | Renode platform, peripheral models and scripts. See [docs/renode_platform.md](docs/renode_platform.md) |
-| `scripts/` | Helper scripts: static checks and the commit message rules (`gitlint/`), coverage, traceability, footprint report, the Renode and USB/IP test runners, and host clients of the USB functions (`fido2_client.py`, `pcsc_client.py`, the `smpmgr/` plugin) |
+| `scripts/` | Helper scripts: static checks and the commit message rules (`gitlint/`), coverage, traceability, footprint report, the version of a build and the names of its images (`firmware_version.py`), the production build (`build_production.py`), the Renode and USB/IP test runners and the boot test images of Renode (`make_boot_test_images.py`), and host clients of the USB functions (`fido2_client.py`, `pcsc_client.py`, the `smpmgr/` plugin) |
 | `app/sysbuild.conf`, `app/sysbuild/` | Sysbuild configuration of the application (signing keys) and configuration fragments of the bootloader images; board defaults are in `boards/tessera/Kconfig.sysbuild` |
 | `sysbuild/` | Sysbuild extension of the module: the list of verification keys of MCUboot, and the check of the signing keys of every build |
 | `keys/dev/` | **Development-only, insecure** keys: signing keys, and the STSAFE-A120 host keys of the development units. See [keys/dev/README.md](keys/dev/README.md). Production keys are never committed |

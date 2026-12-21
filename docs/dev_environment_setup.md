@@ -313,7 +313,10 @@ firmware on hardware.
    security counter of MCUboot (flash pages `0xFE000` and `0xFF000`) are not among them: a badge
    that has run a newer application refuses an older one, and a badge that has run an application
    signed with a reserve key refuses the keys before it. `west flash -d build/tessera --erase`
-   erases the whole flash, both pages included.
+   erases the whole flash, both pages included. The security counter comes from the version in
+   `app/VERSION`: builds of the same version are accepted in any order, and a unit that has run a
+   higher version refuses the branches of a lower one
+   ([versioning.md](versioning.md#8-development-units)).
 
 ---
 

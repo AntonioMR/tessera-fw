@@ -94,10 +94,11 @@ pytest harness of Twister. The firmware exports its USB device over USB/IP, and 
 it to the Linux USB stack, which enumerates it and binds its own class drivers to it, as for a
 badge plugged into a USB port.
 
-- `test_usb_device.py`: enumeration, identity, drivers and the serial port of the management
-  interface.
+- `test_usb_device.py`: enumeration, identity (the device release, from the version of the
+  build), drivers and the serial port of the management interface.
 - `test_management.py`: SMP commands on the management interface, sent with smpmgr and the plugin
-  of the badge command groups (`scripts/smpmgr/tessera_group.py`), as a host tool would.
+  of the badge command groups (`scripts/smpmgr/tessera_group.py`), as a host tool would; the
+  version information among them, compared with the record of the build.
 - `test_password_keyboard.py`: the passwords that the BOOT gestures type, read as key events from
   the event device (evdev) that Linux created for the keyboard; the management interface lists
   the slots, never the passwords. Each test takes the event device for itself (EVIOCGRAB) before
@@ -264,18 +265,20 @@ Renode suites (L3): the self-test of the Renode platform (`renode/tests/`, detai
 [docs/renode_platform.md](../docs/renode_platform.md)) and the system suites (`system/`). Most
 run the debug application built without bootloaders. The signed boot chain suites run the merged
 image of the debug and release sysbuild builds and the test images of
-`scripts/make_boot_test_images.py`: `system/boot/boot_chain.robot` (b0 and the MCUboot images:
-tampered, unsigned, signed with an unprovisioned or a reserve key, older than the monotonic
-counter) and `system/boot/mcuboot.robot`
+`scripts/make_boot_test_images.py`, whose versions the suites import from the file that the script
+writes with them (`versions.py`): no suite holds a version. `system/boot/boot_chain.robot` (b0
+and the MCUboot images: tampered, unsigned, signed with an unprovisioned or a reserve key, older
+than the monotonic counter) and `system/boot/mcuboot.robot`
 (MCUboot and the application images in the primary slot, application and MCUboot updates in the
-secondary slot, the security counter of the application: older updates and images refused, the
-counter raised once by a permanent update, and by an update on trial at the boot after its
-confirmation; and the confirmation and revert of an update on trial: a healthy update confirmed and
-kept, an update failing its self-test, finding a silent secure element or hanging reverted and the
-revert reported, a programmed application failing its self-test in Error without a reboot loop;
-and the revocation of the MCUboot keys: an application signed with a reserve key revokes the keys
-before it, once, an update signed with one only once confirmed and never when reverted, and images
-signed with a revoked key are refused).
+secondary slot, the versions that MCUboot and the application log at start-up, the slot that runs
+after an MCUboot update among them, the security counter of the application: older updates and
+images refused, the counter raised once by a permanent update, and by an update on trial at the
+boot after its confirmation; and the confirmation and revert of an update on trial: a healthy update
+confirmed and kept, an update failing its self-test, finding a silent secure element or hanging
+reverted and the revert reported, a programmed application failing its self-test in Error without a
+reboot loop; and the revocation of the MCUboot keys: an application signed with a reserve key
+revokes the keys before it, once, an update signed with one only once confirmed and never when
+reverted, and images signed with a revoked key are refused).
 `system/boot/recovery.robot` runs the same builds: the entry into the recovery
 mode of MCUboot with BOOT held at reset, with and without USB power, through a bootloader request
 of the application and without a valid application, and its end on a reset or when USB power goes
