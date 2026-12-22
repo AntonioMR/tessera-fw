@@ -106,6 +106,7 @@ static struct settings_state_message settings_service_module_state = {
 	.healthy = true,
 	.storage = SETTINGS_SERVICE_STORAGE_EMPTY,
 	.writes_pending = false,
+	.quiesced = false,
 	.self_test_done = false,
 };
 
@@ -121,6 +122,9 @@ static uint32_t settings_service_module_dirty;
 /** The schema version waits to be written: a new, migrated, recovered or erased storage. */
 static bool settings_service_module_schema_dirty;
 
+/** The application quiesces the services: reboot, bootloader request, System OFF or revert. */
+static bool settings_service_module_quiescing;
+
 /**
  * @brief Publish the state if it changed.
  *
@@ -135,6 +139,7 @@ static void settings_service_module_set_state(const struct settings_state_messag
 	if (!always && (state->healthy == settings_service_module_state.healthy) &&
 	    (state->storage == settings_service_module_state.storage) &&
 	    (state->writes_pending == settings_service_module_state.writes_pending) &&
+	    (state->quiesced == settings_service_module_state.quiesced) &&
 	    (state->self_test_done == settings_service_module_state.self_test_done)) {
 		return;
 	}
@@ -247,6 +252,9 @@ static int settings_service_module_write_pending(void)
 
 	if ((settings_service_module_state.storage == SETTINGS_SERVICE_STORAGE_UNREADABLE) &&
 	    (settings_service_module_recover() != 0)) {
+		state = settings_service_module_state;
+		state.quiesced = settings_service_module_quiescing;
+		settings_service_module_set_state(&state, false);
 		settings_service_module_update_pending();
 		return -EIO;
 	}
@@ -287,6 +295,8 @@ static int settings_service_module_write_pending(void)
 
 	state = settings_service_module_state;
 	state.healthy = !failed;
+	/* A quiesce waits for this write only: a failed one is not tried again before the end. */
+	state.quiesced = settings_service_module_quiescing;
 	settings_service_module_set_state(&state, false);
 	settings_service_module_update_pending();
 
@@ -607,7 +617,11 @@ int settings_service_erase(k_timeout_t timeout)
 
 /**
  * @brief React to the application state: self-test of an image in test mode, first writes once
- * the application runs, and the pending writes before a reboot or System OFF.
+ * the application runs, and the quiesce before a reboot, a bootloader request, System OFF or a
+ * revert.
+ *
+ * The service is quiesced once nothing that may be written waits: nothing is pending, the image
+ * may not write yet, or the write of the quiesce has ended.
  *
  * @param message Application state.
  */
@@ -616,6 +630,7 @@ settings_service_module_on_application_state(const struct application_state_mess
 {
 	struct settings_state_message state = settings_service_module_state;
 	bool write_now = false;
+	bool quiescing = false;
 
 	if (message->lifecycle_state != APPLICATION_LIFECYCLE_STATE_INIT) {
 		state.self_test_done = false;
@@ -637,20 +652,25 @@ settings_service_module_on_application_state(const struct application_state_mess
 			write_now = true;
 		}
 		break;
+	case APPLICATION_LIFECYCLE_STATE_REVERT:
 	case APPLICATION_LIFECYCLE_STATE_REBOOT:
 	case APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER:
 	case APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF:
+		quiescing = true;
 		write_now = true;
 		break;
 	default:
 		break;
 	}
 
+	write_now =
+		write_now && settings_service_module_writes_allowed &&
+		(state.writes_pending || (state.storage == SETTINGS_SERVICE_STORAGE_UNREADABLE));
+	settings_service_module_quiescing = quiescing;
+	state.quiesced = quiescing && !write_now;
 	settings_service_module_set_state(&state, false);
 
-	if (write_now && settings_service_module_writes_allowed &&
-	    (settings_service_module_state.writes_pending ||
-	     (settings_service_module_state.storage == SETTINGS_SERVICE_STORAGE_UNREADABLE))) {
+	if (write_now) {
 		(void)module_runtime_delayable_work_cancel(
 			&settings_service_module_write_delay_work);
 		(void)module_runtime_work_submit(&settings_service_module_storage_work);

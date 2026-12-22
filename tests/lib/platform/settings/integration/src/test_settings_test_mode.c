@@ -83,6 +83,7 @@ ZTEST(settings_service, test_revert_writes_nothing_and_ends_the_self_test)
 	zassert_ok(settings_service_flush(SETTINGS_TEST_TIMEOUT));
 
 	zassert_false(settings_test_read_state().self_test_done);
+	zassert_true(settings_test_read_state().quiesced);
 	zassert_mem_equal(partition, test_partition_copy, size);
 }
 

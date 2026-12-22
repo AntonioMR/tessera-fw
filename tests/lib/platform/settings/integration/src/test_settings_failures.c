@@ -16,6 +16,7 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 
+#include <tessera/application.h>
 #include <tessera/settings_service.h>
 
 #include "settings_test.h"
@@ -46,6 +47,27 @@ ZTEST(settings_service, test_failed_write_stays_pending_until_the_next_flush)
 	zassert_true(state.healthy);
 	zassert_false(state.writes_pending);
 	zassert_equal(settings_test_read_value(SETTINGS_TEST_FAULTS_KEY), 8U);
+}
+
+ZTEST(settings_service, test_quiesce_ends_after_a_failed_write)
+{
+	struct settings_state_message state;
+
+	settings_test_clear_parameters();
+	zassert_ok(settings_service_parameter_set(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT, 4000U,
+						  SETTINGS_TEST_TIMEOUT));
+	(void)atomic_set(&settings_test_failing_writes, 1);
+
+	settings_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF, false);
+
+	state = settings_test_read_state();
+	zassert_true(state.quiesced);
+	zassert_false(state.healthy);
+	zassert_true(state.writes_pending);
+
+	settings_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_RUN, false);
+	zassert_ok(settings_service_flush(SETTINGS_TEST_TIMEOUT));
+	zassert_equal(settings_test_read_value(SETTINGS_TEST_QUIESCE_KEY), 4000U);
 }
 
 ZTEST(settings_service, test_failed_delete_stays_pending_until_the_next_flush)

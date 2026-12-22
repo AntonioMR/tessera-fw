@@ -243,12 +243,27 @@ ZTEST(settings_service, test_reboot_writes_the_pending_changes_at_once)
 	zassert_ok(settings_service_parameter_set(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT, 9000U,
 						  SETTINGS_TEST_TIMEOUT));
 
+	zassert_false(settings_test_read_state().quiesced);
+
 	settings_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_REBOOT, false);
 
 	zassert_equal(settings_test_read_value(SETTINGS_TEST_QUIESCE_KEY), 9000U);
 	zassert_false(settings_test_read_state().writes_pending);
+	zassert_true(settings_test_read_state().quiesced);
 
 	settings_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_RUN, false);
+	zassert_false(settings_test_read_state().quiesced);
+}
+
+ZTEST(settings_service, test_quiesce_with_nothing_pending_ends_at_once)
+{
+	settings_test_clear_parameters();
+
+	settings_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF, false);
+	zassert_true(settings_test_read_state().quiesced);
+
+	settings_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_RUN, false);
+	zassert_false(settings_test_read_state().quiesced);
 }
 
 ZTEST(settings_service, test_erase_removes_every_value_from_the_flash)

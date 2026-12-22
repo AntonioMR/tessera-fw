@@ -118,6 +118,12 @@ struct settings_state_message {
 	/** Changes wait to be written to the storage. */
 	bool writes_pending;
 	/**
+	 * In a reboot, a bootloader request, System OFF or a revert of the application: nothing
+	 * that may be written waits. The changes are written, or the image may not write yet
+	 * (test mode), or their write failed.
+	 */
+	bool quiesced;
+	/**
 	 * In Init, the self-test of an image in test mode has run: the storage was read if healthy
 	 * is true. false outside Init.
 	 */

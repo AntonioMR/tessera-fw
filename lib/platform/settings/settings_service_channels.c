@@ -38,4 +38,5 @@ BUILD_ASSERT(sizeof(struct settings_state_message) <=
 ZBUS_CHAN_DEFINE(settings_state_channel, struct settings_state_message, NULL, NULL,
 		 ZBUS_OBSERVERS_EMPTY,
 		 ZBUS_MSG_INIT(.healthy = true, .storage = SETTINGS_SERVICE_STORAGE_EMPTY,
-			       .writes_pending = false, .self_test_done = false));
+			       .writes_pending = false, .quiesced = false,
+			       .self_test_done = false));
