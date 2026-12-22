@@ -118,6 +118,12 @@ ${KEY_REVOCATION_START}         0xFE000
 ${MONOTONIC_STORE_SLOT_SIZE}    8
 ${MONOTONIC_STORE_COMPLEMENT_OFFSET}    4
 ${ERASED_WORD}                  0xFFFFFFFF
+# Settings storage (storage_partition): 6 pages of 4 KB, at the start of the storage memory of
+# the flash model of the data partitions (sysbus.flash_settings_storage)
+${SETTINGS_STORAGE_START}       0xF8000
+${SETTINGS_STORAGE_PAGES}       6
+${FLASH_PAGE_SIZE}              0x1000
+${FLASH_WORD_SIZE}              4
 
 # ST25DV model (renode/models/st25dv/), monitor path
 ${NFC_TAG}                      sysbus.twim0.st25dv
@@ -635,6 +641,26 @@ Update Report Should Be Clear
     ${report}=    Read Register    ${UPDATE_REPORT_REGISTER}
     Should Be Equal As Integers    ${report}    ${UPDATE_REPORT_NONE}
     ...    The update report of MCUboot is not cleared
+
+Corrupt The Settings Storage
+    [Documentation]    Writes 0 over every byte of the settings storage, as a storage whose content
+    ...    is lost: NVS does not mount it. The storage memory of the flash model is written
+    ...    directly, as an erase writes it. The badge must be powered off.
+    Should Not Be True    ${BADGE_POWERED}    Power down the badge before corrupting its storage
+    ${size}=    Evaluate    ${SETTINGS_STORAGE_PAGES} * ${FLASH_PAGE_SIZE}
+    Execute Command    sysbus.flash_settings_storage SetRange 0 ${size} 0
+
+Settings Storage Should Still Be Corrupted
+    [Documentation]    Nothing wrote or erased the settings storage since Corrupt The Settings
+    ...    Storage: the first and the last word of each page, where NVS writes its data and its
+    ...    entries, still read 0, and an erase would have set them to 0xFFFFFFFF.
+    FOR    ${page}    IN RANGE    ${SETTINGS_STORAGE_PAGES}
+        ${start}=    Evaluate    ${SETTINGS_STORAGE_START} + ${page} * ${FLASH_PAGE_SIZE}
+        ${first}=    Read Register    ${start}
+        ${last}=    Read Register    ${start} + ${FLASH_PAGE_SIZE} - ${FLASH_WORD_SIZE}
+        Should Be Equal As Integers    ${first}    0    Page ${page} of the settings storage changed
+        Should Be Equal As Integers    ${last}    0    Page ${page} of the settings storage changed
+    END
 
 Secure Element Should Be Powered Off
     [Documentation]    The STSAFE-A120 model sees its supply switched off.

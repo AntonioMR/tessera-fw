@@ -77,6 +77,10 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 the idle state of the I2C devices
 ...                 - Make The Secure Element Stop Answering, Make The Secure Element Answer
 ...                 Again: the secure element does not acknowledge its transfers, or does again
+...                 - Corrupt The Settings Storage: every byte of the settings storage set to 0,
+...                 a content that does not mount; the badge powered off
+...                 - Settings Storage Should Still Be Corrupted: nothing wrote or erased the
+...                 settings storage since it was corrupted
 ...                 - Badge Should Be In System OFF: the firmware turned the badge off
 ...                 - Wake-Up Sources Should Be Armed For System OFF: the badge is in System OFF,
 ...                 with BOOT and NFC_INT armed to wake it

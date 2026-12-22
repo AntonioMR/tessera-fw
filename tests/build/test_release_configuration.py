@@ -96,3 +96,27 @@ def test_application_confirms_its_image_and_reads_the_update_report(
     """The application confirms an image in test mode through MCUboot, and reads the revert that
     MCUboot reports."""
     assert application_configuration.get(symbol) == "y"
+
+
+@pytest.mark.verifies("FW-12")
+@pytest.mark.parametrize(
+    "symbol",
+    [
+        "CONFIG_TESSERA_SETTINGS_SERVICE",
+        "CONFIG_TESSERA_SETTINGS_SERVICE_MODULE",
+        "CONFIG_SETTINGS_NVS",
+        "CONFIG_NVS_DATA_CRC",
+        "CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_PARAMETER",
+    ],
+)
+def test_runtime_parameters_are_kept_on_nvs_with_a_crc(application_configuration, symbol):
+    """The settings service keeps the runtime parameters on NVS, with a CRC on each value, and the
+    management interface sets them."""
+    assert application_configuration.get(symbol) == "y"
+
+
+@pytest.mark.verifies("FW-12")
+def test_settings_storage_has_six_pages(application_configuration):
+    """NVS uses the 6 pages of the 24 KB storage partition: one always stays erased for its garbage
+    collector."""
+    assert application_configuration.get("CONFIG_SETTINGS_NVS_SECTOR_COUNT") == "6"

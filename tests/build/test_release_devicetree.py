@@ -88,6 +88,18 @@ def test_security_counter_has_a_flash_page_of_its_own(application_devicetree, mc
         )
 
 
+@pytest.mark.verifies("FW-12")
+def test_settings_storage_is_the_storage_partition(application_devicetree):
+    # The settings storage of Zephyr and the erase of the settings service use the same partition
+    partition = application_devicetree.chosen_node("zephyr,settings-partition")
+
+    assert partition is application_devicetree.label2node["storage_partition"]
+    assert partition_region(application_devicetree, "storage_partition") == (
+        SETTINGS_ADDRESS,
+        SETTINGS_SIZE,
+    )
+
+
 @pytest.mark.verifies("FW-24")
 def test_key_revocation_has_a_flash_page_of_its_own(application_devicetree, mcuboot_devicetree):
     # MCUboot writes the page and write-protects it alone: it starts on a page boundary, between
