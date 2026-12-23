@@ -376,12 +376,30 @@ static void usb_transport_test_decode(const uint8_t *packet, size_t length)
 void usb_transport_test_command(uint8_t operation, uint16_t group, uint8_t command,
 				const uint8_t *payload, size_t payload_length)
 {
+	usb_transport_test_command_in_version(USB_TRANSPORT_TEST_SMP_VERSION_2, operation, group,
+					      command, payload, payload_length);
+}
+
+/**
+ * @brief Send a command in a version of SMP and decode its response.
+ *
+ * @param version USB_TRANSPORT_TEST_SMP_VERSION_2, or USB_TRANSPORT_TEST_SMP_ORIGINAL.
+ * @param operation MGMT_OP_READ or MGMT_OP_WRITE.
+ * @param group Command group.
+ * @param command Command in the group.
+ * @param payload CBOR map of the request.
+ * @param payload_length Length of the map.
+ */
+void usb_transport_test_command_in_version(uint8_t version, uint8_t operation, uint16_t group,
+					   uint8_t command, const uint8_t *payload,
+					   size_t payload_length)
+{
 	static uint8_t packet[USB_TRANSPORT_TEST_HEADER_SIZE + USB_TRANSPORT_TEST_PAYLOAD_SIZE_MAX];
 	struct net_buf *response;
 
 	zassert_true(payload_length <= USB_TRANSPORT_TEST_PAYLOAD_SIZE_MAX, "payload too long");
 
-	packet[0] = operation | USB_TRANSPORT_TEST_SMP_VERSION_2;
+	packet[0] = operation | version;
 	packet[1] = 0U;
 	sys_put_be16((uint16_t)payload_length, &packet[2]);
 	sys_put_be16(group, &packet[4]);

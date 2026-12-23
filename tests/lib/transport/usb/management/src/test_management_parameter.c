@@ -137,15 +137,17 @@ static void usb_transport_test_parameter_list(void)
 }
 
 /**
- * @brief Send a write of the parameter group: set or reset.
+ * @brief Send a write of the parameter group in a version of SMP: set or reset.
  *
+ * @param version USB_TRANSPORT_TEST_SMP_VERSION_2 or USB_TRANSPORT_TEST_SMP_ORIGINAL.
  * @param command USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_SET or _RESET.
  * @param name "name", or NULL to leave it out.
  * @param has_value The request has a "value".
  * @param value "value".
  */
-static void usb_transport_test_parameter_write(uint8_t command, const char *name, bool has_value,
-					       uint32_t value)
+static void usb_transport_test_parameter_write_in_version(uint8_t version, uint8_t command,
+							  const char *name, bool has_value,
+							  uint32_t value)
 {
 	static uint8_t payload[USB_TRANSPORT_TEST_PAYLOAD_SIZE_MAX];
 	zcbor_state_t states[2];
@@ -164,8 +166,24 @@ static void usb_transport_test_parameter_write(uint8_t command, const char *name
 	encoded = encoded && zcbor_map_end_encode(states, 2);
 	zassert_true(encoded, "request not encoded");
 
-	usb_transport_test_command(MGMT_OP_WRITE, USB_TRANSPORT_MANAGEMENT_GROUP_PARAMETER, command,
-				   payload, (size_t)(states[0].payload_mut - payload));
+	usb_transport_test_command_in_version(version, MGMT_OP_WRITE,
+					      USB_TRANSPORT_MANAGEMENT_GROUP_PARAMETER, command,
+					      payload, (size_t)(states[0].payload_mut - payload));
+}
+
+/**
+ * @brief Send a write of the parameter group in SMP version 2: set or reset.
+ *
+ * @param command USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_SET or _RESET.
+ * @param name "name", or NULL to leave it out.
+ * @param has_value The request has a "value".
+ * @param value "value".
+ */
+static void usb_transport_test_parameter_write(uint8_t command, const char *name, bool has_value,
+					       uint32_t value)
+{
+	usb_transport_test_parameter_write_in_version(USB_TRANSPORT_TEST_SMP_VERSION_2, command,
+						      name, has_value, value);
 }
 
 /**
@@ -189,6 +207,47 @@ static void
 usb_transport_test_expect_parameter_error(enum usb_transport_management_parameter_error error)
 {
 	usb_transport_test_expect_group_error(USB_TRANSPORT_MANAGEMENT_GROUP_PARAMETER, error);
+}
+
+/** Given by the work item that holds the queue of the settings service once it runs. */
+static K_SEM_DEFINE(usb_transport_test_settings_held, 0, 1);
+
+/** Given by the test to let the queue of the settings service go on. */
+static K_SEM_DEFINE(usb_transport_test_settings_release, 0, 1);
+
+/**
+ * @brief Hold the queue of the settings service until the test releases it.
+ *
+ * @param work Unused.
+ */
+static void usb_transport_test_hold_settings(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	k_sem_give(&usb_transport_test_settings_held);
+	(void)k_sem_take(&usb_transport_test_settings_release, K_FOREVER);
+}
+
+/** Work item that holds the queue of the settings service. */
+static K_WORK_DEFINE(usb_transport_test_hold_work, usb_transport_test_hold_settings);
+
+/**
+ * @brief Make the settings service busy: its queue runs a work item that waits for the test, so
+ * the requests of the commands are not run in time.
+ */
+static void usb_transport_test_make_settings_busy(void)
+{
+	zassert_true(k_work_submit_to_queue(&MODULE_RUNTIME_GET(settings_service)->record->queue,
+					    &usb_transport_test_hold_work) >= 0);
+	zassert_ok(
+		k_sem_take(&usb_transport_test_settings_held, USB_TRANSPORT_TEST_SETTINGS_TIMEOUT));
+}
+
+/** @brief Let the settings service run its pending requests. */
+static void usb_transport_test_release_settings(void)
+{
+	k_sem_give(&usb_transport_test_settings_release);
+	zassert_ok(settings_service_flush(USB_TRANSPORT_TEST_SETTINGS_TIMEOUT));
 }
 
 /**
@@ -373,4 +432,42 @@ ZTEST(usb_transport_management_parameter, test_list_in_every_state_and_changes_i
 
 	zassert_false(
 		settings_service_parameter_is_stored(SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME));
+}
+
+ZTEST(usb_transport_management_parameter, test_busy_settings_service_is_reported)
+{
+	usb_transport_test_make_settings_busy();
+
+	usb_transport_test_parameter_set("quiesce_timeout_ms", 3000U);
+	usb_transport_test_expect_parameter_error(USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_BUSY);
+
+	/* The set holds the request slot of the service until it runs: the reset gives up. */
+	usb_transport_test_parameter_write(USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_RESET,
+					   "quiesce_timeout_ms", false, 0U);
+	usb_transport_test_expect_parameter_error(USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_BUSY);
+
+	/* The set still runs once the service goes on; the reset was never queued. */
+	usb_transport_test_release_settings();
+	zassert_equal(settings_service_parameter_get(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT),
+		      3000U);
+}
+
+ZTEST(usb_transport_management_parameter, test_errors_of_the_group_for_an_original_smp_client)
+{
+	usb_transport_test_parameter_write_in_version(
+		USB_TRANSPORT_TEST_SMP_ORIGINAL, USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_SET,
+		"faults_before", true, 3U);
+	usb_transport_test_expect_result(MGMT_ERR_EINVAL);
+
+	usb_transport_test_parameter_write_in_version(
+		USB_TRANSPORT_TEST_SMP_ORIGINAL, USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_SET,
+		"faults_before_quarantine", true, 11U);
+	usb_transport_test_expect_result(MGMT_ERR_EINVAL);
+
+	usb_transport_test_make_settings_busy();
+	usb_transport_test_parameter_write_in_version(
+		USB_TRANSPORT_TEST_SMP_ORIGINAL, USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_SET,
+		"stable_boot_time_s", true, 30U);
+	usb_transport_test_expect_result(MGMT_ERR_EBUSY);
+	usb_transport_test_release_settings();
 }

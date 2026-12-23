@@ -104,28 +104,18 @@ usb_transport_management_parameter_reply_error(struct smp_streamer *context,
  * @brief Encode an error of the settings service in the response.
  *
  * @param context SMP request and response.
- * @param result Negative errno value from the settings service: -EAGAIN, -ENODEV or another.
+ * @param result Negative errno value from the settings service, once the name and the range are
+ *               checked: -EAGAIN, or -ENODEV when the service does not run.
  *
  * @retval MGMT_ERR_EOK      The error is in the response.
  * @retval MGMT_ERR_EMSGSIZE The error does not fit in the response.
  */
 static int usb_transport_management_parameter_reply_result(struct smp_streamer *context, int result)
 {
-	enum usb_transport_management_parameter_error error;
-
-	switch (result) {
-	case -EAGAIN:
-		error = USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_BUSY;
-		break;
-	case -ENODEV:
-		error = USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_UNAVAILABLE;
-		break;
-	default:
-		error = USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_UNKNOWN;
-		break;
-	}
-
-	return usb_transport_management_parameter_reply_error(context, error);
+	return usb_transport_management_parameter_reply_error(
+		context, (result == -EAGAIN)
+				 ? USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_BUSY
+				 : USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_UNAVAILABLE);
 }
 
 /**
@@ -274,6 +264,9 @@ static int usb_transport_management_parameter_reset(struct smp_streamer *context
 /**
  * @brief Translate an error of the parameter group for a client of the original SMP protocol.
  *
+ * MCUmgr calls it for an error of the group only: never with
+ * USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_OK.
+ *
  * @param error Error of the group.
  *
  * @return Generic MCUmgr error.
@@ -281,8 +274,6 @@ static int usb_transport_management_parameter_reset(struct smp_streamer *context
 static int usb_transport_management_parameter_translate_error(uint16_t error)
 {
 	switch (error) {
-	case USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_OK:
-		return MGMT_ERR_EOK;
 	case USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_NO_SUCH_PARAMETER:
 	case USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_OUT_OF_RANGE:
 		return MGMT_ERR_EINVAL;

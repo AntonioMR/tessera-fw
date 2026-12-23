@@ -63,6 +63,9 @@ DECLARE_FAKE_VALUE_FUNC(int, token_read_setup, struct token_setup_state *, k_tim
 #define USB_TRANSPORT_TEST_REQUEST_WAIT                                                            \
 	K_MSEC(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_REQUEST_DELAY_MS + 500)
 
+/** Version field of an SMP request of the original protocol (SMP version 1 of the clients). */
+#define USB_TRANSPORT_TEST_SMP_ORIGINAL 0U
+
 /** Message of the echo tests. */
 #define USB_TRANSPORT_TEST_ECHO "tessera"
 
@@ -194,6 +197,22 @@ void usb_transport_test_set_state(enum application_lifecycle_state state);
  */
 void usb_transport_test_command(uint8_t operation, uint16_t group, uint8_t command,
 				const uint8_t *payload, size_t payload_length);
+
+/**
+ * @brief Send a command in a version of SMP and decode its response.
+ *
+ * @param version USB_TRANSPORT_TEST_SMP_VERSION_2, or USB_TRANSPORT_TEST_SMP_ORIGINAL for a client
+ *                of the original protocol, which gets the error of a group as a generic MCUmgr
+ *                error.
+ * @param operation MGMT_OP_READ or MGMT_OP_WRITE.
+ * @param group Command group.
+ * @param command Command in the group.
+ * @param payload CBOR map of the request.
+ * @param payload_length Length of the map.
+ */
+void usb_transport_test_command_in_version(uint8_t version, uint8_t operation, uint16_t group,
+					   uint8_t command, const uint8_t *payload,
+					   size_t payload_length);
 
 /**
  * @brief Send a command with an empty map.
