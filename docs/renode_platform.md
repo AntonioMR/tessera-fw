@@ -271,6 +271,11 @@ the boot chain platform splits the provision data page.
 Not modelled: writes are accepted whatever the NVMC `CONFIG` is, and a word can be written any
 number of times between erases (two on the chip).
 
+The settings service keeps NVS on the settings storage: its writes clear bits as on the chip, and
+its garbage collector erases pages through the NVMC model. An erase ends at once on Renode, while
+the nRF52840 takes up to 85 ms per page with the CPU stalled: the time of a write that collects
+garbage, and of the erase of an unreadable storage, is checked on the prototype only.
+
 ### 5.5 FICR
 
 The Renode platform sets only the device address. `tessera_platform.resc` adds, with the values

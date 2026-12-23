@@ -23,11 +23,15 @@ The version is **version.subversion.revision**, written as a semantic version MA
 | Field | Range | Raised when |
 |-------|-------|-------------|
 | Version | 0 to 99 | A release breaks compatibility with the host: a command group of the management interface, the format of the NFC content, settings without a migration |
-| Subversion | 0 to 99 | A release adds functions and stays compatible. Returns to 0 when the version rises |
+| Subversion | 0 to 99 | A release adds functions and stays compatible, a new runtime parameter among them. Returns to 0 when the version rises |
 | Revision | 0 to 255 | Every other release of the line. Returns to 0 when the subversion or the version rises |
 
 - The USB device release holds the version and the subversion in two decimal digits each, hence
   99. The build of Zephyr refuses a revision above 255: after that, the subversion rises.
+- A runtime parameter of the settings service is compatible across versions as long as it keeps
+  its name, its type and its unit and its range only widens: a new parameter is appended, and an
+  older firmware ignores it after a rollback. A change of the meaning of a stored value needs a
+  migration step of the settings schema, or a new version.
 - The version changes only in releases. Every build carries the version written in the file at
   that moment; builds of the same version are told apart by their identity (section 4).
 - `scripts/firmware_version.py` refuses a version file out of these ranges.

@@ -25,6 +25,8 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
   ([scripts/smpmgr/](scripts/smpmgr)); firmware images are accepted only while an upload window,
   opened on the badge, is open. The fault report, the stack uses and the version information are
   read in every state, Error included (`smpmgr ... tessera fault report`, `tessera version`).
+  The runtime parameters are listed in every state and set in Run (`tessera parameter list`,
+  `set`, `reset`).
 - **Crypto service:** one PSA-shaped interface for every key, held in the STSAFE-A120 (over its
   secure channel) or in the nRF52840.
 - **Secure boot:** b0 (NSIB) → MCUboot → application, ECDSA P-256 signatures, MCUboot hardened
@@ -175,9 +177,22 @@ nets must update the table and the board devicetree
   started, and 3 faults that no module caused keep the application in Error;
   the faults of the application itself, which cannot be left out, count so.
   60 s in Run make the boot stable and clear the counters, as do a pin reset
-  and another image. An access through a null pointer faults at once (MPU).
+  and another image. The 3 faults (K) and the 60 s (T) are the defaults of
+  runtime parameters (settings storage, below); the record keeps K with the
+  counters it applies to. An access through a null pointer faults at once (MPU).
   The fault report holds no memory content; debug builds also print a core
   dump of the faulting thread on the log, which release builds never have.
+- **Settings storage:** the settings service (`lib/platform/settings`) keeps
+  the runtime parameters (faults before quarantine, stable-boot time,
+  inactivity and quiesce timeouts) in the settings storage of Zephyr, on NVS
+  in the 6 pages of the storage partition, with a CRC on each value. A change
+  is written only when it differs from the stored value, after a delay that
+  groups a burst of changes, and only once the application runs: an update in
+  test mode never changes the storage. An unreadable storage fails the
+  self-test of an update; a confirmed image erases it and goes on with the
+  defaults. A new parameter is only appended and a stored value keeps its
+  name, type and unit, so an older firmware reads the values it knows after a
+  rollback. The management interface lists and sets them (group 106).
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads

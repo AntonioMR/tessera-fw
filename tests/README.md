@@ -88,6 +88,12 @@ python firmware/scripts/summarize_coverage.py compare \
   baseline/coverage_by_layer.json twister-out/coverage-by-layer/coverage_by_layer.json
 ```
 
+`tessera.platform.settings.reboot` checks that the runtime parameters survive a reboot of
+`native_sim`: with `CONFIG_NATIVE_SIM_REBOOT` the process starts again with the same command line,
+on the same flash file (`--flash=`; not `--flash_rm`, whose removal the reboot would run), and the
+reset cause tells the first start from the second. The coverage of the first start is lost: the
+process image is replaced before gcov writes it.
+
 USB/IP tests (L2, `tests/usbip/`): the scenario `tessera.application.usbip` (`app/sample.yaml`)
 builds the debug application for `native_sim` with `app/usbip.conf` and runs the tests with the
 pytest harness of Twister. The firmware exports its USB device over USB/IP, and the tests attach
@@ -98,7 +104,8 @@ badge plugged into a USB port.
   build), drivers and the serial port of the management interface.
 - `test_management.py`: SMP commands on the management interface, sent with smpmgr and the plugin
   of the badge command groups (`scripts/smpmgr/tessera_group.py`), as a host tool would; the
-  version information among them, compared with the record of the build.
+  version information among them, compared with the record of the build, and the runtime
+  parameters: listed, set and reset, and in the Error state listed without changes.
 - `test_password_keyboard.py`: the passwords that the BOOT gestures type, read as key events from
   the event device (evdev) that Linux created for the keyboard; the management interface lists
   the slots, never the passwords. Each test takes the event device for itself (EVIOCGRAB) before
@@ -308,6 +315,11 @@ of the image (the badge holds no test code): a module that hangs, reset by the s
 through a null pointer, recorded with its module; a stopped supervisor, reset by the hardware
 watchdog; the quarantine of a module after 3 faults, the Error state after 3 faults of the
 application, the stable boot and the RESET switch, which clear the counters.
+`system/settings/settings_storage.robot` runs the settings storage of the debug boot chain on the
+flash model: the schema written at the first start and read after a power loss, an unreadable
+storage erased once the badge runs, and an update on trial that finds the storage unreadable,
+reverted without a write to it, which the test bench checks while the badge stops at the Revert
+state.
 A suite that runs a test image names it in its settings, and `scripts/run_renode_tests.sh` builds
 it for the board without bootloaders:
 
