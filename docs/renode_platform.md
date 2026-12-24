@@ -34,6 +34,7 @@ does not model.
 | `renode/models/stsafe_a120/` | STSAFE-A120 model (C#): the secure element on the I2C bus B, and its fidelity sheet (`README.md`) |
 | `renode/flash_state.py` | Monitor commands that keep the flash and the UICR in files, and erase flash pages |
 | `renode/board_inputs.py` | Monitor commands that drive the external inputs and keep them across resets |
+| `renode/led_recorder.py` | Monitor commands that record the edges of an LED with their virtual time |
 | `renode/tests/tessera_platform.robot` | Self-test of the platform: wiring, models and flash files |
 
 The Python files run in Renode's IronPython 2.7 engine, not in the host Python. A Python
@@ -105,7 +106,7 @@ must be applied to `renode/tessera.repl` and to the pin variables of
 
 | Signal | Pin | Renode model | Driven by |
 |--------|-----|--------------|-----------|
-| LED-2 System Status | P0.23 | `sysbus.gpio0.sys_led`, active high | Firmware |
+| LED-2 System Status | P0.23 | `sysbus.gpio0.sys_led`, active high; edges recorded by `led_watch` (§3.2) | Firmware |
 | LED-3 USB Session | P0.19 | `sysbus.gpio0.usb_led`, active high | Firmware |
 | BOOT microswitch | P0.25 | `sysbus.gpio0.boot_button`, low when pressed | `board_input "boot_button"` |
 | CHG_STAT | P0.4 | `sysbus.gpio0.charger_status`, low when charging; the firmware samples it while VBUS is present | `board_input "charger_status"`, charger keywords |
@@ -158,6 +159,32 @@ Board macros (`runMacro $<name>`):
 | `usb_disconnect` | VBUS removed and CHG_PG released |
 | `charger_charging`, `charger_not_charging` | CHG_STAT asserted or released |
 | `save_flash_state` | Writes the flash and the UICR to their files |
+
+### 3.2 LED edges
+
+```
+led_watch "<led>"
+led_save "<led>" "<file>"
+```
+
+`led_watch` records the edges of an LED from then on, forgetting the earlier ones; `led_save` writes
+them, one per line: `<time_us> <level>`, the virtual time of the machine in microseconds and the new
+level, `1` when lit. The LED model reports changes only, so a write of the level the LED already has
+is no edge. The time is that of the machine (`ElapsedVirtualTime`), so the edges keep their spacing
+when the time skips ahead while the processor sleeps (`emulation SetGlobalAdvanceImmediately true`).
+Save the edges with the machine paused.
+
+The LED tester of Renode (`Assert LED Is Blinking`, `Assert LED Duty Cycle`) checks a regular
+blink only. The LED-2 patterns have steps of different lengths and one-shots, so the system tests
+compare the recorded edges with the expected steps instead: `Watch LED-2` starts the recording,
+`LED-2 Should Show Pattern` runs the badge, saves the edges and looks for the pattern, the given
+number of cycles in a row (pattern syntax and matching in `tests/system/resources/led_pattern.py`).
+`LED-2 Should Stay Off` and `LED-2 Should Stay On` check that LED-2 keeps its level.
+
+Each step must last its time within 2 ms (`${LED_STEP_TOLERANCE}`). The firmware sets each step at
+an absolute deadline on the 32768 Hz RTC, so a step is off by one tick (31 µs) at most; the larger
+errors come from the threads of higher priority that delay the LED queue. Measured with the debug
+image: from 0.1 µs to 0.84 ms per step, the largest while the services start.
 
 ## 4. Flash state
 

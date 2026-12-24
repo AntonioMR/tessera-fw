@@ -282,7 +282,8 @@ after an MCUboot update among them, the security counter of the application: old
 images refused, the counter raised once by a permanent update, and by an update on trial at the
 boot after its confirmation; and the confirmation and revert of an update on trial: a healthy update
 confirmed and kept, an update failing its self-test, finding a silent secure element or hanging
-reverted and the revert reported, a programmed application failing its self-test in Error without a
+reverted and the revert reported (and shown on LED-2), a programmed application failing its
+self-test in Error without a
 reboot loop; and the revocation of the MCUboot keys: an application signed with a reserve key
 revokes the keys before it, once, an update signed with one only once confirmed and never when
 reverted, and images signed with a revoked key are refused).
@@ -310,6 +311,11 @@ devices (see [Device vectors](#device-vectors)), and
 `system/nfc/nfc_field.robot` brings an NFC reader near the badge while the application runs.
 `system/power/power_source.robot` plugs and unplugs the USB cable, drives the charger outputs,
 checks the low-power state of the idle badge on battery and the wake-up lines armed for System OFF.
+`system/led/led_patterns.robot` measures the LED-2 patterns on the edges that the platform records
+with their badge time, each step within 2 ms ([docs/renode_platform.md](../docs/renode_platform.md),
+section 3.2): the application start, the charge in progress, complete and faulty, the held button,
+a refused and an accepted gesture (before System OFF), and the error codes of a quarantined module
+and of the Error state.
 `system/fault/fault_handling.robot` injects faults from the test bench, with CPU hooks on functions
 of the image (the badge holds no test code): a module that hangs, reset by the supervisor; a write
 through a null pointer, recorded with its module; a stopped supervisor, reset by the hardware

@@ -21,6 +21,10 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
   authentication keys, PINs and the touch confirmation of the user interaction flag.
 - **Password keyboard:** stored passwords typed as a USB HID keyboard on a button gesture.
 - **NFC business card:** a vCard in the NDEF message of the ST25DV tag, read by phones.
+- **Status LED:** LED-2 shows the system state by priority: the error code of a faulty module,
+  the upload window, the button feedback and confirmations, the start, the crypto activity, the
+  charge, NFC and BLE; it stays off when idle
+  ([docs/led_indication_scheme.md](docs/led_indication_scheme.md)).
 - **Management:** SMP (MCUmgr) over USB CDC ACM, with a plugin for `smpmgr`
   ([scripts/smpmgr/](scripts/smpmgr)); firmware images are accepted only while an upload window,
   opened on the badge, is open. The fault report, the stack uses and the version information are
