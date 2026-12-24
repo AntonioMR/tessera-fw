@@ -18,9 +18,13 @@
 #
 # External inputs: board_input "<input>" "<asserted|released>" (board_inputs.py), or the macros
 # (runMacro $<name>) usb_connect, usb_disconnect, charger_charging, charger_not_charging.
+#
+# LED edges: led_watch "<led>" and led_save "<led>" "<file>" (led_recorder.py), e.g. for LED-2
+# led_watch "sysbus.gpio0.sys_led".
 
 include $ORIGIN/flash_state.py
 include $ORIGIN/board_inputs.py
+include $ORIGIN/led_recorder.py
 
 # C# models used by the platform description: compiled before it is loaded, so that it can name
 # their types. Renode keeps the compiled assembly: including them again costs nothing.

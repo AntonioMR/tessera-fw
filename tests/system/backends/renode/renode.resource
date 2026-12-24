@@ -14,6 +14,7 @@ Documentation       Renode backend of the system-test keywords (see badge.resour
 ...                 SERIAL_RECOVERY_BUILD)
 Library             OperatingSystem
 Library             Process
+Library             ${CURDIR}/../../resources/led_pattern.py
 Resource            ${RENODEKEYWORDS}
 
 
@@ -101,6 +102,13 @@ ${SECURE_ELEMENT_REFUSED_TRANSFERS}    100000
 
 # Badge time between two reads of an LED that should turn on
 ${LED_POLL_STEP}                0.05
+
+# LED-2 (sys_led), whose edges the recorder of the platform saves (renode/led_recorder.py), and the
+# tolerance of each step of its patterns, in milliseconds. The firmware times the steps on the RTC,
+# at 32768 Hz, from the start of the pattern: a step is at most one tick (31 µs) off, unless a busy
+# thread of higher priority delays the LED queue.
+${LED_2}                        sysbus.gpio0.sys_led
+${LED_STEP_TOLERANCE}           2
 
 # nRF52840 ACL: one region per 16 bytes from ACL[0].ADDR; PERM bit 1 disables writes
 ${ACL_REGION_ADDRESS}           0x4001E800
@@ -586,7 +594,7 @@ LED-2 Should Turn On
     Execute Command    pause
     FOR    ${step}    IN RANGE    ${steps}
         Execute Command    emulation RunFor "${LED_POLL_STEP}"
-        ${state}=    Execute Command    sysbus.gpio0.sys_led State
+        ${state}=    Execute Command    ${LED_2} State
         IF    "${state.strip()}" == "True"
             Start Emulation
             RETURN
@@ -598,10 +606,62 @@ LED-2 Should Turn On
 LED-2 Is Lit
     [Documentation]    Reads LED-2 with the machine paused, so that the read is at one instant.
     Execute Command    pause
-    ${state}=    Execute Command    sysbus.gpio0.sys_led State
+    ${state}=    Execute Command    ${LED_2} State
     IF    ${BADGE_POWERED}    Start Emulation
     ${lit}=    Evaluate    $state.strip() == "True"
     RETURN    ${lit}
+
+Watch LED-2
+    [Documentation]    Records the edges of LED-2 from now on, forgetting those recorded before.
+    ...    After Prepare The Badge, before or after power-up.
+    Execute Command    led_watch "${LED_2}"
+
+LED-2 Should Show Pattern
+    [Documentation]    Runs the badge for the given seconds of badge time, then checks that the
+    ...    edges of LED-2 recorded since Watch LED-2 hold the pattern, ${cycles} times in a row,
+    ...    each step within ${LED_STEP_TOLERANCE} ms (pattern syntax in led_pattern.py). The badge
+    ...    must be powered up.
+    [Arguments]    ${pattern}    ${seconds}    ${cycles}=1
+    ${edges}=    Run The Badge And Save The LED-2 Edges    ${seconds}
+    ${report}=    LED Pattern Should Be Found    ${edges}    ${pattern}    ${cycles}
+    ...    ${LED_STEP_TOLERANCE}
+    Log    ${report}
+
+LED-2 Should Stay Off
+    [Documentation]    LED-2 is off now and stays off for the given seconds of badge time. Watches
+    ...    LED-2 anew.
+    [Arguments]    ${seconds}
+    LED-2 Should Stay    ${False}    ${seconds}
+
+LED-2 Should Stay On
+    [Documentation]    LED-2 is lit now and stays lit for the given seconds of badge time. Watches
+    ...    LED-2 anew.
+    [Arguments]    ${seconds}
+    LED-2 Should Stay    ${True}    ${seconds}
+
+LED-2 Should Stay
+    [Documentation]    LED-2 has the level now and keeps it for the given seconds of badge time.
+    [Arguments]    ${lit}    ${seconds}
+    ${lit_now}=    LED-2 Is Lit
+    Should Be Equal    ${lit_now}    ${lit}    LED-2 lit: ${lit_now}, expected ${lit}
+    Watch LED-2
+    ${edges}=    Run The Badge And Save The LED-2 Edges    ${seconds}
+    LED Should Not Have Changed    ${edges}
+
+Run The Badge And Save The LED-2 Edges
+    [Documentation]    Runs the badge for the given seconds of badge time, saves the edges of LED-2
+    ...    recorded since Watch LED-2 with the machine paused, and returns the file.
+    [Arguments]    ${seconds}
+    Should Be True    ${BADGE_POWERED}    Power up the badge before watching LED-2
+    # Monitor paths cannot hold spaces
+    ${test_file}=    Evaluate    $TEST_NAME.replace(" ", "_")
+    ${edges}=    Set Variable    ${OUTPUT DIR}/led-2-edges/${test_file}.txt
+    Create Directory    ${OUTPUT DIR}/led-2-edges
+    Execute Command    pause
+    Execute Command    emulation RunFor "${seconds}"
+    Execute Command    led_save "${LED_2}" "${edges}"
+    Start Emulation
+    RETURN    ${edges}
 
 Set The Boot Mode To The Bootloader
     [Documentation]    Sets the boot mode as the application does before it reboots for the

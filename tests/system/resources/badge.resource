@@ -69,6 +69,12 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Bootloader Should Be Running: MCUboot runs, checked at once, without the log
 ...                 - LED-2 Should Be On: LED-2 lit now
 ...                 - LED-2 Should Turn On: LED-2 lit within the given seconds of badge time
+...                 - Watch LED-2: the edges of LED-2 recorded from now on, with their badge time
+...                 - LED-2 Should Show Pattern: the badge runs for the given seconds of badge time,
+...                 then the edges since Watch LED-2 hold the pattern (led_pattern.py), the given
+...                 number of cycles in a row, each step within the tolerance of the backend
+...                 - LED-2 Should Stay Off, LED-2 Should Stay On: LED-2 keeps its level for the
+...                 given seconds of badge time; LED-2 is watched anew
 ...                 - Set The Boot Mode To The Bootloader: the boot mode left by a bootloader
 ...                 request of the application, set before power-up
 ...                 - Boot Mode Should Request The Bootloader, Boot Mode Should Be Normal: the boot

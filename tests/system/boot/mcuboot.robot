@@ -62,6 +62,10 @@ Test Tags           boot-chain    debug-image
 # security counters, and the firmware versions of the MCUboot of the build and of the MCUboot update
 # Time for MCUboot to start the application after the refusal, if it wrongly went on
 ${NO_BOOT_TIME}             2
+# LED-2 after a revert: the application start flashes, then the refused flashes from 750 ms after the
+# start (steps in milliseconds), and the badge time to run for them
+${START_THEN_REFUSED}       3*(on 50 off 200) on 100 off 100 on 100
+${LED_PATTERN_TIME}         2
 # Time for the application to report a revert, if it wrongly reported it again
 ${NO_REPORT_TIME}           2
 # Hardware revision of the build, and of another board: a self-test failure of the application
@@ -253,20 +257,23 @@ Failing Update On Trial Is Reverted And Reported
     ...    MCUboot goes back to the previous image and reports the revert, which the application
     ...    logs once. MCUboot confirms the previous image again, so the counter takes its
     ...    version, never the one of the update. The straps of another board fail the self-test of
-    ...    the update; the right straps are back before the previous image starts.
-    [Tags]    verifies:FW-13    verifies:SW-04    virtual-only
+    ...    the update; the right straps are back before the previous image starts. LED-2 shows the
+    ...    revert as a refused gesture once the application start flashes have had their time.
+    [Tags]    verifies:FW-13    verifies:SW-04    verifies:SW-11    virtual-only
     Set Hardware Revision Straps    ${OTHER_HARDWARE_REVISION}
     Program Boot Test Image    application_update.hex
     Power Up The Badge
     Log Should Show    Image version: v${NEWER_VERSION}
     Pause The Badge At The Log Line    State: Init -> Revert
     Set Hardware Revision Straps    ${BUILD_HARDWARE_REVISION}
+    Watch LED-2
     Resume The Badge
     Log Should Show    Image index: 0, Swap type: revert
     Log Should Show    Revert reported to the application
     Log Should Show    Image version: v${BUILD_VERSION}
     Log Should Show    Update v${NEWER_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
+    LED-2 Should Show Pattern    ${START_THEN_REFUSED}    ${LED_PATTERN_TIME}
     Update Report Should Be Clear
     Security Counter Should Be    ${BUILD_SECURITY_COUNTER}
     Power Down The Badge
