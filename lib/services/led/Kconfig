@@ -12,4 +12,59 @@ config TESSERA_LED
 	help
 	  LED-2 System Status: the patterns of the system state, by
 	  priority. Defines the zbus channel of the service and the
-	  pattern logic.
+	  pattern logic and, with the GPIO of LED-2, the module itself.
+
+if TESSERA_LED
+
+config TESSERA_LED_MODULE
+	bool "LED service module"
+	default y
+	depends on GPIO
+	depends on TIMEOUT_64BIT
+	depends on $(dt_nodelabel_enabled,sys_led)
+	depends on TESSERA_POWER
+	depends on TESSERA_CRYPTO
+	depends on TESSERA_NFC
+	depends on TESSERA_INPUT_SERVICE
+	depends on TESSERA_BLE_TRANSPORT
+	help
+	  Work queue of the LED service, which drives LED-2 (node label
+	  sys_led) on its GPIO with the pattern of the system state. It
+	  observes the channels of the application and of the power,
+	  crypto, NFC, input and BLE services, so it needs them all. The
+	  steps of a pattern are timed with absolute deadlines (64-bit
+	  kernel timeouts). Without it only the zbus channel and the
+	  pattern logic of the service are built.
+
+if TESSERA_LED_MODULE
+
+config TESSERA_LED_QUEUE_PRIORITY
+	int "Priority of the LED service queue"
+	default 4
+	help
+	  Priority of the work queue of the LED service. As high as the
+	  input service: the shortest step of a pattern lasts 20 ms, and a
+	  late step shows. Every work item of the queue is short.
+
+config TESSERA_LED_QUEUE_STACK_SIZE
+	int "Stack size of the LED service queue"
+	default 1024
+	help
+	  Stack size of the work queue of the LED service, in bytes.
+
+config TESSERA_LED_JOB_TIME_LIMIT_MS
+	int "Job time limit of the LED queue"
+	default 500
+	range 10 60000
+	help
+	  Default longest time a work item of the LED queue may run before
+	  the supervisor resets the device, in milliseconds: the init
+	  function, the zbus listener and the deadline work item.
+
+module = TESSERA_LED
+module-str = LED service
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_LED_MODULE
+
+endif # TESSERA_LED

@@ -8,3 +8,4 @@ zephyr_library_sources(
   led_indication.c
   led_pattern.c
 )
+zephyr_library_sources_ifdef(CONFIG_TESSERA_LED_MODULE led_module.c)
