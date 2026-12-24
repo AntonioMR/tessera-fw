@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# LED service. LED-2 System Status patterns.
+
+config TESSERA_LED
+	bool "LED service"
+	depends on MULTITHREADING
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	help
+	  LED-2 System Status: the patterns of the system state, by
+	  priority. Defines the zbus channel of the service and the
+	  pattern logic.

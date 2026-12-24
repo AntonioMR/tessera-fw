@@ -1,0 +1,91 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @ingroup led
+ * @brief LED service: public interface.
+ */
+
+#ifndef TESSERA_LED_H_
+#define TESSERA_LED_H_
+
+#include <stdbool.h>
+
+#include <zephyr/zbus/zbus.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @defgroup led LED service
+ * @ingroup services_layer
+ * @brief LED-2 System Status: the patterns of the system state, by priority.
+ *
+ * The service is a passive consumer of the system state. It observes the state and event channels
+ * of the application and of the services, chooses the pattern of the highest-priority state that
+ * is true, and times it with one delayable work item on its queue, without busy waits. Nobody
+ * sends it pattern commands. LED-2 stays off while nothing is to be shown, with no timer pending.
+ *
+ * | Priority | State                                              | Pattern                     |
+ * |----------|----------------------------------------------------|-----------------------------|
+ * | 1        | Error, or a degraded Run: error code N             | Error-code pattern          |
+ * | 2        | Image upload window open (bootloader / DFU)        | 500 ms on, 1500 ms off      |
+ * | 3        | Gesture accepted, confirmation confirmed           | 500 ms on, once             |
+ * | 3        | Gesture refused, request rejected, update reverted | 2 × (100 ms on, 100 ms off) |
+ * | 3        | Button held                                        | On only from 1 s to 3 s     |
+ * | 4        | Waiting for a user confirmation                    | 100 ms on, 400 ms off       |
+ * | 5        | Crypto operation in progress                       | 200 ms on, 200 ms off       |
+ * | 6        | Charging                                           | 1000 ms on, 1000 ms off     |
+ * | 6        | Charge complete                                    | On                          |
+ * | 6        | Charger fault                                      | 500 ms on, 500 ms off       |
+ * | 7        | Application start                                  | 3 × (50 ms on, 200 ms off)  |
+ * | 7        | NFC event                                          | 5 × (50 ms on, 50 ms off)   |
+ * | 8        | BLE connected                                      | 2 × 20 ms on every 2000 ms  |
+ * | 9        | BLE advertising                                    | 20 ms on every 2000 ms      |
+ * | 10       | Idle                                               | Off                         |
+ *
+ * Error-code pattern: a burst of 100 ms on and 100 ms off for 2 s, a pause of 1 s, N × (300 ms on,
+ * 300 ms off), a pause of 2 s, repeated. N is the error code of the application state.
+ *
+ * - The one-shots of priority 3 run to their end, unless an error hides them. One that has started
+ *   before the upload window opened also ends before the bootloader pattern starts: a confirmed
+ *   upload window request shows "accepted", then the bootloader pattern.
+ * - The update reverted by the bootloader shows "refused" once the time of the application start
+ *   pattern has passed, whether that pattern was visible or not.
+ * - The one-shots of priority 7 interrupt BLE and idle only. A one-shot that a higher pattern hides
+ *   is dropped, not delayed.
+ * - Crypto: when the operation ends, the crypto pattern ends with its current period of 400 ms, so
+ *   that each operation shows at least one blink.
+ * - A pattern that is resumed, or that replaces another, starts from its first step.
+ * - Transient states (revert, reboot, bootloader, System OFF): a running one-shot of priority 3
+ *   ends, then LED-2 turns off and the service reports quiesced on led_state_channel. Init shows
+ *   nothing: the patterns start with Run.
+ * @{
+ */
+
+/** Message of led_state_channel. */
+struct led_state_message {
+	/** The service drives LED-2: its GPIO answers. */
+	bool healthy;
+	/**
+	 * In a transient state of the application: LED-2 is off, with no one-shot left to show.
+	 * false outside the transient states.
+	 */
+	bool quiesced;
+};
+
+/** Health and quiesce state of the LED service. Published by the LED service only. */
+ZBUS_CHAN_DECLARE(led_state_channel);
+
+/** @} */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TESSERA_LED_H_ */
