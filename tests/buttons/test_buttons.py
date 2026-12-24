@@ -17,7 +17,7 @@ EXTRA_LONG_PRESS = 5.5
 GAP = 0.2
 
 
-@pytest.mark.verifies("SW-10", "FW-10")
+@pytest.mark.verifies("SW-10", "FW-10", "FW-09")
 def test_double_press_on_battery_enters_deep_sleep(badge):
     badge.press_boot(SHORT_PRESS)
     time.sleep(GAP)
@@ -26,6 +26,10 @@ def test_double_press_on_battery_enters_deep_sleep(badge):
     badge.wait_for_log("Gesture: double press on BOOT")
     badge.wait_for_log("Gesture accepted: deep sleep")
     badge.wait_for_log("State: Run.Battery -> SystemOff")
+    # The services quiesce first: LED-2 ends the accepted one-shot, up to 500 ms. native_sim has
+    # no System OFF and ends with a reboot instead.
+    badge.wait_for_log("Entering System OFF")
+    badge.wait_for_log("System OFF not available: rebooting")
 
 
 @pytest.mark.verifies("SW-10")
