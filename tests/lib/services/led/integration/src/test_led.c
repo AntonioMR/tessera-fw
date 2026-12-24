@@ -425,8 +425,11 @@ ZTEST_SUITE(led_integration, NULL, test_setup, test_before, NULL, NULL);
 /** @verifies SW-11, FR-07 */
 ZTEST(led_integration, test_start_reads_the_state_channels)
 {
-	/* Charging from the entry into Run: the hidden application start one-shot is dropped. */
-	static const struct test_edge expected[] = {{0, true}, {1000, false}, {2000, true}};
+	/* The application start, then the charge that the module read at its start. */
+	static const struct test_edge expected[] = {
+		{0, true},   {50, false},  {250, true}, {300, false},
+		{500, true}, {550, false}, {750, true}, {1750, false},
+	};
 
 	zassert_false(test_on_at_start, "LED-2 on in Init");
 	zassert_true(test_state_at_start.healthy, "unhealthy at the start");

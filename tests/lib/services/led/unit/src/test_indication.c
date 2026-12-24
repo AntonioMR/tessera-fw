@@ -46,6 +46,7 @@ enum test_fact {
 	TEST_FACT_ACCEPTED,
 	TEST_FACT_BUTTON_HELD,
 	TEST_FACT_WAITING,
+	TEST_FACT_APPLICATION_START,
 	TEST_FACT_CRYPTO,
 	TEST_FACT_CHARGING,
 	TEST_FACT_NFC_EVENT,
@@ -61,6 +62,7 @@ static const enum led_pattern_identifier test_fact_patterns[TEST_FACT_COUNT] = {
 	[TEST_FACT_ACCEPTED] = LED_PATTERN_ACCEPTED,
 	[TEST_FACT_BUTTON_HELD] = LED_PATTERN_BUTTON_HELD_ON,
 	[TEST_FACT_WAITING] = LED_PATTERN_WAITING_FOR_CONFIRMATION,
+	[TEST_FACT_APPLICATION_START] = LED_PATTERN_APPLICATION_START,
 	[TEST_FACT_CRYPTO] = LED_PATTERN_CRYPTO_OPERATION,
 	[TEST_FACT_CHARGING] = LED_PATTERN_CHARGING,
 	[TEST_FACT_NFC_EVENT] = LED_PATTERN_NFC_EVENT,
@@ -313,6 +315,13 @@ static void test_apply_fact(int64_t time_ms, enum test_fact fact)
 			APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE;
 		test_send_application_state(time_ms);
 		break;
+	case TEST_FACT_APPLICATION_START:
+		/* Back to Init, then into Run: the facts of the application state stay. */
+		application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_INIT;
+		test_send_application_state(time_ms);
+		application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_RUN;
+		test_send_application_state(time_ms);
+		break;
 	case TEST_FACT_CRYPTO:
 		test_send_crypto(time_ms, true);
 		break;
@@ -405,6 +414,15 @@ ZTEST(led_indication, test_higher_priority_fact_wins)
 					continue;
 				}
 
+				/*
+				 * Init drops a one-shot: an outcome cannot come before the entry
+				 * into Run, which only follows Init.
+				 */
+				if (higher_first && (higher == TEST_FACT_ACCEPTED) &&
+				    (lower == TEST_FACT_APPLICATION_START)) {
+					continue;
+				}
+
 				/* Connected and advertising are two values of one BLE state. */
 				if ((higher == TEST_FACT_BLE_CONNECTED) &&
 				    (lower == TEST_FACT_BLE_ADVERTISING)) {
@@ -488,7 +506,7 @@ ZTEST(led_indication, test_new_nfc_event_restarts_the_one_shot)
 	zassert_equal(output.next_deadline_ms, TEST_START_MS + 1170);
 }
 
-ZTEST(led_indication, test_hidden_one_shot_of_priority_7_is_dropped)
+ZTEST(led_indication, test_hidden_nfc_event_is_dropped)
 {
 	test_enter_run(TEST_START_MS);
 
@@ -507,14 +525,55 @@ ZTEST(led_indication, test_hidden_one_shot_of_priority_7_is_dropped)
 	test_assert_pattern(LED_PATTERN_BLE_CONNECTED);
 }
 
-ZTEST(led_indication, test_application_start_hidden_by_a_charge)
+/** @verifies SW-11 */
+ZTEST(led_indication, test_application_start_shows_over_a_charge)
 {
+	/* The charge complete pattern (on) follows the start. */
+	static const struct test_edge expected[] = {
+		{0, true},   {50, false},  {250, true}, {300, false},
+		{500, true}, {550, false}, {750, true},
+	};
+
 	test_send_charge(TEST_START_MS, POWER_CHARGE_STATE_COMPLETE);
 	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_RUN;
 	test_send_application_state(TEST_START_MS + 100);
+	test_assert_pattern(LED_PATTERN_APPLICATION_START);
+	test_run_until(TEST_START_MS + 5000);
 
+	test_assert_edges(expected, ARRAY_SIZE(expected), TEST_START_MS + 100);
 	test_assert_pattern(LED_PATTERN_CHARGE_COMPLETE);
-	test_send_charge(TEST_START_MS + 200, POWER_CHARGE_STATE_NONE);
+}
+
+/** @verifies SW-11 */
+ZTEST(led_indication, test_crypto_during_the_application_start_shows_only_if_still_busy)
+{
+	static const struct test_edge start[] = {
+		{0, true}, {50, false}, {250, true}, {300, false}, {500, true}, {550, false},
+	};
+	/* Still busy at the end of the start: the crypto pattern from 750 ms, to its period. */
+	static const struct test_edge still_busy[] = {
+		{0, true},   {50, false},  {250, true}, {300, false},
+		{500, true}, {550, false}, {750, true}, {950, false},
+	};
+
+	/* The services read the secure element right after the entry into Run. */
+	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_RUN;
+	test_send_application_state(TEST_START_MS);
+	test_send_crypto(TEST_START_MS + 1, true);
+	test_send_crypto(TEST_START_MS + 190, false);
+	test_assert_pattern(LED_PATTERN_APPLICATION_START);
+	test_run_until(TEST_START_MS + 5000);
+	test_assert_edges(start, ARRAY_SIZE(start), TEST_START_MS);
+	test_assert_pattern(LED_PATTERN_OFF);
+
+	indication_before(NULL);
+	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_RUN;
+	test_send_application_state(TEST_START_MS);
+	test_send_crypto(TEST_START_MS + 1, true);
+	test_run_until(TEST_START_MS + 1000);
+	test_send_crypto(TEST_START_MS + 1000, false);
+	test_run_until(TEST_START_MS + 5000);
+	test_assert_edges(still_busy, ARRAY_SIZE(still_busy), TEST_START_MS);
 	test_assert_pattern(LED_PATTERN_OFF);
 }
 
@@ -795,12 +854,10 @@ ZTEST(led_indication, test_update_reverted_shows_refused_after_the_application_s
 
 ZTEST(led_indication, test_update_reverted_shows_over_a_charge)
 {
-	/* Refused from 750 ms, its first blink merged with the charge complete pattern (on). */
+	/* The start, refused from 750 ms, then the charge complete pattern (on). */
 	static const struct test_edge expected[] = {
-		{850, false},
-		{950, true},
-		{1050, false},
-		{1150, true},
+		{50, false}, {250, true},  {300, false}, {500, true},   {550, false},
+		{750, true}, {850, false}, {950, true},  {1050, false}, {1150, true},
 	};
 
 	test_send_charge(TEST_START_MS, POWER_CHARGE_STATE_COMPLETE);
@@ -809,8 +866,8 @@ ZTEST(led_indication, test_update_reverted_shows_over_a_charge)
 	test_send_application_state(TEST_START_MS + 100);
 	test_clear_edges();
 
-	test_assert_pattern(LED_PATTERN_CHARGE_COMPLETE);
-	zassert_equal(output.next_deadline_ms, TEST_START_MS + 850);
+	test_assert_pattern(LED_PATTERN_APPLICATION_START);
+	zassert_equal(output.next_deadline_ms, TEST_START_MS + 150);
 	test_run_until(TEST_START_MS + 5000);
 
 	test_assert_edges(expected, ARRAY_SIZE(expected), TEST_START_MS + 100);

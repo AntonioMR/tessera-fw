@@ -81,8 +81,10 @@ struct led_indication {
 	enum ble_transport_state ble_state;
 	/** One-shot of priority 3: accepted or refused. */
 	struct led_indication_one_shot outcome;
-	/** One-shot of priority 7: application start or NFC event. */
-	struct led_indication_one_shot overlay;
+	/** One-shot of priority 5: application start. */
+	struct led_indication_one_shot application_start;
+	/** One-shot of priority 8: NFC event. */
+	struct led_indication_one_shot nfc_event;
 	/** The bootloader reverted an update: shown once the application runs. */
 	bool update_reverted_pending;
 	/** Start of the update reverted one-shot, LED_INDICATION_NO_DEADLINE when not scheduled. */

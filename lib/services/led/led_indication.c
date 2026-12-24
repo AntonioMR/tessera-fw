@@ -111,7 +111,8 @@ static void led_indication_handle_due(struct led_indication *indication, int64_t
 	}
 
 	led_indication_one_shot_expire(&indication->outcome, now_ms);
-	led_indication_one_shot_expire(&indication->overlay, now_ms);
+	led_indication_one_shot_expire(&indication->application_start, now_ms);
+	led_indication_one_shot_expire(&indication->nfc_event, now_ms);
 
 	if (now_ms >= indication->crypto_end_ms) {
 		indication->crypto_end_ms = LED_INDICATION_NO_DEADLINE;
@@ -209,7 +210,7 @@ static bool led_indication_charge_pattern(enum power_charge_state charge,
 
 /**
  * @brief Choose the pattern of the facts of a running application, below the error and the
- * upload window: priorities 3 to 10.
+ * upload window: priorities 3 to 11.
  *
  * @param indication Indication.
  * @param[out] choice Choice.
@@ -225,13 +226,15 @@ static void led_indication_select_normal(struct led_indication *indication,
 		led_indication_choose(choice, identifier);
 	} else if (indication->confirmation_pending) {
 		led_indication_choose(choice, LED_PATTERN_WAITING_FOR_CONFIRMATION);
+	} else if (led_indication_one_shot_active(&indication->application_start)) {
+		led_indication_choose_one_shot(choice, &indication->application_start);
 	} else if (indication->crypto_busy ||
 		   (indication->crypto_end_ms != LED_INDICATION_NO_DEADLINE)) {
 		led_indication_choose(choice, LED_PATTERN_CRYPTO_OPERATION);
 	} else if (led_indication_charge_pattern(indication->charge, &identifier)) {
 		led_indication_choose(choice, identifier);
-	} else if (led_indication_one_shot_active(&indication->overlay)) {
-		led_indication_choose_one_shot(choice, &indication->overlay);
+	} else if (led_indication_one_shot_active(&indication->nfc_event)) {
+		led_indication_choose_one_shot(choice, &indication->nfc_event);
 	} else if (indication->ble_state == BLE_TRANSPORT_STATE_CONNECTED) {
 		led_indication_choose(choice, LED_PATTERN_BLE_CONNECTED);
 	} else if (indication->ble_state == BLE_TRANSPORT_STATE_ADVERTISING) {
@@ -296,8 +299,11 @@ static void led_indication_refresh(struct led_indication *indication, int64_t no
 	if (choice.one_shot != &indication->outcome) {
 		indication->outcome.identifier = LED_PATTERN_OFF;
 	}
-	if (choice.one_shot != &indication->overlay) {
-		indication->overlay.identifier = LED_PATTERN_OFF;
+	if (choice.one_shot != &indication->application_start) {
+		indication->application_start.identifier = LED_PATTERN_OFF;
+	}
+	if (choice.one_shot != &indication->nfc_event) {
+		indication->nfc_event.identifier = LED_PATTERN_OFF;
 	}
 	if (choice.pattern.identifier != LED_PATTERN_CRYPTO_OPERATION) {
 		indication->crypto_end_ms = LED_INDICATION_NO_DEADLINE;
@@ -339,7 +345,8 @@ void led_indication_init(struct led_indication *indication)
 		.charge = POWER_CHARGE_STATE_NONE,
 		.ble_state = BLE_TRANSPORT_STATE_OFF,
 		.outcome = {.identifier = LED_PATTERN_OFF},
-		.overlay = {.identifier = LED_PATTERN_OFF},
+		.application_start = {.identifier = LED_PATTERN_OFF},
+		.nfc_event = {.identifier = LED_PATTERN_OFF},
 		.update_reverted_start_ms = LED_INDICATION_NO_DEADLINE,
 		.shown = led_pattern_make(LED_PATTERN_OFF),
 	};
@@ -375,8 +382,8 @@ void led_indication_on_application_state(struct led_indication *indication, int6
 		(message->confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_NONE);
 
 	if (run_entered) {
-		led_indication_one_shot_start(&indication->overlay, LED_PATTERN_APPLICATION_START,
-					      now_ms);
+		led_indication_one_shot_start(&indication->application_start,
+					      LED_PATTERN_APPLICATION_START, now_ms);
 		if (indication->update_reverted_pending) {
 			indication->update_reverted_pending = false;
 			indication->update_reverted_start_ms =
@@ -542,7 +549,7 @@ void led_indication_on_nfc_event(struct led_indication *indication, int64_t now_
 {
 	ARG_UNUSED(message);
 
-	led_indication_one_shot_start(&indication->overlay, LED_PATTERN_NFC_EVENT, now_ms);
+	led_indication_one_shot_start(&indication->nfc_event, LED_PATTERN_NFC_EVENT, now_ms);
 	led_indication_refresh(indication, now_ms, output);
 }
 

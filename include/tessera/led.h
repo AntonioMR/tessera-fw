@@ -39,15 +39,15 @@ extern "C" {
  * | 3        | Gesture refused, request rejected, update reverted | 2 × (100 ms on, 100 ms off) |
  * | 3        | Button held                                        | On only from 1 s to 3 s     |
  * | 4        | Waiting for a user confirmation                    | 100 ms on, 400 ms off       |
- * | 5        | Crypto operation in progress                       | 200 ms on, 200 ms off       |
- * | 6        | Charging                                           | 1000 ms on, 1000 ms off     |
- * | 6        | Charge complete                                    | On                          |
- * | 6        | Charger fault                                      | 500 ms on, 500 ms off       |
- * | 7        | Application start                                  | 3 × (50 ms on, 200 ms off)  |
- * | 7        | NFC event                                          | 5 × (50 ms on, 50 ms off)   |
- * | 8        | BLE connected                                      | 2 × 20 ms on every 2000 ms  |
- * | 9        | BLE advertising                                    | 20 ms on every 2000 ms      |
- * | 10       | Idle                                               | Off                         |
+ * | 5        | Application start                                  | 3 × (50 ms on, 200 ms off)  |
+ * | 6        | Crypto operation in progress                       | 200 ms on, 200 ms off       |
+ * | 7        | Charging                                           | 1000 ms on, 1000 ms off     |
+ * | 7        | Charge complete                                    | On                          |
+ * | 7        | Charger fault                                      | 500 ms on, 500 ms off       |
+ * | 8        | NFC event                                          | 5 × (50 ms on, 50 ms off)   |
+ * | 9        | BLE connected                                      | 2 × 20 ms on every 2000 ms  |
+ * | 10       | BLE advertising                                    | 20 ms on every 2000 ms      |
+ * | 11       | Idle                                               | Off                         |
  *
  * Error-code pattern: a burst of 100 ms on and 100 ms off for 2 s, a pause of 1 s, N × (300 ms on,
  * 300 ms off), a pause of 2 s, repeated. N is the error code of the application state.
@@ -57,10 +57,12 @@ extern "C" {
  *   upload window request shows "accepted", then the bootloader pattern.
  * - The update reverted by the bootloader shows "refused" once the time of the application start
  *   pattern has passed, whether that pattern was visible or not.
- * - The one-shots of priority 7 interrupt BLE and idle only. A one-shot that a higher pattern hides
- *   is dropped, not delayed.
- * - Crypto: when the operation ends, the crypto pattern ends with its current period of 400 ms, so
- *   that each operation shows at least one blink.
+ * - The application start one-shot shows over the crypto activity of the services at start-up, and
+ *   over a charge. The NFC event one-shot interrupts BLE and idle only. A one-shot that a higher
+ *   pattern hides is dropped, not delayed.
+ * - Crypto: when the operation ends, a crypto pattern on show ends with its current period of
+ *   400 ms, so that it shows at least one blink. An operation that a higher pattern hides shows
+ *   nothing.
  * - A pattern that is resumed, or that replaces another, starts from its first step.
  * - Transient states (revert, reboot, bootloader, System OFF): a running one-shot of priority 3
  *   ends, then LED-2 turns off and the service reports quiesced on led_state_channel. Init shows
