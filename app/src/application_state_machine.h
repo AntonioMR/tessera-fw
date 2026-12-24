@@ -28,6 +28,7 @@
 #include <tessera/ble_transport.h>
 #include <tessera/crypto.h>
 #include <tessera/input_service.h>
+#include <tessera/led.h>
 #include <tessera/nfc.h>
 #include <tessera/password.h>
 #include <tessera/power.h>
@@ -100,6 +101,13 @@ void application_state_machine_on_nfc_state(const struct nfc_state_message *mess
  * @param message Settings health, quiesce state and self-test of Init.
  */
 void application_state_machine_on_settings_state(const struct settings_state_message *message);
+
+/**
+ * @brief Handle a message of led_state_channel.
+ *
+ * @param message LED health and quiesce state.
+ */
+void application_state_machine_on_led_state(const struct led_state_message *message);
 
 /**
  * @brief Handle a message of parameter_change_channel: apply the new value of a parameter.

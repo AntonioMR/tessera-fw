@@ -27,6 +27,7 @@
 #include <tessera/ble_transport.h>
 #include <tessera/crypto.h>
 #include <tessera/input_service.h>
+#include <tessera/led.h>
 #include <tessera/module_runtime.h>
 #include <tessera/nfc.h>
 #include <tessera/password.h>
@@ -93,6 +94,8 @@ static void application_module_on_message(const struct zbus_channel *channel, co
 		application_state_machine_on_token_state(message);
 	} else if (channel == &settings_state_channel) {
 		application_state_machine_on_settings_state(message);
+	} else if (channel == &led_state_channel) {
+		application_state_machine_on_led_state(message);
 	} else if (channel == &parameter_change_channel) {
 		application_state_machine_on_parameter_change(message);
 	} else {
@@ -125,6 +128,7 @@ ZBUS_CHAN_ADD_OBS(security_key_state_channel, application_listener,
 ZBUS_CHAN_ADD_OBS(token_state_channel, application_listener, APPLICATION_MODULE_OBSERVER_PRIORITY);
 ZBUS_CHAN_ADD_OBS(settings_state_channel, application_listener,
 		  APPLICATION_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(led_state_channel, application_listener, APPLICATION_MODULE_OBSERVER_PRIORITY);
 ZBUS_CHAN_ADD_OBS(parameter_change_channel, application_listener,
 		  APPLICATION_MODULE_OBSERVER_PRIORITY);
 

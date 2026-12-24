@@ -72,6 +72,8 @@ enum application_service {
 	APPLICATION_SERVICE_SECURITY_KEY,
 	/** Settings service. */
 	APPLICATION_SERVICE_SETTINGS,
+	/** LED service. */
+	APPLICATION_SERVICE_LED,
 	/** Number of services. */
 	APPLICATION_SERVICE_COUNT,
 };
@@ -80,7 +82,11 @@ enum application_service {
 struct application_service_description {
 	/** Module name given to MODULE_RUNTIME_DEFINE() by the service. */
 	const char *name;
-	/** Code shown by the LED-2 error pattern when the service is faulty. */
+	/**
+	 * Code shown by the LED-2 error pattern when the service is faulty, or
+	 * APPLICATION_ERROR_CODE_NONE for a service whose fault is reported over USB only: the LED
+	 * service, which cannot show its own fault.
+	 */
 	enum application_error_code error_code;
 	/** The service reports in its state channel when it is quiesced. */
 	bool reports_quiesce;
@@ -114,6 +120,7 @@ static const struct application_service_description
 						      false},
 		[APPLICATION_SERVICE_SETTINGS] = {"settings_service",
 						  APPLICATION_ERROR_CODE_SETTINGS, true, true},
+		[APPLICATION_SERVICE_LED] = {"led", APPLICATION_ERROR_CODE_NONE, true, false},
 };
 
 /** Event handled by the run functions of the states. */
@@ -296,6 +303,19 @@ static enum application_error_code application_state_machine_module_error_code(c
 }
 
 /**
+ * @brief Bit of an error code in a mask of error codes.
+ *
+ * @param error_code Error code.
+ *
+ * @return BIT(error_code), or 0 for APPLICATION_ERROR_CODE_NONE: a service without an error code
+ *         must not hide the codes of the other faults, the lowest bit of the mask.
+ */
+static uint32_t application_state_machine_error_code_bit(enum application_error_code error_code)
+{
+	return (error_code == APPLICATION_ERROR_CODE_NONE) ? 0U : BIT(error_code);
+}
+
+/**
  * @brief Error codes of the running services that report a fault.
  *
  * @param[out] essential Set to true if one of them is essential, otherwise unchanged.
@@ -318,7 +338,8 @@ static uint32_t application_state_machine_health_error_codes(bool *essential)
 			continue;
 		}
 
-		error_codes |= BIT(application_services[index].error_code);
+		error_codes |= application_state_machine_error_code_bit(
+			application_services[index].error_code);
 		if (module->essential) {
 			*essential = true;
 		}
@@ -880,7 +901,8 @@ static uint32_t application_state_machine_self_test_error_codes(void)
 		}
 
 		if (!facts->self_test_done || facts->unhealthy) {
-			error_codes |= BIT(application_services[index].error_code);
+			error_codes |= application_state_machine_error_code_bit(
+				application_services[index].error_code);
 		}
 	}
 
@@ -1428,9 +1450,8 @@ application_state_machine_record_startup_faults(const struct application_startup
 			continue;
 		}
 
-		if (error_code != APPLICATION_ERROR_CODE_NONE) {
-			application_context.startup_error_codes |= BIT(error_code);
-		}
+		application_context.startup_error_codes |=
+			application_state_machine_error_code_bit(error_code);
 
 		if (module->essential) {
 			application_context.startup_essential_failure = true;
@@ -1579,6 +1600,17 @@ void application_state_machine_on_settings_state(const struct settings_state_mes
 {
 	application_state_machine_on_service_state(APPLICATION_SERVICE_SETTINGS, message->healthy,
 						   message->quiesced, message->self_test_done);
+}
+
+/**
+ * @brief Handle a message of led_state_channel.
+ *
+ * @param message LED health and quiesce state.
+ */
+void application_state_machine_on_led_state(const struct led_state_message *message)
+{
+	application_state_machine_on_service_state(APPLICATION_SERVICE_LED, message->healthy,
+						   message->quiesced, false);
 }
 
 /**

@@ -31,6 +31,7 @@
 #include <tessera/crypto.h>
 #include <tessera/fault.h>
 #include <tessera/input_service.h>
+#include <tessera/led.h>
 #include <tessera/module_runtime.h>
 #include <tessera/nfc.h>
 #include <tessera/password.h>
@@ -96,6 +97,8 @@ MODULE_RUNTIME_DEFINE(token, 60, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE
 		      NULL, TEST_SERVICE_JOB_TIME_LIMIT_MS);
 MODULE_RUNTIME_DEFINE(settings_service, 70, TEST_SERVICE_QUEUE_PRIORITY,
 		      TEST_SERVICE_QUEUE_STACK_SIZE, false, NULL, TEST_SERVICE_JOB_TIME_LIMIT_MS);
+MODULE_RUNTIME_DEFINE(led, 80, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE, false,
+		      NULL, TEST_SERVICE_JOB_TIME_LIMIT_MS);
 
 MODULE_RUNTIME_DECLARE(application);
 
@@ -358,12 +361,13 @@ static void test_publish_management_request(enum management_request request)
 }
 
 /**
- * @brief Publish the state of every service and wait until the application handled them.
+ * @brief Publish the state of every service but the LED service, and wait until the application
+ * handled them.
  *
- * @param healthy  Health of every service.
- * @param quiesced Quiesce state of every service.
+ * @param healthy  Health of the services.
+ * @param quiesced Quiesce state of the services.
  */
-static void test_publish_services(bool healthy, bool quiesced)
+static void test_publish_services_except_led(bool healthy, bool quiesced)
 {
 	const struct crypto_state_message crypto = {
 		.activity = CRYPTO_ACTIVITY_IDLE,
@@ -387,6 +391,32 @@ static void test_publish_services(bool healthy, bool quiesced)
 	zassert_ok(zbus_chan_pub(&nfc_state_channel, &nfc, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&settings_state_channel, &settings, TEST_PUBLISH_TIMEOUT));
 	test_application_drain();
+}
+
+/**
+ * @brief Publish the state of the LED service and wait until the application handled it.
+ *
+ * @param healthy  Health of the service.
+ * @param quiesced The service is quiesced.
+ */
+static void test_publish_led_state(bool healthy, bool quiesced)
+{
+	const struct led_state_message message = {.healthy = healthy, .quiesced = quiesced};
+
+	zassert_ok(zbus_chan_pub(&led_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the state of every service and wait until the application handled them.
+ *
+ * @param healthy  Health of every service.
+ * @param quiesced Quiesce state of every service.
+ */
+static void test_publish_services(bool healthy, bool quiesced)
+{
+	test_publish_services_except_led(healthy, quiesced);
+	test_publish_led_state(healthy, quiesced);
 }
 
 /**
@@ -1104,6 +1134,38 @@ ZTEST(application, test_fault_of_a_non_essential_service_runs_degraded)
 	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
 }
 
+/** @verifies FW-08 */
+ZTEST(application, test_fault_of_the_led_shows_no_error_code)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+
+	/* LED-2 cannot show its own fault: Run goes on without an error code. */
+	test_publish_led_state(false, false);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
+}
+
+/** @verifies FW-08 */
+ZTEST(application, test_fault_of_the_led_hides_no_error_code)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	/* A module that failed at the start, a faulty service, then an essential faulty service. */
+	startup.failed_modules = BIT(module_runtime_index(MODULE_RUNTIME_GET(nfc)));
+	test_restart(&startup);
+	test_publish_led_state(false, false);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NFC);
+
+	test_publish_ble_transport(BLE_TRANSPORT_STATE_OFF, false);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_BLE);
+
+	test_publish_crypto_health(false);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_CRYPTO);
+}
+
 /** @verifies FW-09, FR-09 */
 ZTEST(application, test_bootloader_request_with_vbus_quiesces_then_enters_the_bootloader)
 {
@@ -1265,6 +1327,23 @@ ZTEST(application, test_double_press_on_battery_quiesces_then_powers_off)
 	zassert_equal(application_platform_prepare_power_off_fake.call_count, 1);
 	zassert_equal(application_platform_power_off_fake.call_count, 1);
 	zassert_equal(application_platform_reboot_fake.call_count, 0);
+}
+
+/** @verifies FW-09, SW-11 */
+ZTEST(application, test_system_off_waits_for_the_led_to_quiesce)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+
+	/* LED-2 still shows the accepted gesture. */
+	test_publish_services_except_led(true, true);
+	zassert_equal(application_platform_power_off_fake.call_count, 0, "off before LED-2");
+
+	test_publish_led_state(true, true);
+	zassert_equal(application_platform_power_off_fake.call_count, 1);
 }
 
 /** @verifies FW-10 */
@@ -2029,7 +2108,7 @@ ZTEST(application, test_reboot_waits_for_the_settings_to_quiesce)
 	zassert_ok(zbus_chan_pub(&crypto_state_channel, &crypto, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&ble_transport_state_channel, &ble, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&nfc_state_channel, &nfc, TEST_PUBLISH_TIMEOUT));
-	test_application_drain();
+	test_publish_led_state(true, true);
 	zassert_equal(application_platform_reboot_fake.call_count, 0, "settings not quiesced");
 
 	test_publish_settings_state(true, true, false);
