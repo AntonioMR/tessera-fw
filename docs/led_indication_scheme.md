@@ -9,7 +9,7 @@ FR-06, FR-07, SW-11 and FW-08 (`docs/requirements.md`) refer to this document.
 |-----|------|-----------|-------------|
 | LED-1 | RF Presence | ST25DV energy-harvesting output, hardware only | An NFC field couples to the tag, even with the board unpowered. No firmware control |
 | LED-2 | System Status | nRF52840 GPIO (`sys_led`) | Whenever the board is powered (USB or battery) |
-| LED-3 | USB Session | nRF52840 GPIO (`usb_led`) | USB power present only. Populate option |
+| LED-3 | USB Session | nRF52840 GPIO (`usb_led`) | During the token session on USB, and after it until the operations in flight end. Populate option |
 
 ## LED-2: System Status
 
@@ -68,8 +68,9 @@ waiting pattern ends with the state.
   passed, whether the start was visible or not.
 - Init shows nothing: the patterns start with Run.
 - Transient states (revert, reboot, entry into the bootloader, System OFF): a running one-shot of
-  priority 3 ends, such as the accepted double press before System OFF, then LED-2 turns off and
-  the LED service reports itself quiesced, within the quiesce timeout of the application.
+  priority 3 ends, such as the accepted double press before System OFF, then LED-2 turns off. The
+  LED service reports itself quiesced once LED-3 is off too (below), within the quiesce timeout of
+  the application.
 - MCUboot lights LED-2 while its recovery mode runs (`CONFIG_MCUBOOT_INDICATION_LED`). The patterns
   of the application stop at the reboot.
 
@@ -111,12 +112,101 @@ edges of LED-2 in the complete image, each step within 2 ms.
 
 ## LED-3: USB Session / Safe-to-Remove
 
-OFF whenever the board is not on USB power.
+The LED service drives LED-3 too (`CONFIG_TESSERA_LED_USB_SESSION`), on its own GPIO, with the
+work item and the queue of LED-2. Besides the application state and the crypto activity, it
+observes the state of the USB device and the commands of its CCID interface
+(`usb_transport_state_channel`, `usb_transport_event_channel`), and the state of the settings
+service (`settings_state_channel`).
 
-- **Solid ON:** the host has enumerated and configured the device, and the token session is open
-  where applicable. Do not unplug.
-- **OFF:** not on USB power, not yet enumerated, or session cleanly closed. Safe to unplug.
-- Before clearing LED-3 in response to a host eject or disconnect, the firmware MUST ensure that
-  any in-flight STSAFE-A120 operation or flash write has completed or been safely aborted.
-- MAY overlay a brief blink during active data transfer (optional refinement, not required for the
-  first release).
+- **ON:** the token session is open: the host has the card of the CCID interface powered on (USB
+  state `SESSION_OPEN`) while the application runs, degraded or not. Do not unplug.
+- **ON after the session:** once lit, LED-3 stays lit after the session while an operation is in
+  flight: a crypto operation in progress (the secure element, which holds the persistent data of
+  the token, of the security key and of the passwords), or changes of the settings service waiting
+  to be written to the settings storage in the internal flash. Then it turns off. The wait only
+  extends a lit LED-3: it never lights it.
+- **OFF:** no session, and nothing left in flight since the last one. Safe to unplug.
+
+Only the token session lights LED-3: the security key, the password keyboard and the management
+interface have no session that the host opens and closes.
+
+### Rules
+
+- Without USB power (`DETACHED`: the cable is out) LED-3 turns off at once, without the wait: the
+  badge runs on its battery, and the operations in flight end on it.
+- A suspended bus (`SUSPENDED`: the host sleeps) ends the session: LED-3 turns off after the wait,
+  and on again at the resume if the host still has the card powered. LED-3 draws about 4 mA
+  (estimate), more than the 2.5 mA that a suspended device may take from the bus.
+- Pending changes count only while the settings service is healthy: after a failed write nothing
+  is in flight, and the changes may stay pending for good. LED-3 lights only after the entry into
+  Run, where the settings service may write, so the changes that wait in Init (an image in test
+  mode) never hold it.
+- Init and Error: the token is not available, the reader has no card, so no session opens. A
+  session that the Error state ends keeps LED-3 lit for the wait only.
+- Transient states (revert, reboot, entry into the bootloader, System OFF) end the session: LED-3
+  stays lit for the wait only. A reboot requested during a session thus waits for the end of the
+  crypto operation and for the write of the pending changes before the LED service reports itself
+  quiesced.
+- Commands: during the session, each command of the host on the CCID interface turns LED-3 off for
+  50 ms, at most once every 100 ms: a burst of command APDUs flickers at 10 Hz, a single command
+  makes one short dip. A long operation is one command: its time extensions make no pulse. No
+  pulse during the wait, and the end of the session cancels a pulse in progress.
+- The USB transport announces at most one command every 100 ms
+  (`CONFIG_TESSERA_USB_TRANSPORT_CCID_EVENT_INTERVAL_MS`), without waiting: an announcement that
+  finds no zbus buffer is lost, and so is its pulse. A command is never delayed for LED-3.
+
+### States
+
+| USB state | Init | Run, degraded or not | Error, transient states |
+|-----------|------|----------------------|-------------------------|
+| `DETACHED`: no USB power | OFF | OFF at once | OFF at once |
+| `ATTACHED`, `CONFIGURED`, `SUSPENDED` | OFF | OFF, after the wait if it was ON | OFF, after the wait if it was ON |
+| `SESSION_OPEN` | Cannot occur: no card | ON, with a pulse per command | OFF after the wait (no card in Error) |
+
+### On a host
+
+pcscd powers the card on when a client connects to it and off when the client disconnects with
+`SCARD_UNPOWER_CARD`; it powers off a card that no client uses after its grace period of 5 s. The
+first two rows and the parameter change are measured over USB/IP with pcscd 2.0.3
+(`tests/usbip/test_token.py`); the others follow from the rules above and from the integration
+tests of the service.
+
+| Situation | LED-3 |
+|-----------|-------|
+| Plugged into a host where pcscd runs | pcscd powers the card on when it finds the reader, to read its answer to reset: ON for 5 s, then OFF |
+| A program exchanges a few command APDUs, then disconnects | ON for the exchange: a flash of about 20 ms |
+| GnuPG uses the card through scdaemon | ON while scdaemon keeps the card connected, with a dip per command |
+| The session ends right after a parameter change | ON until the change is written: 1 s after the change (`CONFIG_TESSERA_SETTINGS_SERVICE_WRITE_DELAY_MS`) |
+| The host resets or unconfigures the device during a signature | ON until the end of the operation |
+| The cable is pulled out | OFF at once |
+| The host sleeps (USB suspend) | OFF after the wait; ON again at the resume while the card stays powered |
+| Security key, password keyboard or management interface only | OFF |
+| Charger without a host | OFF |
+
+### Hardware and builds
+
+LED-3 is a populate option: a red LED with 330 Ω behind an N-MOSFET whose gate has a 510 kΩ
+pull-down. The firmware drives its GPIO on every unit; on a unit without the LED the GPIO only
+drives the gate. A board without the GPIO disables the `usb_led` node: the LED service then drives
+LED-2 only and observes no channel of the USB transport or of the settings service. `native_sim`
+and the Renode platform have `usb_led` at the pin of the board, P0.19.
+
+A GPIO of LED-3 that is not ready fails the start of the LED service, as for LED-2, and a level
+that cannot be written makes the service unhealthy. The service logs `LED-3 on` and `LED-3 off`
+when the LED turns on and off, not for the pulses.
+
+### Verification
+
+- The unit suite of the service (`led_usb_session`) checks every USB state in every lifecycle
+  state, from OFF and from ON with and without a wait, the timelines of a host and the pulses.
+- The integration suite checks the edges of LED-3 on `native_sim` to the millisecond: the states
+  read at the start, the session, the waits for a crypto operation and for a write, a failed
+  write, the loss of USB power, the suspend, the pulses and the quiesce of a reboot. Its scenario
+  `no_usb_session` runs without the `usb_led` node.
+- The CCID suite of the USB transport checks the announcements: one per command, at most one per
+  interval, none for the time extensions, and a busy channel that does not delay the command.
+- Over USB/IP, `tests/usbip/test_token.py` checks LED-3 with pcscd: the power-on when pcscd finds
+  the reader, a client that holds the card, and a pending write after the session.
+- On Renode, `tests/system/led/led_usb_session.robot` checks that LED-3 stays off on battery and
+  with USB power without a host.
+- On the hardware: the visibility and the current of LED-3, and a session of GnuPG.

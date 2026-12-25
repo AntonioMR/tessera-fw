@@ -25,6 +25,9 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
   the upload window, the button feedback and confirmations, the start, the crypto activity, the
   charge, NFC and BLE; it stays off when idle
   ([docs/led_indication_scheme.md](docs/led_indication_scheme.md)).
+- **USB session LED:** LED-3 is lit while the host uses the OpenPGP card, and after it until the
+  secure element and the settings storage have finished: off means safe to unplug. Each command of
+  the host makes a short dip.
 - **Management:** SMP (MCUmgr) over USB CDC ACM, with a plugin for `smpmgr`
   ([scripts/smpmgr/](scripts/smpmgr)); firmware images are accepted only while an upload window,
   opened on the badge, is open. The fault report, the stack uses and the version information are
@@ -74,7 +77,7 @@ west build -b native_sim       -d build/native_sim app
 | [tests/README.md](tests/README.md) | Test levels, how to run and write the suites |
 | [docs/renode_platform.md](docs/renode_platform.md) | The emulated nRF52840 platform and its limits |
 | [docs/requirements.md](docs/requirements.md) | Product and firmware requirements, traced to the tests |
-| [docs/led_indication_scheme.md](docs/led_indication_scheme.md) | LED patterns and their priorities |
+| [docs/led_indication_scheme.md](docs/led_indication_scheme.md) | LED-2 patterns and their priorities, LED-3 and the safe eject |
 | [docs/key_management.md](docs/key_management.md) | Signing keys, the key check of the build, production keys and builds, revocation |
 | [docs/versioning.md](docs/versioning.md) | The version of the firmware and of MCUboot, the identity of a build, the names of the images, releases |
 | [API reference](https://antoniomr.github.io/tessera-fw/) | Modules, files and functions, generated with Doxygen from `master` |

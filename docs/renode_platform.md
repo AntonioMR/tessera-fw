@@ -107,7 +107,7 @@ must be applied to `renode/tessera.repl` and to the pin variables of
 | Signal | Pin | Renode model | Driven by |
 |--------|-----|--------------|-----------|
 | LED-2 System Status | P0.23 | `sysbus.gpio0.sys_led`, active high; edges recorded by `led_watch` (§3.2) | Firmware |
-| LED-3 USB Session | P0.19 | `sysbus.gpio0.usb_led`, active high | Firmware |
+| LED-3 USB Session | P0.19 | `sysbus.gpio0.usb_led`, active high; edges recorded by `led_watch` (§3.2) | Firmware |
 | BOOT microswitch | P0.25 | `sysbus.gpio0.boot_button`, low when pressed | `board_input "boot_button"` |
 | CHG_STAT | P0.4 | `sysbus.gpio0.charger_status`, low when charging; the firmware samples it while VBUS is present | `board_input "charger_status"`, charger keywords |
 | CHG_PG | P0.13 | `sysbus.gpio0.charger_power_good`, low when power is good; the firmware reads it at start-up and samples it while VBUS is present | `board_input "charger_power_good"`, `usb_connect` |
@@ -181,7 +181,9 @@ first argument, `LED-2` or `LED-3`, which `${LED_PERIPHERALS}` maps to its perip
 `Watch LED    LED-2` starts the recording, `LED Should Show Pattern` runs the badge, saves the
 edges and looks for the pattern, the given number of cycles in a row (pattern syntax and matching
 in `tests/system/resources/led_pattern.py`). `LED Should Stay Off` and `LED Should Stay On` check
-that an LED keeps its level.
+that an LED keeps its level: `tests/system/led/led_usb_session.robot` checks so that LED-3 stays off
+without a token session, as the platform has no USB host to open one. The edges of each test go to
+`build/renode-tests/led-2-edges/` or `led-3-edges/`, one file per test.
 
 Each step must last its time within 2 ms (`${LED_STEP_TOLERANCE}`). The firmware sets each step at
 an absolute deadline on the 32768 Hz RTC, so a step is off by one tick (31 µs) at most; the larger

@@ -131,16 +131,21 @@ badge plugged into a USB port.
   `scripts/pcsc_client.py` (pyscard, run with `test-python`, JSON output) reads the ATR and sends
   command APDUs, with the card powered again in between. A command that the token delays with the
   shell command `token latency <milliseconds>` (`CONFIG_TESSERA_TOKEN_TEST_SHELL`) is answered
-  after the time extensions of the reader. In the Error state the reader has no card. Then the
-  OpenPGP card from its first use to its factory reset: the PINs set with `smpmgr ... tessera
-  token setup` and a press of BOOT, the keys generated and used, with the signatures and the ECDH
-  secrets checked by the `cryptography` package of the Python of the tests, the user interaction
-  flag confirmed and rejected on BOOT, and the factory reset as GnuPG sends it.
+  after the time extensions of the reader. In the Error state the reader has no card. LED-3
+  follows the session, in the lines that the LED service logs: on at the power-on by pcscd when
+  it finds the reader and off after its grace period (5 s), on while a client holds the card
+  (`pcsc_client.py transmit --hold`), and kept on after the session until a parameter changed
+  during it is written. Then the OpenPGP card from its first use to its factory reset: the PINs
+  set with `smpmgr ... tessera token setup` and a press of BOOT, the keys generated and used, with
+  the signatures and the ECDH secrets checked by the `cryptography` package of the Python of the
+  tests, the user interaction flag confirmed and rejected on BOOT, and the factory reset as GnuPG
+  sends it.
 - The scenario `tessera.application.usbip.usb_powered` adds `app/native_sim_shell.conf`, so that
   the tests press BOOT, and `app/usbip_usb_powered.conf`: the application starts on USB power,
-  the secure element is paired with test host keys and configured at start-up, and the user
-  confirmation and the upload window are short. It runs only the tests marked `usb_powered`, and the first
-  scenario all the others.
+  the secure element is paired with test host keys and configured at start-up, the user
+  confirmation and the upload window are short, and a parameter change is written after 3 s
+  instead of 1 s. It runs only the tests marked `usb_powered`, and the first scenario all the
+  others.
 - Tests marked `reboots_device` end the firmware instance that the session shares, and run last.
 
 They need:
@@ -315,7 +320,8 @@ checks the low-power state of the idle badge on battery and the wake-up lines ar
 with their badge time, each step within 2 ms ([docs/renode_platform.md](../docs/renode_platform.md),
 section 3.2): the application start, the charge in progress, complete and faulty, the held button,
 a refused and an accepted gesture (before System OFF), and the error codes of a quarantined module
-and of the Error state.
+and of the Error state. `system/led/led_usb_session.robot` checks that LED-3 stays off without a
+token session, on battery and with USB power alone: the platform has no USB host to open one.
 `system/fault/fault_handling.robot` injects faults from the test bench, with CPU hooks on functions
 of the image (the badge holds no test code): a module that hangs, reset by the supervisor; a write
 through a null pointer, recorded with its module; a stopped supervisor, reset by the hardware
