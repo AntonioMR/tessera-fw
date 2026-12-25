@@ -24,8 +24,9 @@ extern "C" {
 /**
  * @defgroup usb_transport USB transport
  * @ingroup transport_layer
- * @brief USB device state, published on usb_transport_state_channel, and requests of the management
- * interface, published on management_request_channel.
+ * @brief USB device state, published on usb_transport_state_channel, activity of the interfaces,
+ * published on usb_transport_event_channel, and requests of the management interface, published
+ * on management_request_channel.
  *
  * The USB transport owns the USB device of the badge: its descriptors, the USB power (VBUS)
  * detection that puts the device on the bus and takes it off, and the state of the device as
@@ -71,6 +72,21 @@ struct usb_transport_state_message {
 	enum application_confirmation_request confirmation_request;
 };
 
+/** Activity of an interface of the USB device. */
+enum usb_transport_event {
+	/**
+	 * The CCID interface received a command of the host. Announced at most once every
+	 * CONFIG_TESSERA_USB_TRANSPORT_CCID_EVENT_INTERVAL_MS: the commands in between are not.
+	 */
+	USB_TRANSPORT_EVENT_CCID_COMMAND,
+};
+
+/** Message of usb_transport_event_channel. */
+struct usb_transport_event_message {
+	/** Event. */
+	enum usb_transport_event event;
+};
+
 /** Request received on the management interface. */
 enum management_request {
 	/** Reboot into the bootloader (recovery mode). */
@@ -89,6 +105,12 @@ struct management_request_message {
 
 /** State of the USB device. Published by the USB transport only. */
 ZBUS_CHAN_DECLARE(usb_transport_state_channel);
+
+/**
+ * Activity of the interfaces, for an activity indicator. Published by the USB transport only,
+ * without waiting: an event that finds the channel busy or no zbus message buffer is lost.
+ */
+ZBUS_CHAN_DECLARE(usb_transport_event_channel);
 
 /** Requests of the management interface. Published by the USB transport only. */
 ZBUS_CHAN_DECLARE(management_request_channel);

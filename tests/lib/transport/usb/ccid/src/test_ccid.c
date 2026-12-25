@@ -8,7 +8,7 @@
  * sends the command messages on the bulk OUT endpoint, without a zero-length packet after a
  * message of whole packets, reads the responses on the bulk IN endpoint in one transfer each,
  * and reads the changes of the slot on the interrupt IN endpoint. The token is the fake of the
- * tests.
+ * tests. A listener records the commands announced on usb_transport_event_channel.
  */
 
 #include <errno.h>
@@ -21,6 +21,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/net_buf.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/usb/usb_ch9.h>
@@ -100,6 +101,15 @@ MODULE_RUNTIME_DECLARE(usb_transport);
 /* Latency of the token that outlives a test. */
 #define TEST_ENDLESS_LATENCY K_SECONDS(30)
 
+/* Commands of a burst, sent within one interval of the announcements. */
+#define TEST_BURST_COMMANDS 3
+
+/*
+ * Usual channel timeout of the USB transport, in milliseconds: a command whose announcement waited
+ * for a busy channel would take at least as long.
+ */
+#define TEST_CHANNEL_TIMEOUT_MS 100
+
 /* The reader as the host sees it. */
 struct test_reader {
 	/* Enumerated device. */
@@ -152,6 +162,29 @@ static uint8_t test_response[TEST_RESPONSE_BUFFER_SIZE];
 
 /* Time extensions received before the last response. */
 static unsigned int test_time_extensions;
+
+/* Events announced on usb_transport_event_channel since test_wait_for_event_interval(). */
+static atomic_t test_events;
+
+/* Event of the last announcement: enum usb_transport_event. */
+static atomic_t test_last_event;
+
+/**
+ * @brief Record the events announced on usb_transport_event_channel. Synchronous listener: it
+ * runs before the response of the command leaves.
+ *
+ * @param channel The event channel.
+ */
+static void test_on_event(const struct zbus_channel *channel)
+{
+	const struct usb_transport_event_message *message = zbus_chan_const_msg(channel);
+
+	(void)atomic_inc(&test_events);
+	(void)atomic_set(&test_last_event, (atomic_val_t)message->event);
+}
+
+ZBUS_LISTENER_DEFINE(test_event_listener, test_on_event);
+ZBUS_CHAN_ADD_OBS(usb_transport_event_channel, test_event_listener, 1);
 
 /**
  * @brief Read the state of the device from usb_transport_state_channel.
@@ -624,6 +657,18 @@ static void test_set_configuration(uint8_t configuration)
 	result = usbh_req_set_cfg(device, configuration);
 	(void)k_mutex_unlock(&device->mutex);
 	zassert_ok(result, "configuration %u not set (%d)", configuration, result);
+}
+
+/**
+ * @brief Wait until the next command is announced, then clear the record of the events.
+ *
+ * The commands of the setup of the test were announced less than an interval ago.
+ */
+static void test_wait_for_event_interval(void)
+{
+	k_msleep(CONFIG_TESSERA_USB_TRANSPORT_CCID_EVENT_INTERVAL_MS);
+	(void)atomic_clear(&test_events);
+	(void)atomic_set(&test_last_event, -1);
 }
 
 /**
@@ -1144,4 +1189,76 @@ ZTEST(usb_transport_ccid, test_new_configuration_ends_the_session_and_drops_the_
 	/* The new configuration tells the host that the card is present. */
 	test_assert_notification(true);
 	zassert_equal(test_read_notification(TEST_SILENCE), -ETIMEDOUT);
+}
+
+/** @verifies SW-11 */
+ZTEST(usb_transport_ccid, test_command_is_announced)
+{
+	test_wait_for_event_interval();
+
+	(void)test_exchange(USB_TRANSPORT_CCID_COMMAND_GET_SLOT_STATUS, NULL, 0U);
+
+	zassert_equal(atomic_get(&test_events), 1);
+	zassert_equal(atomic_get(&test_last_event), USB_TRANSPORT_EVENT_CCID_COMMAND);
+}
+
+/** @verifies SW-11 */
+ZTEST(usb_transport_ccid, test_commands_are_announced_at_most_once_per_interval)
+{
+	int64_t start_ms;
+
+	test_wait_for_event_interval();
+	start_ms = k_uptime_get();
+
+	for (int command = 0; command < TEST_BURST_COMMANDS; command++) {
+		(void)test_exchange(USB_TRANSPORT_CCID_COMMAND_GET_SLOT_STATUS, NULL, 0U);
+	}
+
+	zassert_true((k_uptime_get() - start_ms) <
+			     CONFIG_TESSERA_USB_TRANSPORT_CCID_EVENT_INTERVAL_MS,
+		     "the burst outlived the interval");
+	zassert_equal(atomic_get(&test_events), 1);
+
+	/* Once the interval is over, the next command is announced. */
+	k_msleep(CONFIG_TESSERA_USB_TRANSPORT_CCID_EVENT_INTERVAL_MS);
+	(void)test_exchange(USB_TRANSPORT_CCID_COMMAND_GET_SLOT_STATUS, NULL, 0U);
+
+	zassert_equal(atomic_get(&test_events), 2);
+}
+
+/** @verifies SW-11 */
+ZTEST(usb_transport_ccid, test_time_extensions_are_not_announced)
+{
+	test_power_on();
+	fake_token_set_latency(TEST_LONG_LATENCY);
+	test_wait_for_event_interval();
+
+	/* A long operation of the token is one command, whatever the time extensions. */
+	(void)test_exchange(USB_TRANSPORT_CCID_COMMAND_XFR_BLOCK, test_select, sizeof(test_select));
+
+	zassert_true(test_time_extensions >= 3U, "%u time extensions", test_time_extensions);
+	zassert_equal(atomic_get(&test_events), 1);
+}
+
+/** @verifies SW-11 */
+ZTEST(usb_transport_ccid, test_busy_event_channel_does_not_delay_the_command)
+{
+	int64_t elapsed_ms;
+	int result;
+
+	test_wait_for_event_interval();
+	zassert_ok(zbus_chan_claim(&usb_transport_event_channel, K_NO_WAIT));
+	elapsed_ms = k_uptime_get();
+
+	(void)test_exchange(USB_TRANSPORT_CCID_COMMAND_GET_SLOT_STATUS, NULL, 0U);
+
+	elapsed_ms = k_uptime_get() - elapsed_ms;
+	result = zbus_chan_finish(&usb_transport_event_channel);
+	zassert_ok(result);
+	test_assert_response(USB_TRANSPORT_CCID_RESPONSE_SLOT_STATUS,
+			     USB_TRANSPORT_CCID_ICC_INACTIVE, 0U);
+	zassert_true(elapsed_ms < TEST_CHANNEL_TIMEOUT_MS, "command answered after %lld ms",
+		     (long long)elapsed_ms);
+	/* The announcement is lost. */
+	zassert_equal(atomic_get(&test_events), 0);
 }

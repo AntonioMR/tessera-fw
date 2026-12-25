@@ -26,6 +26,9 @@
  * - **Responses.** One transfer at a time on the bulk IN endpoint. A response whose length is a
  *   multiple of the packet size ends with a zero-length packet, since the host reads it in one
  *   transfer and would otherwise wait for more.
+ * - **Activity.** Each command received is announced on usb_transport_event_channel, at most once
+ *   every CONFIG_TESSERA_USB_TRANSPORT_CCID_EVENT_INTERVAL_MS. The announcement does not wait: the
+ *   command is never delayed for an activity indicator.
  */
 
 #include <errno.h>
@@ -46,6 +49,7 @@
 
 #include <tessera/module_runtime.h>
 #include <tessera/token.h>
+#include <tessera/usb_transport.h>
 
 /* Also the API of the USB device stack, <zephyr/usb/usbd.h>. */
 #include "usb_transport_device.h"
@@ -258,6 +262,12 @@ static uint8_t usb_transport_ccid_answer[TOKEN_ANSWER_SIZE_MAX];
 
 /** State of the interface. Changed on the module queue only. */
 static struct usb_transport_ccid_state usb_transport_ccid_state;
+
+/**
+ * Uptime from which the next command is announced, in milliseconds. 0 at start-up: the first
+ * command is announced. Used on the module queue only.
+ */
+static int64_t usb_transport_ccid_next_event_ms;
 
 /** Work item: a command was received. */
 static struct module_runtime_work usb_transport_ccid_message_work;
@@ -749,7 +759,38 @@ static void usb_transport_ccid_take_answer(void)
 }
 
 /**
+ * @brief Announce the command received on usb_transport_event_channel, unless another one was
+ * announced less than CONFIG_TESSERA_USB_TRANSPORT_CCID_EVENT_INTERVAL_MS ago.
+ *
+ * Publishes without waiting, so that the command is not delayed: an event that finds the channel
+ * busy or no zbus message buffer is lost, and so is a blink of the indicator. The interval starts
+ * again all the same, so that a burst of commands does not try once per command.
+ */
+static void usb_transport_ccid_announce_command(void)
+{
+	static const struct usb_transport_event_message event = {
+		.event = USB_TRANSPORT_EVENT_CCID_COMMAND,
+	};
+	const int64_t now_ms = k_uptime_get();
+	int result;
+
+	if (now_ms < usb_transport_ccid_next_event_ms) {
+		return;
+	}
+
+	usb_transport_ccid_next_event_ms =
+		now_ms + CONFIG_TESSERA_USB_TRANSPORT_CCID_EVENT_INTERVAL_MS;
+	result = zbus_chan_pub(&usb_transport_event_channel, &event, K_NO_WAIT);
+	if (result != 0) {
+		LOG_DBG("CCID command not announced (%d)", result);
+	}
+}
+
+/**
  * @brief Handle the command received. Handler of its work item.
+ *
+ * A command of the host, on a configured interface without a command in flight, is announced
+ * first, even if its length is wrong.
  *
  * @param work Unused.
  */
@@ -764,6 +805,8 @@ static void usb_transport_ccid_on_message(struct module_runtime_work *work)
 	    (usb_transport_ccid_state.stage != USB_TRANSPORT_CCID_STAGE_IDLE)) {
 		return;
 	}
+
+	usb_transport_ccid_announce_command();
 
 	if (atomic_get(&usb_transport_ccid_received) == USB_TRANSPORT_CCID_RECEIVE_BAD_LENGTH) {
 		LOG_WRN("CCID command of a wrong length");
