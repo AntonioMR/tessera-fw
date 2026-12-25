@@ -7,5 +7,6 @@ zephyr_library_sources(
   led_channels.c
   led_indication.c
   led_pattern.c
+  led_usb_session.c
 )
 zephyr_library_sources_ifdef(CONFIG_TESSERA_LED_MODULE led_module.c)

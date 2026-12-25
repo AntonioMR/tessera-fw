@@ -44,7 +44,7 @@ struct led_indication_choice {
  * @retval true  Revert, Reboot, EnterBootloader or SystemOff.
  * @retval false Init, Run or Error.
  */
-static bool led_indication_is_transient(enum application_lifecycle_state lifecycle_state)
+bool led_indication_is_transient(enum application_lifecycle_state lifecycle_state)
 {
 	return (lifecycle_state == APPLICATION_LIFECYCLE_STATE_REVERT) ||
 	       (lifecycle_state == APPLICATION_LIFECYCLE_STATE_REBOOT) ||

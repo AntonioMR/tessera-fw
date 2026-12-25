@@ -14,4 +14,5 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/test_indication.c
   src/test_pattern.c
+  src/test_usb_session.c
 )

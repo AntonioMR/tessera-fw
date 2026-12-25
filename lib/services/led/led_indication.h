@@ -109,6 +109,16 @@ struct led_indication_output {
 };
 
 /**
+ * @brief Tell whether a lifecycle state is transient: quiescing before a reset or a power-off.
+ *
+ * @param lifecycle_state Lifecycle state.
+ *
+ * @retval true  Revert, Reboot, EnterBootloader or SystemOff.
+ * @retval false Init, Run or Error.
+ */
+bool led_indication_is_transient(enum application_lifecycle_state lifecycle_state);
+
+/**
  * @brief Initialise an indication: application in Init, no fact, LED-2 off.
  *
  * @param indication Indication.
