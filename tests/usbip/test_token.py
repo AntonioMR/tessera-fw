@@ -19,6 +19,11 @@ card through pcscd.
 pcscd of the container sees every USB device of the host: while it runs, it also takes the other
 smart card readers plugged into the host.
 
+LED-3 follows the session of the card as pcscd drives it: pcscd powers on the card when it finds
+the reader and powers it off after its grace period (5 s), powers it on when a client connects,
+and powers it off when the client disconnects (SCARD_UNPOWER_CARD, as scripts/pcsc_client.py does).
+The tests read the lines that the LED service logs when LED-3 turns on and off.
+
 The OpenPGP card from its first use to its factory reset, as a host uses it: the PINs set
 through the management interface with smpmgr, the keys generated and used with command APDUs,
 the user interaction flag and TERMINATE DF confirmed on BOOT through the shell. The host checks
@@ -27,9 +32,11 @@ These tests run after those of the factory state, in their order, and leave the 
 factory state.
 """
 
+import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -71,6 +78,20 @@ APPLICATION_RELATED_DATA_SIZE = 255
 LONG_LATENCY_MS = 5000
 # Logged by the shell command of the token when it sets a latency.
 LATENCY_SET = "Token latency {} ms"
+# Logged by the LED service when LED-3 turns on and off: not for the pulses of the commands.
+LED3_ON = r"led: LED-3 on"
+LED3_OFF = r"led: LED-3 off"
+# Longest wait for the power-off of the card by pcscd: its grace period of 5 s, and a margin.
+PCSCD_GRACE_TIMEOUT = 10.0  # seconds
+# Time LED-3 stays on in a test, and the longest wait for it to turn off when nothing is pending.
+LED3_HOLD_TIME = 1.0
+# Time after the end of a session in which LED-3 must not turn off while a write is pending.
+LED3_WAIT_CHECK_TIME = 0.5
+# The write delay of the parameters in this image (app/usbip_usb_powered.conf), and a margin: then
+# nothing waits to be written.
+SETTLE_TIME = 3.5
+# Logged by the application when a parameter is set on the management interface.
+INACTIVITY_SET = r"Parameter inactivity_timeout_s set to 600 on the management interface"
 
 # PINs of the tests, and the wrong PIN with which GnuPG blocks PW1 and PW3 before a factory reset.
 USER_PIN = b"123456"
@@ -197,6 +218,55 @@ def set_latency(dut, milliseconds: int) -> None:
     dut.readlines_until(regex=LATENCY_SET.format(milliseconds), timeout=LOG_TIMEOUT)
 
 
+def settle_led3(dut) -> None:
+    """Leave the card unpowered and LED-3 off, with nothing in flight, then forget the log so far:
+    a client connects and disconnects, and a pending write has the time to end."""
+    transmit(SELECT_OPENPGP)
+    time.sleep(SETTLE_TIME)
+    dut.clear_buffer()
+
+
+def led3_lines(dut) -> list[str]:
+    """The lines of LED-3 in the log of the badge so far, without waiting."""
+    return [line for line in dut.readlines() if re.search(f"{LED3_ON}|{LED3_OFF}", line)]
+
+
+@contextlib.contextmanager
+def held_session(*apdus: str):
+    """A client that sends command APDUs, then holds the card: the session stays open. The block
+    gets release(), which ends the hold: the client disconnects, which powers the card off, and
+    release() returns its result. Leaving the block ends the client if it still runs."""
+    process = subprocess.Popen(
+        [TEST_PYTHON, str(PCSC_CLIENT), "--reader", READER_NAME, "transmit", *apdus, "--hold"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    def release() -> dict:
+        stdout, stderr = process.communicate(input="\n", timeout=CLIENT_TIMEOUT)
+        assert process.returncode == 0, f"{stdout}{stderr}"
+        return json.loads(stdout)
+
+    try:
+        yield release
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.usb_powered
+@pytest.mark.verifies("SW-11", "FR-07")
+def test_led3_shows_the_power_on_by_pcscd(pcscd, dut):
+    """pcscd powers on the card when it finds the reader, to read its answer to reset, and
+    powers it off after its grace period, as no client uses it: LED-3 turns on, then off. The
+    first test of the module, so that the log holds every line of LED-3 since pcscd started."""
+    dut.readlines_until(regex=LED3_ON, timeout=LOG_TIMEOUT)
+    dut.readlines_until(regex=LED3_OFF, timeout=PCSCD_GRACE_TIMEOUT)
+
+
 @pytest.mark.usb_powered
 @pytest.mark.verifies("COM-04")
 def test_pcscd_lists_the_reader_of_the_badge(pcscd):
@@ -253,6 +323,45 @@ def test_long_operation_keeps_pcscd_waiting(pcscd, dut):
     response = output["responses"][0]
     assert response["status"] == SUCCESS
     assert response["seconds"] >= LONG_LATENCY_MS / 1000
+
+
+@pytest.mark.usb_powered
+@pytest.mark.verifies("SW-11", "FR-07")
+def test_led3_is_on_while_a_client_holds_the_card(pcscd, dut):
+    settle_led3(dut)
+
+    with held_session(SELECT_OPENPGP) as release:
+        dut.readlines_until(regex=LED3_ON, timeout=LOG_TIMEOUT)
+        time.sleep(LED3_HOLD_TIME)
+        assert led3_lines(dut) == [], "LED-3 turned off during the session"
+        output = release()
+
+    assert output["responses"][0]["status"] == SUCCESS
+    # Nothing waits: LED-3 turns off with the power-off of the card.
+    dut.readlines_until(regex=LED3_OFF, timeout=LED3_HOLD_TIME)
+
+
+@pytest.mark.usb_powered
+@pytest.mark.verifies("SW-11")
+def test_led3_waits_for_a_pending_write(pcscd, dut, management):
+    settle_led3(dut)
+
+    try:
+        with held_session(SELECT_OPENPGP) as release:
+            dut.readlines_until(regex=LED3_ON, timeout=LOG_TIMEOUT)
+            # A parameter set during the session: written after the write delay.
+            result = management("tessera", "parameter", "set", "inactivity_timeout_s", "600")
+            assert result.returncode == 0, f"smpmgr failed: {result.stdout}{result.stderr}"
+            dut.readlines_until(regex=INACTIVITY_SET, timeout=LOG_TIMEOUT)
+            release()
+
+        # The session has ended: LED-3 stays on until the write.
+        time.sleep(LED3_WAIT_CHECK_TIME)
+        assert led3_lines(dut) == [], "LED-3 turned off before the write"
+        dut.readlines_until(regex=LED3_OFF, timeout=SETTLE_TIME)
+    finally:
+        result = management("tessera", "parameter", "reset", "--yes")
+        assert result.returncode == 0, f"smpmgr failed: {result.stdout}{result.stderr}"
 
 
 @pytest.mark.error_state

@@ -13,7 +13,13 @@ Commands:
   status            the state of the reader: a card present, and its answer to reset (ATR)
   transmit APDU...  connects to the card with T=1, sends each command APDU (hexadecimal) and
                     reads its response; with --reconnect, the card is powered off and on again
-                    before each APDU after the first
+                    before each APDU after the first; with --hold, the card stays connected after
+                    the last APDU until a line comes on standard input
+
+transmit powers the card off when it disconnects (SCARD_UNPOWER_CARD): pcscd powers off the card
+of the badge at once, which ends its token session. pcscd powers on an unpowered card when a
+client connects, and powers off a card that no client uses after its grace period (5 s in
+pcsc-lite 2.0).
 
 --reader selects the first reader whose name holds the text (default: Tessera).
 
@@ -107,11 +113,12 @@ def transmit(connection, apdu: bytes) -> dict[str, Any]:
 
 
 def command_transmit(options: argparse.Namespace) -> dict[str, Any]:
-    """Connect with T=1 and send each command APDU, powering the card again if asked."""
+    """Connect with T=1 and send each command APDU, powering the card again if asked; then hold
+    the connection if asked, and disconnect, powering the card off."""
     reader = find_reader(options.reader)
     connection = reader.createConnection()
     try:
-        connection.connect(CardConnection.T1_protocol)
+        connection.connect(CardConnection.T1_protocol, disposition=SCARD_UNPOWER_CARD)
     except NoCardException as error:
         raise ClientError("no card") from error
 
@@ -125,6 +132,8 @@ def command_transmit(options: argparse.Namespace) -> dict[str, Any]:
                 )
             responses.append(transmit(connection, bytes.fromhex(apdu)))
         atr_after = bytes(connection.getATR())
+        if options.hold:
+            sys.stdin.readline()
     finally:
         connection.disconnect()
 
@@ -148,6 +157,11 @@ def parse_arguments(arguments: list[str] | None) -> argparse.Namespace:
     transmit_parser.add_argument("apdus", nargs="+", help="command APDUs, hexadecimal")
     transmit_parser.add_argument(
         "--reconnect", action="store_true", help="power the card again before each next APDU"
+    )
+    transmit_parser.add_argument(
+        "--hold",
+        action="store_true",
+        help="keep the card connected after the last APDU until a line comes on standard input",
     )
     return parser.parse_args(arguments)
 
