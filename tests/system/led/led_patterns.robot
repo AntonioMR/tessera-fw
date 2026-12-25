@@ -73,8 +73,8 @@ Application Start Shows Three Short Flashes
     [Tags]    verifies:SW-11    verifies:FR-07
     Power Up The Badge
     Log Should Show    State: Init -> Run.Battery
-    LED-2 Should Show Pattern    ${APPLICATION_START}    ${ONE_SHOT_TIME}
-    LED-2 Should Stay Off    ${QUIET_TIME}
+    LED Should Show Pattern    LED-2    ${APPLICATION_START}    ${ONE_SHOT_TIME}
+    LED Should Stay Off    LED-2    ${QUIET_TIME}
 
 Charge In Progress Blinks LED-2 Once A Second
     [Tags]    verifies:SW-11    verifies:FR-07
@@ -82,7 +82,7 @@ Charge In Progress Blinks LED-2 Once A Second
     Start Charging
     Power Up The Badge
     Log Should Show    Charge: charging
-    LED-2 Should Show Pattern    ${CHARGING}    ${CHARGING_TIME}    cycles=2
+    LED Should Show Pattern    LED-2    ${CHARGING}    ${CHARGING_TIME}    cycles=2
 
 Complete Charge Keeps LED-2 Lit
     [Tags]    verifies:SW-11    verifies:FR-07
@@ -90,7 +90,7 @@ Complete Charge Keeps LED-2 Lit
     Power Up The Badge
     Log Should Show    Charge: complete
     Let The Badge Run    ${LED_UPDATE_TIME}
-    LED-2 Should Stay On    ${QUIET_TIME}
+    LED Should Stay On    LED-2    ${QUIET_TIME}
 
 Charger Fault Blinks LED-2 Twice A Second
     [Tags]    verifies:SW-11    verifies:FR-07
@@ -99,7 +99,7 @@ Charger Fault Blinks LED-2 Twice A Second
     Log Should Show    Charge: complete
     Make The Charger Report A Fault    ${FAULT_TIME}
     Log Should Show    Charge: fault
-    LED-2 Should Show Pattern    ${CHARGER_FAULT}    ${CHARGER_FAULT_TIME}    cycles=3
+    LED Should Show Pattern    LED-2    ${CHARGER_FAULT}    ${CHARGER_FAULT_TIME}    cycles=3
 
 Held Button Lights LED-2 Between The Long And The Discarded Press
     [Documentation]    Released past the discarded press threshold, the press gives no gesture.
@@ -107,9 +107,9 @@ Held Button Lights LED-2 Between The Long And The Discarded Press
     Power Up The Badge
     Log Should Show    State: Init -> Run.Battery
     Hold Button    BOOT
-    LED-2 Should Show Pattern    ${BUTTON_HELD}    ${DISCARDED_PRESS}
+    LED Should Show Pattern    LED-2    ${BUTTON_HELD}    ${DISCARDED_PRESS}
     Release Button    BOOT
-    LED-2 Should Stay Off    ${QUIET_TIME}
+    LED Should Stay Off    LED-2    ${QUIET_TIME}
 
 Refused Gesture Shows Two Short Flashes
     [Documentation]    A long press switches BLE advertising, which this build cannot do.
@@ -118,7 +118,7 @@ Refused Gesture Shows Two Short Flashes
     Log Should Show    State: Init -> Run.Battery
     Press Button    BOOT    held=${LONG_PRESS}
     Log Should Show    Gesture refused: BLE advertising on or off
-    LED-2 Should Show Pattern    ${REFUSED}    ${ONE_SHOT_TIME}
+    LED Should Show Pattern    LED-2    ${REFUSED}    ${ONE_SHOT_TIME}
 
 Accepted Gesture Shows Before System OFF
     [Documentation]    The double press on battery is accepted: LED-2 shows it, then turns off,
@@ -129,9 +129,9 @@ Accepted Gesture Shows Before System OFF
     Press Button    BOOT    times=2
     Log Should Show    Gesture accepted: deep sleep
     Log Should Show    Entering System OFF
-    LED-2 Should Show Pattern    ${ACCEPTED}    ${LED_UPDATE_TIME}
+    LED Should Show Pattern    LED-2    ${ACCEPTED}    ${LED_UPDATE_TIME}
     Badge Should Be In System OFF
-    LED-2 Should Stay Off    ${LED_UPDATE_TIME}
+    LED Should Stay Off    LED-2    ${LED_UPDATE_TIME}
 
 Quarantined Module Shows Its Error Code
     [Documentation]    The NFC content service faults at three boots in a row: the fourth boot
@@ -144,7 +144,7 @@ Quarantined Module Shows Its Error Code
     Log Should Show    ${FATAL_ERROR_RECORDED}
     Log Should Show    Module ${FAULTY_MODULE} quarantined: 3 faults
     Log Should Show    State: Init -> Run.Battery
-    LED-2 Should Show Pattern    ${ERROR_CODE_5}    ${ERROR_CODE_5_TIME}    cycles=2
+    LED Should Show Pattern    LED-2    ${ERROR_CODE_5}    ${ERROR_CODE_5_TIME}    cycles=2
 
 Faults That No Module Caused Show Error Code 3
     [Documentation]    The application faults at three boots in a row: the fourth boot stays in
@@ -158,7 +158,7 @@ Faults That No Module Caused Show Error Code 3
     Stop Injecting Faults
     Resume The Badge
     Log Should Show    State: Init -> Error
-    LED-2 Should Show Pattern    ${ERROR_CODE_3}    ${ERROR_CODE_3_TIME}    cycles=2
+    LED Should Show Pattern    LED-2    ${ERROR_CODE_3}    ${ERROR_CODE_3_TIME}    cycles=2
 
 
 *** Keywords ***
@@ -167,4 +167,4 @@ Prepare The Badge To Watch LED-2
     ...    watched from power-up.
     Prepare The Badge
     Skip The Time While The Badge Sleeps
-    Watch LED-2
+    Watch LED    LED-2

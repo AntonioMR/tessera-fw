@@ -103,11 +103,12 @@ ${SECURE_ELEMENT_REFUSED_TRANSFERS}    100000
 # Badge time between two reads of an LED that should turn on
 ${LED_POLL_STEP}                0.05
 
-# LED-2 (sys_led), whose edges the recorder of the platform saves (renode/led_recorder.py), and the
-# tolerance of each step of its patterns, in milliseconds. The firmware times the steps on the RTC,
-# at 32768 Hz, from the start of the pattern: a step is at most one tick (31 µs) off, unless a busy
-# thread of higher priority delays the LED queue.
-${LED_2}                        sysbus.gpio0.sys_led
+# The LEDs of the badge by name, LED-2 System Status (sys_led) and LED-3 USB Session (usb_led),
+# whose edges the recorder of the platform saves (renode/led_recorder.py), and the tolerance of each
+# step of their patterns, in milliseconds. The firmware times the steps on the RTC, at 32768 Hz,
+# from the start of the pattern: a step is at most one tick (31 µs) off, unless a busy thread of
+# higher priority delays the LED queue.
+&{LED_PERIPHERALS}              LED-2=sysbus.gpio0.sys_led    LED-3=sysbus.gpio0.usb_led
 ${LED_STEP_TOLERANCE}           2
 
 # nRF52840 ACL: one region per 16 bytes from ACL[0].ADDR; PERM bit 1 disables writes
@@ -579,87 +580,101 @@ Bootloader Should Be Running
     Should Be True    ${MCUBOOT_SLOTS_START} <= ${pc} < ${MCUBOOT_SLOTS_END}
     ...    The CPU executes at ${pc}, outside the MCUboot slots
 
-LED-2 Should Be On
-    [Documentation]    LED-2 is lit now.
-    ${lit}=    LED-2 Is Lit
-    Should Be True    ${lit}    LED-2 is off
+LED Should Be On
+    [Documentation]    The LED (LED-2 or LED-3) is lit now.
+    [Arguments]    ${led}
+    ${lit}=    LED Is Lit    ${led}
+    Should Be True    ${lit}    ${led} is off
 
-LED-2 Should Turn On
+LED Should Turn On
     [Documentation]    Runs the badge in steps of ${LED_POLL_STEP} seconds of badge time until
-    ...    LED-2 is lit, for at most the given seconds. For an image without a log: the release
+    ...    the LED is lit, for at most the given seconds. For an image without a log: the release
     ...    build. The badge must be powered up.
-    [Arguments]    ${seconds}
-    Should Be True    ${BADGE_POWERED}    Power up the badge before waiting for LED-2
+    [Arguments]    ${led}    ${seconds}
+    Should Be True    ${BADGE_POWERED}    Power up the badge before waiting for ${led}
+    ${peripheral}=    LED Peripheral    ${led}
     ${steps}=    Evaluate    int(${seconds} / ${LED_POLL_STEP})
     Execute Command    pause
     FOR    ${step}    IN RANGE    ${steps}
         Execute Command    emulation RunFor "${LED_POLL_STEP}"
-        ${state}=    Execute Command    ${LED_2} State
+        ${state}=    Execute Command    ${peripheral} State
         IF    "${state.strip()}" == "True"
             Start Emulation
             RETURN
         END
     END
     Start Emulation
-    Fail    LED-2 stayed off for ${seconds} seconds
+    Fail    ${led} stayed off for ${seconds} seconds
 
-LED-2 Is Lit
-    [Documentation]    Reads LED-2 with the machine paused, so that the read is at one instant.
+LED Is Lit
+    [Documentation]    Reads the LED with the machine paused, so that the read is at one instant.
+    [Arguments]    ${led}
+    ${peripheral}=    LED Peripheral    ${led}
     Execute Command    pause
-    ${state}=    Execute Command    ${LED_2} State
+    ${state}=    Execute Command    ${peripheral} State
     IF    ${BADGE_POWERED}    Start Emulation
     ${lit}=    Evaluate    $state.strip() == "True"
     RETURN    ${lit}
 
-Watch LED-2
-    [Documentation]    Records the edges of LED-2 from now on, forgetting those recorded before.
-    ...    After Prepare The Badge, before or after power-up.
-    Execute Command    led_watch "${LED_2}"
+LED Peripheral
+    [Documentation]    The peripheral of an LED of the badge in the platform: LED-2 or LED-3.
+    [Arguments]    ${led}
+    Should Contain    ${LED_PERIPHERALS}    ${led}    The badge has no LED ${led}
+    RETURN    ${LED_PERIPHERALS}[${led}]
 
-LED-2 Should Show Pattern
+Watch LED
+    [Documentation]    Records the edges of the LED from now on, forgetting those recorded before.
+    ...    After Prepare The Badge, before or after power-up.
+    [Arguments]    ${led}
+    ${peripheral}=    LED Peripheral    ${led}
+    Execute Command    led_watch "${peripheral}"
+
+LED Should Show Pattern
     [Documentation]    Runs the badge for the given seconds of badge time, then checks that the
-    ...    edges of LED-2 recorded since Watch LED-2 hold the pattern, ${cycles} times in a row,
+    ...    edges of the LED recorded since Watch LED hold the pattern, ${cycles} times in a row,
     ...    each step within ${LED_STEP_TOLERANCE} ms (pattern syntax in led_pattern.py). The badge
     ...    must be powered up.
-    [Arguments]    ${pattern}    ${seconds}    ${cycles}=1
-    ${edges}=    Run The Badge And Save The LED-2 Edges    ${seconds}
+    [Arguments]    ${led}    ${pattern}    ${seconds}    ${cycles}=1
+    ${edges}=    Run The Badge And Save The LED Edges    ${led}    ${seconds}
     ${report}=    LED Pattern Should Be Found    ${edges}    ${pattern}    ${cycles}
     ...    ${LED_STEP_TOLERANCE}
     Log    ${report}
 
-LED-2 Should Stay Off
-    [Documentation]    LED-2 is off now and stays off for the given seconds of badge time. Watches
-    ...    LED-2 anew.
-    [Arguments]    ${seconds}
-    LED-2 Should Stay    ${False}    ${seconds}
+LED Should Stay Off
+    [Documentation]    The LED is off now and stays off for the given seconds of badge time.
+    ...    Watches the LED anew.
+    [Arguments]    ${led}    ${seconds}
+    LED Should Stay    ${led}    ${False}    ${seconds}
 
-LED-2 Should Stay On
-    [Documentation]    LED-2 is lit now and stays lit for the given seconds of badge time. Watches
-    ...    LED-2 anew.
-    [Arguments]    ${seconds}
-    LED-2 Should Stay    ${True}    ${seconds}
+LED Should Stay On
+    [Documentation]    The LED is lit now and stays lit for the given seconds of badge time.
+    ...    Watches the LED anew.
+    [Arguments]    ${led}    ${seconds}
+    LED Should Stay    ${led}    ${True}    ${seconds}
 
-LED-2 Should Stay
-    [Documentation]    LED-2 has the level now and keeps it for the given seconds of badge time.
-    [Arguments]    ${lit}    ${seconds}
-    ${lit_now}=    LED-2 Is Lit
-    Should Be Equal    ${lit_now}    ${lit}    LED-2 lit: ${lit_now}, expected ${lit}
-    Watch LED-2
-    ${edges}=    Run The Badge And Save The LED-2 Edges    ${seconds}
+LED Should Stay
+    [Documentation]    The LED has the level now and keeps it for the given seconds of badge time.
+    [Arguments]    ${led}    ${lit}    ${seconds}
+    ${lit_now}=    LED Is Lit    ${led}
+    Should Be Equal    ${lit_now}    ${lit}    ${led} lit: ${lit_now}, expected ${lit}
+    Watch LED    ${led}
+    ${edges}=    Run The Badge And Save The LED Edges    ${led}    ${seconds}
     LED Should Not Have Changed    ${edges}
 
-Run The Badge And Save The LED-2 Edges
-    [Documentation]    Runs the badge for the given seconds of badge time, saves the edges of LED-2
-    ...    recorded since Watch LED-2 with the machine paused, and returns the file.
-    [Arguments]    ${seconds}
-    Should Be True    ${BADGE_POWERED}    Power up the badge before watching LED-2
+Run The Badge And Save The LED Edges
+    [Documentation]    Runs the badge for the given seconds of badge time, saves the edges of the
+    ...    LED recorded since Watch LED with the machine paused, and returns the file.
+    [Arguments]    ${led}    ${seconds}
+    Should Be True    ${BADGE_POWERED}    Power up the badge before watching ${led}
+    ${peripheral}=    LED Peripheral    ${led}
     # Monitor paths cannot hold spaces
     ${test_file}=    Evaluate    $TEST_NAME.replace(" ", "_")
-    ${edges}=    Set Variable    ${OUTPUT DIR}/led-2-edges/${test_file}.txt
-    Create Directory    ${OUTPUT DIR}/led-2-edges
+    ${directory}=    Set Variable    ${OUTPUT DIR}/${led.lower()}-edges
+    ${edges}=    Set Variable    ${directory}/${test_file}.txt
+    Create Directory    ${directory}
     Execute Command    pause
     Execute Command    emulation RunFor "${seconds}"
-    Execute Command    led_save "${LED_2}" "${edges}"
+    Execute Command    led_save "${peripheral}" "${edges}"
     Start Emulation
     RETURN    ${edges}
 

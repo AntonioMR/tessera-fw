@@ -52,7 +52,7 @@ BOOT Held With USB Power Enters Recovery Mode
     Power Up The Badge
     Log Should Show    BOOT held with USB power: recovery requested
     Log Should Show    Enter the serial recovery mode
-    LED-2 Should Be On
+    LED Should Be On    LED-2
     Bootloader Should Be Running
 
 BOOT Held On Battery Boots The Application
@@ -75,7 +75,7 @@ Bootloader Request Of The Application Enters Recovery Mode
     Log Should Show    Rebooting into the bootloader
     Log Should Show    Recovery requested by the application
     Log Should Show    Enter the serial recovery mode
-    LED-2 Should Be On
+    LED Should Be On    LED-2
     Bootloader Should Be Running
 
 Bootloader Request Without USB Power Boots The Application
@@ -126,7 +126,7 @@ No Valid Application With USB Power Enters Recovery Mode
     Log Should Show    Unable to find bootable image
     Log Should Show    No valid application: waiting for an image
     Log Should Show    Enter the serial recovery mode
-    LED-2 Should Be On
+    LED Should Be On    LED-2
     Bootloader Should Be Running
 
 No Valid Application On Battery Turns The Badge Off
@@ -150,6 +150,6 @@ Release Image Enters Recovery Mode Without Console Output
     Connect USB Power
     Hold Button    BOOT
     Power Up The Badge
-    LED-2 Should Turn On    ${RECOVERY_START_TIME}
+    LED Should Turn On    LED-2    ${RECOVERY_START_TIME}
     Bootloader Should Be Running
     Console Should Stay Silent    ${RELEASE_SILENCE_TIME}

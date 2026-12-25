@@ -266,14 +266,14 @@ Failing Update On Trial Is Reverted And Reported
     Log Should Show    Image version: v${NEWER_VERSION}
     Pause The Badge At The Log Line    State: Init -> Revert
     Set Hardware Revision Straps    ${BUILD_HARDWARE_REVISION}
-    Watch LED-2
+    Watch LED    LED-2
     Resume The Badge
     Log Should Show    Image index: 0, Swap type: revert
     Log Should Show    Revert reported to the application
     Log Should Show    Image version: v${BUILD_VERSION}
     Log Should Show    Update v${NEWER_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
-    LED-2 Should Show Pattern    ${START_THEN_REFUSED}    ${LED_PATTERN_TIME}
+    LED Should Show Pattern    LED-2    ${START_THEN_REFUSED}    ${LED_PATTERN_TIME}
     Update Report Should Be Clear
     Security Counter Should Be    ${BUILD_SECURITY_COUNTER}
     Power Down The Badge

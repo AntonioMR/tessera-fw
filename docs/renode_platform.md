@@ -176,10 +176,12 @@ Save the edges with the machine paused.
 
 The LED tester of Renode (`Assert LED Is Blinking`, `Assert LED Duty Cycle`) checks a regular
 blink only. The LED-2 patterns have steps of different lengths and one-shots, so the system tests
-compare the recorded edges with the expected steps instead: `Watch LED-2` starts the recording,
-`LED-2 Should Show Pattern` runs the badge, saves the edges and looks for the pattern, the given
-number of cycles in a row (pattern syntax and matching in `tests/system/resources/led_pattern.py`).
-`LED-2 Should Stay Off` and `LED-2 Should Stay On` check that LED-2 keeps its level.
+compare the recorded edges with the expected steps instead. The LED keywords take the LED as their
+first argument, `LED-2` or `LED-3`, which `${LED_PERIPHERALS}` maps to its peripheral:
+`Watch LED    LED-2` starts the recording, `LED Should Show Pattern` runs the badge, saves the
+edges and looks for the pattern, the given number of cycles in a row (pattern syntax and matching
+in `tests/system/resources/led_pattern.py`). `LED Should Stay Off` and `LED Should Stay On` check
+that an LED keeps its level.
 
 Each step must last its time within 2 ms (`${LED_STEP_TOLERANCE}`). The firmware sets each step at
 an absolute deadline on the 32768 Hz RTC, so a step is off by one tick (31 µs) at most; the larger

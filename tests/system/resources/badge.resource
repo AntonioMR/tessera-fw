@@ -67,14 +67,16 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Console Should Stay Silent: nothing written on the console within the time
 ...                 - Application Should Be Running: the application runs, checked without the log
 ...                 - Bootloader Should Be Running: MCUboot runs, checked at once, without the log
-...                 - LED-2 Should Be On: LED-2 lit now
-...                 - LED-2 Should Turn On: LED-2 lit within the given seconds of badge time
-...                 - Watch LED-2: the edges of LED-2 recorded from now on, with their badge time
-...                 - LED-2 Should Show Pattern: the badge runs for the given seconds of badge time,
-...                 then the edges since Watch LED-2 hold the pattern (led_pattern.py), the given
+...                 - LED keywords: the LED is the first argument, LED-2 (System Status) or LED-3
+...                 (USB Session)
+...                 - LED Should Be On: the LED lit now
+...                 - LED Should Turn On: the LED lit within the given seconds of badge time
+...                 - Watch LED: the edges of the LED recorded from now on, with their badge time
+...                 - LED Should Show Pattern: the badge runs for the given seconds of badge time,
+...                 then the edges since Watch LED hold the pattern (led_pattern.py), the given
 ...                 number of cycles in a row, each step within the tolerance of the backend
-...                 - LED-2 Should Stay Off, LED-2 Should Stay On: LED-2 keeps its level for the
-...                 given seconds of badge time; LED-2 is watched anew
+...                 - LED Should Stay Off, LED Should Stay On: the LED keeps its level for the
+...                 given seconds of badge time; the LED is watched anew
 ...                 - Set The Boot Mode To The Bootloader: the boot mode left by a bootloader
 ...                 request of the application, set before power-up
 ...                 - Boot Mode Should Request The Bootloader, Boot Mode Should Be Normal: the boot
