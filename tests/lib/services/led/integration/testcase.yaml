@@ -13,3 +13,10 @@ common:
 
 tests:
   tessera.services.led.integration: {}
+  # A board without LED-3: the node is disabled, the service drives LED-2 only and observes no
+  # channel of the USB transport or of the settings service. The overlays replace app.overlay,
+  # which comes first.
+  tessera.services.led.integration.no_usb_session:
+    extra_dtc_overlay_files:
+      - app.overlay
+      - usb_led_disabled.overlay

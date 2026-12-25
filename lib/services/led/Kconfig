@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# LED service. LED-2 System Status patterns.
+# LED service. LED-2 System Status patterns and LED-3 USB Session.
 
 config TESSERA_LED
 	bool "LED service"
@@ -11,8 +11,9 @@ config TESSERA_LED
 	select TESSERA_MODULE_RUNTIME
 	help
 	  LED-2 System Status: the patterns of the system state, by
-	  priority. Defines the zbus channel of the service and the
-	  pattern logic and, with the GPIO of LED-2, the module itself.
+	  priority. LED-3 USB Session: the token session and the safe
+	  eject. Defines the zbus channel of the service and the logic of
+	  both LEDs and, with the GPIO of LED-2, the module itself.
 
 if TESSERA_LED
 
@@ -34,9 +35,27 @@ config TESSERA_LED_MODULE
 	  crypto, NFC, input and BLE services, so it needs them all. The
 	  steps of a pattern are timed with absolute deadlines (64-bit
 	  kernel timeouts). Without it only the zbus channel and the
-	  pattern logic of the service are built.
+	  logic of the LEDs are built.
 
 if TESSERA_LED_MODULE
+
+config TESSERA_LED_USB_SESSION
+	bool "LED-3 USB Session"
+	default y
+	depends on $(dt_nodelabel_enabled,usb_led)
+	depends on TESSERA_USB_TRANSPORT
+	depends on TESSERA_SETTINGS_SERVICE
+	help
+	  The module also drives LED-3 (node label usb_led): lit while the
+	  host has the card of the token powered on, and after it until the
+	  crypto operation in progress and the pending writes of the
+	  settings service end, so that the badge is safe to unplug once
+	  LED-3 is off. Each command of the host turns it off for a short
+	  pulse. The module then observes the state and event channels of
+	  the USB transport and the state channel of the settings service.
+	  LED-3 is a populate option: on a unit without it the GPIO only
+	  drives the gate of its transistor. A board without the GPIO
+	  disables the node.
 
 config TESSERA_LED_QUEUE_PRIORITY
 	int "Priority of the LED service queue"

@@ -1,0 +1,11 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * A board without LED-3 USB Session: its node is disabled.
+ */
+
+&usb_led {
+	status = "disabled";
+};

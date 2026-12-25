@@ -13,8 +13,8 @@
  * - BQ25170 charger status outputs on the GPIO emulator, active high so that they read not
  *   asserted at start: no input supply, no charge.
  * - System OFF wake-up lines: BOOT and the GPO of the ST25DV, with their flags here.
- * - LED-2 System Status on the GPIO emulator, active high as on the board: the emulated output
- *   has the level of the LED.
+ * - LED-2 System Status and LED-3 USB Session on the GPIO emulator, active high as on the board:
+ *   the emulated outputs have the levels of the LEDs.
  * - ST25DV NFC tag on the I2C emulation controller, with its GPO and low-power-down lines.
  * - STSAFE-A120 secure element on the same controller (a dedicated bus on the badge), with its
  *   supply switch and RESET line, and the supply timing of the badge.
@@ -111,6 +111,11 @@
 		sys_led: led_1 {
 			gpios = <&gpio0 23 GPIO_ACTIVE_HIGH>;
 			label = "LED-2 System Status";
+		};
+
+		usb_led: led_2 {
+			gpios = <&gpio0 19 GPIO_ACTIVE_HIGH>;
+			label = "LED-3 USB Session";
 		};
 	};
 

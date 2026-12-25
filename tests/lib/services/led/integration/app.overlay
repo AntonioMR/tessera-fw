@@ -3,8 +3,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * LED-2 System Status on the GPIO emulator, at the pin of the tessera/nrf52840 board and active
- * high as there: the emulated output has the level of the LED.
+ * LED-2 System Status and LED-3 USB Session on the GPIO emulator, at the pins of the
+ * tessera/nrf52840 board and active high as there: the emulated outputs have the levels of the
+ * LEDs.
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
@@ -14,6 +15,11 @@
 		sys_led: led_1 {
 			gpios = <&gpio0 23 GPIO_ACTIVE_HIGH>;
 			label = "LED-2 System Status";
+		};
+
+		usb_led: led_2 {
+			gpios = <&gpio0 19 GPIO_ACTIVE_HIGH>;
+			label = "LED-3 USB Session";
 		};
 	};
 };

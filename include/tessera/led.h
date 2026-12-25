@@ -24,12 +24,14 @@ extern "C" {
 /**
  * @defgroup led LED service
  * @ingroup services_layer
- * @brief LED-2 System Status: the patterns of the system state, by priority.
+ * @brief LED-2 System Status: the patterns of the system state, by priority. LED-3 USB Session:
+ * the token session and the safe eject.
  *
  * The service is a passive consumer of the system state. It observes the state and event channels
  * of the application and of the services, chooses the pattern of the highest-priority state that
  * is true, and times it with one delayable work item on its queue, without busy waits. Nobody
- * sends it pattern commands. LED-2 stays off while nothing is to be shown, with no timer pending.
+ * sends it pattern commands. The LEDs stay off while nothing is to be shown, with no timer
+ * pending.
  *
  * | Priority | State                                              | Pattern                     |
  * |----------|----------------------------------------------------|-----------------------------|
@@ -65,18 +67,32 @@ extern "C" {
  *   nothing.
  * - A pattern that is resumed, or that replaces another, starts from its first step.
  * - Transient states (revert, reboot, bootloader, System OFF): a running one-shot of priority 3
- *   ends, then LED-2 turns off and the service reports quiesced on led_state_channel. Init shows
- *   nothing: the patterns start with Run.
+ *   ends, then LED-2 turns off. Once LED-3 is off too, the service reports quiesced on
+ *   led_state_channel. Init shows nothing: the patterns start with Run.
+ *
+ * LED-3 USB Session, with CONFIG_TESSERA_LED_USB_SESSION:
+ *
+ * - Session: LED-3 is on while the host has the card of the token powered on
+ *   (USB_TRANSPORT_STATE_SESSION_OPEN) and the application is in Run, degraded or not. The FIDO,
+ *   keyboard and management interfaces do not light it.
+ * - Safe eject: after the session, LED-3 stays on while a crypto operation is in progress or the
+ *   settings service has changes waiting to be written, unless its last write failed. LED-3 off
+ *   means safe to unplug. The wait never lights LED-3.
+ * - Commands: during the session, each command of the host announced on
+ *   usb_transport_event_channel turns LED-3 off for 50 ms, at most once every 100 ms.
+ * - Without USB power LED-3 turns off at once. A suspended bus or a transient state ends the
+ *   session: LED-3 turns off after the wait, and on again at the resume of the bus if the
+ *   session is still open.
  * @{
  */
 
 /** Message of led_state_channel. */
 struct led_state_message {
-	/** The service drives LED-2: its GPIO answers. */
+	/** The service drives its LEDs: their GPIOs answer. */
 	bool healthy;
 	/**
-	 * In a transient state of the application: LED-2 is off, with no one-shot left to show.
-	 * false outside the transient states.
+	 * In a transient state of the application: LED-2 is off, with no one-shot left to show,
+	 * and LED-3 is off. false outside the transient states.
 	 */
 	bool quiesced;
 };
