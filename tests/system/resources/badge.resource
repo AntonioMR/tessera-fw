@@ -69,7 +69,7 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Bootloader Should Be Running: MCUboot runs, checked at once, without the log
 ...                 - LED keywords: the LED is the first argument, LED-2 (System Status) or LED-3
 ...                 (USB Session)
-...                 - LED Should Be On: the LED lit now
+...                 - LED Should Be On, LED Should Be Off: the LED lit or off now
 ...                 - LED Should Turn On: the LED lit within the given seconds of badge time
 ...                 - Watch LED: the edges of the LED recorded from now on, with their badge time
 ...                 - LED Should Show Pattern: the badge runs for the given seconds of badge time,
@@ -101,6 +101,9 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 on, at every boot, its init function spins forever, or writes through a null
 ...                 pointer, until Stop Injecting Faults; Stop The Supervisor: the supervisor
 ...                 stops, as if it hung, for this boot only. The badge itself holds no test code
+...                 - Record The LED At The Start Of The Application, LED Should Have Been Off At
+...                 The Start Of The Application: the level of the LED that MCUboot leaves each
+...                 time it starts the application, read at the reset entry of the application
 ...                 - Update Report Should Be Clear: the report of MCUboot to the application holds
 ...                 nothing, never written or read and cleared by the application
 Resource            ../backends/${BACKEND}/${BACKEND}.resource

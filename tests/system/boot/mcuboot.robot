@@ -22,6 +22,10 @@ not answer, during the boot of the update only. An update that hangs before its 
 never confirmed either: the supervisor finds the work item beyond its job time limit and reboots,
 and MCUboot goes back to the previous image, which reports the fault and the revert.
 
+While MCUboot installs or reverts an update, LED-2 shows the bootloader pattern, which starts lit;
+the swap is short on Renode, which gives the flash no erase time, so the checks read LED-2 lit at
+the start of the swap and off when the application starts (a CPU hook at its reset entry).
+
 MCUboot verifies the application with three keys: the signing key and two reserve keys. An
 application verified with a reserve key revokes every key before it, permanently, at its first boot
 without an update operation: an update on trial revokes nothing until it is confirmed, a reverted
@@ -118,6 +122,19 @@ Signed Update Is Installed And Started
     Log Should Show    Image version: v${NEWER_VERSION}
     Log Should Show    Firmware: application ${NEWER_VERSION},
     Log Should Show    State: Init -> Run.Battery
+
+LED-2 Shows The Bootloader Pattern While An Update Is Installed
+    [Documentation]    The pattern starts lit when MCUboot starts the swap, and stops with LED-2 off
+    ...    before MCUboot starts the application.
+    [Tags]    verifies:FR-07    virtual-only
+    Program Boot Test Image    application_update.hex
+    Record The LED At The Start Of The Application    LED-2
+    Power Up The Badge
+    Pause The Badge At The Log Line    Starting swap using move algorithm.
+    LED Should Be On    LED-2
+    Log Should Show    Image version: v${NEWER_VERSION}
+    Log Should Show    State: Init -> Run.Battery
+    LED Should Have Been Off At The Start Of The Application    LED-2
 
 Update Signed With Another Key Is Refused
     [Documentation]    MCUboot erases the update and starts the installed application.
@@ -258,8 +275,9 @@ Failing Update On Trial Is Reverted And Reported
     ...    logs once. MCUboot confirms the previous image again, so the counter takes its
     ...    version, never the one of the update. The straps of another board fail the self-test of
     ...    the update; the right straps are back before the previous image starts. LED-2 shows the
-    ...    revert as a refused gesture once the application start flashes have had their time.
-    [Tags]    verifies:FW-13    verifies:SW-04    verifies:SW-11    virtual-only
+    ...    bootloader pattern during the revert, then the revert as a refused gesture once the
+    ...    application start flashes have had their time.
+    [Tags]    verifies:FW-13    verifies:SW-04    verifies:SW-11    verifies:FR-07    virtual-only
     Set Hardware Revision Straps    ${OTHER_HARDWARE_REVISION}
     Program Boot Test Image    application_update.hex
     Power Up The Badge
@@ -267,12 +285,16 @@ Failing Update On Trial Is Reverted And Reported
     Pause The Badge At The Log Line    State: Init -> Revert
     Set Hardware Revision Straps    ${BUILD_HARDWARE_REVISION}
     Watch LED    LED-2
+    Record The LED At The Start Of The Application    LED-2
     Resume The Badge
     Log Should Show    Image index: 0, Swap type: revert
     Log Should Show    Revert reported to the application
+    Pause The Badge At The Log Line    Starting swap using move algorithm.
+    LED Should Be On    LED-2
     Log Should Show    Image version: v${BUILD_VERSION}
     Log Should Show    Update v${NEWER_VERSION}+0 reverted by the bootloader
     Log Should Show    State: Init -> Run.Battery
+    LED Should Have Been Off At The Start Of The Application    LED-2
     LED Should Show Pattern    LED-2    ${START_THEN_REFUSED}    ${LED_PATTERN_TIME}
     Update Report Should Be Clear
     Security Counter Should Be    ${BUILD_SECURITY_COUNTER}

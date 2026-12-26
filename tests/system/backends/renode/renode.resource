@@ -586,6 +586,12 @@ LED Should Be On
     ${lit}=    LED Is Lit    ${led}
     Should Be True    ${lit}    ${led} is off
 
+LED Should Be Off
+    [Documentation]    The LED (LED-2 or LED-3) is off now.
+    [Arguments]    ${led}
+    ${lit}=    LED Is Lit    ${led}
+    Should Not Be True    ${lit}    ${led} is lit
+
 LED Should Turn On
     [Documentation]    Runs the badge in steps of ${LED_POLL_STEP} seconds of badge time until
     ...    the LED is lit, for at most the given seconds. For an image without a log: the release
@@ -660,6 +666,38 @@ LED Should Stay
     Watch LED    ${led}
     ${edges}=    Run The Badge And Save The LED Edges    ${led}    ${seconds}
     LED Should Not Have Changed    ${edges}
+
+Record The LED At The Start Of The Application
+    [Documentation]    From now on, a CPU hook at the reset entry of the application (z_arm_reset)
+    ...    records the level of the LED each time the application starts, in a file of the test:
+    ...    the level that MCUboot leaves when it starts the application.
+    [Arguments]    ${led}
+    ${peripheral}=    LED Peripheral    ${led}
+    ${levels}=    LED Levels At The Start Of The Application    ${led}
+    Remove File    ${levels}
+    Inject At Function    z_arm_reset
+    ...    levels = open(r'${levels}', 'a')
+    ...    levels.write('1' if machine['${peripheral}'].State else '0')
+    ...    levels.close()
+
+LED Should Have Been Off At The Start Of The Application
+    [Documentation]    The application has started since Record The LED At The Start Of The
+    ...    Application, each time with the LED off.
+    [Arguments]    ${led}
+    ${levels}=    LED Levels At The Start Of The Application    ${led}
+    File Should Exist    ${levels}    The application has not started
+    ${recorded}=    Get File    ${levels}
+    Should Not Contain    ${recorded}    1    ${led} was lit when the application started
+
+LED Levels At The Start Of The Application
+    [Documentation]    File of the test where Record The LED At The Start Of The Application
+    ...    writes the levels of the LED, one character per start: 1 when lit.
+    [Arguments]    ${led}
+    # Monitor paths cannot hold spaces
+    ${test_file}=    Evaluate    $TEST_NAME.replace(" ", "_")
+    ${directory}=    Set Variable    ${OUTPUT DIR}/${led.lower()}-at-application-start
+    Create Directory    ${directory}
+    RETURN    ${directory}/${test_file}.txt
 
 Run The Badge And Save The LED Edges
     [Documentation]    Runs the badge for the given seconds of badge time, saves the edges of the

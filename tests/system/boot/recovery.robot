@@ -6,9 +6,10 @@
 Recovery mode of MCUboot: serial recovery over USB, entered only with USB power, when BOOT is held
 at reset, when the application has requested the bootloader through the boot mode, or when no
 valid application is left. The recovery hook of MCUboot logs the request it honours or ignores;
-MCUboot then checks the images and enters recovery mode, with LED-2 on. A reset leaves it, and the
-hook resets the badge when USB power goes away. Without a valid application and without USB power,
-the hook turns the badge off (System OFF) instead.
+MCUboot then checks the images and enters recovery mode, where LED-2 shows the bootloader pattern
+(500 ms on, 1500 ms off). A reset leaves it, and the hook resets the badge when USB power goes
+away; LED-2 is then off until the application starts. Without a valid application and without USB
+power, the hook turns the badge off (System OFF) instead.
 
 Renode has no USB host, so the tests check the entry into recovery mode and the ways out, not
 serial recovery: serial_recovery.robot runs serial recovery on a UART instead, with a test build of
@@ -42,17 +43,24 @@ ${RECOVERY_START_TIME}      2
 # Extra time of the console check: it also covers what the console received since power-up, so
 # the badge only runs a little longer in recovery mode
 ${RELEASE_SILENCE_TIME}     0.001
+# Bootloader pattern of LED-2, and the badge time that holds two of its periods from the entry into
+# recovery mode, with the edge that closes the last step
+${BOOTLOADER_PATTERN}       on 500 off 1500
+${BOOTLOADER_PATTERN_TIME}    5
 
 
 *** Test Cases ***
 BOOT Held With USB Power Enters Recovery Mode
-    [Tags]    smoke    debug-image    verifies:FR-09    verifies:SW-10
+    [Tags]    smoke    debug-image    verifies:FR-09    verifies:SW-10    verifies:FR-07
     Connect USB Power
     Hold Button    BOOT
+    Watch LED    LED-2
     Power Up The Badge
     Log Should Show    BOOT held with USB power: recovery requested
     Log Should Show    Enter the serial recovery mode
     LED Should Be On    LED-2
+    LED Should Show Pattern    LED-2    ${BOOTLOADER_PATTERN}    ${BOOTLOADER_PATTERN_TIME}
+    ...    cycles=2
     Bootloader Should Be Running
 
 BOOT Held On Battery Boots The Application
@@ -66,16 +74,19 @@ BOOT Held On Battery Boots The Application
 Bootloader Request Of The Application Enters Recovery Mode
     [Documentation]    BOOT is still held when the application reboots: the hook honours the
     ...    boot mode first, so the log shows the request of the application.
-    [Tags]    debug-image    verifies:SW-13    verifies:FR-09
+    [Tags]    debug-image    verifies:SW-13    verifies:FR-09    verifies:FR-07
     Connect USB Power
     Power Up The Badge
     Log Should Show    State: Init -> Run.UsbPowered
     Hold Button    BOOT
     Log Should Show    Gesture accepted: bootloader
     Log Should Show    Rebooting into the bootloader
+    Watch LED    LED-2
     Log Should Show    Recovery requested by the application
     Log Should Show    Enter the serial recovery mode
     LED Should Be On    LED-2
+    LED Should Show Pattern    LED-2    ${BOOTLOADER_PATTERN}    ${BOOTLOADER_PATTERN_TIME}
+    ...    cycles=2
     Bootloader Should Be Running
 
 Bootloader Request Without USB Power Boots The Application
@@ -99,7 +110,8 @@ A Reset Leaves Recovery Mode
     Power Down The Badge
     Release Button    BOOT
     Power Up The Badge
-    Log Should Show    Jumping to the first image slot
+    Pause The Badge At The Log Line    Jumping to the first image slot
+    LED Should Be Off    LED-2
     Log Should Show    State: Init -> Run.UsbPowered
 
 Removing USB Power Leaves Recovery Mode
@@ -113,20 +125,24 @@ Removing USB Power Leaves Recovery Mode
     Release Button    BOOT
     Disconnect USB Power
     Log Should Show    USB power removed: leaving recovery mode
-    Log Should Show    Jumping to the first image slot
+    Pause The Badge At The Log Line    Jumping to the first image slot
+    LED Should Be Off    LED-2
     Log Should Show    State: Init -> Run.Battery
 
 No Valid Application With USB Power Enters Recovery Mode
     [Documentation]    The image in the primary slot is not valid: MCUboot waits for a new image
     ...    in recovery mode.
-    [Tags]    debug-image    verifies:MU-03
+    [Tags]    debug-image    verifies:MU-03    verifies:FR-07
     Program Boot Test Image    application_tampered.hex
     Connect USB Power
+    Watch LED    LED-2
     Power Up The Badge
     Log Should Show    Unable to find bootable image
     Log Should Show    No valid application: waiting for an image
     Log Should Show    Enter the serial recovery mode
     LED Should Be On    LED-2
+    LED Should Show Pattern    LED-2    ${BOOTLOADER_PATTERN}    ${BOOTLOADER_PATTERN_TIME}
+    ...    cycles=2
     Bootloader Should Be Running
 
 No Valid Application On Battery Turns The Badge Off
@@ -145,11 +161,14 @@ No Valid Application On Battery Turns The Badge Off
     Log Should Show    Enter the serial recovery mode
 
 Release Image Enters Recovery Mode Without Console Output
-    [Tags]    release-image    verifies:FR-09
+    [Tags]    release-image    verifies:FR-09    verifies:FR-07
     [Setup]    Prepare The Badge With The Boot Chain    release
     Connect USB Power
     Hold Button    BOOT
+    Watch LED    LED-2
     Power Up The Badge
     LED Should Turn On    LED-2    ${RECOVERY_START_TIME}
+    LED Should Show Pattern    LED-2    ${BOOTLOADER_PATTERN}    ${BOOTLOADER_PATTERN_TIME}
+    ...    cycles=2
     Bootloader Should Be Running
     Console Should Stay Silent    ${RELEASE_SILENCE_TIME}
