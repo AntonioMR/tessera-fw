@@ -18,12 +18,15 @@
 
 #include <zephyr/sys/util.h>
 
+#include <tessera/led_bootloader_pattern.h>
+
 #include "led_pattern.h"
 
-/** Bootloader / DFU: time on. */
-#define LED_PATTERN_BOOTLOADER_ON_MS         500U
-/** Bootloader / DFU: time off. */
-#define LED_PATTERN_BOOTLOADER_OFF_MS        1500U
+/*
+ * The bootloader / DFU pattern takes its durations from <tessera/led_bootloader_pattern.h>, which
+ * MCUboot shares.
+ */
+
 /** Gesture accepted: time on. */
 #define LED_PATTERN_ACCEPTED_ON_MS           500U
 /** Gesture refused: time on of each blink. */
