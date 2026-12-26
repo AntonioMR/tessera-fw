@@ -52,6 +52,15 @@ void key_revocation_handle_status(mcuboot_status_type_t status);
 void update_report_handle_status(mcuboot_status_type_t status);
 
 /**
+ * @brief Step of MCUboot for the indication hook: start the bootloader pattern of LED-2 at the
+ * start of a swap and at the entry into recovery mode, stop it when MCUboot starts the application
+ * or finds no valid application. Called by the status hook of MCUboot (lib/bootloader/status).
+ *
+ * @param status Step that MCUboot has reached.
+ */
+void bootloader_indication_handle_status(mcuboot_status_type_t status);
+
+/**
  * @brief Step of MCUboot for the recovery hook: recovery requests, missing application, serial
  * recovery. Called by the status hook of MCUboot (lib/bootloader/status).
  *

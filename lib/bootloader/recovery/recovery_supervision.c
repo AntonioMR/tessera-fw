@@ -17,6 +17,7 @@
  *   the host, unless MCUboot found no valid application.
  *
  * MCUboot clears the boot mode when it enters recovery mode, so the reset boots the application.
+ * Before the reset, the bootloader pattern of LED-2 stops, LED-2 off (lib/bootloader/indication).
  *
  * Serial recovery reads the host through console_read(), which MCUboot passes in its serial
  * functions (boot_funcs in boot/zephyr/main.c). The link wraps that reference
@@ -38,6 +39,7 @@
 #include <bootutil/bootutil_log.h>
 #include <serial_adapter/serial_adapter.h>
 
+#include "bootloader_indication.h"
 #include "recovery.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
@@ -92,6 +94,18 @@ static bool recovery_idle_timeout_enabled;
 static struct k_timer recovery_supervision_timer;
 
 /**
+ * @brief Leave recovery mode: stop the bootloader pattern, LED-2 off, then reset the device.
+ * Called by the timer handler, in an interrupt.
+ */
+static void recovery_supervision_reset(void)
+{
+	if (IS_ENABLED(CONFIG_TESSERA_BOOTLOADER_INDICATION)) {
+		bootloader_indication_stop();
+	}
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
+/**
  * @brief Check recovery mode, once per second (timer handler, in an interrupt).
  *
  * @param timer Supervision timer.
@@ -102,7 +116,7 @@ static void recovery_supervision_check(struct k_timer *timer)
 
 	if (!recovery_usb_power_present()) {
 		BOOT_LOG_INF("USB power removed: leaving recovery mode");
-		sys_reboot(SYS_REBOOT_COLD);
+		recovery_supervision_reset();
 	}
 
 	if (atomic_clear(&recovery_activity) == RECOVERY_ACTIVITY_SEEN) {
@@ -118,7 +132,7 @@ static void recovery_supervision_check(struct k_timer *timer)
 	if (recovery_idle_seconds >= RECOVERY_IDLE_TIMEOUT_SECONDS) {
 		BOOT_LOG_INF("No activity for %u s: leaving recovery mode",
 			     (unsigned int)recovery_idle_seconds);
-		sys_reboot(SYS_REBOOT_COLD);
+		recovery_supervision_reset();
 	}
 }
 

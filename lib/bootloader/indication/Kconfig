@@ -1,0 +1,27 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Indication hook of MCUboot: built in the MCUboot images only (MCUBOOT is an MCUboot symbol).
+
+config TESSERA_BOOTLOADER_INDICATION
+	bool "Bootloader pattern of LED-2 in MCUboot"
+	default y
+	depends on MCUBOOT
+	depends on MCUBOOT_ACTION_HOOKS
+	depends on MCUBOOT_INDICATION_LED
+	depends on MULTITHREADING
+	depends on GPIO
+	depends on TIMEOUT_64BIT
+	depends on $(dt_alias_enabled,mcuboot-led0)
+	help
+	  Indication part of the status hook of MCUboot (lib/bootloader/status,
+	  mcuboot_status_change()). LED-2 (devicetree alias mcuboot-led0),
+	  which MCUboot turns on when it enters recovery mode, shows the
+	  bootloader pattern of include/tessera/led_bootloader_pattern.h:
+	  - in recovery mode;
+	  - while MCUboot installs or reverts an update, until it starts the
+	    application.
+	  LED-2 is off when MCUboot starts the application, when it finds no
+	  valid application, and before the supervision of recovery mode
+	  resets the device. A timer times the steps at absolute deadlines.

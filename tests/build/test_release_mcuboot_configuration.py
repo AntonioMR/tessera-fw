@@ -143,6 +143,14 @@ def test_recovery_mode_has_a_usb_product_id_of_its_own(
     assert mcuboot_configuration.get("CONFIG_USB_MAX_POWER") == RECOVERY_USB_MAX_POWER
 
 
+@pytest.mark.verifies("FR-07")
+def test_mcuboot_shows_the_bootloader_pattern_on_led_2(mcuboot_configuration):
+    # MCUboot turns LED-2 on in recovery mode, and the indication hook shows the bootloader
+    # pattern from there and while MCUboot installs or reverts an update
+    assert mcuboot_configuration.get("CONFIG_MCUBOOT_INDICATION_LED") == "y"
+    assert mcuboot_configuration.get("CONFIG_TESSERA_BOOTLOADER_INDICATION") == "y"
+
+
 @pytest.mark.verifies("FW-18")
 def test_recovery_mode_ends_after_5_minutes_without_activity(mcuboot_configuration):
     assert (
