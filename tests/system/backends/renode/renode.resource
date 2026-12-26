@@ -15,6 +15,7 @@ Documentation       Renode backend of the system-test keywords (see badge.resour
 Library             OperatingSystem
 Library             Process
 Library             ${CURDIR}/../../resources/led_pattern.py
+Library             ${CURDIR}/../../resources/boot_timing.py
 Resource            ${RENODEKEYWORDS}
 
 
@@ -110,6 +111,24 @@ ${LED_POLL_STEP}                0.05
 # higher priority delays the LED queue.
 &{LED_PERIPHERALS}              LED-2=sysbus.gpio0.sys_led    LED-3=sysbus.gpio0.usb_led
 ${LED_STEP_TOLERANCE}           2
+
+# Boot milestones (renode/boot_timing.py, tests/system/resources/boot_timing.py): CPU hooks at the
+# entry of these functions, named <image>.<function> after the image directory of the sysbuild
+# build. b0 starts at z_arm_reset and verifies MCUboot from bl_validate_firmware_local; MCUboot
+# starts at z_arm_reset, verifies the application in boot_go, and calls mcuboot_status_change with
+# BOOTABLE_IMAGE_FOUND before it starts it; the application starts at z_arm_reset, then runs main.
+@{BOOT_MILESTONE_FUNCTIONS}     b0.z_arm_reset    b0.bl_validate_firmware_local
+...                             mcuboot.z_arm_reset    mcuboot.boot_go
+...                             mcuboot.mcuboot_status_change    app.z_arm_reset    app.main
+${MCUBOOT_STATUS_BOOTABLE_IMAGE_FOUND}    2
+# Milestones of a boot, in order: to the first lit step of LED-2 by the application, the start
+# pattern of its Run state, or by MCUboot in recovery mode
+@{APPLICATION_BOOT_MILESTONES}  b0.z_arm_reset    b0.bl_validate_firmware_local
+...                             mcuboot.z_arm_reset    mcuboot.boot_go
+...                             mcuboot.mcuboot_status_change=${MCUBOOT_STATUS_BOOTABLE_IMAGE_FOUND}
+...                             app.z_arm_reset    app.main    LED-2=1
+@{RECOVERY_BOOT_MILESTONES}     b0.z_arm_reset    b0.bl_validate_firmware_local
+...                             mcuboot.z_arm_reset    LED-2=1
 
 # nRF52840 ACL: one region per 16 bytes from ACL[0].ADDR; PERM bit 1 disables writes
 ${ACL_REGION_ADDRESS}           0x4001E800
@@ -506,22 +525,23 @@ Inject At Function
     RETURN    ${address}
 
 Function Address
-    [Documentation]    Address of a function of the application image, read from its ELF with
-    ...    ${NM}: Renode cannot load the symbols of the image without breaking its boot. The Thumb
-    ...    bit is cleared: a CPU hook takes the address of the instruction.
-    [Arguments]    ${function}
+    [Documentation]    Address of a function of the application image, or of the image of the
+    ...    ELF given, read from the ELF with ${NM}: Renode cannot load the symbols of the image
+    ...    without breaking its boot. The Thumb bit is cleared: a CPU hook takes the address of the
+    ...    instruction.
+    [Arguments]    ${function}    ${elf}=${RUNNING_ELF}
     # The symbols do not fit in a pipe, and Run Process reads it only once the process ends: nm
     # writes them to a file, of this process (the tests may run in parallel).
     ${process}=    Evaluate    os.getpid()    modules=os
     ${symbol_file}=    Set Variable    ${TEMPDIR}/tessera-symbols-${process}.txt
-    ${result}=    Run Process    ${NM}    --defined-only    ${RUNNING_ELF}    stdout=${symbol_file}
+    ${result}=    Run Process    ${NM}    --defined-only    ${elf}    stdout=${symbol_file}
     Should Be Equal As Integers    ${result.rc}    0    ${NM} failed: ${result.stderr}
     # The output is read from the file
     ${symbols}=    Evaluate    [line.split() for line in $result.stdout.splitlines()]
     Remove File    ${symbol_file}
     ${addresses}=    Evaluate
     ...    [int(fields[0], 16) & ~1 for fields in $symbols if fields[2:] == [$function]]
-    Length Should Be    ${addresses}    1    Function ${function} in ${RUNNING_ELF}
+    Length Should Be    ${addresses}    1    Function ${function} in ${elf}
     ${address}=    Evaluate    hex(${addresses}[0])
     RETURN    ${address}
 
@@ -715,6 +735,50 @@ Run The Badge And Save The LED Edges
     Execute Command    led_save "${peripheral}" "${edges}"
     Start Emulation
     RETURN    ${edges}
+
+Watch The Boot Milestones
+    [Documentation]    Records the boot milestones from now on, forgetting those recorded before:
+    ...    the virtual time and the executed instructions at each entry of the CPU into the
+    ...    functions of ${BOOT_MILESTONE_FUNCTIONS}, in the images of the boot chain build, and at
+    ...    each edge of LED-2 (renode/boot_timing.py). After Prepare The Badge With The Boot Chain,
+    ...    before power-up, or again before a reset: the records of the first boot are forgotten.
+    ${led}=    LED Peripheral    LED-2
+    Execute Command    boot_timing_watch "${led}" "LED-2"
+    FOR    ${milestone}    IN    @{BOOT_MILESTONE_FUNCTIONS}
+        ${image}    ${function}=    Evaluate    $milestone.split(".")
+        ${address}=    Function Address    ${function}    ${BOOT_CHAIN}/${image}/zephyr/zephyr.elf
+        Execute Command    boot_timing_mark "${milestone}" ${address}
+    END
+
+Measure The Boot Time
+    [Documentation]    Runs the badge for the given seconds of badge time, then estimates the
+    ...    boot time of the hardware from the milestones recorded since Watch The Boot Milestones:
+    ...    from the reset to the first lit step of LED-2, shown by the application in its Run state
+    ...    (until=application) or by MCUboot (until=recovery mode). Writes the report of the
+    ...    segments to ${OUTPUT DIR}/boot-latency/<test>.md, and returns the estimate in
+    ...    milliseconds (tests/system/resources/boot_timing.py). The badge must be powered up.
+    [Arguments]    ${until}    ${seconds}
+    Should Be True    ${BADGE_POWERED}    Power up the badge before measuring its boot
+    IF    "${until}" == "application"
+        ${milestones}=    Set Variable    ${APPLICATION_BOOT_MILESTONES}
+    ELSE IF    "${until}" == "recovery mode"
+        ${milestones}=    Set Variable    ${RECOVERY_BOOT_MILESTONES}
+    ELSE
+        Fail    Unknown end of the boot: ${until}
+    END
+    # Monitor paths cannot hold spaces
+    ${test_file}=    Evaluate    $TEST_NAME.replace(" ", "_")
+    ${directory}=    Set Variable    ${OUTPUT DIR}/boot-latency
+    Create Directory    ${directory}
+    Execute Command    pause
+    Execute Command    emulation RunFor "${seconds}"
+    Execute Command    boot_timing_save "${directory}/${test_file}.txt"
+    Start Emulation
+    ${estimate_ms}=    Boot Time Report    ${directory}/${test_file}.txt    ${milestones}
+    ...    ${directory}/${test_file}.md    ${TEST_NAME}
+    ${report}=    Get File    ${directory}/${test_file}.md
+    Log    ${report}
+    RETURN    ${estimate_ms}
 
 Set The Boot Mode To The Bootloader
     [Documentation]    Sets the boot mode as the application does before it reboots for the

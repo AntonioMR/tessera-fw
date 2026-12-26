@@ -360,3 +360,21 @@ def test_mcuboot_reserve_keys_follow_the_signing_key_in_the_verification_keys(bo
     verification_keys = [public_key_of(Path(path)) for path in value.split(",")]
     reserve_keys = [public_key_of(path) for path in boot_images.MCUBOOT_RESERVE_KEYS]
     assert verification_keys[1:] == reserve_keys
+
+
+def test_padded_image_ends_with_erased_bytes_up_to_the_size(boot_images):
+    assert boot_images.padded(b"\x01\x02", 5) == b"\x01\x02\xff\xff\xff"
+
+
+def test_image_larger_than_the_padded_size_is_rejected(boot_images):
+    with pytest.raises(boot_images.BootImageError, match="larger than 2 bytes"):
+        boot_images.padded(b"\x01\x02\x03", 2)
+
+
+def test_largest_application_leaves_the_end_of_the_primary_slot_to_the_swap(boot_images, tmp_path):
+    configuration = tmp_path / "app" / "zephyr" / ".config"
+    configuration.parent.mkdir(parents=True)
+    configuration.write_text("CONFIG_ROM_START_OFFSET=0x200\nCONFIG_ROM_END_OFFSET=0x2096\n")
+    primary = boot_images.Partition("slot0_partition", 0x30000, 0x64000)
+
+    assert boot_images.largest_application_size(tmp_path, primary) == 0x64000 - 0x2096

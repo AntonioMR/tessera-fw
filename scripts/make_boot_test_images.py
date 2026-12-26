@@ -46,6 +46,11 @@ Application images verified by MCUboot (primary slot)
                                MCUboot (keys/dev/): its first boot revokes the signing key
   application_reserve_key_2.hex
                                the same, signed with the second reserve key: revokes the first
+  application_full_size.hex    signed application of the build padded with erased bytes, so that
+                               the signed image, its TLVs included, fills the largest application
+                               image (the primary slot without the space that the build reserves at
+                               its end for the swap and the trailer): the longest verification of
+                               MCUboot, for the boot time
 
 Updates (secondary slot), marked for installation at the next boot
   application_update.hex           signed application, revision one above the build, on trial
@@ -587,6 +592,21 @@ def application_signature(build_directory: Path) -> tuple[MCUbootSignature, Imag
     return signature, header
 
 
+def largest_application_size(build_directory: Path, primary: Partition) -> int:
+    """The size of the largest application image, MCUboot header included: the primary slot
+    without the space that the build reserves at its end for the swap and the trailer
+    (CONFIG_ROM_END_OFFSET of the application), as report_footprint.py counts it."""
+    configuration = read_configuration_of(build_directory / "app")
+    return primary.size - int(configuration.get("CONFIG_ROM_END_OFFSET", "0"), 0)
+
+
+def padded(binary: bytes, size: int) -> bytes:
+    """The binary image followed by erased bytes up to the size."""
+    if len(binary) > size:
+        raise BootImageError(f"image of {len(binary)} bytes, larger than {size} bytes")
+    return binary + bytes([ERASED_BYTE]) * (size - len(binary))
+
+
 def newer_application(build_directory: Path, work: Path) -> Path:
     """The unsigned application of the build with the version information of the application one
     revision above: its version and security counter. Returns the path of its binary file."""
@@ -620,6 +640,18 @@ def write_application_images(
     )
     write(read_hex(application / "zephyr.hex"), primary, "application_unsigned.hex")
     write(signed_application, primary, "application_older.hex")
+    # MCUboot counts the TLVs that imgtool appends (hash, key, signature, security counter) in the
+    # image size: those of the build, give or take a byte of the signature
+    tlv_area_size = len(read_binary(application / "zephyr.signed.bin")) - len(
+        read_binary(unsigned_binary)
+    )
+    full_size_binary = work / "application_full_size_unsigned.bin"
+    full_size_binary.write_bytes(
+        padded(
+            read_binary(unsigned_binary),
+            largest_application_size(build_directory, primary) - tlv_area_size,
+        )
+    )
     newer_signature = replace(signature, version=header.next_revision())
     for primary_signature, binary, name in (
         (unknown_signature, unsigned_binary, "application_wrong_key"),
@@ -639,6 +671,7 @@ def write_application_images(
             unsigned_binary,
             "application_reserve_key_2",
         ),
+        (signature, full_size_binary, "application_full_size"),
     ):
         image = mcuboot_signed(primary_signature, binary, work / f"{name}.bin", pending=False)
         write(relocated(image, primary.address), primary, f"{name}.hex")

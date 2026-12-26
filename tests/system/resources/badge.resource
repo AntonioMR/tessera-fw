@@ -106,6 +106,15 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 time it starts the application, read at the reset entry of the application
 ...                 - Update Report Should Be Clear: the report of MCUboot to the application holds
 ...                 nothing, never written or read and cleared by the application
+...                 - Watch The Boot Milestones: the milestones of the boot recorded from now on,
+...                 with their badge time, those recorded before forgotten; before power-up or a
+...                 reset. On Renode, the entries into b0, MCUboot and the application, their
+...                 verification steps, and the edges of LED-2
+...                 - Measure The Boot Time: the badge runs for the given seconds of badge time,
+...                 then returns the boot time of the hardware in milliseconds, from the reset to
+...                 the first lit step of LED-2: by the application in its Run state
+...                 (until=application) or by MCUboot (until=recovery mode). Writes its report to
+...                 the output directory. On Renode, an estimate (boot_timing.py)
 Resource            ../backends/${BACKEND}/${BACKEND}.resource
 
 

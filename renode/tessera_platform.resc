@@ -21,10 +21,13 @@
 #
 # LED edges: led_watch "<led>" and led_save "<led>" "<file>" (led_recorder.py), e.g. for LED-2
 # led_watch "sysbus.gpio0.sys_led".
+#
+# Boot milestones: boot_timing_watch, boot_timing_mark and boot_timing_save (boot_timing.py).
 
 include $ORIGIN/flash_state.py
 include $ORIGIN/board_inputs.py
 include $ORIGIN/led_recorder.py
+include $ORIGIN/boot_timing.py
 
 # C# models used by the platform description: compiled before it is loaded, so that it can name
 # their types. Renode keeps the compiled assembly: including them again costs nothing.

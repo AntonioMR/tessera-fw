@@ -154,8 +154,9 @@ if [[ "${build}" == true ]]; then
 		west_build -b tessera/nrf52840 -d "${boot_chain_build}" app
 		west_build -b tessera/nrf52840 -d "${boot_chain_release_build}" app \
 			-- -DFILE_SUFFIX=release
-		echo "=== MCUboot test images"
+		echo "=== MCUboot test images, debug and release"
 		python3 scripts/make_boot_test_images.py "${boot_chain_build}"
+		python3 scripts/make_boot_test_images.py "${boot_chain_release_build}"
 	fi
 	if [[ "${needs_serial_recovery}" == true ]]; then
 		echo "=== build: signed boot chain with serial recovery on a UART, debug"
@@ -184,7 +185,8 @@ fi
 if [[ "${needs_boot_chain}" == true ]]; then
 	required_images+=("${boot_chain_build}/${merged_hex}"
 		"${boot_chain_release_build}/${merged_hex}"
-		"${boot_chain_build}/boot-test-images/s1_erased.hex")
+		"${boot_chain_build}/boot-test-images/s1_erased.hex"
+		"${boot_chain_release_build}/boot-test-images/application_full_size.hex")
 fi
 if [[ "${needs_serial_recovery}" == true ]]; then
 	required_images+=("${serial_recovery_build}/${merged_hex}"
