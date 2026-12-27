@@ -19,46 +19,6 @@
 
 #include "nfc_test.h"
 
-/* Longest wait for the service to react to an application state. */
-#define NFC_TEST_REACTION_TIMEOUT_MS 1000
-
-/**
- * @brief Publish an application lifecycle state, as the application does.
- *
- * @param lifecycle_state Lifecycle state.
- */
-static void nfc_test_publish_application_state(enum application_lifecycle_state lifecycle_state)
-{
-	const struct application_state_message message = {
-		.lifecycle_state = lifecycle_state,
-		.run_substate = (lifecycle_state == APPLICATION_LIFECYCLE_STATE_RUN)
-					? APPLICATION_RUN_SUBSTATE_BATTERY
-					: APPLICATION_RUN_SUBSTATE_NONE,
-	};
-
-	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
-}
-
-/**
- * @brief Wait until the service reports a quiesce state.
- *
- * @param quiesced Quiesce state expected.
- *
- * @retval true  The service reports it.
- * @retval false It does not, within NFC_TEST_REACTION_TIMEOUT_MS.
- */
-static bool nfc_test_wait_for_quiesced(bool quiesced)
-{
-	for (int elapsed = 0; elapsed < NFC_TEST_REACTION_TIMEOUT_MS; elapsed++) {
-		if (nfc_test_read_state().quiesced == quiesced) {
-			return true;
-		}
-		k_sleep(K_MSEC(1));
-	}
-
-	return false;
-}
-
 /**
  * @brief Suite teardown after each test: the application back in Run.
  *

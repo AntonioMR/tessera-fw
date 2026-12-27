@@ -18,6 +18,7 @@
 #include <zephyr/zbus/zbus.h>
 #include <zephyr/ztest.h>
 
+#include <tessera/application.h>
 #include <tessera/drivers/provisioning_data.h>
 #include <tessera/drivers/provisioning_data_emulated.h>
 #include <tessera/drivers/st25dv.h>
@@ -97,6 +98,30 @@ struct nfc_state_message nfc_test_read_state(void)
 	zassert_ok(zbus_chan_read(&nfc_state_channel, &state, K_MSEC(100)));
 
 	return state;
+}
+
+void nfc_test_publish_application_state(enum application_lifecycle_state lifecycle_state)
+{
+	const struct application_state_message message = {
+		.lifecycle_state = lifecycle_state,
+		.run_substate = (lifecycle_state == APPLICATION_LIFECYCLE_STATE_RUN)
+					? APPLICATION_RUN_SUBSTATE_BATTERY
+					: APPLICATION_RUN_SUBSTATE_NONE,
+	};
+
+	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
+}
+
+bool nfc_test_wait_for_quiesced(bool quiesced)
+{
+	for (int elapsed = 0; elapsed < NFC_TEST_REACTION_TIMEOUT_MS; elapsed++) {
+		if (nfc_test_read_state().quiesced == quiesced) {
+			return true;
+		}
+		k_sleep(K_MSEC(1));
+	}
+
+	return false;
 }
 
 uint8_t nfc_test_read_register(uint16_t address)

@@ -416,7 +416,7 @@ static void test_set_ble(enum ble_transport_state state)
  */
 static void test_send_nfc_event(void)
 {
-	const struct nfc_event_message message = {.event = NFC_EVENT_NDEF_READ};
+	const struct nfc_event_message message = {.event = NFC_EVENT_RF_FIELD_DETECTED};
 
 	test_publish(&nfc_event_channel, &message);
 }

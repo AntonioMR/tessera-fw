@@ -499,7 +499,7 @@ ZTEST(led_indication, test_new_nfc_event_restarts_the_one_shot)
 
 	test_enter_run(TEST_START_MS);
 	test_send_nfc_event(TEST_START_MS + 1000, NFC_EVENT_RF_FIELD_DETECTED);
-	test_send_nfc_event(TEST_START_MS + 1070, NFC_EVENT_NDEF_READ);
+	test_send_nfc_event(TEST_START_MS + 1070, NFC_EVENT_RF_FIELD_DETECTED);
 	test_run_until(TEST_START_MS + 1120);
 
 	test_assert_edges(expected, ARRAY_SIZE(expected), TEST_START_MS + 1000);

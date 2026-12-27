@@ -127,6 +127,24 @@ bool nfc_tag_is_ready(void)
 }
 
 /**
+ * @brief Set the callback of the GPO pulses of the tag.
+ *
+ * The callback runs in interrupt context on each pulse: the configured tag pulses when the RF
+ * field appears, also in low power down.
+ *
+ * @param callback Callback, or NULL to stop the GPO interrupt.
+ * @param user_data Passed to the callback.
+ *
+ * @retval 0        Success.
+ * @retval -ENOTSUP The devicetree gives the tag no GPO line.
+ * @retval <0       Other error from the ST25DV driver.
+ */
+int nfc_tag_set_event_callback(st25dv_gpo_callback_t callback, void *user_data)
+{
+	return st25dv_set_gpo_callback(nfc_tag_device, callback, user_data);
+}
+
+/**
  * @brief Keep the tag powered for one operation.
  *
  * Between two driver calls the tag would go back to low power down, and the driver would boot and

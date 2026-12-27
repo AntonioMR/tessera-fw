@@ -10,6 +10,7 @@
 #ifndef NFC_TEST_H_
 #define NFC_TEST_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -18,11 +19,15 @@
 #include <zephyr/drivers/emul.h>
 #include <zephyr/kernel.h>
 
+#include <tessera/application.h>
 #include <tessera/drivers/st25dv.h>
 #include <tessera/nfc.h>
 
 /** Longest wait for a request of the service. */
 #define NFC_TEST_TIMEOUT K_SECONDS(5)
+
+/** Longest wait for the service to react to an application state. */
+#define NFC_TEST_REACTION_TIMEOUT_MS 1000
 
 /** I2C password of a provisioned unit. */
 extern const uint8_t nfc_test_unit_password[ST25DV_PASSWORD_SIZE];
@@ -71,6 +76,23 @@ void nfc_test_provision(const uint8_t *provisioned_password, const uint8_t *tag_
  * @return Last state published on nfc_state_channel.
  */
 struct nfc_state_message nfc_test_read_state(void);
+
+/**
+ * @brief Publish an application lifecycle state, as the application does.
+ *
+ * @param lifecycle_state Lifecycle state. Run comes with the battery substate.
+ */
+void nfc_test_publish_application_state(enum application_lifecycle_state lifecycle_state);
+
+/**
+ * @brief Wait until the service reports a quiesce state.
+ *
+ * @param quiesced Quiesce state expected.
+ *
+ * @retval true  The service reports it.
+ * @retval false It does not, within NFC_TEST_REACTION_TIMEOUT_MS.
+ */
+bool nfc_test_wait_for_quiesced(bool quiesced);
 
 /**
  * @brief Read a static register of the tag, from the emulator.

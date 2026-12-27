@@ -41,6 +41,12 @@ extern "C" {
  *   reports it as not configured.
  * - vCard: nfc_write_vcard() and nfc_read_vcard() write and read the vCard over I2C. RF readers
  *   cannot change it on a configured tag.
+ * - RF events: the tag pulses its GPO when the field of a reader appears, also in low power down,
+ *   and the service publishes NFC_EVENT_RF_FIELD_DETECTED on nfc_event_channel. A burst of
+ *   pulses gives one event: a pulse gives an event only after
+ *   CONFIG_TESSERA_NFC_EVENT_QUIET_TIME_MS without pulses. The service publishes no event while
+ *   it is quiesced. The tag signals no RF read: a phone that reads the vCard shows as the field
+ *   of its approach.
  * - Calls: the functions below run on the queue of the service. They queue the request and wait
  *   for its end, bounded by a timeout. One request runs at a time.
  *
@@ -74,10 +80,8 @@ struct nfc_state_message {
 
 /** RF event of the NFC tag. */
 enum nfc_event {
-	/** An RF field was detected. */
+	/** The field of a reader appeared at the antenna of the tag. */
 	NFC_EVENT_RF_FIELD_DETECTED,
-	/** A reader read the NDEF content. */
-	NFC_EVENT_NDEF_READ,
 };
 
 /** Message of nfc_event_channel. */

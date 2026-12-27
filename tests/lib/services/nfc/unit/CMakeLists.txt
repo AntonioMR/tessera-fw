@@ -9,4 +9,7 @@ project(tessera_test_nfc_unit)
 
 # Module-internal headers of the NFC content service.
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../lib/services/nfc)
-target_sources(app PRIVATE src/test_tag_content.c)
+target_sources(app PRIVATE
+  src/test_event_debounce.c
+  src/test_tag_content.c
+)

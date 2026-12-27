@@ -13,7 +13,9 @@
  *
  * Everything that touches the tag runs on the module queue: the start-up check of the tag
  * configuration, the requests of the API (module runtime request slot) and the reaction to the
- * application state.
+ * application state. The RF field events run there too: the GPO interrupt only submits a work
+ * item, which debounces the pulse and publishes the event without any I2C transfer, so that the
+ * reader that has just appeared finds the tag free.
  */
 
 #include <errno.h>
@@ -31,6 +33,7 @@
 #include <tessera/module_runtime.h>
 #include <tessera/nfc.h>
 
+#include "nfc_event_debounce.h"
 #include "nfc_tag.h"
 #include "nfc_tag_content.h"
 
@@ -84,6 +87,15 @@ static uint8_t nfc_module_vcard[NFC_VCARD_SIZE_MAX];
 
 /** Start-up check of the tag configuration. */
 static struct module_runtime_work nfc_module_startup_work;
+
+/**
+ * GPO pulse handed over by the interrupt. Pulses that arrive while it is pending merge into one
+ * run.
+ */
+static struct module_runtime_work nfc_module_event_work;
+
+/** Debounce of the RF field events. Used on the module queue only. */
+static struct nfc_event_debounce nfc_module_debounce;
 
 /** State published on nfc_state_channel. Changed on the module queue only. */
 static struct nfc_state_message nfc_module_state = {
@@ -457,7 +469,7 @@ int nfc_read_vcard(uint8_t *buffer, size_t size, size_t *length, k_timeout_t tim
  *
  * The tag is quiesced between two work items: no I2C security session stays open, and in low
  * power down the GPO follows the static configuration, which signals the RF field once the tag
- * configuration is applied.
+ * configuration is applied. While quiesced, the service publishes no RF field event.
  *
  * @param message Application state.
  */
@@ -505,6 +517,60 @@ MODULE_RUNTIME_LISTENER_DEFINE(nfc, nfc_listener, nfc_module_on_message);
 ZBUS_CHAN_ADD_OBS(application_state_channel, nfc_listener, NFC_MODULE_OBSERVER_PRIORITY);
 
 /**
+ * @brief Callback of the GPO pulses of the tag: hand the pulse over to the module queue.
+ *
+ * Interrupt context.
+ *
+ * @param dev Unused: the ST25DV device.
+ * @param user_data Unused.
+ */
+static void nfc_module_on_gpo(const struct device *dev, void *user_data)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(user_data);
+
+	(void)module_runtime_work_submit(&nfc_module_event_work);
+}
+
+/**
+ * @brief Publish the RF field event of a GPO pulse. Handler of the event work item.
+ *
+ * The configured tag pulses its GPO when the RF field appears. It also pulses when the field
+ * disappears while one of the operations of the module powers it; that pulse counts as a field
+ * event too, and the debounce merges it with the appearance most of the time. The pulse is not
+ * published when it belongs to a burst, or while the service is quiesced. No I2C transfer: the
+ * reader that has just appeared would find the tag busy.
+ *
+ * @param work Unused.
+ */
+static void nfc_module_publish_field_event(struct module_runtime_work *work)
+{
+	const struct nfc_event_message message = {.event = NFC_EVENT_RF_FIELD_DETECTED};
+	int result;
+
+	ARG_UNUSED(work);
+
+	if (!nfc_event_debounce_accept(&nfc_module_debounce, k_uptime_get(),
+				       CONFIG_TESSERA_NFC_EVENT_QUIET_TIME_MS)) {
+		LOG_DBG("RF field pulse within the quiet time");
+		return;
+	}
+
+	if (nfc_module_state.quiesced) {
+		LOG_DBG("RF field pulse while quiesced");
+		return;
+	}
+
+	result = zbus_chan_pub(&nfc_event_channel, &message, NFC_MODULE_CHANNEL_TIMEOUT);
+	if (result != 0) {
+		LOG_ERR("Cannot publish the RF field event (%d)", result);
+		return;
+	}
+
+	LOG_INF("RF field detected");
+}
+
+/**
  * @brief Start-up check of the tag configuration. Handler of the start-up work item.
  *
  * @param work Unused.
@@ -522,11 +588,14 @@ static void nfc_module_check_at_startup(struct module_runtime_work *work)
  * @brief Init of the NFC content module.
  *
  * Does no I2C transfer, so that the start-up of the badge does not wait for the tag: the check
- * of the tag configuration runs as the next work item of the module.
+ * of the tag configuration runs as the next work item of the module. Arms the GPO interrupt for
+ * the RF field events, which stays armed until the next reset.
  *
- * @retval 0       Success.
+ * @retval 0       Success. Without a GPO line in the devicetree, the module runs without RF
+ *                 field events.
  * @retval -ENODEV The ST25DV device did not initialise.
- * @retval <0      Error from module_runtime_work_submit().
+ * @retval <0      Error from the ST25DV driver while arming the GPO interrupt, or from
+ *                 module_runtime_work_submit().
  */
 static int nfc_module_init(void)
 {
@@ -542,6 +611,18 @@ static int nfc_module_init(void)
 				    nfc_module_handle_request);
 	module_runtime_work_init(&nfc_module_startup_work, MODULE_RUNTIME_GET(nfc),
 				 nfc_module_check_at_startup);
+	module_runtime_work_init(&nfc_module_event_work, MODULE_RUNTIME_GET(nfc),
+				 nfc_module_publish_field_event);
+
+	/* Armed until the next reset. */
+	result = nfc_tag_set_event_callback(nfc_module_on_gpo, NULL);
+	if ((result < 0) && (result != -ENOTSUP)) {
+		LOG_ERR("Cannot arm the GPO interrupt (%d)", result);
+		return result;
+	}
+	if (result == -ENOTSUP) {
+		LOG_WRN("No GPO line: no RF field events");
+	}
 
 	if (zbus_chan_read(&application_state_channel, &application_state,
 			   NFC_MODULE_CHANNEL_TIMEOUT) == 0) {

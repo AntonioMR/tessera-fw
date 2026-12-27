@@ -22,8 +22,8 @@ config TESSERA_NFC_MODULE
 	depends on TESSERA_ST25DV
 	help
 	  Work queue of the NFC content service, which owns the ST25DV: tag
-	  configuration and vCard. Without the ST25DV driver only the zbus
-	  channels of the service are built.
+	  configuration, vCard and RF field events. Without the ST25DV driver
+	  only the zbus channels of the service are built.
 
 if TESSERA_NFC_MODULE
 
@@ -52,6 +52,17 @@ config TESSERA_NFC_JOB_TIME_LIMIT_MS
 	  commands wait for it up to
 	  CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_SERVICE_TIMEOUT_MS: the limit
 	  is longer than that wait.
+
+config TESSERA_NFC_EVENT_QUIET_TIME_MS
+	int "Quiet time between two RF field events"
+	default 1000
+	range 0 60000
+	help
+	  Shortest time without a GPO pulse of the tag before a pulse gives an
+	  RF field event again, in milliseconds. Every pulse starts the quiet
+	  time again, so a burst of pulses gives one event: each event
+	  restarts the NFC one-shot of LED-2 and the inactivity timer of the
+	  application. 0 publishes every pulse.
 
 module = TESSERA_NFC
 module-str = NFC content
