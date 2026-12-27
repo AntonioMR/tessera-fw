@@ -20,7 +20,9 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
 - **OpenPGP card:** smart card over USB CCID (PC/SC), for GnuPG: signature, decryption and
   authentication keys, PINs and the touch confirmation of the user interaction flag.
 - **Password keyboard:** stored passwords typed as a USB HID keyboard on a button gesture.
-- **NFC business card:** a vCard in the NDEF message of the ST25DV tag, read by phones.
+- **NFC business card:** a vCard in the NDEF message of the ST25DV tag, read by phones. The
+  approach of a reader shows on LED-2 and counts as an activity of the user; the badge retries its
+  own accesses to the tag while a reader holds it.
 - **Status LED:** LED-2 shows the system state by priority: the error code of a faulty module,
   the upload window, the button feedback and confirmations, the start, the crypto activity, the
   charge, NFC and BLE; it stays off when idle

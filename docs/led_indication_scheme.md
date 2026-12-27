@@ -42,7 +42,7 @@ When several states are true at once, the highest one is shown (1 is the highest
 | 7 | USB charging in progress | Charger state | 1000 ms ON, 1000 ms OFF, repeating |
 | 7 | USB charging complete | Charger state | Solid ON |
 | 7 | Charger fault | Charger state | 500 ms ON, 500 ms OFF, repeating |
-| 8 | NFC event while powered: field detected, NDEF read | NFC events | 5 × (50 ms ON, 50 ms OFF), one-shot per event |
+| 8 | NFC event while powered: the field of a reader detected | NFC events | 5 × (50 ms ON, 50 ms OFF), one-shot per event |
 | 9 | BLE connected | BLE state | 20 ms ON, 200 ms OFF, 20 ms ON, 1760 ms OFF, repeating |
 | 10 | BLE advertising | BLE state | 20 ms ON every 2000 ms |
 | 11 | Idle | — | OFF |
@@ -66,6 +66,12 @@ waiting pattern ends with the state.
   nothing.
 - The update reverted by the bootloader shows "refused" once the time of the application start has
   passed, whether the start was visible or not.
+- NFC events: the NFC content service publishes an event when the field of a reader appears at the
+  tag, and none for an appearance less than 1 s after the previous one
+  (`CONFIG_TESSERA_NFC_EVENT_QUIET_TIME_MS`): a reader held near the badge, a moving hand or a
+  reader that polls shows one one-shot. The tag signals neither a read nor, without VCC, the field
+  going away: the one-shot marks the approach of the reader, not the end of a read. The service
+  publishes no event while it is quiesced.
 - Init shows nothing: the patterns start with Run.
 - Transient states (revert, reboot, entry into the bootloader, System OFF): a running one-shot of
   priority 3 ends, such as the accepted double press before System OFF, then LED-2 turns off. The
@@ -123,7 +129,11 @@ check the bootloader pattern of MCUboot: `tests/system/boot/recovery.robot` in r
 entered with BOOT held (debug and release images), on a bootloader request of the application and
 without a valid application, each step within 2 ms, and LED-2 off when recovery mode ends;
 `tests/system/boot/mcuboot.robot` LED-2 lit at the start of the swap of an update and of a revert,
-and off when the application starts.
+and off when the application starts. The NFC one-shot is checked from the field of a reader:
+`tests/integration/nfc_led/` runs the ST25DV emulator, the NFC content service and the LED
+service on `native_sim`, and `tests/system/nfc/nfc_events.robot` the complete image on Renode,
+with the tag model: one one-shot for a pass of a reader, one for a burst, one for each pass
+farther apart than the quiet time.
 
 ## LED-3: USB Session / Safe-to-Remove
 

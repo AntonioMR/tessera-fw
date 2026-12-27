@@ -94,6 +94,12 @@ on the same flash file (`--flash=`; not `--flash_rm`, whose removal the reboot w
 reset cause tells the first start from the second. The coverage of the first start is lost: the
 process image is replaced before gcov writes it.
 
+Scenarios spanning several modules (L2, `tests/integration/`): each suite starts the real modules
+of a flow on their emulators. `nfc_led/` (`tessera.integration.nfc_led`) runs the NFC content
+service on the ST25DV emulator with the LED service, LED-2 on the GPIO emulator: the field of a
+reader pulses the GPO, and LED-2 shows the NFC one-shot to the millisecond, once for a burst of
+fields closer than the quiet time of the service, and not while the badge is quiesced.
+
 USB/IP tests (L2, `tests/usbip/`): the scenario `tessera.application.usbip` (`app/sample.yaml`)
 builds the debug application for `native_sim` with `app/usbip.conf` and runs the tests with the
 pytest harness of Twister. The firmware exports its USB device over USB/IP, and the tests attach
@@ -319,6 +325,10 @@ with the integration tests of the token service (`lib/services/token/integration
 suites of the ST25DV and of the STSAFE-A120 built for the board against the Renode models of the
 devices (see [Device vectors](#device-vectors)), and
 `system/nfc/nfc_field.robot` brings an NFC reader near the badge while the application runs.
+`system/nfc/nfc_events.robot` checks the RF field events of the application: a pass of a reader
+shows the NFC one-shot of LED-2 and nothing else, a burst of passes one one-shot, passes farther
+apart than the quiet time one each (every pulse on NFC_INT reaches the firmware), and the start-up
+check of the tag waits for a reader that holds it.
 `system/power/power_source.robot` plugs and unplugs the USB cable, drives the charger outputs,
 checks the low-power state of the idle badge on battery and the wake-up lines armed for System OFF.
 `system/led/led_patterns.robot` measures the LED-2 patterns on the edges that the platform records
@@ -559,8 +569,8 @@ The L2 suites of a driver run against an emulator of the device, in
 
 Emulators:
 
-- ST25DV (`drivers/nfc/st25dv/emulator/`, suites `tests/drivers/nfc/st25dv/integration/` and
-  `tests/lib/services/nfc/integration/`).
+- ST25DV (`drivers/nfc/st25dv/emulator/`, suites `tests/drivers/nfc/st25dv/integration/`,
+  `tests/lib/services/nfc/integration/` and `tests/integration/nfc_led/`).
 - STSAFE-A120 (`drivers/crypto/stsafe_a120/emulator/`, suite
   `tests/drivers/crypto/stsafe_a120/integration/` and `tests/lib/services/crypto/integration/`):
   the power sequence on the supply switch and RESET lines, and the frames and commands of STSELib
