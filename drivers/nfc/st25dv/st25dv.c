@@ -16,6 +16,11 @@
  * answer it is busy (-EBUSY). If it answers, the failed transfer is repeated once, because an RF
  * request that ended meanwhile may have caused the failure, and a refused transfer changes nothing
  * in the device. A second failure means that the device refused the transfer.
+ *
+ * After a write, the device is silent until its write cycle ends (acknowledge polling). Once the
+ * cycle ends, an RF request may take the device first and keep it silent for tens of
+ * milliseconds. A device still silent after twice the longest write cycle is therefore busy as
+ * well (-EBUSY): the driver cannot tell it from a write cycle that does not end.
  */
 
 /** Devicetree compatible of the ST25DV. */
@@ -45,7 +50,10 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(st25dv, CONFIG_TESSERA_ST25DV_LOG_LEVEL);
 
-/** Longest wait for the end of one write cycle: the maximum write time with a margin. */
+/**
+ * Longest wait for the end of one write cycle: twice the maximum write time. A device silent for
+ * longer is busy with an RF request.
+ */
 #define ST25DV_WRITE_CYCLE_TIMEOUT_MS 10U
 
 /** Interval between two checks for the end of a write cycle. */
@@ -196,12 +204,15 @@ static int st25dv_read_bytes(const struct st25dv_configuration *configuration, u
 /**
  * @brief Wait for the end of a write cycle.
  *
- * The device does not answer until its write cycle ends (acknowledge polling).
+ * The device does not answer until its write cycle ends (acknowledge polling). Still silent after
+ * ST25DV_WRITE_CYCLE_TIMEOUT_MS, twice the longest write cycle, it is busy: an RF request took it
+ * at the end of the cycle.
  *
  * @param configuration Device configuration.
  *
- * @retval 0          The device answers again.
- * @retval -ETIMEDOUT The write cycle did not end within ST25DV_WRITE_CYCLE_TIMEOUT_MS.
+ * @retval 0      The device answers again.
+ * @retval -EBUSY The device did not answer within ST25DV_WRITE_CYCLE_TIMEOUT_MS. It had
+ *                acknowledged the data of the write.
  */
 static int st25dv_wait_for_write_cycle(const struct st25dv_configuration *configuration)
 {
@@ -214,9 +225,9 @@ static int st25dv_wait_for_write_cycle(const struct st25dv_configuration *config
 		}
 	} while (!sys_timepoint_expired(deadline));
 
-	LOG_ERR("Write cycle longer than %u ms", ST25DV_WRITE_CYCLE_TIMEOUT_MS);
+	LOG_WRN("Silent %u ms after a write: RF interface busy", ST25DV_WRITE_CYCLE_TIMEOUT_MS);
 
-	return -ETIMEDOUT;
+	return -EBUSY;
 }
 
 /**
@@ -617,10 +628,9 @@ static void st25dv_follow_session(const struct device *dev, bool open)
  * @param address Register address.
  * @param value New value.
  *
- * @retval 0          Success.
- * @retval -EACCES    The device refused the write.
- * @retval -EBUSY     The device does not answer.
- * @retval -ETIMEDOUT The write cycle did not end within the maximum write time.
+ * @retval 0       Success.
+ * @retval -EACCES The device refused the write.
+ * @retval -EBUSY  The device does not answer.
  */
 static int st25dv_write_register(const struct st25dv_configuration *configuration, uint16_t address,
 				 uint8_t value)

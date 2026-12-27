@@ -44,7 +44,9 @@ extern "C" {
  *
  * Errors common to every call:
  * - -EBUSY: the device does not answer. The RF interface is busy (an RF request has priority
- *   until it ends), or the device is not powered. Transient: the caller may retry later.
+ *   until it ends), or the device is not powered. After a write, the device acknowledged the data
+ *   and then stayed silent beyond twice the longest write cycle: an RF request took it at the end
+ *   of the cycle. Transient: the caller may retry later.
  * - -ENODEV: the device answers but is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
  * @{
  */
@@ -373,14 +375,13 @@ static inline int st25dv_read(const struct device *dev, uint16_t offset, void *b
  * @param data Data to write.
  * @param length Number of bytes to write. Zero does nothing.
  *
- * @retval 0          Success.
- * @retval -EINVAL    The range is outside the user memory.
- * @retval -EACCES    The device refused the write: write-protected area or bytes, or fast
- *                    transfer mode enabled.
- * @retval -EBUSY     The device does not answer.
- * @retval -ETIMEDOUT A write cycle did not end within the maximum write time.
- * @retval -ENODEV    The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
- * @retval <0         Other error from the I2C or GPIO driver.
+ * @retval 0       Success.
+ * @retval -EINVAL The range is outside the user memory.
+ * @retval -EACCES The device refused the write: write-protected area or bytes, or fast
+ *                 transfer mode enabled.
+ * @retval -EBUSY  The device does not answer.
+ * @retval -ENODEV The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
+ * @retval <0      Other error from the I2C or GPIO driver.
  */
 static inline int st25dv_write(const struct device *dev, uint16_t offset, const void *data,
 			       size_t length)
@@ -440,12 +441,11 @@ static inline int st25dv_close_session(const struct device *dev)
  * @param dev ST25DV device.
  * @param new_password New I2C password, ST25DV_PASSWORD_SIZE bytes, most significant byte first.
  *
- * @retval 0          Success.
- * @retval -EACCES    The I2C security session is closed.
- * @retval -EBUSY     The device does not answer.
- * @retval -ETIMEDOUT The write cycle did not end within the maximum write time.
- * @retval -ENODEV    The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
- * @retval <0         Other error from the I2C or GPIO driver.
+ * @retval 0       Success.
+ * @retval -EACCES The I2C security session is closed.
+ * @retval -EBUSY  The device does not answer.
+ * @retval -ENODEV The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
+ * @retval <0      Other error from the I2C or GPIO driver.
  */
 static inline int st25dv_change_password(const struct device *dev, const uint8_t *new_password)
 {
@@ -485,14 +485,13 @@ static inline int st25dv_read_configuration(const struct device *dev, uint16_t a
  * @param value New value. For I2C_CFG, the device code and E0 bits must match the devicetree
  *              address: the driver does not move the device to another address.
  *
- * @retval 0          Success.
- * @retval -EINVAL    Not a writable register, or a change of the I2C address.
- * @retval -EACCES    The device refused the write: I2C security session closed, or an area end
- *                    that breaks the programming rules.
- * @retval -EBUSY     The device does not answer.
- * @retval -ETIMEDOUT The write cycle did not end within the maximum write time.
- * @retval -ENODEV    The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
- * @retval <0         Other error from the I2C or GPIO driver.
+ * @retval 0       Success.
+ * @retval -EINVAL Not a writable register, or a change of the I2C address.
+ * @retval -EACCES The device refused the write: I2C security session closed, or an area end
+ *                 that breaks the programming rules.
+ * @retval -EBUSY  The device does not answer.
+ * @retval -ENODEV The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
+ * @retval <0      Other error from the I2C or GPIO driver.
  */
 static inline int st25dv_write_configuration(const struct device *dev, uint16_t address,
 					     uint8_t value)
@@ -517,13 +516,12 @@ static inline int st25dv_write_configuration(const struct device *dev, uint16_t 
  * @param area_ends ENDA1, ENDA2 and ENDA3: area n ends at byte 32 x ENDAn + 31 (see
  *                  ST25DV_AREA_END()).
  *
- * @retval 0          Success.
- * @retval -EINVAL    Invalid area ends for the memory size of the device.
- * @retval -EACCES    The device refused a write: I2C security session closed.
- * @retval -EBUSY     The device does not answer. The areas may be partly changed.
- * @retval -ETIMEDOUT A write cycle did not end within the maximum write time.
- * @retval -ENODEV    The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
- * @retval <0         Other error from the I2C or GPIO driver.
+ * @retval 0       Success.
+ * @retval -EINVAL Invalid area ends for the memory size of the device.
+ * @retval -EACCES The device refused a write: I2C security session closed.
+ * @retval -EBUSY  The device does not answer. The areas may be partly changed.
+ * @retval -ENODEV The device is not an ST25DV04KC, ST25DV16KC or ST25DV64KC.
+ * @retval <0      Other error from the I2C or GPIO driver.
  */
 static inline int st25dv_set_area_ends(const struct device *dev, const uint8_t *area_ends)
 {

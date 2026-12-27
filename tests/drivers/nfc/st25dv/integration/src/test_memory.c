@@ -237,13 +237,20 @@ ZTEST(st25dv_memory, test_transfer_refused_once_is_repeated)
 	zassert_mem_equal(content, data, sizeof(data));
 }
 
-ZTEST(st25dv_memory, test_write_cycle_that_does_not_end_times_out)
+ZTEST(st25dv_memory, test_device_silent_after_a_write_is_busy)
 {
 	uint8_t data[4] = {9, 10, 11, 12};
+	uint8_t content[sizeof(data)];
 
+	/* As an RF request that takes the device at the end of the write cycle. */
 	st25dv_emulator_set_write_time(st25dv_test_emulator, 50000);
 
-	zassert_equal(st25dv_write(st25dv_test_device, 0, data, sizeof(data)), -ETIMEDOUT);
+	zassert_equal(st25dv_write(st25dv_test_device, 0, data, sizeof(data)), -EBUSY);
+
+	/* The device had acknowledged the data: once it answers again, the data is there. */
+	k_sleep(K_MSEC(50));
+	zassert_ok(st25dv_read(st25dv_test_device, 0, content, sizeof(content)));
+	zassert_mem_equal(content, data, sizeof(data));
 }
 
 ZTEST_SUITE(st25dv_memory, NULL, NULL, st25dv_test_reset, NULL, NULL);
