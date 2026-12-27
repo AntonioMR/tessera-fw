@@ -71,8 +71,18 @@ waiting pattern ends with the state.
   priority 3 ends, such as the accepted double press before System OFF, then LED-2 turns off. The
   LED service reports itself quiesced once LED-3 is off too (below), within the quiesce timeout of
   the application.
-- MCUboot lights LED-2 while its recovery mode runs (`CONFIG_MCUBOOT_INDICATION_LED`). The patterns
-  of the application stop at the reboot.
+- The patterns of the application stop at the reboot. MCUboot turns LED-2 off at each start
+  (`CONFIG_MCUBOOT_INDICATION_LED`) and shows the bootloader pattern itself, from a lit step, in
+  recovery mode and while it installs or reverts an update (the swap of the slots), in the debug
+  and release images (`lib/bootloader/indication`; the durations are shared with the LED service
+  in `include/tessera/led_bootloader_pattern.h`). The pattern stops with LED-2 off before MCUboot
+  starts the application, when it finds no valid application, and before the supervision of
+  recovery mode resets the device; a reset by serial recovery returns the pin to its reset state.
+  The application always starts with LED-2 off.
+- MCUboot times the steps at absolute deadlines too. On the hardware a flash erase stalls the CPU,
+  about 85 ms per page, so a step during a swap can end late; the next steps keep their deadlines.
+  A fault-injection panic of MCUboot during a swap loops with the interrupts enabled: the pattern
+  goes on until a reset, by the watchdog when the application had started it.
 
 ### Error-code pattern
 
@@ -108,7 +118,12 @@ be written is logged and makes the service unhealthy.
 The unit suite of the service checks each pattern and the priority of every pair of states, the
 integration suite the edges of the GPIO on `native_sim` to the millisecond, and the Renode suite
 `tests/system/led/led_patterns.robot` (with the revert of `tests/system/boot/mcuboot.robot`) the
-edges of LED-2 in the complete image, each step within 2 ms.
+edges of LED-2 in the complete image, each step within 2 ms. The Renode suites of the boot chain
+check the bootloader pattern of MCUboot: `tests/system/boot/recovery.robot` in recovery mode,
+entered with BOOT held (debug and release images), on a bootloader request of the application and
+without a valid application, each step within 2 ms, and LED-2 off when recovery mode ends;
+`tests/system/boot/mcuboot.robot` LED-2 lit at the start of the swap of an update and of a revert,
+and off when the application starts.
 
 ## LED-3: USB Session / Safe-to-Remove
 

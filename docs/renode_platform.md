@@ -35,6 +35,7 @@ does not model.
 | `renode/flash_state.py` | Monitor commands that keep the flash and the UICR in files, and erase flash pages |
 | `renode/board_inputs.py` | Monitor commands that drive the external inputs and keep them across resets |
 | `renode/led_recorder.py` | Monitor commands that record the edges of an LED with their virtual time |
+| `renode/boot_timing.py` | Monitor commands that record the boot milestones: the virtual time and the executed instructions at functions of the images and at the edges of an LED |
 | `renode/tests/tessera_platform.robot` | Self-test of the platform: wiring, models and flash files |
 
 The Python files run in Renode's IronPython 2.7 engine, not in the host Python. A Python
@@ -189,6 +190,31 @@ Each step must last its time within 2 ms (`${LED_STEP_TOLERANCE}`). The firmware
 an absolute deadline on the 32768 Hz RTC, so a step is off by one tick (31 µs) at most; the larger
 errors come from the threads of higher priority that delay the LED queue. Measured with the debug
 image: from 0.1 µs to 0.84 ms per step, the largest while the services start.
+
+### 3.3 Boot milestones
+
+```
+boot_timing_watch "<led>" "<name>"
+boot_timing_mark "<name>" <address>
+boot_timing_save "<file>"
+```
+
+`boot_timing_watch` forgets the earlier records and records the edges of the LED under the name;
+`boot_timing_mark` adds a CPU hook at an address, the entry of a function without its Thumb bit,
+that records each entry of the CPU; `boot_timing_save` writes the speed of the CPU
+(`PerformanceInMips`), then one record per line: `<time_us> <instructions> <name> <value>`, the
+virtual time, the instructions executed since the last reset of the machine, and R0 at a function
+(its first argument) or the new level of the LED. The hooks and the LED handler stay across the
+resets of the machine; on the same machine a second `boot_timing_watch` only forgets the records,
+and a second hook at an address is not added.
+
+`Watch The Boot Milestones` hooks the functions of b0, MCUboot and the application of the boot
+chain build (addresses read from their ELF files with `nm`, as `Function Address` does) and LED-2,
+and `Measure The Boot Time` estimates the boot time of the hardware from the records
+(`tests/system/resources/boot_timing.py`). Renode runs the instructions at 100 MIPS and gives no
+time to the flash or the crystal; the method, its constants and the results are in
+[boot_latency.md](boot_latency.md). The CPU starts executing about 0.3 ms after power-up: the hook
+at the reset entry of b0 fires a few times before, without instructions.
 
 ## 4. Flash state
 
@@ -435,7 +461,7 @@ The registers, the timing, the deviations and the monitor members (`WatchdogRese
 | Flash write rules | Writes are plain memory writes: accepted whatever `CONFIG` is, and they can set bits to 1 | Flash model of the data partitions (§5.4): b0 provision data, settings and the security counter of MCUboot | Key revocation and the monotonic counters of b0, the security counter of MCUboot and the settings storage behave as on the chip. In the code partitions, firmware that writes without erasing, and in every partition firmware that writes with writes disabled, passes on Renode: caught by the hardware tests only |
 | ACL (flash protection) | Registers stored, protection not enforced | The tests read the ACL configuration back | The protection set by b0 (b0 and provision data) and by MCUboot (slots S0 and S1, and the pages of the key revocation and of the security counter), write-protected, is checked on Renode. Its enforcement is tested on hardware (`needs-hw`) |
 | APPROTECT | UICR value stored, no debug-port effect | None | Checked by inspection of the release build and on hardware |
-| System OFF | `SYSTEMOFF` stored, the CPU keeps running | None | Deep sleep entry is tested up to the `sys_poweroff()` call, with `SYSTEMOFF` and the sense configuration of the wake-up lines read back (`tests/system/power/power_source.robot`). Wake-up from System OFF is `needs-hw` |
+| System OFF | `SYSTEMOFF` stored, the CPU keeps running | None | Deep sleep entry is tested up to the `sys_poweroff()` call, with `SYSTEMOFF` and the sense configuration of the wake-up lines read back (`tests/system/power/power_source.robot`). Wake-up from System OFF is `needs-hw`; its boot, that of a reset, is timed after a pin reset |
 | `RESETREAS` | Reads 0 (power-on reset) after every reset | POWER model (§5.2): `DOG` from the WDT model, `RESETPIN` from a pin reset | Watchdog and pin resets are read by the firmware as on the chip. A soft reset reads 0 instead of `SREQ`, which the fault service handles as it does `SREQ`: a planned reboot. A CPU lockup is not modelled |
 | RAM at power-on | Kept across every reset of the machine | `Power Down The Badge` clears it (§5.2) | Content kept in RAM, such as the fault record, is lost at power-on, as on the chip, where it is undefined. On the chip a watchdog or pin reset may also corrupt the RAM; on Renode it is kept |
 | Brown-out, sleep events | Not raised | None | Not tested virtually |
@@ -449,7 +475,7 @@ The registers, the timing, the deviations and the monitor members (`WatchdogRese
 | Hardware watchdog | Renode's `NRF52840_Watchdog` stops at every reset of the machine, a soft reset included, and is not reported in `RESETREAS` | WDT model (§5.11) | A watchdog reset is tested on Renode. Its timing on the chip (the low-frequency clock) and the content of the RAM after it are tested on hardware (`needs-hw`) |
 | FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | Flash geometry and part information set (§5.5) | Code that reads other FICR values (device ID, variant) sees zeros |
 | Clock, RTC overflow | Some writes logged as unhandled (`TRACECONFIG`, RTC `OVRFLW`) | None | No effect seen on the application |
-| Timing | Instruction-accurate, not cycle-accurate. Virtual time advances with the emulation | None | Timing tests use virtual time and generous margins; real timing is measured on hardware |
+| Timing | Instruction-accurate, not cycle-accurate, at 100 MIPS. Virtual time advances with the emulation; the flash and the 32.768 kHz crystal take no time | Boot milestones (§3.3): the boot time of the hardware is estimated from the executed instructions and the waits | Timing tests use virtual time and generous margins; the boot time is an estimate ([boot_latency.md](boot_latency.md)); real timing is measured on hardware |
 | UART reception (EasyDMA) | A byte that arrives with the receive buffer full and `EVENTS_ENDRX` already cleared is written past the buffer, `RXD.AMOUNT` exceeds `RXD.MAXCNT` and the next `STARTRX` loses it. The interrupt-driven Zephyr driver clears ENDRX, then triggers `STARTRX`, for every byte | UARTE model (§5.10) | None. Before the model, a byte from the host could fall between the two writes: MCUboot dropped the request without an answer and an smpmgr upload of `serial_recovery.robot` timed out, a few times in CI. The platform self-test replays the sequence of the driver |
 | UART interrupt enables | The UARTE model defers a write to `INTENSET` to the next synchronisation point of the machine. A machine paused between the write and that point, then reset, enables the interrupt on the next firmware: b0 then loops in the UARTE interrupt, whose `TXSTOPPED` and `ENDTX` events it does not handle, and prints nothing | `Power Down The Badge` runs the machine for one quantum (100 µs) after the pause and before the reset, so the deferred actions act on the firmware that asked for them. A shorter run overflows in Renode 1.17 when the pause falls inside a quantum | None with the keyword. A test that resets a running machine another way must do the same. Found when the application printed more at start-up (I2C device models): the boot chain test that powers down right after the application starts |
 

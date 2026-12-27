@@ -67,6 +67,11 @@ of documents outside this repository are replaced by a neutral wording.
 | REG-08 | I, T | The firmware and hardware SHALL be designed to meet the security requirements of EN 18031-1:2024 (RED Article 3(3)(d), network protection) and EN 18031-2:2024 (RED Article 3(3)(e), personal data and privacy), within the restrictions published in Implementing Decision (EU) 2025/138. In particular, where a password or PIN is used, the user SHALL NOT be allowed to skip setting it (clauses 6.2.5.1 and 6.2.5.2). RED Article 3(3)(f) (EN 18031-3) does not apply. If the Card is placed on the EU market before 11 December 2027, conformity with Article 3(3)(d) and (e) SHALL be demonstrated as part of `REG-07`; from that date `REG-05` replaces this requirement. |
 | UX-01 | D | A user SHALL be able to read the NFC tag content with a standard consumer smartphone (Android/iOS) using the native tap-to-read gesture, without installing a proprietary application. |
 
+NFR-05 has no figure in the product specification yet. Proposed wording, with the figure of
+[docs/boot_latency.md](boot_latency.md), which `tests/system/boot/boot_latency.robot` checks: "A
+cold boot, from a reset or a wake-up from System OFF until the application is ready (Run state),
+SHALL take no more than 1000 ms, bootloader image verification included."
+
 ## Firmware requirements
 
 Requirements derived from the firmware architecture.

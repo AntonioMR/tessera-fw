@@ -289,13 +289,18 @@ boot after its confirmation; and the confirmation and revert of an update on tri
 confirmed and kept, an update failing its self-test, finding a silent secure element or hanging
 reverted and the revert reported (and shown on LED-2), a programmed application failing its
 self-test in Error without a
-reboot loop; and the revocation of the MCUboot keys: an application signed with a reserve key
-revokes the keys before it, once, an update signed with one only once confirmed and never when
-reverted, and images signed with a revoked key are refused).
+reboot loop; LED-2 lit by MCUboot during the swap of an update or a revert; and the revocation of
+the MCUboot keys: an application signed with a reserve key revokes the keys before it, once, an
+update signed with one only once confirmed and never when reverted, and images signed with a
+revoked key are refused).
 `system/boot/recovery.robot` runs the same builds: the entry into the recovery
 mode of MCUboot with BOOT held at reset, with and without USB power, through a bootloader request
-of the application and without a valid application, and its end on a reset or when USB power goes
-away. Renode has no USB host for serial recovery itself (see
+of the application and without a valid application, with the bootloader pattern of LED-2, and its
+end on a reset or when USB power goes away, LED-2 off. `system/boot/boot_latency.robot` runs the
+same builds and estimates the boot time of the hardware from the boot milestones (NFR-05,
+[docs/boot_latency.md](../docs/boot_latency.md)): the largest release application of the primary
+slot (`application_full_size.hex`) within the figure on USB power and on battery, and other boots
+reported without a limit. Renode has no USB host for serial recovery itself (see
 [docs/renode_platform.md](../docs/renode_platform.md), section 6): `system/boot/serial_recovery.robot`
 runs a third debug sysbuild build whose MCUboot serves serial recovery on `uart1`, bridged to a
 host pseudo-terminal, and drives it with smpmgr: the commands, image uploads (an image older than

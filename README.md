@@ -37,7 +37,8 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
 - **Crypto service:** one PSA-shaped interface for every key, held in the STSAFE-A120 (over its
   secure channel) or in the nRF52840.
 - **Secure boot:** b0 (NSIB) → MCUboot → application, ECDSA P-256 signatures, MCUboot hardened
-  against fault injection.
+  against fault injection. A cold boot of the largest application, verifications included, takes
+  an estimated 761 ms, within 1000 ms ([docs/boot_latency.md](docs/boot_latency.md)).
 - **Tests:** unit and integration suites on `native_sim`, the complete image on Renode, and the
   USB functions end to end through USB/IP with the host stacks
   ([tests/README.md](tests/README.md)).
@@ -78,6 +79,7 @@ west build -b native_sim       -d build/native_sim app
 | [docs/renode_platform.md](docs/renode_platform.md) | The emulated nRF52840 platform and its limits |
 | [docs/requirements.md](docs/requirements.md) | Product and firmware requirements, traced to the tests |
 | [docs/led_indication_scheme.md](docs/led_indication_scheme.md) | LED-2 patterns and their priorities, LED-3 and the safe eject |
+| [docs/boot_latency.md](docs/boot_latency.md) | The cold boot time (NFR-05): milestones, estimate on Renode, results, measurement on the prototype |
 | [docs/key_management.md](docs/key_management.md) | Signing keys, the key check of the build, production keys and builds, revocation |
 | [docs/versioning.md](docs/versioning.md) | The version of the firmware and of MCUboot, the identity of a build, the names of the images, releases |
 | [API reference](https://antoniomr.github.io/tessera-fw/) | Modules, files and functions, generated with Doxygen from `master` |
@@ -137,7 +139,9 @@ nets must update the table and the board devicetree
   with the crypto functions of b0; MCUboot is hardened against fault injection
   (`app/sysbuild/mcuboot.conf`).
 - **Recovery mode:** MCUboot serves serial recovery (SMP) on a USB CDC ACM
-  interface (`app/sysbuild/mcuboot_recovery.dtsi`), with LED-2 on. It enters
+  interface (`app/sysbuild/mcuboot_recovery.dtsi`), with the bootloader
+  pattern on LED-2, which it also shows while it swaps the slots for an update
+  or a revert (`lib/bootloader/indication`). It enters
   it only with USB power: when BOOT is held at reset, or when the application
   has set the boot mode (GPREGRET) before rebooting for the bootloader. The
   recovery hook of MCUboot (`lib/bootloader/recovery`) checks both at
