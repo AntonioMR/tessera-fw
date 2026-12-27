@@ -301,6 +301,11 @@ static int st25dv_identify(const struct device *dev)
 	result = st25dv_read_bytes(configuration, st25dv_system_area_address(configuration),
 				   ST25DV_IDENTIFICATION_START, identification,
 				   sizeof(identification));
+	if (result == -EBUSY) {
+		/* Transient: an RF request has the device, and the caller may retry at once. */
+		LOG_DBG("Identification not read: device busy");
+		return result;
+	}
 	if (result < 0) {
 		LOG_WRN("Cannot read the identification (%d)", result);
 		return result;
