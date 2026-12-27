@@ -527,8 +527,10 @@ int nfc_read_vcard(uint8_t *buffer, size_t size, size_t *length, k_timeout_t tim
  * @brief React to the application state: quiesce in the transient states.
  *
  * The tag is quiesced between two work items: no I2C security session stays open, and in low
- * power down the GPO follows the static configuration, which signals the RF field once the tag
- * configuration is applied. While quiesced, the service publishes no RF field event.
+ * power down the GPO follows its static configuration, which signals the RF field: the GPO setting
+ * of the tag configuration is also the factory value. On a tag without the configuration, an RF
+ * reader may have changed it with the factory RF password. While quiesced, the service publishes
+ * no RF field event.
  *
  * @param message Application state.
  */
@@ -542,7 +544,8 @@ static void nfc_module_on_application_state(const struct application_state_messa
 	case APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER:
 	case APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF:
 		if (!nfc_module_state.configured) {
-			LOG_WRN("Tag not configured: an RF field does not wake the badge");
+			LOG_WRN("Tag not configured: the wake-up by an RF field relies on the "
+				"factory GPO setting, which an RF reader may have changed");
 		}
 		state.quiesced = true;
 		break;
