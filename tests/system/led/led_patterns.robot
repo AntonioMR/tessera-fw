@@ -11,7 +11,8 @@ faults injected by the test bench. The update reverted by the bootloader is chec
 chain, in system/boot/mcuboot.robot.
 
 The time skips ahead while the processor sleeps: the edges keep their spacing, and the long error
-patterns take little time to run.
+patterns take little time to run. Not after System OFF: Renode keeps the CPU asleep and the
+watchdog counting, so the time would skip to the watchdog reset while the test bench checks LED-2.
 
 Run on Renode with scripts/run_renode_tests.sh, or by hand from the repository root:
     west build -b tessera/nrf52840 --no-sysbuild -d build/renode app
@@ -124,6 +125,7 @@ Accepted Gesture Shows Before System OFF
     [Documentation]    The double press on battery is accepted: LED-2 shows it, then turns off,
     ...    and only then the badge powers off.
     [Tags]    verifies:SW-11    verifies:FW-09
+    [Setup]    Prepare The Badge To Watch LED-2 Without Skipping The Time
     Power Up The Badge
     Log Should Show    State: Init -> Run.Battery
     Press Button    BOOT    times=2
@@ -167,4 +169,11 @@ Prepare The Badge To Watch LED-2
     ...    watched from power-up.
     Prepare The Badge
     Skip The Time While The Badge Sleeps
+    Watch LED    LED-2
+
+Prepare The Badge To Watch LED-2 Without Skipping The Time
+    [Documentation]    The badge prepared and LED-2 watched from power-up, without skipping the
+    ...    time while the badge sleeps: for a test that goes on after System OFF, where the time
+    ...    would skip to the reset by the watchdog, which Renode keeps counting.
+    Prepare The Badge
     Watch LED    LED-2
