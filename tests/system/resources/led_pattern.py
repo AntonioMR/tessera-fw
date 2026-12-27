@@ -132,12 +132,25 @@ def match_length(edges, start, steps, tolerance_us):
     return len(steps), worst_us
 
 
-def led_pattern_should_be_found(edge_file, pattern, cycles=1, tolerance_ms=2):
+def led_pattern_should_be_found(edge_file, pattern, cycles=1, tolerance_ms=2, alone=False):
     """Fail unless the edges of the file hold the pattern, repeated the given number of times in a
-    row, each step within the tolerance in milliseconds. Return a report of the match."""
+    row, each step within the tolerance in milliseconds. Alone, the pattern must start at the
+    first edge and no edge may follow its end. Return a report of the match."""
     steps = merge_steps(parse_pattern(pattern) * int(cycles))
     edges = read_edges(edge_file)
     tolerance_us = float(tolerance_ms) * 1000.0
+    if alone:
+        length, worst_us = match_length(edges, 0, steps, tolerance_us)
+        if length == len(steps) and len(edges) == len(steps) + 1:
+            return (
+                f"pattern alone from {edges[0].time_us / 1000:.3f} ms, {cycles} cycle(s), "
+                f"largest step error {worst_us:.1f} us"
+            )
+        raise AssertionError(
+            f"LED pattern {pattern!r} x {cycles} not alone within {tolerance_ms} ms per step: "
+            f"{len(edges)} edges, expected {len(steps) + 1}. "
+            f"Recorded steps (ms): {describe_edges(edges) or 'none'}"
+        )
     best_length = 0
     best_start = None
     for start in range(len(edges)):

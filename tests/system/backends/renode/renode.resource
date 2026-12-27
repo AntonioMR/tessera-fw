@@ -436,6 +436,34 @@ Take The NFC Reader Away
     [Documentation]    The field of the NFC reader disappears.
     Act On The NFC Tag    SetRfField false
 
+Move An NFC Reader Past The Badge
+    [Documentation]    The field of an NFC reader appears at the antenna of the tag for ${held}
+    ...    seconds and disappears, ${times} times, each appearance ${interval} seconds after the
+    ...    previous one, in badge time. The emulation stays paused between the steps, so that the
+    ...    times are exact, then the badge runs on. The badge must be powered up.
+    [Arguments]    ${times}=1    ${interval}=0.3    ${held}=0.1
+    Should Be True    ${BADGE_POWERED}    Power up the badge before moving a reader past it
+    ${gap}=    Evaluate    round(${interval} - ${held}, 6)
+    Should Be True    ${gap} > 0    The field must disappear before it appears again
+    Execute Command    pause
+    FOR    ${index}    IN RANGE    ${times}
+        IF    ${index} > 0    Execute Command    emulation RunFor "${gap}"
+        Execute Command    ${NFC_TAG} SetRfField true
+        Execute Command    emulation RunFor "${held}"
+        Execute Command    ${NFC_TAG} SetRfField false
+    END
+    Start Emulation
+
+Make The NFC Reader Hold The Tag
+    [Documentation]    The NFC reader keeps the RF interface of the tag busy, as in the middle of
+    ...    a request: the tag acknowledges no I2C transfer until the reader releases it. Before or
+    ...    after power-up.
+    Act On The NFC Tag    SetRfBusy true
+
+Make The NFC Reader Release The Tag
+    [Documentation]    The NFC reader ends its request: the tag answers its I2C transfers again.
+    Act On The NFC Tag    SetRfBusy false
+
 Write The Tag Over NFC
     [Documentation]    The NFC reader writes one to four 4-byte blocks of the user memory of the
     ...    tag at the offset: data in hexadecimal. The reader must be near. Fails if the tag
@@ -664,6 +692,15 @@ LED Should Show Pattern
     ${edges}=    Run The Badge And Save The LED Edges    ${led}    ${seconds}
     ${report}=    LED Pattern Should Be Found    ${edges}    ${pattern}    ${cycles}
     ...    ${LED_STEP_TOLERANCE}
+    Log    ${report}
+
+LED Should Show Only Pattern
+    [Documentation]    Like LED Should Show Pattern, and the edges since Watch LED hold nothing
+    ...    else: the pattern starts at the first edge and no edge follows its end.
+    [Arguments]    ${led}    ${pattern}    ${seconds}    ${cycles}=1
+    ${edges}=    Run The Badge And Save The LED Edges    ${led}    ${seconds}
+    ${report}=    LED Pattern Should Be Found    ${edges}    ${pattern}    ${cycles}
+    ...    ${LED_STEP_TOLERANCE}    alone=${True}
     Log    ${report}
 
 LED Should Stay Off

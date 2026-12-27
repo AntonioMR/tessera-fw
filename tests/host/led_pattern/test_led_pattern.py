@@ -75,6 +75,31 @@ def test_cycles_are_found_after_a_merged_first_step(led_pattern, tmp_path):
     assert "found at 3000.000 ms" in report
 
 
+def test_pattern_alone_is_found(led_pattern, tmp_path):
+    edges = edges_of([(1, 50), (0, 50), (1, 50)], start_ms=300)
+    edge_file = write_edges(tmp_path / "edges.txt", edges)
+
+    report = led_pattern.led_pattern_should_be_found(edge_file, "on 50 off 50 on 50", alone=True)
+
+    assert "alone from 300.000 ms" in report
+
+
+def test_pattern_alone_fails_with_an_edge_after_it(led_pattern, tmp_path):
+    edges = edges_of([(1, 50), (0, 50), (1, 50)]) + edges_of([(1, 50)], start_ms=1000)
+    edge_file = write_edges(tmp_path / "edges.txt", edges)
+
+    with pytest.raises(AssertionError, match="not alone.*6 edges, expected 4"):
+        led_pattern.led_pattern_should_be_found(edge_file, "on 50 off 50 on 50", alone=True)
+
+
+def test_pattern_alone_fails_with_an_edge_before_it(led_pattern, tmp_path):
+    edges = edges_of([(1, 500)]) + edges_of([(1, 50), (0, 50), (1, 50)], start_ms=1000)
+    edge_file = write_edges(tmp_path / "edges.txt", edges)
+
+    with pytest.raises(AssertionError, match="not alone"):
+        led_pattern.led_pattern_should_be_found(edge_file, "on 50 off 50 on 50", alone=True)
+
+
 def test_steps_within_the_tolerance_match(led_pattern, tmp_path):
     edge_file = write_edges(tmp_path / "edges.txt", [(0, 1), (1001.9, 0), (2000.5, 1)])
 

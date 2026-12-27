@@ -53,6 +53,12 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 before power-up, pressed when the badge starts
 ...                 - Bring An NFC Reader Near The Badge, Take The NFC Reader Away: the field of
 ...                 an NFC reader at the antenna of the tag
+...                 - Move An NFC Reader Past The Badge: the field of a reader appears and
+...                 disappears, one or more times, with the timing given in seconds of badge time;
+...                 a whole pass is one call
+...                 - Make The NFC Reader Hold The Tag, Make The NFC Reader Release The Tag: the
+...                 reader keeps the RF interface of the tag busy, so that the tag acknowledges no
+...                 I2C transfer, until it releases it; before or after power-up
 ...                 - Write The Tag Over NFC, Read The Tag Over NFC: blocks of the user memory of
 ...                 the tag written and read by the reader, bytes in hexadecimal
 ...                 - NFC Interrupt Should Have Pulsed: number of pulses of the tag on NFC_INT
@@ -75,6 +81,8 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - LED Should Show Pattern: the badge runs for the given seconds of badge time,
 ...                 then the edges since Watch LED hold the pattern (led_pattern.py), the given
 ...                 number of cycles in a row, each step within the tolerance of the backend
+...                 - LED Should Show Only Pattern: as LED Should Show Pattern, and the edges hold
+...                 nothing else: the pattern from the first edge, no edge after its end
 ...                 - LED Should Stay Off, LED Should Stay On: the LED keeps its level for the
 ...                 given seconds of badge time; the LED is watched anew
 ...                 - Set The Boot Mode To The Bootloader: the boot mode left by a bootloader
