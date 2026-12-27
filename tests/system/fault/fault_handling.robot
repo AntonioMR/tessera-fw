@@ -162,7 +162,7 @@ Stable Boot Clears The Fault Counters
 Reset Button Is Not A Fault And Clears The Fault Counters
     [Documentation]    After a fault, a reset from the RESET switch is reported as a pin reset,
     ...    not as a fault, and starts the count again.
-    [Tags]    verifies:FW-06
+    [Tags]    verifies:FW-06    verifies:FR-08
     Make A Module Fault    ${FAULTY_MODULE}
     Power Up The Badge
     Pause The Badge At The Log Line    ${FATAL_ERROR_RECORDED}

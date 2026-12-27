@@ -106,7 +106,7 @@ ZTEST(stsafe_a120_driver, test_identification_is_tried_again_until_it_succeeds)
 	zassert_equal(test_first_calls.expected_model_commands, 4);
 }
 
-/** @verifies SW-09 */
+/** @verifies SW-09, FR-13 */
 ZTEST(stsafe_a120_driver, test_echo_returns_the_message)
 {
 	const uint8_t message[] = {0x45, 0x63, 0x68, 0x6f};

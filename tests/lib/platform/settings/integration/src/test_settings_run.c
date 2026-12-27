@@ -73,6 +73,7 @@ ZTEST(settings_service, test_change_is_published_at_once_and_written_after_the_d
 	zassert_false(settings_test_read_state().writes_pending);
 }
 
+/** @verifies FW-11 */
 ZTEST(settings_service, test_burst_of_changes_writes_the_last_value_only)
 {
 	settings_test_clear_parameters();
@@ -92,7 +93,7 @@ ZTEST(settings_service, test_burst_of_changes_writes_the_last_value_only)
 	zassert_false(settings_test_partition_holds(TEST_INACTIVITY_SECOND));
 }
 
-/** @verifies FW-12 */
+/** @verifies FW-11, FW-12 */
 ZTEST(settings_service, test_value_equal_to_the_stored_one_writes_nothing)
 {
 	size_t size;

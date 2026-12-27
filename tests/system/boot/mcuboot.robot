@@ -148,7 +148,7 @@ Update Signed With Another Key Is Refused
 MCUboot Write-Protects Its Slots Before The Application Starts
     [Documentation]    On Renode the protection is configured but not enforced: enforcement
     ...    is verified on hardware.
-    [Tags]    virtual-only
+    [Tags]    verifies:FW-17    virtual-only
     Power Up The Badge
     Log Should Show    State: Init -> Run.Battery
     Flash Region Should Be Write Protected    ${MCUBOOT_SLOTS_START}    ${MCUBOOT_SLOTS_SIZE}

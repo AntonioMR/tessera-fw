@@ -510,7 +510,7 @@ def test_first_pins_are_set_through_the_management_interface(operational_card, m
 
 
 @pytest.mark.usb_powered
-@pytest.mark.verifies("FR-04", "SW-06")
+@pytest.mark.verifies("FR-04", "SW-06", "FR-13")
 def test_signatures_are_verified_by_the_host(operational_card):
     output = transmit(
         SELECT_OPENPGP,
