@@ -373,15 +373,21 @@ ZTEST(nfc_vcard, test_interrupted_rewrite_leaves_an_empty_tag)
 	zassert_true(nfc_test_read_state().healthy);
 }
 
+/** @verifies SW-08 */
 ZTEST(nfc_vcard, test_busy_rf_interface_is_reported)
 {
+	int64_t start_ms;
+
 	nfc_test_provision(nfc_test_unit_password, nfc_test_unit_password);
 	zassert_ok(nfc_configure_tag(NFC_TEST_TIMEOUT));
 	st25dv_emulator_set_rf_busy(nfc_test_emulator, true);
 
+	start_ms = k_uptime_get();
 	zassert_equal(nfc_write_vcard(nfc_test_vcard, nfc_test_vcard_length, NFC_TEST_TIMEOUT),
 		      -EBUSY);
 
+	/* Reported once the retry time is over. */
+	nfc_test_check_retry_time_over(start_ms);
 	zassert_true(nfc_test_read_state().healthy);
 }
 

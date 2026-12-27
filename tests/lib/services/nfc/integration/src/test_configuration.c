@@ -205,14 +205,20 @@ ZTEST(nfc_configuration, test_capability_container_lock_is_cleared)
 	zassert_equal(nfc_test_read_register(ST25DV_REGISTER_LOCK_CCFILE), 0);
 }
 
+/** @verifies SW-08 */
 ZTEST(nfc_configuration, test_busy_rf_interface_postpones_the_configuration)
 {
 	struct nfc_state_message state;
+	int64_t start_ms;
 
 	nfc_test_provision(nfc_test_unit_password, nfc_test_unit_password);
 	st25dv_emulator_set_rf_busy(nfc_test_emulator, true);
 
+	start_ms = k_uptime_get();
 	zassert_equal(nfc_configure_tag(NFC_TEST_TIMEOUT), -EBUSY);
+
+	/* Reported once the retry time is over. */
+	nfc_test_check_retry_time_over(start_ms);
 
 	state = nfc_test_read_state();
 	zassert_false(state.configured);

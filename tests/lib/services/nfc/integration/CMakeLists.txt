@@ -16,6 +16,7 @@ target_sources(app PRIVATE
   src/nfc_test.c
   src/test_configuration.c
   src/test_events.c
+  src/test_rf_busy.c
   src/test_state.c
   src/test_vcard.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c

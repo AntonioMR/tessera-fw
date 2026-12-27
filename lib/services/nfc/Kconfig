@@ -53,6 +53,21 @@ config TESSERA_NFC_JOB_TIME_LIMIT_MS
 	  CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_SERVICE_TIMEOUT_MS: the limit
 	  is longer than that wait.
 
+config TESSERA_NFC_RF_BUSY_RETRY_TIME_MS
+	int "Retry time of a tag operation while the RF interface is busy"
+	default 1000
+	range 0 10000
+	help
+	  While an RF reader talks to the tag, the tag acknowledges no I2C
+	  transfer. The service then runs the whole operation again, every
+	  20 ms, and starts no new attempt once this time has passed since the
+	  start of the operation: the caller gets -EBUSY. 0 makes one attempt.
+	  This time plus the longest operation (300 ms) must stay below
+	  CONFIG_TESSERA_NFC_JOB_TIME_LIMIT_MS (checked at build time), and
+	  should stay below the wait of the USB management commands,
+	  CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_SERVICE_TIMEOUT_MS, so that
+	  they report a busy tag rather than a timeout.
+
 config TESSERA_NFC_EVENT_QUIET_TIME_MS
 	int "Quiet time between two RF field events"
 	default 1000

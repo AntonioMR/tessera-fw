@@ -124,6 +124,17 @@ bool nfc_test_wait_for_quiesced(bool quiesced)
 	return false;
 }
 
+void nfc_test_check_retry_time_over(int64_t start_ms)
+{
+	const int64_t elapsed_ms = k_uptime_get() - start_ms;
+	const int64_t latest_ms =
+		CONFIG_TESSERA_NFC_RF_BUSY_RETRY_TIME_MS + NFC_TEST_RETRY_END_MARGIN_MS;
+
+	zassert_true(elapsed_ms >= CONFIG_TESSERA_NFC_RF_BUSY_RETRY_TIME_MS, "ended after %lld ms",
+		     (long long)elapsed_ms);
+	zassert_true(elapsed_ms <= latest_ms, "ended after %lld ms", (long long)elapsed_ms);
+}
+
 uint8_t nfc_test_read_register(uint16_t address)
 {
 	uint8_t value = 0;

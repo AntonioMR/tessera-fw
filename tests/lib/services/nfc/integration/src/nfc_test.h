@@ -29,6 +29,12 @@
 /** Longest wait for the service to react to an application state. */
 #define NFC_TEST_REACTION_TIMEOUT_MS 1000
 
+/**
+ * Longest time past CONFIG_TESSERA_NFC_RF_BUSY_RETRY_TIME_MS before a request refused by a busy
+ * RF interface ends: one pause and one attempt on the emulator.
+ */
+#define NFC_TEST_RETRY_END_MARGIN_MS 100
+
 /** I2C password of a provisioned unit. */
 extern const uint8_t nfc_test_unit_password[ST25DV_PASSWORD_SIZE];
 
@@ -93,6 +99,14 @@ void nfc_test_publish_application_state(enum application_lifecycle_state lifecyc
  * @retval false It does not, within NFC_TEST_REACTION_TIMEOUT_MS.
  */
 bool nfc_test_wait_for_quiesced(bool quiesced);
+
+/**
+ * @brief Check that a request refused by a busy RF interface ended once the retry time was over,
+ * and not much later.
+ *
+ * @param start_ms Uptime at the start of the request.
+ */
+void nfc_test_check_retry_time_over(int64_t start_ms);
 
 /**
  * @brief Read a static register of the tag, from the emulator.

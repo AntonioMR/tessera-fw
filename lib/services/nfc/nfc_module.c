@@ -49,6 +49,22 @@ LOG_MODULE_REGISTER(nfc, CONFIG_TESSERA_NFC_LOG_LEVEL);
 /** Longest wait to publish or read a zbus message. */
 #define NFC_MODULE_CHANNEL_TIMEOUT K_MSEC(100)
 
+/** Pause between two attempts of an operation while the RF interface keeps the tag busy. */
+#define NFC_MODULE_RF_BUSY_RETRY_INTERVAL_MS 20
+
+/**
+ * Longest attempt of an operation on the tag: a vCard write that changes every row, with its
+ * reads, takes about 210 ms at 400 kHz.
+ */
+#define NFC_MODULE_OPERATION_TIME_MAX_MS 300
+
+/** Result of the check of the tag configuration before an attempt has checked it. */
+#define NFC_MODULE_CONFIGURATION_NOT_CHECKED 1
+
+BUILD_ASSERT((CONFIG_TESSERA_NFC_RF_BUSY_RETRY_TIME_MS + NFC_MODULE_RF_BUSY_RETRY_INTERVAL_MS +
+	      NFC_MODULE_OPERATION_TIME_MAX_MS) < CONFIG_TESSERA_NFC_JOB_TIME_LIMIT_MS,
+	     "the retries of an operation must end within the job time limit");
+
 BUILD_ASSERT(NFC_VCARD_SIZE_MAX == NFC_TAG_CONTENT_VCARD_SIZE_MAX,
 	     "NFC_VCARD_SIZE_MAX does not match the tag content");
 
@@ -132,11 +148,10 @@ static void nfc_module_set_state(const struct nfc_state_message *state)
  *
  * @param result Result of the operation.
  *
- * @retval true  Not an ST25DV, I2C error, write cycle that does not end, or data that does not
- *               read back.
+ * @retval true  Not an ST25DV, I2C error, or data that does not read back.
  * @retval false Success, or a condition of the tag or of the unit that is not a fault: busy RF
- *               interface, refused password or write, no password, content not written by the
- *               service.
+ *               interface (also a tag silent after a write), refused password or write, no
+ *               password, content not written by the service. The next operation may succeed.
  */
 static bool nfc_module_is_fault(int result)
 {
@@ -177,16 +192,13 @@ static void nfc_module_record_result(int result)
 }
 
 /**
- * @brief Check the tag configuration, write what differs and publish the result.
+ * @brief Report a check of the tag configuration: log, health and configured flag.
  *
- * @return Result of nfc_tag_configure().
+ * @param result Result of nfc_tag_configure().
  */
-static int nfc_module_configure_tag(void)
+static void nfc_module_report_configuration(int result)
 {
 	struct nfc_state_message state;
-	int result;
-
-	result = nfc_tag_configure();
 
 	switch (result) {
 	case 0:
@@ -207,38 +219,77 @@ static int nfc_module_configure_tag(void)
 	state = nfc_module_state;
 	state.configured = (result == 0);
 	nfc_module_set_state(&state);
-
-	return result;
 }
 
 /**
- * @brief Write the vCard of the request slot to the tag.
+ * @brief Report the end of a write or a read: log of a write, and health.
  *
- * @param length Length of the vCard in nfc_module_vcard.
- *
- * @return Result of the write, see nfc_write_vcard().
+ * @param operation Operation: NFC_MODULE_OPERATION_WRITE_VCARD or
+ *                  NFC_MODULE_OPERATION_READ_VCARD.
+ * @param length Length of the vCard written.
+ * @param result Result of the last attempt.
  */
-static int nfc_module_write_vcard(size_t length)
+static void nfc_module_report_operation(enum nfc_module_operation operation, size_t length,
+					int result)
 {
-	int result;
-
-	/* The start-up check may have failed, for example on a busy RF interface. */
-	if (!nfc_module_state.configured) {
-		(void)nfc_module_configure_tag();
-	}
-
-	result = nfc_tag_unlock_capability_container();
-	if (result == 0) {
-		result = nfc_tag_write_vcard(nfc_module_vcard, length);
-	}
-
-	if (result == 0) {
-		LOG_INF("vCard written (%zu bytes)", length);
-	} else {
-		LOG_WRN("vCard not written (%d)", result);
+	if (operation == NFC_MODULE_OPERATION_WRITE_VCARD) {
+		if (result == 0) {
+			LOG_INF("vCard written (%zu bytes)", length);
+		} else {
+			LOG_WRN("vCard not written (%d)", result);
+		}
 	}
 
 	nfc_module_record_result(result);
+}
+
+/**
+ * @brief Run one attempt of an operation on the powered tag.
+ *
+ * Changes neither the state nor the log, so that an attempt refused by a busy RF interface can be
+ * repeated: every operation gives the same tag when it runs again. A write first applies the tag
+ * configuration if it is not applied, since the start-up check may have failed, and unlocks the
+ * blocks of the capability container if an RF reader has locked them.
+ *
+ * @param operation Operation.
+ * @param[in,out] length Length of the vCard in nfc_module_vcard: to write, or read.
+ * @param[out] configuration_result Result of nfc_tag_configure() if the attempt checked the tag
+ *                                  configuration, unchanged otherwise.
+ *
+ * @retval -EBUSY The RF interface kept the tag busy: the attempt may be repeated.
+ * @return Otherwise the result of the operation.
+ */
+static int nfc_module_attempt(enum nfc_module_operation operation, size_t *length,
+			      int *configuration_result)
+{
+	int result;
+
+	switch (operation) {
+	case NFC_MODULE_OPERATION_CONFIGURE_TAG:
+		result = nfc_tag_configure();
+		*configuration_result = result;
+		break;
+	case NFC_MODULE_OPERATION_WRITE_VCARD:
+		result = 0;
+		if (!nfc_module_state.configured) {
+			result = nfc_tag_configure();
+			*configuration_result = result;
+		}
+		/* A tag left without its configuration takes the vCard all the same. */
+		if (result != -EBUSY) {
+			result = nfc_tag_unlock_capability_container();
+		}
+		if (result == 0) {
+			result = nfc_tag_write_vcard(nfc_module_vcard, *length);
+		}
+		break;
+	case NFC_MODULE_OPERATION_READ_VCARD:
+		result = nfc_tag_read_vcard(nfc_module_vcard, length);
+		break;
+	default:
+		result = -EINVAL;
+		break;
+	}
 
 	return result;
 }
@@ -246,14 +297,23 @@ static int nfc_module_write_vcard(size_t length)
 /**
  * @brief Run an operation on the tag, which stays powered until the operation ends.
  *
+ * While the RF interface keeps the tag busy, the operation runs again every
+ * NFC_MODULE_RF_BUSY_RETRY_INTERVAL_MS, and no new attempt starts once
+ * CONFIG_TESSERA_NFC_RF_BUSY_RETRY_TIME_MS have passed since the start. The state and the log
+ * report the last attempt only.
+ *
  * @param operation Operation.
  * @param[in,out] length Length of the vCard in nfc_module_vcard: to write, or read.
  *
  * @retval -ESHUTDOWN A write or a configuration while the service is quiesced.
+ * @retval -EBUSY     The RF interface kept the tag busy during the whole retry time.
  * @return Otherwise the result of the operation.
  */
 static int nfc_module_run_operation(enum nfc_module_operation operation, size_t *length)
 {
+	const k_timepoint_t retry_end =
+		sys_timepoint_calc(K_MSEC(CONFIG_TESSERA_NFC_RF_BUSY_RETRY_TIME_MS));
+	int configuration_result = NFC_MODULE_CONFIGURATION_NOT_CHECKED;
 	int result;
 
 	if (nfc_module_state.quiesced && (operation != NFC_MODULE_OPERATION_READ_VCARD)) {
@@ -266,23 +326,22 @@ static int nfc_module_run_operation(enum nfc_module_operation operation, size_t 
 		return result;
 	}
 
-	switch (operation) {
-	case NFC_MODULE_OPERATION_CONFIGURE_TAG:
-		result = nfc_module_configure_tag();
-		break;
-	case NFC_MODULE_OPERATION_WRITE_VCARD:
-		result = nfc_module_write_vcard(*length);
-		break;
-	case NFC_MODULE_OPERATION_READ_VCARD:
-		result = nfc_tag_read_vcard(nfc_module_vcard, length);
-		nfc_module_record_result(result);
-		break;
-	default:
-		result = -EINVAL;
-		break;
+	result = nfc_module_attempt(operation, length, &configuration_result);
+	while ((result == -EBUSY) && !sys_timepoint_expired(retry_end)) {
+		LOG_DBG("RF interface busy: new attempt in %d ms",
+			NFC_MODULE_RF_BUSY_RETRY_INTERVAL_MS);
+		k_sleep(K_MSEC(NFC_MODULE_RF_BUSY_RETRY_INTERVAL_MS));
+		result = nfc_module_attempt(operation, length, &configuration_result);
 	}
 
 	nfc_tag_power_off();
+
+	if (configuration_result != NFC_MODULE_CONFIGURATION_NOT_CHECKED) {
+		nfc_module_report_configuration(configuration_result);
+	}
+	if (operation != NFC_MODULE_OPERATION_CONFIGURE_TAG) {
+		nfc_module_report_operation(operation, *length, result);
+	}
 
 	return result;
 }

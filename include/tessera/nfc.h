@@ -54,8 +54,9 @@ extern "C" {
  * - -ENODEV: the service is not running, or the device is not an ST25DV.
  * - -EAGAIN: the request did not end within the timeout. A request still waiting for another
  *   one is cancelled. A request already queued still runs to its end.
- * - -EBUSY: the tag does not answer: an RF request has priority until it ends. Transient: the
- *   caller may retry later.
+ * - -EBUSY: the tag does not answer: an RF request has priority until it ends. Before that, the
+ *   service has run the whole operation again, which is harmless, for as long as
+ *   CONFIG_TESSERA_NFC_RF_BUSY_RETRY_TIME_MS. Transient: the caller may retry later.
  * @{
  */
 
