@@ -4,12 +4,12 @@
 
 *** Comments ***
 Recovery mode of MCUboot: serial recovery over USB, entered only with USB power, when BOOT is held
-at reset, when the application has requested the bootloader through the boot mode, or when no
-valid application is left. The recovery hook of MCUboot logs the request it honours or ignores;
-MCUboot then checks the images and enters recovery mode, where LED-2 shows the bootloader pattern
-(500 ms on, 1500 ms off). A reset leaves it, and the hook resets the badge when USB power goes
-away; LED-2 is then off until the application starts. Without a valid application and without USB
-power, the hook turns the badge off (System OFF) instead.
+at reset (USER is ignored), when the application has requested the bootloader through the boot
+mode, or when no valid application is left. The recovery hook of MCUboot logs the request it
+honours or ignores; MCUboot then checks the images and enters recovery mode, where LED-2 shows the
+bootloader pattern (500 ms on, 1500 ms off). A reset leaves it, and the hook resets the badge when
+USB power goes away; LED-2 is then off until the application starts. Without a valid application
+and without USB power, the hook turns the badge off (System OFF) instead.
 
 Renode has no USB host, so the tests check the entry into recovery mode and the ways out, not
 serial recovery: serial_recovery.robot runs serial recovery on a UART instead, with a test build of
@@ -47,6 +47,8 @@ ${RELEASE_SILENCE_TIME}     0.001
 # recovery mode, with the edge that closes the last step
 ${BOOTLOADER_PATTERN}       on 500 off 1500
 ${BOOTLOADER_PATTERN_TIME}    5
+# Badge time of the application with USER still held: longer than the extra-long press threshold
+${USER_HELD_AFTER_START}    6
 
 
 *** Test Cases ***
@@ -70,6 +72,17 @@ BOOT Held On Battery Boots The Application
     Log Should Show    BOOT held without USB power: ignored
     Log Should Show    Jumping to the first image slot
     Log Should Show    State: Init -> Run.Battery
+
+USER Held With USB Power Boots The Application
+    [Documentation]    MCUboot reads BOOT only: USER held at reset requests no recovery, and the
+    ...    application ignores the press until its release.
+    [Tags]    debug-image    verifies:FR-09    verifies:SW-10
+    Connect USB Power
+    Hold Button    USER
+    Power Up The Badge
+    Log Should Show    Jumping to the first image slot
+    Log Should Show    State: Init -> Run.UsbPowered
+    Log Should Not Show    Gesture:    ${USER_HELD_AFTER_START}
 
 Bootloader Request Of The Application Enters Recovery Mode
     [Documentation]    BOOT is still held when the application reboots: the hook honours the

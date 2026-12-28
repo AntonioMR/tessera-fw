@@ -50,6 +50,54 @@ Extra-Long Press Of USER On Battery Enters Deep Sleep At Its Release
     Release Button    USER
     Log Should Show    State: Run.Battery -> SystemOff
 
+USB Power Cancels The Deep Sleep That Waits For The Release
+    [Tags]    verifies:FW-10
+    Power Up The Badge
+    Log Should Show    State: Init -> Run.Battery
+    Hold Button    USER
+    Log Should Show    Deep sleep at the release of the button
+    Connect USB Power
+    Log Should Show    Deep sleep cancelled: power source changed
+    Log Should Show    State: Run.Battery -> Run.UsbPowered
+    Release Button    USER
+    Log Should Not Show    SystemOff    ${QUIET_TIME}
+
+Extra-Long Press Of USER In Error On Battery Enters Deep Sleep At Its Release
+    [Documentation]    In Error, entered here on a board of another revision, only the bootloader
+    ...    and deep sleep act.
+    [Tags]    verifies:SW-10    verifies:FW-10    virtual-only
+    Set Hardware Revision Straps    1
+    Power Up The Badge
+    Log Should Show    State: Init -> Error
+    Hold Button    USER
+    Log Should Show    Gesture accepted: deep sleep
+    Log Should Show    Deep sleep at the release of the button
+    Log Should Not Show    SystemOff    ${QUIET_TIME}
+    Release Button    USER
+    Log Should Show    State: Error -> SystemOff
+
+Extra-Long Press Of USER With USB Power Has No Action
+    [Documentation]    Neither the bootloader nor deep sleep: the extra-long press of USER is free
+    ...    with USB power.
+    [Tags]    verifies:SW-10
+    Connect USB Power
+    Power Up The Badge
+    Log Should Show    State: Init -> Run.UsbPowered
+    Hold Button    USER
+    Log Should Show    Gesture: extra-long press on USER
+    Release Button    USER
+    Log Should Not Show    Gesture accepted    ${QUIET_TIME}
+    Boot Mode Should Be Normal
+
+Double Press Of BOOT On Battery Has No Action
+    [Documentation]    Deep sleep is the extra-long press of USER: the double press of BOOT is free.
+    [Tags]    verifies:SW-10
+    Power Up The Badge
+    Log Should Show    State: Init -> Run.Battery
+    Press Button    BOOT    times=2
+    Log Should Show    Gesture: double press on BOOT
+    Log Should Not Show    Gesture accepted    ${QUIET_TIME}
+
 Extra-Long Press With USB Power Enters The Bootloader
     [Documentation]    Without bootloaders the application boots again, with the boot mode
     ...    that MCUboot would read (system/boot/recovery.robot runs the boot chain).
@@ -93,3 +141,16 @@ Button Held At Power-Up Is Ignored Until Its Release
     Log Should Not Show    Gesture:    ${QUIET_TIME}
     Press Button    BOOT    times=2
     Log Should Show    Gesture: double press on BOOT
+
+USER Held At Power-Up Is Ignored Until Its Release
+    [Documentation]    Held past the extra-long press threshold, the press that woke the badge
+    ...    gives no gesture: no deep sleep. USER gives gestures after its release.
+    [Tags]    verifies:SW-10
+    Hold Button    USER
+    Power Up The Badge
+    Log Should Show    State: Init -> Run.Battery
+    Log Should Not Show    Gesture:    ${HELD_AT_START}
+    Release Button    USER
+    Log Should Not Show    Gesture:    ${QUIET_TIME}
+    Press Button    USER
+    Log Should Show    Gesture: short press on USER
