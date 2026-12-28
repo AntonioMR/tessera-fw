@@ -53,10 +53,10 @@
 #define TEST_RECORDED_EVENTS_MAX       8
 
 /* Deep-sleep gesture of the gesture map on battery, and its button. */
-#define TEST_DEEP_SLEEP_BUTTON  INPUT_SERVICE_BUTTON_BOOT
-#define TEST_DEEP_SLEEP_GESTURE INPUT_SERVICE_GESTURE_DOUBLE_PRESS
+#define TEST_DEEP_SLEEP_BUTTON  INPUT_SERVICE_BUTTON_USER
+#define TEST_DEEP_SLEEP_GESTURE INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS
 /* The button that does not make the deep-sleep gesture. */
-#define TEST_OTHER_BUTTON       INPUT_SERVICE_BUTTON_USER
+#define TEST_OTHER_BUTTON       INPUT_SERVICE_BUTTON_BOOT
 
 /* Past the quiesce timeout and the inactivity timeout of prj.conf. */
 #define TEST_AFTER_QUIESCE_TIMEOUT K_MSEC(CONFIG_TESSERA_SETTINGS_SERVICE_QUIESCE_TIMEOUT_MS + 100)

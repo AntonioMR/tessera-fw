@@ -6,9 +6,9 @@
 
 The Twister scenario tessera.application.buttons (app/sample.yaml) builds the debug application
 for native_sim with app/native_sim_shell.conf and starts it for each test (the dut fixture of the
-Twister pytest harness, function scope). The tests press BOOT with the `input report` shell
-command, which reports the key code of BOOT to the input subsystem as gpio-keys does, and read
-the log of the application.
+Twister pytest harness, function scope). The tests press BOOT and USER with the `input report`
+shell command, which reports the key code of the button to the input subsystem as gpio-keys does,
+and read the log of the application.
 
 native_sim runs in real time, so the sleeps of the tests are the times of the presses. It has no
 USB power: the application runs on battery.
@@ -18,10 +18,10 @@ import time
 
 import pytest
 
-# Key event type (EV_KEY), and key code of BOOT: its zephyr,code, INPUT_KEY_0
-# (app/boards/native_sim.overlay).
+# Key event type (EV_KEY), and key code of each button: its zephyr,code, INPUT_KEY_0 for BOOT and
+# INPUT_KEY_1 for USER (app/boards/native_sim.overlay).
 KEY_EVENT_TYPE = 1
-BOOT_KEY_CODE = 11
+KEY_CODES = {"BOOT": 11, "USER": 2}
 
 START_TIMEOUT = 10.0  # seconds
 LOG_TIMEOUT = 5.0
@@ -32,7 +32,7 @@ def pytest_configure(config):
 
 
 class Badge:
-    """The application on native_sim, with BOOT pressed through the shell."""
+    """The application on native_sim, with its buttons pressed through the shell."""
 
     def __init__(self, dut) -> None:
         self.dut = dut
@@ -41,16 +41,16 @@ class Badge:
         """Wait for the next log line that contains the text."""
         self.dut.readlines_until(regex=text, timeout=timeout)
 
-    def report_boot(self, pressed: bool) -> None:
-        """Report a change of BOOT to the input subsystem."""
+    def report(self, button: str, pressed: bool) -> None:
+        """Report a change of a button, BOOT or USER, to the input subsystem."""
         value = 1 if pressed else 0
-        self.dut.write(f"input report {KEY_EVENT_TYPE} {BOOT_KEY_CODE} {value}\n".encode())
+        self.dut.write(f"input report {KEY_EVENT_TYPE} {KEY_CODES[button]} {value}\n".encode())
 
-    def press_boot(self, held: float) -> None:
-        """Press BOOT, hold it, release it."""
-        self.report_boot(True)
+    def press(self, button: str, held: float) -> None:
+        """Press a button, hold it, release it."""
+        self.report(button, True)
         time.sleep(held)
-        self.report_boot(False)
+        self.report(button, False)
 
     def log_lines(self, duration: float) -> list[str]:
         """The log lines written within the time."""

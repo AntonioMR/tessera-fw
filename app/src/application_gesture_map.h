@@ -9,15 +9,15 @@
  * @ingroup application
  * @brief Application: gesture map, the action of each button gesture.
  *
- * A pure function of the gesture and of the facts of the application: the buttons of the board,
- * the power source, the lifecycle state and the user modes.
+ * A pure function of the button, the gesture and the facts of the application: the power source,
+ * the lifecycle state and the user modes.
  *
- * With one button (BOOT):
+ * BOOT:
  *
  * | Gesture               | USB power             | Battery               |
  * |-----------------------|-----------------------|-----------------------|
  * | Short press           | Confirm               | Confirm               |
- * | Double press          | -                     | Deep sleep            |
+ * | Double press          | -                     | -                     |
  * | Long press            | BLE advertising       | BLE advertising       |
  * | Extra-long press      | Bootloader            | -                     |
  * | Password gesture      | Type slot 0           | -                     |
@@ -25,14 +25,17 @@
  * | Short then long press | BLE scanning          | -                     |
  * | Multiple press        | Reject                | Reject                |
  *
- * With two buttons, BOOT keeps these actions except deep sleep, and USER has:
+ * USER:
  *
  * | Gesture               | USB power             | Battery               |
  * |-----------------------|-----------------------|-----------------------|
  * | Short press           | Confirm               | Confirm               |
+ * | Double press          | -                     | -                     |
+ * | Long press            | -                     | -                     |
  * | Extra-long press      | -                     | Deep sleep            |
  * | Password gesture      | Type slot 2           | -                     |
  * | Second password       | Type slot 3           | -                     |
+ * | Short then long press | -                     | -                     |
  * | Multiple press        | Reject                | Reject                |
  *
  * Rules over the tables:
@@ -49,7 +52,6 @@
 #define TESSERA_APPLICATION_GESTURE_MAP_H_
 
 #include <stdbool.h>
-#include <stddef.h>
 
 #include <tessera/application.h>
 #include <tessera/input_service.h>
@@ -57,8 +59,6 @@
 
 /** Facts of the application that select the action of a gesture. */
 struct application_gesture_map_context {
-	/** Number of buttons of the board: 1 (BOOT) or 2 (BOOT and USER). */
-	size_t button_count;
 	/** Power source. */
 	enum power_source power_source;
 	/** Lifecycle state. */

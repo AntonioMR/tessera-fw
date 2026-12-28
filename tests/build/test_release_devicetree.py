@@ -29,6 +29,11 @@ UPDATE_REPORT_SIZE = 1
 RAM_ADDRESS = 0x20000000
 RETAINED_RAM_ADDRESS = 0x2003FC00
 RETAINED_RAM_SIZE = 0x400
+# USER microswitch SW3: P0.27 to GND with a pull-up, key code INPUT_KEY_1
+# (zephyr/dt-bindings/input/input-event-codes.h)
+USER_BUTTON_PIN = 27
+GPIO_ACTIVE_LOW = 0x1
+INPUT_KEY_1 = 2
 
 
 def gpio_line(node, property_name: str, index: int = 0) -> tuple[str, int, int]:
@@ -38,7 +43,7 @@ def gpio_line(node, property_name: str, index: int = 0) -> tuple[str, int, int]:
 
 
 @pytest.mark.verifies("FW-10")
-def test_system_off_wake_up_lines_are_the_boot_button_and_the_nfc_interrupt(
+def test_system_off_wake_up_lines_are_the_buttons_and_the_nfc_interrupt(
     application_devicetree,
 ):
     nodes = application_devicetree.label2node
@@ -50,8 +55,29 @@ def test_system_off_wake_up_lines_are_the_boot_button_and_the_nfc_interrupt(
 
     assert lines == {
         gpio_line(nodes["boot_button"], "gpios"),
+        gpio_line(nodes["user_button"], "gpios"),
         gpio_line(nodes["st25dv"], "gpo-gpios"),
     }
+
+
+@pytest.mark.verifies("SW-10")
+def test_user_button_is_p0_27_active_low_with_its_key_code(application_devicetree):
+    user_button = application_devicetree.label2node["user_button"]
+    _, pin, flags = gpio_line(user_button, "gpios")
+
+    assert pin == USER_BUTTON_PIN
+    assert flags & GPIO_ACTIVE_LOW
+    assert user_button.props["zephyr,code"].val == INPUT_KEY_1
+    assert user_button.parent is application_devicetree.label2node["boot_button"].parent
+
+
+@pytest.mark.verifies("FR-09")
+def test_mcuboot_reads_the_boot_button_only(mcuboot_devicetree):
+    """USER is no recovery button: the recovery hook of MCUboot reads mcuboot-button0."""
+    nodes = mcuboot_devicetree.label2node
+
+    assert "mcuboot-button0" in nodes["boot_button"].aliases
+    assert not nodes["user_button"].aliases
 
 
 def test_release_mcuboot_has_no_uart(mcuboot_devicetree):

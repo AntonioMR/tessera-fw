@@ -11,11 +11,11 @@
  *
  * See <tessera/input_service.h>.
  *
- * The buttons are children of a gpio-keys node: boot_button and, when the board has it,
- * user_button. The gpio-keys driver debounces them (debounce-interval-ms) and reports each change
- * as a key event of the input subsystem. The module identifies the button by its key code
- * (zephyr,code), from any device: a key event reported without a device, such as one injected by
- * the `input report` shell command, presses the button of its code too.
+ * The buttons are children of a gpio-keys node: boot_button and user_button. The gpio-keys
+ * driver debounces them (debounce-interval-ms) and reports each change as a key event of the input
+ * subsystem. The module identifies the button by its key code (zephyr,code), from any device: a
+ * key event reported without a device, such as one injected by the `input report` shell command,
+ * presses the button of its code too.
  *
  * The input callback runs in the context of the reporter: the system work queue for gpio-keys
  * (CONFIG_INPUT_MODE_SYNCHRONOUS), or the thread of the input subsystem. It only timestamps the
@@ -62,7 +62,7 @@ LOG_MODULE_REGISTER(input_service, CONFIG_TESSERA_INPUT_SERVICE_LOG_LEVEL);
 
 /** Devicetree node of the BOOT button. */
 #define INPUT_SERVICE_MODULE_BOOT_NODE DT_NODELABEL(boot_button)
-/** Devicetree node of the USER button, on the boards that have one. */
+/** Devicetree node of the USER button. */
 #define INPUT_SERVICE_MODULE_USER_NODE DT_NODELABEL(user_button)
 
 /** A button of the board. */
@@ -114,10 +114,9 @@ struct input_service_key_event_message {
 static const struct input_service_module_button_description input_service_module_buttons[] = {
 	INPUT_SERVICE_MODULE_BUTTON_DESCRIPTION(INPUT_SERVICE_MODULE_BOOT_NODE,
 						INPUT_SERVICE_BUTTON_BOOT, "BOOT"),
-	COND_CODE_1(DT_NODE_HAS_STATUS_OKAY(INPUT_SERVICE_MODULE_USER_NODE),
-		    (INPUT_SERVICE_MODULE_BUTTON_DESCRIPTION(INPUT_SERVICE_MODULE_USER_NODE,
-							     INPUT_SERVICE_BUTTON_USER, "USER"),),
-		    ())};
+	INPUT_SERVICE_MODULE_BUTTON_DESCRIPTION(INPUT_SERVICE_MODULE_USER_NODE,
+						INPUT_SERVICE_BUTTON_USER, "USER"),
+};
 
 static int input_service_module_init(void);
 

@@ -13,7 +13,6 @@
  */
 
 #include <stdbool.h>
-#include <stddef.h>
 
 #include <tessera/application.h>
 #include <tessera/input_service.h>
@@ -41,30 +40,9 @@ struct application_gesture_map_entry {
 		.battery = APPLICATION_GESTURE_ACTION_##battery_action,                            \
 	}
 
-/** Actions of the gestures of BOOT on a board with one button. */
+/** Actions of the gestures of BOOT. */
 static const struct application_gesture_map_entry
-	application_gesture_map_one_button[INPUT_SERVICE_GESTURE_COUNT] = {
-		[INPUT_SERVICE_GESTURE_SHORT_PRESS] =
-			APPLICATION_GESTURE_MAP_ENTRY(CONFIRM, CONFIRM),
-		[INPUT_SERVICE_GESTURE_DOUBLE_PRESS] =
-			APPLICATION_GESTURE_MAP_ENTRY(NONE, DEEP_SLEEP),
-		[INPUT_SERVICE_GESTURE_LONG_PRESS] = APPLICATION_GESTURE_MAP_ENTRY(
-			BLE_ADVERTISING_TOGGLE, BLE_ADVERTISING_TOGGLE),
-		[INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS] =
-			APPLICATION_GESTURE_MAP_ENTRY(BOOTLOADER, NONE),
-		[INPUT_SERVICE_GESTURE_PASSWORD] =
-			APPLICATION_GESTURE_MAP_ENTRY(TYPE_PASSWORD_SLOT_0, NONE),
-		[INPUT_SERVICE_GESTURE_SECOND_PASSWORD] =
-			APPLICATION_GESTURE_MAP_ENTRY(TYPE_PASSWORD_SLOT_1, NONE),
-		[INPUT_SERVICE_GESTURE_SHORT_THEN_LONG_PRESS] =
-			APPLICATION_GESTURE_MAP_ENTRY(BLE_SCANNING_TOGGLE, NONE),
-		[INPUT_SERVICE_GESTURE_MULTIPLE_PRESS] =
-			APPLICATION_GESTURE_MAP_ENTRY(REJECT, REJECT),
-};
-
-/** Actions of the gestures of BOOT on a board with two buttons: deep sleep moves to USER. */
-static const struct application_gesture_map_entry
-	application_gesture_map_two_buttons_boot[INPUT_SERVICE_GESTURE_COUNT] = {
+	application_gesture_map_boot[INPUT_SERVICE_GESTURE_COUNT] = {
 		[INPUT_SERVICE_GESTURE_SHORT_PRESS] =
 			APPLICATION_GESTURE_MAP_ENTRY(CONFIRM, CONFIRM),
 		[INPUT_SERVICE_GESTURE_DOUBLE_PRESS] = APPLICATION_GESTURE_MAP_ENTRY(NONE, NONE),
@@ -82,9 +60,9 @@ static const struct application_gesture_map_entry
 			APPLICATION_GESTURE_MAP_ENTRY(REJECT, REJECT),
 };
 
-/** Actions of the gestures of USER on a board with two buttons. */
+/** Actions of the gestures of USER. */
 static const struct application_gesture_map_entry
-	application_gesture_map_two_buttons_user[INPUT_SERVICE_GESTURE_COUNT] = {
+	application_gesture_map_user[INPUT_SERVICE_GESTURE_COUNT] = {
 		[INPUT_SERVICE_GESTURE_SHORT_PRESS] =
 			APPLICATION_GESTURE_MAP_ENTRY(CONFIRM, CONFIRM),
 		[INPUT_SERVICE_GESTURE_DOUBLE_PRESS] = APPLICATION_GESTURE_MAP_ENTRY(NONE, NONE),
@@ -108,27 +86,17 @@ static const struct application_gesture_map_entry
  * @param gesture Gesture.
  * @param context Facts of the application.
  *
- * @return Action of the table, APPLICATION_GESTURE_ACTION_NONE for a button that the board does
- *         not have.
+ * @return Action of the table of the button.
  */
 static enum application_gesture_action
 application_gesture_map_table_action(enum input_service_button button,
 				     enum input_service_gesture gesture,
 				     const struct application_gesture_map_context *context)
 {
-	const struct application_gesture_map_entry *table;
-	const struct application_gesture_map_entry *entry;
-
-	if (button == INPUT_SERVICE_BUTTON_BOOT) {
-		table = (context->button_count >= 2U) ? application_gesture_map_two_buttons_boot
-						      : application_gesture_map_one_button;
-	} else if (context->button_count >= 2U) {
-		table = application_gesture_map_two_buttons_user;
-	} else {
-		return APPLICATION_GESTURE_ACTION_NONE;
-	}
-
-	entry = &table[gesture];
+	const struct application_gesture_map_entry *table = (button == INPUT_SERVICE_BUTTON_BOOT)
+								    ? application_gesture_map_boot
+								    : application_gesture_map_user;
+	const struct application_gesture_map_entry *entry = &table[gesture];
 
 	return (context->power_source == POWER_SOURCE_USB) ? entry->usb_power : entry->battery;
 }

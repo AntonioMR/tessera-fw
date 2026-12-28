@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 *** Comments ***
-Buttons: gestures of BOOT and the state changes they cause, with USB power and on battery. The
-checks read the log of the debug image: the gesture recognised by the input service, its outcome
-in the application, and the application states.
+Buttons: gestures of BOOT and USER and the state changes they cause, with USB power and on
+battery. The checks read the log of the debug image: the gesture recognised by the input service,
+its outcome in the application, and the application states.
 
 Run on Renode from the repository root, after building the debug application without
 bootloaders:
@@ -36,13 +36,18 @@ ${HELD_AT_START}        6
 
 
 *** Test Cases ***
-Double Press On Battery Enters Deep Sleep
+Extra-Long Press Of USER On Battery Enters Deep Sleep At Its Release
+    [Documentation]    USER held when System OFF arms it would wake the badge at once: the deep
+    ...    sleep waits for its release.
     [Tags]    verifies:SW-10    verifies:FW-10
     Power Up The Badge
     Log Should Show    State: Init -> Run.Battery
-    Press Button    BOOT    times=2
-    Log Should Show    Gesture: double press on BOOT
+    Hold Button    USER
+    Log Should Show    Gesture: extra-long press on USER
     Log Should Show    Gesture accepted: deep sleep
+    Log Should Show    Deep sleep at the release of the button
+    Log Should Not Show    SystemOff    ${QUIET_TIME}
+    Release Button    USER
     Log Should Show    State: Run.Battery -> SystemOff
 
 Extra-Long Press With USB Power Enters The Bootloader

@@ -86,6 +86,8 @@ Deep Sleep Arms The Wake-Up Sources
     [Tags]    verifies:FW-10
     Power Up The Badge
     Log Should Show    State: Init -> Run.Battery
-    Press Button    BOOT    times=2
+    Hold Button    USER
+    Log Should Show    Deep sleep at the release of the button
+    Release Button    USER
     Log Should Show    Entering System OFF
     Wake-Up Sources Should Be Armed For System OFF

@@ -13,8 +13,6 @@
 #ifndef TESSERA_INPUT_SERVICE_H_
 #define TESSERA_INPUT_SERVICE_H_
 
-#include <stddef.h>
-
 #include <zephyr/zbus/zbus.h>
 
 #ifdef __cplusplus
@@ -55,7 +53,7 @@ extern "C" {
 enum input_service_button {
 	/** BOOT microswitch, also read by MCUboot. */
 	INPUT_SERVICE_BUTTON_BOOT,
-	/** Second user button, when the board has one. */
+	/** USER microswitch, ignored by MCUboot. */
 	INPUT_SERVICE_BUTTON_USER,
 	/** Number of buttons. Not a button. */
 	INPUT_SERVICE_BUTTON_COUNT,
@@ -119,15 +117,6 @@ struct input_service_event_message {
 
 /** Press phases and gestures of the buttons. Published by the input service only. */
 ZBUS_CHAN_DECLARE(input_service_event_channel);
-
-/**
- * @brief Number of buttons of the board.
- *
- * A constant of the devicetree: BOOT, and USER when the board has a user_button node.
- *
- * @return 1 (BOOT) or 2 (BOOT and USER).
- */
-size_t input_service_button_count(void);
 
 /** @} */
 

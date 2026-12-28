@@ -20,11 +20,12 @@ config TESSERA_INPUT_SERVICE_MODULE
 	default y
 	depends on INPUT_GPIO_KEYS
 	depends on $(dt_nodelabel_enabled,boot_button)
+	depends on $(dt_nodelabel_enabled,user_button)
 	help
-	  Work queue of the input service. It reads the buttons of the
-	  board, the gpio-keys children with the node labels boot_button
-	  and, when the board has it, user_button, through the input
-	  subsystem, and recognises their gestures. Without it only the
+	  Work queue of the input service. It reads the two buttons of
+	  the board, the gpio-keys children with the node labels
+	  boot_button and user_button, through the input subsystem, and
+	  recognises their gestures. Without it only the
 	  zbus channels and the gesture recogniser of the service are
 	  built.
 

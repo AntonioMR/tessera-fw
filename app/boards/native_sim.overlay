@@ -7,12 +7,12 @@
  *
  * - Hardware-revision straps (HW_VER_0, HW_VER_1, HW_VER_2) on the GPIO emulator. The emulated
  *   inputs read 0: revision 0.
- * - BOOT button on the GPIO emulator, active high so that it reads released at start (the
- *   emulated inputs read 0). Nothing drives the pin: the tests press the button with the
- *   `input report` shell command, which reports its key code to the input subsystem.
+ * - BOOT and USER buttons on the GPIO emulator, active high so that they read released at start
+ *   (the emulated inputs read 0). Nothing drives the pins: the tests press the buttons with the
+ *   `input report` shell command, which reports their key codes to the input subsystem.
  * - BQ25170 charger status outputs on the GPIO emulator, active high so that they read not
  *   asserted at start: no input supply, no charge.
- * - System OFF wake-up lines: BOOT and the GPO of the ST25DV, with their flags here.
+ * - System OFF wake-up lines: BOOT, USER and the GPO of the ST25DV, with their flags here.
  * - LED-2 System Status and LED-3 USB Session on the GPIO emulator, active high as on the board:
  *   the emulated outputs have the levels of the LEDs.
  * - ST25DV NFC tag on the I2C emulation controller, with its GPO and low-power-down lines.
@@ -94,6 +94,12 @@
 			label = "BOOT microswitch";
 			zephyr,code = <INPUT_KEY_0>;
 		};
+
+		user_button: button_1 {
+			gpios = <&gpio0 27 GPIO_ACTIVE_HIGH>;
+			label = "USER microswitch";
+			zephyr,code = <INPUT_KEY_1>;
+		};
 	};
 
 	charger: charger {
@@ -104,7 +110,8 @@
 
 	system_off_wake_up: system-off-wake-up {
 		compatible = "tessera,system-off-wake-up";
-		wake-up-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>, <&gpio0 31 GPIO_ACTIVE_HIGH>;
+		wake-up-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>, <&gpio0 27 GPIO_ACTIVE_HIGH>,
+				<&gpio0 31 GPIO_ACTIVE_HIGH>;
 	};
 
 	leds {

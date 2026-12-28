@@ -46,7 +46,7 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 - Skip The Time While The Badge Sleeps: while the processor sleeps, the
 ...                 time jumps to its next timer, for the tests that wait for long timers. Set
 ...                 before power-up; nothing on a backend that runs in real time
-...                 - Press Button: a button (BOOT) pressed, held and released, one or more
+...                 - Press Button: a button (BOOT or USER) pressed, held and released, one or more
 ...                 times, with the timing given in seconds of badge time; a whole gesture is
 ...                 one call. The application must have started
 ...                 - Hold Button, Release Button: a button kept pressed until its release;
@@ -99,7 +99,7 @@ Documentation       Keywords of the system tests, the only resource the suites i
 ...                 settings storage since it was corrupted
 ...                 - Badge Should Be In System OFF: the firmware turned the badge off
 ...                 - Wake-Up Sources Should Be Armed For System OFF: the badge is in System OFF,
-...                 with BOOT and NFC_INT armed to wake it
+...                 with BOOT, USER and NFC_INT armed to wake it
 ...                 - Flash Region Should Be Write Protected: start address and size, in bytes
 ...                 - Security Counter Should Be: the values stored in the security counter of
 ...                 MCUboot, in order: none when it was never written

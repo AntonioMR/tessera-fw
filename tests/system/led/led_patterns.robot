@@ -6,9 +6,9 @@
 LED-2 System Status: the patterns that the LED service shows for the system state, measured on the
 edges of LED-2 with their badge time. Each step must last its time within the tolerance of the
 backend. The patterns come from the LED indication scheme (docs/led_indication_scheme.md); the
-states are reached through the interfaces of the badge: power-up, USB cable and charger, BOOT, and
-faults injected by the test bench. The update reverted by the bootloader is checked with the boot
-chain, in system/boot/mcuboot.robot.
+states are reached through the interfaces of the badge: power-up, USB cable and charger, buttons,
+and faults injected by the test bench. The update reverted by the bootloader is checked with the
+boot chain, in system/boot/mcuboot.robot.
 
 The time skips ahead while the processor sleeps: the edges keep their spacing, and the long error
 patterns take little time to run. Not after System OFF: Renode keeps the CPU asleep and the
@@ -39,6 +39,8 @@ ${ACCEPTED}                 on 500
 ${REFUSED}                  on 100 off 100 on 100
 # Lit from the long press threshold (1 s) to the discarded press threshold (3 s) of the press
 ${BUTTON_HELD}              on 2000
+# A press held past the extra-long press threshold (5 s): held, then the accepted one-shot
+${HELD_THEN_ACCEPTED}       on 2000 off 2000 on 500
 ${CHARGING}                 on 1000 off 1000
 ${CHARGER_FAULT}            on 500 off 500
 # Error-code pattern: a burst, a pause, N blinks, a pause
@@ -122,16 +124,19 @@ Refused Gesture Shows Two Short Flashes
     LED Should Show Pattern    LED-2    ${REFUSED}    ${ONE_SHOT_TIME}
 
 Accepted Gesture Shows Before System OFF
-    [Documentation]    The double press on battery is accepted: LED-2 shows it, then turns off,
-    ...    and only then the badge powers off.
-    [Tags]    verifies:SW-11    verifies:FW-09
+    [Documentation]    The extra-long press of USER on battery is accepted: LED-2 shows the held
+    ...    button, then the accepted one-shot, and stays off while USER is held. The badge powers
+    ...    off at the release.
+    [Tags]    verifies:SW-11    verifies:FW-09    verifies:FW-10
     [Setup]    Prepare The Badge To Watch LED-2 Without Skipping The Time
     Power Up The Badge
     Log Should Show    State: Init -> Run.Battery
-    Press Button    BOOT    times=2
+    Hold Button    USER
     Log Should Show    Gesture accepted: deep sleep
+    LED Should Show Pattern    LED-2    ${HELD_THEN_ACCEPTED}    ${ONE_SHOT_TIME}
+    LED Should Stay Off    LED-2    ${QUIET_TIME}
+    Release Button    USER
     Log Should Show    Entering System OFF
-    LED Should Show Pattern    LED-2    ${ACCEPTED}    ${LED_UPDATE_TIME}
     Badge Should Be In System OFF
     LED Should Stay Off    LED-2    ${LED_UPDATE_TIME}
 

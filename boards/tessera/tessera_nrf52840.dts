@@ -43,7 +43,10 @@
 		};
 	};
 
-	/* SW2 to GND with external 510k pull-up (R37). SW1 is the nRESET switch. */
+	/*
+	 * BOOT (SW2, R37) and USER (SW3, R46) to GND with external 510k pull-ups. SW1 is the
+	 * nRESET switch. MCUboot reads BOOT only (mcuboot-button0).
+	 */
 	buttons {
 		compatible = "gpio-keys";
 		debounce-interval-ms = <30>;
@@ -52,6 +55,12 @@
 			gpios = <&gpio0 25 GPIO_ACTIVE_LOW>;
 			label = "BOOT microswitch";
 			zephyr,code = <INPUT_KEY_0>;
+		};
+
+		user_button: button_1 {
+			gpios = <&gpio0 27 GPIO_ACTIVE_LOW>;
+			label = "USER microswitch";
+			zephyr,code = <INPUT_KEY_1>;
 		};
 	};
 
@@ -80,13 +89,14 @@
 	};
 
 	/*
-	 * Wake-up lines of System OFF, with the flags of their owners: the BOOT button and the GPO
-	 * of the ST25DV (RF field). The power service arms them right before System OFF. VBUS
-	 * detection wakes the chip by itself.
+	 * Wake-up lines of System OFF, with the flags of their owners: the BOOT and USER buttons
+	 * and the GPO of the ST25DV (RF field). The power service arms them right before System
+	 * OFF. VBUS detection wakes the chip by itself.
 	 */
 	system_off_wake_up: system-off-wake-up {
 		compatible = "tessera,system-off-wake-up";
-		wake-up-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>, <&gpio0 31 GPIO_ACTIVE_HIGH>;
+		wake-up-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>, <&gpio0 27 GPIO_ACTIVE_LOW>,
+				<&gpio0 31 GPIO_ACTIVE_HIGH>;
 	};
 
 	/* VBUS on the USB connector, read by MCUboot without the USB device stack */
@@ -150,7 +160,7 @@
 	gpio-line-names = "XL1", "XL2", "SDA2", "SDA1", "CHG_STAT", "SCL2", "SCL1", "",
 			  "SEC_RST", "", "", "", "", "CHG_PG", "", "NFC_LOW_PWR",
 			  "", "SEC_PW_CTRL", "RESET", "USB_LED", "UART_RX", "", "UART_TX",
-			  "SYS_LED", "", "USR_PB", "", "", "HW_VER_1", "HW_VER_0",
+			  "SYS_LED", "", "BOOT_PB", "", "USR_PB", "HW_VER_1", "HW_VER_0",
 			  "HW_VER_2", "NFC_INT";
 };
 

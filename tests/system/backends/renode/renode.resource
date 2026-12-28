@@ -172,6 +172,7 @@ ${PIN_CNF_SENSE_HIGH}           2
 ${PIN_CNF_SENSE_LOW}            3
 # Wake-up lines: BOOT (P0.25, active low) and NFC_INT (P0.31, active high)
 ${BOOT_PIN}                     25
+${USER_PIN}                     27
 ${NFC_INTERRUPT_PIN}            31
 
 
@@ -894,10 +895,11 @@ Badge Should Be In System OFF
     Should Be Equal As Integers    ${system_off}    1    The badge is not in System OFF
 
 Wake-Up Sources Should Be Armed For System OFF
-    [Documentation]    The badge is in System OFF, with the sense mechanism of BOOT armed at its
-    ...    low level and that of NFC_INT at its high level (PIN_CNF.SENSE).
+    [Documentation]    The badge is in System OFF, with the sense mechanism of BOOT and USER armed
+    ...    at their low level and that of NFC_INT at its high level (PIN_CNF.SENSE).
     Badge Should Be In System OFF
     Pin Should Sense    ${BOOT_PIN}    ${PIN_CNF_SENSE_LOW}    BOOT
+    Pin Should Sense    ${USER_PIN}    ${PIN_CNF_SENSE_LOW}    USER
     Pin Should Sense    ${NFC_INTERRUPT_PIN}    ${PIN_CNF_SENSE_HIGH}    NFC_INT
 
 Pin Should Sense

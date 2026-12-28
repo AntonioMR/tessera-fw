@@ -1919,7 +1919,6 @@ void application_state_machine_on_input_service_event(
 	}
 
 	gesture_context = (struct application_gesture_map_context){
-		.button_count = input_service_button_count(),
 		.power_source = application_context.power_source,
 		.lifecycle_state = application_context.lifecycle_state,
 		.confirmation_pending = (application_context.confirmation_requester !=
