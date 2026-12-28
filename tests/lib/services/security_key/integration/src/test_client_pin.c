@@ -25,6 +25,8 @@
 
 #include <tessera/application.h>
 #include <tessera/drivers/stsafe_a120_emulator.h>
+#include <tessera/security_log.h>
+#include <tessera/test/security_log_reports.h>
 
 #include "fake_security_key_hid.h"
 #include "security_key_cbor.h"
@@ -566,6 +568,22 @@ static void client_pin_before(void *fixture)
 	test_power_cycle();
 }
 
+/**
+ * @brief Check the last event of the PIN of the security key in the security event log.
+ *
+ * @param type Type of the event.
+ * @param value Expected first value.
+ */
+static void test_assert_last_pin_event(uint8_t type, uint32_t value)
+{
+	struct test_security_log_report report;
+
+	zassert_true(
+		test_security_log_reports_last_of(type, SECURITY_LOG_PIN_SECURITY_KEY, &report),
+		"no event %u", type);
+	zassert_equal(report.value, value);
+}
+
 ZTEST_SUITE(security_key_client_pin, NULL, client_pin_setup, client_pin_before, NULL, NULL);
 
 /** @verifies FR-14 */
@@ -640,6 +658,13 @@ ZTEST(security_key_client_pin, test_pin_is_set_once)
 	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
 	zassert_equal(test_set_pin(TEST_NEW_PIN), SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
 	zassert_equal(test_get_token(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+
+	/* Security event log: the PIN set once, and nothing for a right PIN. */
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PIN_CHANGED,
+							 SECURITY_LOG_PIN_SECURITY_KEY),
+		      1U);
+	test_assert_last_pin_event(SECURITY_LOG_EVENT_PIN_CHANGED, SECURITY_LOG_PIN_CHANGE_SET);
+	zassert_equal(test_security_log_reports_count(), 1U);
 }
 
 ZTEST(security_key_client_pin, test_set_pin_needs_its_tag)
@@ -730,6 +755,13 @@ ZTEST(security_key_client_pin, test_wrong_pin_spends_a_retry_and_changes_the_key
 	zassert_equal(test_get_token(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
 	zassert_true(memcmp(before, test_platform.badge_key, sizeof(before)) != 0);
 	zassert_equal(test_retries(NULL), SECURITY_KEY_STORE_PIN_ATTEMPTS);
+
+	/* Security event log: the wrong PIN with the retries it left. */
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PIN_WRONG,
+							 SECURITY_LOG_PIN_SECURITY_KEY),
+		      1U);
+	test_assert_last_pin_event(SECURITY_LOG_EVENT_PIN_WRONG,
+				   SECURITY_KEY_STORE_PIN_ATTEMPTS - 1U);
 }
 
 ZTEST(security_key_client_pin, test_pin_hash_is_compared_whole)
@@ -776,7 +808,7 @@ ZTEST(security_key_client_pin, test_pin_hash_of_the_wrong_length_spends_a_retry)
 	zassert_equal(test_retries(NULL), SECURITY_KEY_STORE_PIN_ATTEMPTS - 1U);
 }
 
-/** @verifies FR-14 */
+/** @verifies FR-14, FW-25 */
 ZTEST(security_key_client_pin, test_three_wrong_pins_in_a_row_need_a_power_cycle)
 {
 	bool power_cycle_needed = false;
@@ -799,9 +831,16 @@ ZTEST(security_key_client_pin, test_three_wrong_pins_in_a_row_need_a_power_cycle
 	zassert_false(power_cycle_needed);
 	zassert_equal(test_get_token(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
 	zassert_equal(test_retries(NULL), SECURITY_KEY_STORE_PIN_ATTEMPTS);
+
+	/* Security event log: two wrong PINs, then blocked until a power cycle. */
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PIN_WRONG,
+							 SECURITY_LOG_PIN_SECURITY_KEY),
+		      2U);
+	test_assert_last_pin_event(SECURITY_LOG_EVENT_PIN_BLOCKED,
+				   SECURITY_LOG_PIN_BLOCK_UNTIL_POWER_CYCLE);
 }
 
-/** @verifies FR-14 */
+/** @verifies FR-14, FW-25 */
 ZTEST(security_key_client_pin, test_last_wrong_pin_blocks_the_pin)
 {
 	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
@@ -822,14 +861,22 @@ ZTEST(security_key_client_pin, test_last_wrong_pin_blocks_the_pin)
 	zassert_equal(test_get_token(TEST_PIN), SECURITY_KEY_CTAP_STATUS_PIN_BLOCKED);
 	zassert_equal(test_change_pin(TEST_PIN, TEST_NEW_PIN, true),
 		      SECURITY_KEY_CTAP_STATUS_PIN_BLOCKED);
+
+	/* Security event log: the last wrong PIN blocks it, and a blocked PIN is no event. */
+	test_assert_last_pin_event(SECURITY_LOG_EVENT_PIN_BLOCKED,
+				   SECURITY_LOG_PIN_BLOCK_UNTIL_RESET);
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PIN_BLOCKED,
+							 SECURITY_LOG_PIN_SECURITY_KEY),
+		      2U, "one until a power cycle, at the fifth wrong PIN, and one for good");
 }
 
-/** @verifies FR-14 */
+/** @verifies FR-14, FW-25 */
 ZTEST(security_key_client_pin, test_pin_is_changed)
 {
 	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
 
 	zassert_equal(test_change_pin(TEST_PIN, TEST_NEW_PIN, true), SECURITY_KEY_CTAP_STATUS_OK);
+	test_assert_last_pin_event(SECURITY_LOG_EVENT_PIN_CHANGED, SECURITY_LOG_PIN_CHANGE_CHANGED);
 
 	zassert_equal(test_get_token(TEST_PIN), SECURITY_KEY_CTAP_STATUS_PIN_INVALID);
 	zassert_equal(test_get_token(TEST_NEW_PIN), SECURITY_KEY_CTAP_STATUS_OK);
@@ -2201,6 +2248,9 @@ ZTEST(security_key_residents, test_reset_erases_the_credentials_and_the_pin)
 	test_power_cycle();
 	zassert_equal(test_command(SECURITY_KEY_CTAP_COMMAND_RESET, true),
 		      SECURITY_KEY_CTAP_STATUS_OK);
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_FACTORY_RESET,
+							 SECURITY_LOG_FUNCTION_SECURITY_KEY),
+		      1U);
 
 	test_assert_info(&settings);
 	zassert_equal(test_retries(NULL), SECURITY_KEY_STORE_PIN_ATTEMPTS);

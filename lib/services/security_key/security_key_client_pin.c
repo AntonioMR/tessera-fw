@@ -28,6 +28,7 @@
 #include <psa/crypto.h>
 
 #include <tessera/crypto_interface.h>
+#include <tessera/security_log.h>
 
 #include "security_key_client_pin.h"
 #include "security_key_crypto_error.h"
@@ -376,6 +377,27 @@ security_key_client_pin_hash_new_pin(const struct security_key_pin_protocol_secr
 }
 
 /**
+ * @brief Record a wrong PIN in the security event log: with the retries left, as blocked when it
+ * took the last retry, or as blocked until a power cycle when it is the last wrong PIN in a row.
+ *
+ * @param retries Retries left, this wrong PIN counted.
+ * @param consecutive_failures Wrong PINs in a row since the power cycle, this one included.
+ */
+static void security_key_client_pin_record_wrong(uint8_t retries, uint8_t consecutive_failures)
+{
+	if (retries == 0U) {
+		security_log_record(SECURITY_LOG_EVENT_PIN_BLOCKED, SECURITY_LOG_PIN_SECURITY_KEY,
+				    SECURITY_LOG_PIN_BLOCK_UNTIL_RESET, 0U);
+	} else if (consecutive_failures >= SECURITY_KEY_CLIENT_PIN_CONSECUTIVE_FAILURES_MAX) {
+		security_log_record(SECURITY_LOG_EVENT_PIN_BLOCKED, SECURITY_LOG_PIN_SECURITY_KEY,
+				    SECURITY_LOG_PIN_BLOCK_UNTIL_POWER_CYCLE, 0U);
+	} else {
+		security_log_record(SECURITY_LOG_EVENT_PIN_WRONG, SECURITY_LOG_PIN_SECURITY_KEY,
+				    retries, 0U);
+	}
+}
+
+/**
  * @brief Check the PIN of the platform: count a wrong PIN in the FIDO area, then compare.
  *
  * A right PIN clears the counts in the state given, which the caller writes. A wrong PIN makes a
@@ -424,6 +446,8 @@ security_key_client_pin_check_pin(const struct security_key_pin_protocol_secret 
 	}
 
 	state->consecutive_failures++;
+	security_key_client_pin_record_wrong(security_key_store_pin_retries(store),
+					     state->consecutive_failures);
 	result = security_key_pin_protocol_regenerate(&state->key_agreement);
 	if (result != 0) {
 		return security_key_client_pin_failure(result, health);
@@ -604,6 +628,10 @@ security_key_client_pin_set_pin(const struct security_key_ctap_client_pin *reque
 		store.pin_failures = 0U;
 		status = security_key_client_pin_write(&store, health);
 	}
+	if (status == SECURITY_KEY_CTAP_STATUS_OK) {
+		security_log_record(SECURITY_LOG_EVENT_PIN_CHANGED, SECURITY_LOG_PIN_SECURITY_KEY,
+				    SECURITY_LOG_PIN_CHANGE_SET, 0U);
+	}
 
 	return status;
 }
@@ -698,6 +726,8 @@ security_key_client_pin_change_pin(const struct security_key_ctap_client_pin *re
 	if ((status == SECURITY_KEY_CTAP_STATUS_OK) &&
 	    (new_pin_status == SECURITY_KEY_CTAP_STATUS_OK)) {
 		security_key_client_pin_forget_token();
+		security_log_record(SECURITY_LOG_EVENT_PIN_CHANGED, SECURITY_LOG_PIN_SECURITY_KEY,
+				    SECURITY_LOG_PIN_CHANGE_CHANGED, 0U);
 	}
 
 	return (status == SECURITY_KEY_CTAP_STATUS_OK) ? new_pin_status : status;

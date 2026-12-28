@@ -64,6 +64,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
+#include <tessera/security_log.h>
+
 #include "security_key_cbor.h"
 #include "security_key_client_pin.h"
 #include "security_key_credential.h"
@@ -1098,7 +1100,7 @@ static void security_key_ctap_get_next_assertion(struct security_key_ctap_contex
 
 /**
  * @brief Erase every credential, the PIN and the settings: authenticatorReset, after the user
- * presence.
+ * presence. The reset is recorded in the security event log.
  *
  * @param context Context.
  * @param[out] response Response.
@@ -1122,6 +1124,8 @@ static void security_key_ctap_reset(struct security_key_ctap_context *context, u
 		return;
 	}
 	context->health = SECURITY_KEY_CTAP_HEALTH_HEALTHY;
+	security_log_record(SECURITY_LOG_EVENT_FACTORY_RESET, SECURITY_LOG_FUNCTION_SECURITY_KEY,
+			    SECURITY_LOG_FACTORY_RESET_ERASED, 0U);
 	security_key_ctap_status_only(SECURITY_KEY_CTAP_STATUS_OK, response, response_length);
 }
 
