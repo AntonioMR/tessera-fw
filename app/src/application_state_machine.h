@@ -69,6 +69,9 @@ void application_state_machine_start(const struct application_startup_result *re
 /**
  * @brief Handle a message of power_state_channel.
  *
+ * A change of the power source cancels the pending deep sleep, also in Error, which has no Run
+ * substate to change.
+ *
  * @param message Power source and charger state.
  */
 void application_state_machine_on_power_state(const struct power_state_message *message);
@@ -129,8 +132,9 @@ void application_state_machine_on_nfc_event(const struct nfc_event_message *mess
 /**
  * @brief Handle a message of input_service_event_channel.
  *
- * Every press phase and gesture is an activity. A gesture runs the action that the gesture map
- * gives for the buttons of the board, the power source and the lifecycle state.
+ * Every press phase and gesture is an activity. The press phases tell which buttons are held. A
+ * gesture runs the action that the gesture map gives for the buttons of the board, the power
+ * source and the lifecycle state.
  *
  * @param message Press phase or gesture of a button.
  */

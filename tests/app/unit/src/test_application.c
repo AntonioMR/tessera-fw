@@ -52,6 +52,12 @@
 #define TEST_RECORDED_STATES_MAX       16
 #define TEST_RECORDED_EVENTS_MAX       8
 
+/* Deep-sleep gesture of the gesture map on battery, and its button. */
+#define TEST_DEEP_SLEEP_BUTTON  INPUT_SERVICE_BUTTON_BOOT
+#define TEST_DEEP_SLEEP_GESTURE INPUT_SERVICE_GESTURE_DOUBLE_PRESS
+/* The button that does not make the deep-sleep gesture. */
+#define TEST_OTHER_BUTTON       INPUT_SERVICE_BUTTON_USER
+
 /* Past the quiesce timeout and the inactivity timeout of prj.conf. */
 #define TEST_AFTER_QUIESCE_TIMEOUT K_MSEC(CONFIG_TESSERA_SETTINGS_SERVICE_QUIESCE_TIMEOUT_MS + 100)
 #define TEST_AFTER_INACTIVITY_TIMEOUT                                                              \
@@ -314,16 +320,56 @@ static void test_publish_power_source(enum power_source source)
 }
 
 /**
+ * @brief Publish a gesture of a button and wait until the application handled it.
+ *
+ * @param button Button.
+ * @param gesture Gesture.
+ */
+static void test_publish_button_gesture(enum input_service_button button,
+					enum input_service_gesture gesture)
+{
+	const struct input_service_event_message message = {
+		.button = button,
+		.type = INPUT_SERVICE_EVENT_TYPE_GESTURE,
+		.gesture = gesture,
+	};
+
+	zassert_ok(zbus_chan_pub(&input_service_event_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
  * @brief Publish a BOOT gesture and wait until the application handled it.
  *
  * @param gesture Gesture.
  */
 static void test_publish_gesture(enum input_service_gesture gesture)
 {
+	test_publish_button_gesture(INPUT_SERVICE_BUTTON_BOOT, gesture);
+}
+
+/**
+ * @brief Publish the deep-sleep gesture of the gesture map, its button released, and wait until
+ * the application handled it.
+ */
+static void test_publish_deep_sleep_gesture(void)
+{
+	test_publish_button_gesture(TEST_DEEP_SLEEP_BUTTON, TEST_DEEP_SLEEP_GESTURE);
+}
+
+/**
+ * @brief Publish a phase of a press of a button and wait until the application handled it.
+ *
+ * @param button Button.
+ * @param phase Press phase.
+ */
+static void test_publish_button_press_phase(enum input_service_button button,
+					    enum input_service_press_phase phase)
+{
 	const struct input_service_event_message message = {
-		.button = INPUT_SERVICE_BUTTON_BOOT,
-		.type = INPUT_SERVICE_EVENT_TYPE_GESTURE,
-		.gesture = gesture,
+		.button = button,
+		.type = INPUT_SERVICE_EVENT_TYPE_PRESS_PHASE,
+		.phase = phase,
 	};
 
 	zassert_ok(zbus_chan_pub(&input_service_event_channel, &message, TEST_PUBLISH_TIMEOUT));
@@ -337,14 +383,19 @@ static void test_publish_gesture(enum input_service_gesture gesture)
  */
 static void test_publish_press_phase(enum input_service_press_phase phase)
 {
-	const struct input_service_event_message message = {
-		.button = INPUT_SERVICE_BUTTON_BOOT,
-		.type = INPUT_SERVICE_EVENT_TYPE_PRESS_PHASE,
-		.phase = phase,
-	};
+	test_publish_button_press_phase(INPUT_SERVICE_BUTTON_BOOT, phase);
+}
 
-	zassert_ok(zbus_chan_pub(&input_service_event_channel, &message, TEST_PUBLISH_TIMEOUT));
-	test_application_drain();
+/**
+ * @brief Press the button of the deep-sleep gesture and make the gesture while it is held, as an
+ * extra-long press does, then wait until the application handled it.
+ */
+static void test_hold_and_publish_deep_sleep_gesture(void)
+{
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_PRESSED);
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON,
+					INPUT_SERVICE_PRESS_PHASE_EXTRA_LONG);
+	test_publish_deep_sleep_gesture();
 }
 
 /**
@@ -1310,13 +1361,13 @@ ZTEST(application, test_reboot_proceeds_when_the_services_do_not_quiesce)
 }
 
 /** @verifies FW-09, FW-10 */
-ZTEST(application, test_double_press_on_battery_quiesces_then_powers_off)
+ZTEST(application, test_deep_sleep_gesture_on_battery_quiesces_then_powers_off)
 {
 	const struct application_startup_result startup =
 		test_healthy_startup(POWER_SOURCE_BATTERY);
 
 	test_restart(&startup);
-	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_publish_deep_sleep_gesture();
 
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF, APPLICATION_RUN_SUBSTATE_NONE);
 	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
@@ -1336,7 +1387,7 @@ ZTEST(application, test_system_off_waits_for_the_led_to_quiesce)
 		test_healthy_startup(POWER_SOURCE_BATTERY);
 
 	test_restart(&startup);
-	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_publish_deep_sleep_gesture();
 
 	/* LED-2 still shows the accepted gesture. */
 	test_publish_services_except_led(true, true);
@@ -1354,7 +1405,7 @@ ZTEST(application, test_system_off_is_aborted_when_a_wake_up_source_stays_active
 
 	application_platform_prepare_power_off_fake.return_val = -EBUSY;
 	test_restart(&startup);
-	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_publish_deep_sleep_gesture();
 	test_publish_services(true, true);
 
 	zassert_equal(application_platform_prepare_power_off_fake.call_count, 1);
@@ -1364,7 +1415,7 @@ ZTEST(application, test_system_off_is_aborted_when_a_wake_up_source_stays_active
 
 	/* The next attempt, with the wake-up sources armed, powers off. */
 	application_platform_prepare_power_off_fake.return_val = 0;
-	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_publish_deep_sleep_gesture();
 	test_publish_services(true, true);
 	zassert_equal(application_platform_power_off_fake.call_count, 1);
 }
@@ -1376,12 +1427,129 @@ ZTEST(application, test_system_off_is_aborted_when_the_services_do_not_quiesce)
 		test_healthy_startup(POWER_SOURCE_BATTERY);
 
 	test_restart(&startup);
-	test_publish_gesture(INPUT_SERVICE_GESTURE_DOUBLE_PRESS);
+	test_publish_deep_sleep_gesture();
 	test_sleep(TEST_AFTER_QUIESCE_TIMEOUT);
 
 	zassert_equal(application_platform_quiesce_failed_fake.call_count, 1);
 	zassert_equal(application_platform_power_off_fake.call_count, 0);
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+}
+
+/** @verifies FW-10 */
+ZTEST(application, test_deep_sleep_waits_for_the_release_of_its_button)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_button_press_phase(TEST_OTHER_BUTTON, INPUT_SERVICE_PRESS_PHASE_PRESSED);
+	test_hold_and_publish_deep_sleep_gesture();
+
+	/* Accepted at once, but the held button would wake the device as soon as it is armed. */
+	test_assert_single_event(APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED,
+				 APPLICATION_GESTURE_ACTION_DEEP_SLEEP);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+
+	test_publish_button_press_phase(TEST_OTHER_BUTTON, INPUT_SERVICE_PRESS_PHASE_RELEASED);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_RELEASED);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF, APPLICATION_RUN_SUBSTATE_NONE);
+
+	test_publish_services(true, true);
+	zassert_equal(application_platform_power_off_fake.call_count, 1);
+}
+
+/** @verifies FW-10 */
+ZTEST(application, test_deep_sleep_gesture_after_the_release_starts_at_once)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_PRESSED);
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_LONG);
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_RELEASED);
+	test_publish_deep_sleep_gesture();
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF, APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+/** @verifies FW-10 */
+ZTEST(application, test_usb_power_cancels_the_deep_sleep_that_waits_for_the_release)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_hold_and_publish_deep_sleep_gesture();
+	test_publish_power_source(POWER_SOURCE_USB);
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_RELEASED);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+
+	/* Back on battery, the release of an earlier press starts nothing either. */
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_RELEASED);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_equal(application_platform_prepare_power_off_fake.call_count, 0);
+}
+
+/** @verifies FW-10 */
+ZTEST(application, test_error_cancels_the_deep_sleep_that_waits_for_the_release)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_hold_and_publish_deep_sleep_gesture();
+	test_publish_crypto_health(false);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_RELEASED);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+/** @verifies FW-10 */
+ZTEST(application, test_deep_sleep_in_error_on_battery_waits_for_the_release)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.self_test_result = -EIO;
+	test_restart(&startup);
+	test_hold_and_publish_deep_sleep_gesture();
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_RELEASED);
+	test_assert_state_published(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF);
+}
+
+/** @verifies FW-10 */
+ZTEST(application, test_usb_power_in_error_cancels_the_deep_sleep_that_waits_for_the_release)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	startup.self_test_result = -EIO;
+	test_restart(&startup);
+	test_hold_and_publish_deep_sleep_gesture();
+	test_publish_power_source(POWER_SOURCE_USB);
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+	test_publish_button_press_phase(TEST_DEEP_SLEEP_BUTTON, INPUT_SERVICE_PRESS_PHASE_RELEASED);
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+ZTEST(application, test_press_phases_of_an_unknown_button_are_ignored)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart(&startup);
+	test_publish_button_press_phase(INPUT_SERVICE_BUTTON_COUNT,
+					INPUT_SERVICE_PRESS_PHASE_PRESSED);
+	test_publish_deep_sleep_gesture();
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF, APPLICATION_RUN_SUBSTATE_NONE);
 }
 
 /** @verifies FW-10 */

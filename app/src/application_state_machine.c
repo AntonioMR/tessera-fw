@@ -37,6 +37,7 @@
 #include <zephyr/zbus/zbus.h>
 
 #include <tessera/application.h>
+#include <tessera/input_service.h>
 #include <tessera/module_runtime.h>
 #include <tessera/password.h>
 #include <tessera/settings_service.h>
@@ -216,6 +217,12 @@ struct application_state_machine_context {
 	uint8_t password_typable_slots;
 	/** Typing user mode: a password is being typed. */
 	bool typing;
+	/** Buttons held, from the press phases of the input service, indexed by button. */
+	bool buttons_held[INPUT_SERVICE_BUTTON_COUNT];
+	/** An accepted deep-sleep gesture waits for the release of its button. */
+	bool deep_sleep_pending;
+	/** Button whose release the pending deep sleep waits for. */
+	enum input_service_button deep_sleep_button;
 	/** Request last announced by each requester, indexed by its requester. */
 	enum application_confirmation_request
 		announced_requests[APPLICATION_CONFIRMATION_REQUESTER_COUNT];
@@ -641,21 +648,38 @@ static void application_state_machine_end_confirmation(enum application_event_ty
 }
 
 /**
- * @brief End the pending confirmation and the upload window, at a change of the lifecycle state
- * or of the Run substate. Does not publish the state.
+ * @brief Cancel the deep sleep that waits for the release of its button, if any. Does not
+ * publish the state.
+ *
+ * @param reason Why the deep sleep is cancelled, for the log.
+ */
+static void application_state_machine_cancel_deep_sleep(const char *reason)
+{
+	if (!application_context.deep_sleep_pending) {
+		return;
+	}
+
+	application_context.deep_sleep_pending = false;
+	LOG_INF("Deep sleep cancelled: %s", reason);
+}
+
+/**
+ * @brief End the pending confirmation, the upload window and the pending deep sleep, at a change
+ * of the lifecycle state or of the Run substate. Does not publish the state.
  */
 static void application_state_machine_end_user_modes(void)
 {
 	application_state_machine_end_confirmation(APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
 						   APPLICATION_GESTURE_ACTION_NONE);
 	application_state_machine_close_upload_window("state changed");
+	application_state_machine_cancel_deep_sleep("state changed");
 }
 
 /**
  * @brief Set the state to publish and publish it.
  *
  * A change of the lifecycle state or of the Run substate (the power source) ends the pending
- * confirmation and closes the upload window first.
+ * confirmation, closes the upload window and cancels the pending deep sleep first.
  *
  * @param lifecycle_state Lifecycle state.
  * @param run_substate    Run substate.
@@ -1543,6 +1567,9 @@ static void application_state_machine_on_service_state(enum application_service 
 /**
  * @brief Handle a message of power_state_channel.
  *
+ * A change of the power source cancels the pending deep sleep, also in Error, which has no Run
+ * substate to change.
+ *
  * @param message Power source and charger state.
  */
 void application_state_machine_on_power_state(const struct power_state_message *message)
@@ -1552,6 +1579,7 @@ void application_state_machine_on_power_state(const struct power_state_message *
 	}
 
 	application_context.power_source = message->source;
+	application_state_machine_cancel_deep_sleep("power source changed");
 	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_POWER_SOURCE_CHANGED);
 }
 
@@ -1768,15 +1796,40 @@ static void application_state_machine_type_password(enum application_gesture_act
 }
 
 /**
+ * @brief Start an accepted deep sleep: now if the button of its gesture is released, otherwise at
+ * the release of that button.
+ *
+ * System OFF arms the buttons as wake-up sources, so a button still held would wake the device at
+ * once. The deep sleep waits for the release without blocking the application queue; a change of
+ * the state or of the power source cancels it.
+ *
+ * @param button Button of the gesture.
+ */
+static void application_state_machine_start_deep_sleep(enum input_service_button button)
+{
+	if (application_context.buttons_held[button]) {
+		application_context.deep_sleep_pending = true;
+		application_context.deep_sleep_button = button;
+		LOG_INF("Deep sleep at the release of the button");
+		return;
+	}
+
+	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST);
+}
+
+/**
  * @brief Run the action of a gesture and publish its outcome.
  *
  * The outcome comes first, so that LED shows "gesture accepted" before the state that follows.
  * Confirm and reject end the pending confirmation: its outcome is the outcome of the gesture. The
  * actions of the BLE switches are not available yet: their gestures are refused.
  *
+ * @param button Button of the gesture, valid for every action other than
+ *               APPLICATION_GESTURE_ACTION_NONE.
  * @param action Action of the gesture.
  */
-static void application_state_machine_run_gesture_action(enum application_gesture_action action)
+static void application_state_machine_run_gesture_action(enum input_service_button button,
+							 enum application_gesture_action action)
 {
 	switch (action) {
 	case APPLICATION_GESTURE_ACTION_NONE:
@@ -1800,8 +1853,7 @@ static void application_state_machine_run_gesture_action(enum application_gestur
 	case APPLICATION_GESTURE_ACTION_DEEP_SLEEP:
 		application_state_machine_publish_gesture_outcome(
 			APPLICATION_EVENT_TYPE_GESTURE_ACCEPTED, action);
-		application_state_machine_run_event(
-			APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST);
+		application_state_machine_start_deep_sleep(button);
 		break;
 	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_0:
 	case APPLICATION_GESTURE_ACTION_TYPE_PASSWORD_SLOT_1:
@@ -1817,10 +1869,40 @@ static void application_state_machine_run_gesture_action(enum application_gestur
 }
 
 /**
+ * @brief Follow a press phase of a button: whether the button is held, and the deep sleep that
+ * waits for its release.
+ *
+ * @param button Button.
+ * @param phase  Press phase.
+ */
+static void application_state_machine_on_press_phase(enum input_service_button button,
+						     enum input_service_press_phase phase)
+{
+	if ((unsigned int)button >= (unsigned int)INPUT_SERVICE_BUTTON_COUNT) {
+		return;
+	}
+
+	if (phase == INPUT_SERVICE_PRESS_PHASE_PRESSED) {
+		application_context.buttons_held[button] = true;
+	} else if (phase == INPUT_SERVICE_PRESS_PHASE_RELEASED) {
+		application_context.buttons_held[button] = false;
+		if (application_context.deep_sleep_pending &&
+		    (application_context.deep_sleep_button == button)) {
+			application_context.deep_sleep_pending = false;
+			application_state_machine_run_event(
+				APPLICATION_STATE_MACHINE_EVENT_DEEP_SLEEP_REQUEST);
+		}
+	} else {
+		/* Long, discarded, extra-long: the button stays held. */
+	}
+}
+
+/**
  * @brief Handle a message of input_service_event_channel.
  *
- * Every press phase and gesture is an activity. A gesture runs the action that the gesture map
- * gives for the buttons of the board, the power source and the lifecycle state.
+ * Every press phase and gesture is an activity. The press phases tell which buttons are held. A
+ * gesture runs the action that the gesture map gives for the buttons of the board, the power
+ * source and the lifecycle state.
  *
  * @param message Press phase or gesture of a button.
  */
@@ -1831,7 +1913,8 @@ void application_state_machine_on_input_service_event(
 
 	application_state_machine_inactivity_update(true);
 
-	if (message->type != INPUT_SERVICE_EVENT_TYPE_GESTURE) {
+	if (message->type == INPUT_SERVICE_EVENT_TYPE_PRESS_PHASE) {
+		application_state_machine_on_press_phase(message->button, message->phase);
 		return;
 	}
 
@@ -1845,6 +1928,7 @@ void application_state_machine_on_input_service_event(
 	};
 
 	application_state_machine_run_gesture_action(
+		message->button,
 		application_gesture_map(message->button, message->gesture, &gesture_context));
 }
 
