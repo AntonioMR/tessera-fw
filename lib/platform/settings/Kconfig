@@ -65,6 +65,9 @@ config TESSERA_SETTINGS_SERVICE_MODULE
 	select FLASH_MAP
 	select NVS
 	select NVS_DATA_CRC
+	select NVS_LOOKUP_CACHE
+	select NVS_LOOKUP_CACHE_FOR_SETTINGS
+	imply SETTINGS_NVS_NAME_CACHE
 	select SETTINGS
 	help
 	  Work queue of the settings service. It keeps the runtime
@@ -72,6 +75,11 @@ config TESSERA_SETTINGS_SERVICE_MODULE
 	  storage partition of the devicetree, with a CRC on each value.
 	  Without it only the zbus channels and the parameters are built,
 	  and the parameters keep their defaults.
+
+	  The lookup cache of NVS and the name cache of the settings
+	  storage keep a save or a load from reading every entry and
+	  every name of the storage: with about 70 keys, a save reads a
+	  few entries instead of thousands.
 
 if TESSERA_SETTINGS_SERVICE_MODULE
 
@@ -127,3 +135,9 @@ source "subsys/logging/Kconfig.template.log_config"
 endif # TESSERA_SETTINGS_SERVICE_MODULE
 
 endif # TESSERA_SETTINGS_SERVICE
+
+# One lookup cache position per NVS identifier of the settings storage: a key and its value take
+# two (NVS_LOOKUP_CACHE_FOR_SETTINGS), so 256 positions serve 128 keys without a collision, for
+# the parameters, the security event log and the BLE bonds. 1 KB of RAM.
+configdefault NVS_LOOKUP_CACHE_SIZE
+	default 256 if TESSERA_SETTINGS_SERVICE_MODULE
