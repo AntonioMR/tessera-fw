@@ -1,0 +1,37 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# The security event log on the settings storage (NVS), on the flash simulator of native_sim, with
+# the settings service. Each scenario starts the log in another situation.
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - integration
+    - security_log
+
+tests:
+  # A confirmed image: events, merges, pages, the firmware record, the quiesce, an erase and a
+  # failed write.
+  tessera.platform.security_log.integration: {}
+  # A bucket of 4 writes: events wait, and those that no entry can keep are counted.
+  tessera.platform.security_log.integration.bucket:
+    extra_configs:
+      - CONFIG_SECURITY_LOG_TEST_BUCKET=y
+      - CONFIG_TESSERA_SECURITY_LOG_BUCKET_CAPACITY=4
+  # An image in test mode, confirmed: its events wait for the confirmation.
+  tessera.platform.security_log.integration.test_mode:
+    extra_configs:
+      - CONFIG_SECURITY_LOG_TEST_TEST_MODE=y
+  # An image in test mode, reverted: its events are dropped.
+  tessera.platform.security_log.integration.reverted:
+    extra_configs:
+      - CONFIG_SECURITY_LOG_TEST_REVERTED=y
+  # An unreadable storage, recovered in Run: the events wait, then are written.
+  tessera.platform.security_log.integration.unreadable:
+    extra_configs:
+      - CONFIG_SECURITY_LOG_TEST_UNREADABLE=y

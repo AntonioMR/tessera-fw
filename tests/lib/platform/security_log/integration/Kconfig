@@ -1,0 +1,43 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Kconfig of the integration tests of the security event log: the scenario, and Zephyr.
+
+choice SECURITY_LOG_TEST_SCENARIO
+	prompt "Scenario of the integration tests"
+	default SECURITY_LOG_TEST_CONFIRMED
+
+config SECURITY_LOG_TEST_CONFIRMED
+	bool "Confirmed image"
+	help
+	  The application publishes Init for a confirmed image: the log
+	  writes at once.
+
+config SECURITY_LOG_TEST_BUCKET
+	bool "Confirmed image, bucket of 4 writes"
+	help
+	  The bucket of the log holds 4 tokens: events wait, and those
+	  that no entry can keep are counted.
+
+config SECURITY_LOG_TEST_TEST_MODE
+	bool "Image in test mode, confirmed later"
+	help
+	  The application publishes Init for an image in test mode, then
+	  Run once a test asks for it.
+
+config SECURITY_LOG_TEST_REVERTED
+	bool "Image in test mode, reverted"
+	help
+	  The application publishes Init for an image in test mode, then
+	  Revert once a test asks for it.
+
+config SECURITY_LOG_TEST_UNREADABLE
+	bool "Unreadable settings storage"
+	help
+	  Every byte of the settings partition is 0: the storage does not
+	  mount until the settings service erases it in Run.
+
+endchoice
+
+source "Kconfig.zephyr"

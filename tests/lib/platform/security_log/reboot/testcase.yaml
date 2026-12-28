@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# The events of the security event log survive a reboot of native_sim: the process starts again on
+# the same flash file, and the start-up number follows the latest event.
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - integration
+    - security_log
+  harness: console
+
+tests:
+  tessera.platform.security_log.reboot:
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "Log written: events 1 to 3 of start-up 1, rebooting"
+        - "Log after the reboot: events 1 to 3 of start-up 1, new event 4 of start-up 2"

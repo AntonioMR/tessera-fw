@@ -1,0 +1,86 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Security event log. Persistent record of the security events, in the settings storage.
+
+config TESSERA_SECURITY_LOG
+	bool "Security event log"
+	depends on TESSERA_SETTINGS_SERVICE_MODULE
+	select ZBUS
+	select TESSERA_MODULE_RUNTIME
+	select CRC
+	help
+	  Persistent record of the security events of the device: a ring
+	  of 64 events in the settings storage, with a sequence number,
+	  the number of the start-up and the uptime of each event. The
+	  settings service mounts the storage.
+
+if TESSERA_SECURITY_LOG
+
+config TESSERA_SECURITY_LOG_BUCKET_CAPACITY
+	int "Writes of the bucket"
+	default 32
+	range 1 1000
+	help
+	  Writes of the storage that the log may make at once. Each write
+	  of an event or of a merged count takes a token; without a token
+	  an event waits. A reboot, a bootloader request and System OFF
+	  write without tokens.
+
+config TESSERA_SECURITY_LOG_BUCKET_REFILL_MS
+	int "Time to gain a token, in milliseconds"
+	default 60000
+	range 100 3600000
+	help
+	  The bucket gains one token each time this long elapses, up to
+	  its capacity: the log makes at most 1 440 writes a day with the
+	  default, against a host that repeats events.
+
+config TESSERA_SECURITY_LOG_MERGE_WRITE_INTERVAL_MS
+	int "Interval of the writes of a merged count, in milliseconds"
+	default 60000
+	range 0 3600000
+	help
+	  A repetition of an event of this start-up raises its count. The
+	  new count is written once this long has elapsed since the last
+	  write of the event, and at a reboot, a bootloader request or
+	  System OFF.
+
+config TESSERA_SECURITY_LOG_QUEUE_PRIORITY
+	int "Priority of the log queue"
+	default 7
+	help
+	  Priority of the work queue of the log. Below the application and
+	  the transports: the writes may wait.
+
+config TESSERA_SECURITY_LOG_QUEUE_STACK_SIZE
+	int "Stack size of the log queue"
+	default 1536
+	help
+	  Stack size of the work queue of the log, in bytes.
+
+config TESSERA_SECURITY_LOG_JOB_TIME_LIMIT_MS
+	int "Job time limit of the log queue"
+	default 500
+	range 10 60000
+	help
+	  Default longest time a work item of the log queue may run before
+	  the supervisor resets the device, in milliseconds: the init
+	  function and the zbus listener.
+
+config TESSERA_SECURITY_LOG_STORAGE_TIME_LIMIT_MS
+	int "Job time limit of a write or a read of the storage"
+	default 3000
+	range 100 60000
+	help
+	  Longest time a work item or a request of the log that writes or
+	  reads the storage may run, in milliseconds. A write may run the
+	  garbage collector of NVS, or wait for an erase of the settings
+	  storage.
+
+module = TESSERA_SECURITY_LOG
+module-str = Security event log
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_SECURITY_LOG
