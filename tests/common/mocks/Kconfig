@@ -40,3 +40,13 @@ config TESSERA_FAKE_ST25DV
 	depends on DT_HAS_TESSERA_FAKE_ST25DV_ENABLED
 	help
 	  FFF-based ST25DV driver (compatible "tessera,fake-st25dv").
+
+config TESSERA_TEST_SECURITY_LOG_REPORTS
+	bool "Spy of the security event log"
+	default y
+	depends on TESSERA_TEST_COMMON
+	depends on TESSERA_SECURITY_LOG
+	help
+	  Keeps the events that the services record with
+	  security_log_record(), from the report channel of the log, for
+	  the suites of the services.

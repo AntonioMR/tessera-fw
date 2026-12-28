@@ -11,10 +11,10 @@
  *
  * See <tessera/security_log.h>.
  *
- * Everything that changes the log runs on the module queue: the reports of security_log_record(),
- * which reach it on a private channel, the writes, the requests of the API and the reaction to
- * the states of the application and of the settings service. The state of the log is in retained
- * RAM (security_log_internal.h), valid across resets and System OFF.
+ * Everything that changes the log runs on the module queue: the reports of security_log_record()
+ * (security_log_channels.c), which reach it on a private channel, the writes, the requests of the
+ * API and the reaction to the states of the application and of the settings service. The state of
+ * the log is in retained RAM (security_log_internal.h), valid across resets and System OFF.
  *
  * The log takes the confirmation of the image from the states that the application publishes,
  * never from the initial value of its channel: until the application has published Init, an
@@ -61,20 +61,6 @@ LOG_MODULE_REGISTER(security_log, CONFIG_TESSERA_SECURITY_LOG_LOG_LEVEL);
 #define SECURITY_LOG_MODULE_STORAGE_TIME_LIMIT                                                     \
 	K_MSEC(CONFIG_TESSERA_SECURITY_LOG_STORAGE_TIME_LIMIT_MS)
 
-/** Report of an event. Message of security_log_report_channel. */
-struct security_log_report_message {
-	/** First value. */
-	uint32_t value;
-	/** Second value. */
-	uint32_t value2;
-	/** Uptime of the event, in seconds. */
-	uint32_t uptime;
-	/** Type: an enum security_log_event_type. */
-	uint8_t type;
-	/** Detail. */
-	uint8_t detail;
-};
-
 /** Operation of a request. */
 enum security_log_module_operation {
 	/** Read a page: security_log_read(). */
@@ -115,20 +101,8 @@ MODULE_RUNTIME_DEFINE(security_log, SECURITY_LOG_MODULE_ORDER,
 		      CONFIG_TESSERA_SECURITY_LOG_QUEUE_STACK_SIZE, false, security_log_module_init,
 		      CONFIG_TESSERA_SECURITY_LOG_JOB_TIME_LIMIT_MS);
 
-BUILD_ASSERT(sizeof(struct security_log_report_message) <=
-		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,
-	     "security_log_report_message larger than a zbus message buffer");
-
 BUILD_ASSERT(CONFIG_TESSERA_SECURITY_LOG_BUCKET_CAPACITY <= UINT16_MAX,
 	     "the bucket capacity does not fit in the retained state");
-
-/**
- * Reports of security_log_record(): published by the API of the log, observed by the module
- * listener only, so not declared in a header. Nothing reads the initial value.
- */
-/* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
-ZBUS_CHAN_DEFINE(security_log_report_channel, struct security_log_report_message, NULL, NULL,
-		 ZBUS_OBSERVERS_EMPTY, ZBUS_MSG_INIT(.value = 0U));
 
 /** Retained RAM region of the board, which keeps the state across resets and System OFF. */
 #define SECURITY_LOG_MODULE_RETAINED_RAM DT_NODELABEL(retained_ram)
@@ -141,9 +115,6 @@ static struct security_log_retained security_log_module_retained
 /** State of the log. Without a retained RAM region (native_sim) it lasts one run. */
 static struct security_log_retained security_log_module_retained;
 #endif
-
-/** Reports that security_log_record() could not hand to the log. */
-static atomic_t security_log_module_lost;
 
 /** The request slot of the module, with the data of its request. */
 static struct security_log_module_request security_log_module_request;
@@ -470,7 +441,7 @@ static void security_log_module_write(bool all)
 {
 	struct security_log_retained *retained = &security_log_module_retained;
 	const uint32_t now = k_uptime_get_32();
-	const atomic_val_t lost = atomic_clear(&security_log_module_lost);
+	const atomic_val_t lost = atomic_clear(&security_log_lost_reports);
 	bool healthy = true;
 	int index;
 
@@ -867,35 +838,6 @@ static bool security_log_module_run(k_timepoint_t end)
 {
 	return module_runtime_request_run(&security_log_module_request.request, end,
 					  SECURITY_LOG_MODULE_STORAGE_TIME_LIMIT) == 0;
-}
-
-/**
- * @brief Record an event.
- *
- * Hands the event to the queue of the log, with the uptime of the call, without waiting for its
- * write. Callable from any thread. An event that cannot reach the log is counted, and the count
- * is recorded later.
- *
- * @param type Type: an enum security_log_event_type.
- * @param detail Detail, by type.
- * @param value First value, by type.
- * @param value2 Second value, by type.
- */
-void security_log_record(enum security_log_event_type type, uint8_t detail, uint32_t value,
-			 uint32_t value2)
-{
-	const struct security_log_report_message report = {
-		.value = value,
-		.value2 = value2,
-		.uptime = k_uptime_get_32() / MSEC_PER_SEC,
-		.type = (uint8_t)type,
-		.detail = detail,
-	};
-
-	if (zbus_chan_pub(&security_log_report_channel, &report,
-			  SECURITY_LOG_MODULE_CHANNEL_TIMEOUT) != 0) {
-		(void)atomic_inc(&security_log_module_lost);
-	}
 }
 
 /**

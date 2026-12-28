@@ -18,11 +18,38 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zephyr/sys/atomic.h>
+#include <zephyr/zbus/zbus.h>
+
 #include <tessera/security_log.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** Report of an event by security_log_record(). Message of security_log_report_channel. */
+struct security_log_report_message {
+	/** First value. */
+	uint32_t value;
+	/** Second value. */
+	uint32_t value2;
+	/** Uptime of the event, in seconds. */
+	uint32_t uptime;
+	/** Type: an enum security_log_event_type. */
+	uint8_t type;
+	/** Detail. */
+	uint8_t detail;
+};
+
+/**
+ * Reports of security_log_record(): published by the library of the log, observed by its module
+ * only, so not declared in the public header. Without the module the reports reach no one.
+ * Nothing reads the initial value.
+ */
+ZBUS_CHAN_DECLARE(security_log_report_channel);
+
+/** Reports that security_log_record() could not publish: counted until the module records them. */
+extern atomic_t security_log_lost_reports;
 
 /** Size of an event in the storage: its fields, little-endian, without padding. */
 #define SECURITY_LOG_EVENT_SIZE 28U

@@ -24,6 +24,9 @@
 #ifdef CONFIG_TESSERA_FAKE_ST25DV
 #include <tessera/test/fake_st25dv.h>
 #endif
+#ifdef CONFIG_TESSERA_TEST_SECURITY_LOG_REPORTS
+#include <tessera/test/security_log_reports.h>
+#endif
 
 DEFINE_FFF_GLOBALS;
 
@@ -43,6 +46,9 @@ static void test_common_reset_shared_fakes(const struct ztest_unit_test *test, v
 #endif
 #ifdef CONFIG_TESSERA_FAKE_ST25DV
 	fake_st25dv_reset();
+#endif
+#ifdef CONFIG_TESSERA_TEST_SECURITY_LOG_REPORTS
+	test_security_log_reports_reset();
 #endif
 	FFF_RESET_HISTORY();
 }

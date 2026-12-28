@@ -32,9 +32,6 @@
 /** Sequence number of a foreign event, beyond every event of the suite, in slot 6. */
 #define TEST_FOREIGN_SEQUENCE 1007U
 
-/** Reports of security_log_record(): the private channel of the log, held by a test. */
-ZBUS_CHAN_DECLARE(security_log_report_channel);
-
 /**
  * @brief An event that another firmware could have left in the storage.
  *

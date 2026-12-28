@@ -58,8 +58,8 @@ extern "C" {
  * never reordered or reused, so that a host tool reads the events of every firmware version.
  *
  * The state of the log is published on security_log_state_channel. Without its module
- * (CONFIG_TESSERA_SECURITY_LOG_MODULE) the log records nothing, and only the channel and
- * security_log_record() exist.
+ * (CONFIG_TESSERA_SECURITY_LOG_MODULE) the log records nothing: only the channel and
+ * security_log_record() exist, whose reports reach no one.
  * @{
  */
 
@@ -298,7 +298,7 @@ struct security_log_state_message {
 /** State of the security event log. Published by the log only. */
 ZBUS_CHAN_DECLARE(security_log_state_channel);
 
-#if defined(CONFIG_TESSERA_SECURITY_LOG_MODULE) || defined(__DOXYGEN__)
+#if defined(CONFIG_TESSERA_SECURITY_LOG) || defined(__DOXYGEN__)
 /**
  * @brief Record an event.
  *
@@ -315,7 +315,7 @@ void security_log_record(enum security_log_event_type type, uint8_t detail, uint
 			 uint32_t value2);
 #else
 /**
- * @brief Record an event: nothing, without the module of the security event log.
+ * @brief Record an event: nothing, without the security event log.
  *
  * @param type Unused.
  * @param detail Unused.
