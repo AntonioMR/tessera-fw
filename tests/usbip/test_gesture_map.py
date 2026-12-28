@@ -23,7 +23,8 @@ from buttons import (
     short_then_long_press,
 )
 
-pytestmark = pytest.mark.usb_powered
+# The USB device is attached to Linux first: its session fixture reads the start of the log.
+pytestmark = [pytest.mark.usb_powered, pytest.mark.usefixtures("usb_device")]
 
 # Logged by the Input service once a gesture is recognised.
 GESTURE_RECOGNISED = r"input_service: Gesture: {gesture} on {button}"
