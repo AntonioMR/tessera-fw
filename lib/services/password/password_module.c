@@ -35,6 +35,7 @@
 #include <tessera/crypto_interface.h>
 #include <tessera/module_runtime.h>
 #include <tessera/password.h>
+#include <tessera/security_log.h>
 
 #include "password_module.h"
 #include "password_slot.h"
@@ -523,10 +524,36 @@ static int password_module_clear_all(void)
 }
 
 /**
+ * @brief Record a change of the passwords in the security event log: a password written or
+ * cleared, or every password cleared. Never the password.
+ *
+ * @param request The request that changed them.
+ */
+static void password_module_record_change(const struct password_module_request *request)
+{
+	switch (request->operation) {
+	case PASSWORD_MODULE_OPERATION_WRITE:
+		security_log_record(SECURITY_LOG_EVENT_PASSWORD_CHANGED, request->slot,
+				    SECURITY_LOG_CHANGE_WRITTEN, 0U);
+		break;
+	case PASSWORD_MODULE_OPERATION_CLEAR:
+		security_log_record(SECURITY_LOG_EVENT_PASSWORD_CHANGED, request->slot,
+				    SECURITY_LOG_CHANGE_ERASED, 0U);
+		break;
+	case PASSWORD_MODULE_OPERATION_CLEAR_ALL:
+		security_log_record(SECURITY_LOG_EVENT_PASSWORD_CHANGED,
+				    SECURITY_LOG_DETAIL_ALL_SLOTS, SECURITY_LOG_CHANGE_ERASED, 0U);
+		break;
+	default:
+		break;
+	}
+}
+
+/**
  * @brief Run the request of the slot. Handler of the request slot.
  *
  * Erases the copy of the password and the written bytes when the request ends, also when its
- * caller gave up.
+ * caller gave up. A change of the passwords is recorded in the security event log.
  *
  * @param request Request slot.
  *
@@ -563,6 +590,7 @@ static int password_module_handle_request(struct module_runtime_request *request
 	/* After a change, the state follows what the secure element holds. */
 	if ((result == 0) && (password_request->operation != PASSWORD_MODULE_OPERATION_LIST)) {
 		(void)password_module_refresh(statuses);
+		password_module_record_change(password_request);
 	}
 
 	return result;

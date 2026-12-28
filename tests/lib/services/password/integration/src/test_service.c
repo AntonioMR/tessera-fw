@@ -22,6 +22,8 @@
 
 #include <tessera/drivers/stsafe_a120_emulator.h>
 #include <tessera/password.h>
+#include <tessera/security_log.h>
+#include <tessera/test/security_log_reports.h>
 
 #include "password_slot.h"
 #include "password_test.h"
@@ -42,7 +44,26 @@ ZTEST(password_service, test_a_zone_of_zeros_holds_empty_slots)
 	password_test_assert_state(true, true, 0U);
 }
 
-/** @verifies FR-15 */
+/**
+ * @brief Check the changes of a slot that the password keyboard recorded in the security event
+ * log.
+ *
+ * @param slot Slot, or SECURITY_LOG_DETAIL_ALL_SLOTS.
+ * @param change Change of the last event of the slot, an enum security_log_change.
+ * @param count Events of the slot.
+ */
+static void test_assert_password_events(uint8_t slot, uint32_t change, size_t count)
+{
+	struct test_security_log_report report;
+
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PASSWORD_CHANGED, slot),
+		      count);
+	zassert_true(test_security_log_reports_last_of(SECURITY_LOG_EVENT_PASSWORD_CHANGED, slot,
+						       &report));
+	zassert_equal(report.value, change);
+}
+
+/** @verifies FR-15, FW-25 */
 ZTEST(password_service, test_write_stores_the_record_in_the_secure_element)
 {
 	uint8_t record[PASSWORD_SLOT_RECORD_SIZE];
@@ -84,6 +105,10 @@ ZTEST(password_service, test_write_stores_the_record_in_the_secure_element)
 	password_test_assert_zone_zero(PASSWORD_SLOT_PASSWORD_OFFSET(1U) + 5U,
 				       PASSWORD_SLOT_RECORD_SIZE -
 					       PASSWORD_SLOT_RECORD_HEADER_SIZE - 5U);
+
+	/* Security event log: each write of the slot, never the password. */
+	test_assert_password_events(1U, SECURITY_LOG_CHANGE_WRITTEN, 2U);
+	zassert_equal(test_security_log_reports_count(), 2U);
 }
 
 /** @verifies FR-15 */
@@ -123,12 +148,13 @@ ZTEST(password_service, test_write_checks_the_password_before_the_secure_element
 			       NULL, PASSWORD_TEST_TIMEOUT),
 		-EINVAL);
 
-	/* None of them reached the secure element. */
+	/* None of them reached the secure element, or the security event log. */
 	zassert_equal(password_test_commands(), commands);
 	password_test_assert_zone_zero(PASSWORD_SLOT_AREA_OFFSET, PASSWORD_TEST_AREA_USED_SIZE);
+	zassert_equal(test_security_log_reports_count(), 0U);
 }
 
-/** @verifies FR-15 */
+/** @verifies FR-15, FW-25 */
 ZTEST(password_service, test_clear_erases_one_slot)
 {
 	struct password_slot_status statuses[PASSWORD_SLOT_COUNT];
@@ -151,6 +177,10 @@ ZTEST(password_service, test_clear_erases_one_slot)
 	/* An empty slot, and a slot that does not exist. */
 	zassert_ok(password_clear(0U, PASSWORD_TEST_TIMEOUT));
 	zassert_equal(password_clear(PASSWORD_SLOT_COUNT, PASSWORD_TEST_TIMEOUT), -EINVAL);
+
+	/* Security event log: the write and every clear that ran, of an empty slot too. */
+	test_assert_password_events(0U, SECURITY_LOG_CHANGE_ERASED, 3U);
+	zassert_equal(test_security_log_reports_count(), 4U, "two writes, two clears");
 }
 
 /** @verifies FR-15 */
@@ -186,6 +216,11 @@ ZTEST(password_service, test_clear_all_erases_every_slot_and_formats_the_area)
 	for (size_t slot = 0U; slot < PASSWORD_SLOT_COUNT; slot++) {
 		zassert_false(statuses[slot].stored, "slot %zu", slot);
 	}
+
+	/* Security event log: the refused clear is no event, the clear of all is one. */
+	test_assert_password_events(SECURITY_LOG_DETAIL_ALL_SLOTS, SECURITY_LOG_CHANGE_ERASED, 1U);
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PASSWORD_CHANGED, 3U),
+		      1U, "the write only");
 }
 
 ZTEST(password_service, test_a_damaged_record_is_reported_and_cleared)
