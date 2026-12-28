@@ -557,12 +557,20 @@ static void security_log_module_write_delay_ended(struct module_runtime_delayabl
 /**
  * @brief Take a reported event: merge it into the same event of this start-up, or add it.
  *
+ * An uploaded image also becomes the pending version of the firmware record.
+ *
  * @param report Report.
  */
 static void security_log_module_on_report(const struct security_log_report_message *report)
 {
 	struct security_log_retained *retained = &security_log_module_retained;
 	int index = -1;
+
+	if (report->type == (uint8_t)SECURITY_LOG_EVENT_IMAGE_UPLOADED) {
+		security_log_module_firmware.pending = true;
+		security_log_module_firmware.pending_version = report->value;
+		security_log_module_firmware_dirty = true;
+	}
 
 	if (report->type != (uint8_t)SECURITY_LOG_EVENT_EVENTS_SUPPRESSED) {
 		index = security_log_find_merge(retained, report->type, report->detail);

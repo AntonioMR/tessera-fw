@@ -57,7 +57,9 @@ extern "C" {
  * The catalog is fixed: a new event type or detail value is added at the end, and a value is
  * never reordered or reused, so that a host tool reads the events of every firmware version.
  *
- * The state of the log is published on security_log_state_channel.
+ * The state of the log is published on security_log_state_channel. Without its module
+ * (CONFIG_TESSERA_SECURITY_LOG_MODULE) the log records nothing, and only the channel and
+ * security_log_record() exist.
  * @{
  */
 
@@ -128,7 +130,10 @@ enum security_log_event_type {
 	 * runs.
 	 */
 	SECURITY_LOG_EVENT_UPDATE_REFUSED = 11,
-	/** An image was uploaded to the secondary slot: value, its version. */
+	/**
+	 * An image was uploaded to the secondary slot: value, its version. The log also keeps it as
+	 * the pending version of the firmware record, until the application finds its outcome.
+	 */
 	SECURITY_LOG_EVENT_IMAGE_UPLOADED = 12,
 	/** End of a request of the upload window: detail, an enum security_log_outcome. */
 	SECURITY_LOG_EVENT_UPLOAD_WINDOW = 13,
@@ -293,7 +298,7 @@ struct security_log_state_message {
 /** State of the security event log. Published by the log only. */
 ZBUS_CHAN_DECLARE(security_log_state_channel);
 
-#if defined(CONFIG_TESSERA_SECURITY_LOG) || defined(__DOXYGEN__)
+#if defined(CONFIG_TESSERA_SECURITY_LOG_MODULE) || defined(__DOXYGEN__)
 /**
  * @brief Record an event.
  *
@@ -310,7 +315,7 @@ void security_log_record(enum security_log_event_type type, uint8_t detail, uint
 			 uint32_t value2);
 #else
 /**
- * @brief Record an event: nothing, without the security event log.
+ * @brief Record an event: nothing, without the module of the security event log.
  *
  * @param type Unused.
  * @param detail Unused.

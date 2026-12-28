@@ -399,4 +399,20 @@ ZTEST(security_log, test_foreign_entries_of_the_tree_are_ignored)
 	zassert_equal(page.count, 0U, "the event of another slot is not read");
 }
 
+/** @verifies FW-25 */
+ZTEST(security_log, test_uploaded_image_becomes_the_pending_version)
+{
+	const uint32_t version = SECURITY_LOG_VERSION(5, 1, 2);
+	struct security_log_firmware firmware;
+
+	security_log_test_record(SECURITY_LOG_EVENT_IMAGE_UPLOADED, 0U, version, 0U);
+
+	zassert_ok(security_log_firmware_get(&firmware, SECURITY_LOG_TEST_TIMEOUT));
+	zassert_true(firmware.pending);
+	zassert_equal(firmware.pending_version, version);
+	zassert_ok(security_log_storage_read_firmware(&firmware));
+	zassert_true(firmware.pending);
+	zassert_equal(firmware.pending_version, version);
+}
+
 #endif /* CONFIG_SECURITY_LOG_TEST_CONFIRMED */

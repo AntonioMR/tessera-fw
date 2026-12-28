@@ -6,17 +6,28 @@
 
 config TESSERA_SECURITY_LOG
 	bool "Security event log"
-	depends on TESSERA_SETTINGS_SERVICE_MODULE
 	select ZBUS
+	help
+	  Persistent record of the security events of the device. Defines
+	  the state channel and the interface of the log; the module
+	  (TESSERA_SECURITY_LOG_MODULE) keeps the events in the settings
+	  storage. Without the module, security_log_record() does nothing.
+
+if TESSERA_SECURITY_LOG
+
+config TESSERA_SECURITY_LOG_MODULE
+	bool "Security event log module"
+	default y
+	depends on TESSERA_SETTINGS_SERVICE_MODULE
 	select TESSERA_MODULE_RUNTIME
 	select CRC
 	help
-	  Persistent record of the security events of the device: a ring
-	  of 64 events in the settings storage, with a sequence number,
-	  the number of the start-up and the uptime of each event. The
-	  settings service mounts the storage.
+	  Work queue of the security event log: a ring of 64 events in the
+	  settings storage, with a sequence number, the number of the
+	  start-up and the uptime of each event. The settings service
+	  mounts the storage.
 
-if TESSERA_SECURITY_LOG
+if TESSERA_SECURITY_LOG_MODULE
 
 config TESSERA_SECURITY_LOG_BUCKET_CAPACITY
 	int "Writes of the bucket"
@@ -82,5 +93,7 @@ config TESSERA_SECURITY_LOG_STORAGE_TIME_LIMIT_MS
 module = TESSERA_SECURITY_LOG
 module-str = Security event log
 source "subsys/logging/Kconfig.template.log_config"
+
+endif # TESSERA_SECURITY_LOG_MODULE
 
 endif # TESSERA_SECURITY_LOG
