@@ -23,6 +23,8 @@
 
 #include <tessera/application.h>
 #include <tessera/crypto_interface.h>
+#include <tessera/security_log.h>
+#include <tessera/test/security_log_reports.h>
 #include <tessera/token.h>
 
 #include "token_apdu.h"
@@ -182,9 +184,23 @@ static void test_activate_and_set_up_again(void)
 		      TOKEN_APDU_STATUS_DATA_NOT_FOUND);
 }
 
+/**
+ * @brief Check the last step of a factory reset of the token in the security event log.
+ *
+ * @param step Expected step, an enum security_log_factory_reset.
+ */
+static void test_assert_last_factory_reset(uint32_t step)
+{
+	struct test_security_log_report report;
+
+	zassert_true(test_security_log_reports_last_of(SECURITY_LOG_EVENT_FACTORY_RESET,
+						       SECURITY_LOG_FUNCTION_TOKEN, &report));
+	zassert_equal(report.value, step);
+}
+
 ZTEST_SUITE(token_lifecycle, NULL, lifecycle_setup, lifecycle_before, lifecycle_after, NULL);
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-25 */
 ZTEST(token_lifecycle, test_factory_reset_waits_for_the_button)
 {
 	struct token_event_message event;
@@ -206,8 +222,13 @@ ZTEST(token_lifecycle, test_factory_reset_waits_for_the_button)
 	zassert_equal(test_transmit(test_get_data, sizeof(test_get_data)),
 		      TOKEN_APDU_STATUS_CONDITIONS_NOT_SATISFIED);
 	zassert_false(token_integration_read_setup().factory);
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_FACTORY_RESET,
+							 SECURITY_LOG_FUNCTION_TOKEN),
+		      1U);
+	test_assert_last_factory_reset(SECURITY_LOG_FACTORY_RESET_ERASED);
 
 	test_activate_and_set_up_again();
+	test_assert_last_factory_reset(SECURITY_LOG_FACTORY_RESET_ACTIVATED);
 }
 
 /** @verifies REG-08 */
@@ -223,6 +244,9 @@ ZTEST(token_lifecycle, test_factory_reset_without_confirmation_keeps_the_card)
 		      TOKEN_APDU_STATUS_SUCCESS);
 	zassert_equal(test_transmit(test_get_data, sizeof(test_get_data)),
 		      TOKEN_APDU_STATUS_SUCCESS);
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_FACTORY_RESET,
+							 SECURITY_LOG_FUNCTION_TOKEN),
+		      0U, "nothing erased");
 
 	/* The outcome of another request does not end the wait. */
 	test_submit_terminate();
@@ -234,7 +258,7 @@ ZTEST(token_lifecycle, test_factory_reset_without_confirmation_keeps_the_card)
 	zassert_equal(test_take_status_word(), TOKEN_APDU_STATUS_SUCCESS);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-25 */
 ZTEST(token_lifecycle, test_erase_cut_by_a_power_loss_finishes_at_the_next_start)
 {
 	static const uint8_t terminating = TOKEN_AREA_LIFE_CYCLE_TERMINATING;
@@ -255,6 +279,7 @@ ZTEST(token_lifecycle, test_erase_cut_by_a_power_loss_finishes_at_the_next_start
 	zassert_equal(test_transmit(test_select, sizeof(test_select)),
 		      TOKEN_APDU_STATUS_TERMINATED);
 	test_signature_slot_is_empty();
+	test_assert_last_factory_reset(SECURITY_LOG_FACTORY_RESET_COMPLETED_AFTER_POWER_LOSS);
 
 	test_activate_and_set_up_again();
 }

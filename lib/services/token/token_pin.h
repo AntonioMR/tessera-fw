@@ -28,6 +28,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <tessera/security_log.h>
 #include <tessera/token.h>
 
 /** Symmetric key slot of the PIN key in the secure element: HMAC-SHA-256, a key of 256 bits. */
@@ -44,7 +45,19 @@ enum token_pin_outcome {
 };
 
 /**
+ * @brief PIN of the security event log for a PIN of the token.
+ *
+ * @param pin PIN of the token.
+ *
+ * @return An enum security_log_pin.
+ */
+enum security_log_pin token_pin_log_pin(enum token_pin pin);
+
+/**
  * @brief Present a PIN.
+ *
+ * A wrong PIN is recorded in the security event log with the retries left, or as blocked when it
+ * takes the last retry. A presentation of a blocked PIN is not recorded.
  *
  * @param pin PIN.
  * @param value PIN presented. May be NULL if length is 0.

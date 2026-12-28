@@ -17,6 +17,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <tessera/security_log.h>
+
 #include "token_area.h"
 #include "token_key.h"
 #include "token_lifecycle.h"
@@ -54,9 +56,36 @@ static int token_lifecycle_erase(void)
 }
 
 /**
+ * @brief Erase a terminating card, and record the end of the erase in the security event log.
+ *
+ * @param step SECURITY_LOG_FACTORY_RESET_ERASED for the erase of a factory reset, or
+ *             SECURITY_LOG_FACTORY_RESET_COMPLETED_AFTER_POWER_LOSS for an erase that a power loss
+ *             cut.
+ *
+ * @return 0, also for a card that is not terminating, or an error of the top of this file.
+ */
+static int token_lifecycle_finish(enum security_log_factory_reset step)
+{
+	int result;
+
+	if (!token_area_is_terminating(token_store_area())) {
+		return 0;
+	}
+
+	result = token_lifecycle_erase();
+	if (result == 0) {
+		security_log_record(SECURITY_LOG_EVENT_FACTORY_RESET, SECURITY_LOG_FUNCTION_TOKEN,
+				    step, 0U);
+	}
+
+	return result;
+}
+
+/**
  * @brief Terminate the card and erase the token.
  *
- * A terminated card only finishes its erase if a power loss cut it.
+ * A terminated card only finishes its erase if a power loss cut it. The end of the erase is
+ * recorded in the security event log.
  *
  * @return 0 once the card is terminated and erased, -EPERM in the factory state, or an error of
  *         the top of this file: the card then stays terminating, and the next call, resume or
@@ -83,11 +112,13 @@ int token_lifecycle_terminate(void)
 		}
 	}
 
-	return token_lifecycle_resume();
+	return token_lifecycle_finish(SECURITY_LOG_FACTORY_RESET_ERASED);
 }
 
 /**
  * @brief Finish the erase of a terminating card: a power loss cut it.
+ *
+ * The end of a finished erase is recorded in the security event log.
  *
  * @return 0, also when there is nothing to finish or the unit is not paired, or an error of the
  *         top of this file.
@@ -103,11 +134,13 @@ int token_lifecycle_resume(void)
 		return result;
 	}
 
-	return token_area_is_terminating(token_store_area()) ? token_lifecycle_erase() : 0;
+	return token_lifecycle_finish(SECURITY_LOG_FACTORY_RESET_COMPLETED_AFTER_POWER_LOSS);
 }
 
 /**
  * @brief Bring a terminated card back to its factory state, after its erase is finished.
+ *
+ * The return of a terminated card to its factory state is recorded in the security event log.
  *
  * @return 0, also without effect for a card that is not terminated, or an error of the top of
  *         this file.
@@ -129,5 +162,12 @@ int token_lifecycle_activate(void)
 		return result;
 	}
 
-	return token_store_update(TOKEN_AREA_HEADER_OFFSET, factory_header, sizeof(factory_header));
+	result = token_store_update(TOKEN_AREA_HEADER_OFFSET, factory_header,
+				    sizeof(factory_header));
+	if (result == 0) {
+		security_log_record(SECURITY_LOG_EVENT_FACTORY_RESET, SECURITY_LOG_FUNCTION_TOKEN,
+				    SECURITY_LOG_FACTORY_RESET_ACTIVATED, 0U);
+	}
+
+	return result;
 }

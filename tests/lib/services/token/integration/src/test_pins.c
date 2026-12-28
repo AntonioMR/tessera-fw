@@ -18,6 +18,8 @@
 
 #include <tessera/application.h>
 #include <tessera/drivers/stsafe_a120_emulator.h>
+#include <tessera/security_log.h>
+#include <tessera/test/security_log_reports.h>
 #include <tessera/token.h>
 
 #include "token_apdu.h"
@@ -87,9 +89,44 @@ static void test_restart(void)
 	token_integration_open_session();
 }
 
+/**
+ * @brief Check the wrong and blocked PINs that the token recorded in the security event log.
+ *
+ * @param pin PIN, an enum security_log_pin.
+ * @param wrong Wrong PINs recorded.
+ * @param last_retries Retries left of the last wrong PIN recorded.
+ * @param blocked Blocked PINs recorded.
+ */
+static void test_assert_pin_events(uint8_t pin, size_t wrong, uint32_t last_retries, size_t blocked)
+{
+	struct test_security_log_report report;
+
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PIN_WRONG, pin), wrong);
+	zassert_true(test_security_log_reports_last_of(SECURITY_LOG_EVENT_PIN_WRONG, pin, &report));
+	zassert_equal(report.value, last_retries);
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PIN_BLOCKED, pin),
+		      blocked);
+}
+
+/**
+ * @brief Check the last change of a PIN that the token recorded in the security event log.
+ *
+ * @param pin PIN, an enum security_log_pin.
+ * @param change Expected change, an enum security_log_pin_change.
+ */
+static void test_assert_pin_changed(uint8_t pin, uint32_t change)
+{
+	struct test_security_log_report report;
+
+	zassert_true(
+		test_security_log_reports_last_of(SECURITY_LOG_EVENT_PIN_CHANGED, pin, &report),
+		"no change of PIN %u recorded", pin);
+	zassert_equal(report.value, change);
+}
+
 ZTEST_SUITE(token_pins, NULL, pins_setup, pins_before, pins_after, NULL);
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-25 */
 ZTEST(token_pins, test_wrong_pins_are_kept_across_a_restart)
 {
 	zassert_equal(token_integration_verify(TOKEN_OPENPGP_REFERENCE_USER_PIN, TEST_WRONG_PIN),
@@ -109,6 +146,11 @@ ZTEST(token_pins, test_wrong_pins_are_kept_across_a_restart)
 
 	zassert_equal(token_integration_verify(TOKEN_OPENPGP_REFERENCE_USER_PIN, TEST_USER_PIN),
 		      TOKEN_APDU_STATUS_AUTHENTICATION_BLOCKED);
+
+	/* Security event log: two wrong PINs with their retries, the third one blocks PW1, and the
+	 * presentation of the blocked PIN is not an event.
+	 */
+	test_assert_pin_events(SECURITY_LOG_PIN_TOKEN_USER, 2U, 1U, 1U);
 }
 
 /** @verifies REG-08 */
@@ -126,7 +168,7 @@ ZTEST(token_pins, test_verified_pins_end_with_the_session)
 		      TOKEN_APDU_STATUS_PIN_NOT_VERIFIED | 3U);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-25 */
 ZTEST(token_pins, test_admin_pin_unblocks_the_user_pin)
 {
 	/* RESET RETRY COUNTER after PW3 with a new PW1. */
@@ -161,9 +203,11 @@ ZTEST(token_pins, test_admin_pin_unblocks_the_user_pin)
 
 	zassert_equal(token_integration_verify(TOKEN_OPENPGP_REFERENCE_USER_PIN, TEST_NEW_USER_PIN),
 		      TOKEN_APDU_STATUS_SUCCESS);
+	test_assert_pin_changed(SECURITY_LOG_PIN_TOKEN_USER,
+				SECURITY_LOG_PIN_CHANGE_RESET_WITH_ADMIN_PIN);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-25 */
 ZTEST(token_pins, test_changed_pin_is_stored)
 {
 	/* CHANGE REFERENCE DATA of PW1: the current PIN, then the new one. */
@@ -194,6 +238,34 @@ ZTEST(token_pins, test_changed_pin_is_stored)
 		      TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED);
 	zassert_equal(token_integration_verify(TOKEN_OPENPGP_REFERENCE_USER_PIN, TEST_NEW_USER_PIN),
 		      TOKEN_APDU_STATUS_SUCCESS);
+	test_assert_pin_changed(SECURITY_LOG_PIN_TOKEN_USER, SECURITY_LOG_PIN_CHANGE_CHANGED);
+}
+
+/** @verifies FW-25 */
+ZTEST(token_pins, test_resetting_code_set_and_cleared_by_the_admin_is_recorded)
+{
+	/* PUT DATA of the resetting code: 8 characters, then none. */
+	static const uint8_t set_code[] = {0x00, TOKEN_OPENPGP_INSTRUCTION_PUT_DATA,
+					   0x00, (uint8_t)TOKEN_OPENPGP_TAG_RESETTING_CODE,
+					   0x08, '8',
+					   '7',  '6',
+					   '5',  '4',
+					   '3',  '2',
+					   '1'};
+	static const uint8_t clear_code[] = {0x00, TOKEN_OPENPGP_INSTRUCTION_PUT_DATA, 0x00,
+					     (uint8_t)TOKEN_OPENPGP_TAG_RESETTING_CODE};
+
+	zassert_equal(token_integration_verify(TOKEN_OPENPGP_REFERENCE_ADMIN_PIN, TEST_ADMIN_PIN),
+		      TOKEN_APDU_STATUS_SUCCESS);
+
+	zassert_equal(token_integration_status_word(set_code, sizeof(set_code)),
+		      TOKEN_APDU_STATUS_SUCCESS);
+	test_assert_pin_changed(SECURITY_LOG_PIN_TOKEN_RESETTING_CODE, SECURITY_LOG_PIN_CHANGE_SET);
+
+	zassert_equal(token_integration_status_word(clear_code, sizeof(clear_code)),
+		      TOKEN_APDU_STATUS_SUCCESS);
+	test_assert_pin_changed(SECURITY_LOG_PIN_TOKEN_RESETTING_CODE,
+				SECURITY_LOG_PIN_CHANGE_CLEARED);
 }
 
 /** @verifies REG-08 */

@@ -23,6 +23,7 @@
 #include <psa/crypto.h>
 
 #include <tessera/crypto_interface.h>
+#include <tessera/security_log.h>
 #include <tessera/token.h>
 
 #include "token_area.h"
@@ -144,7 +145,49 @@ static int token_pin_write_record(uint8_t *record, const uint8_t *value, size_t 
 }
 
 /**
+ * @brief PIN of the security event log for a PIN of the token.
+ *
+ * @param pin PIN of the token.
+ *
+ * @return An enum security_log_pin.
+ */
+enum security_log_pin token_pin_log_pin(enum token_pin pin)
+{
+	switch (pin) {
+	case TOKEN_PIN_RESETTING_CODE:
+		return SECURITY_LOG_PIN_TOKEN_RESETTING_CODE;
+	case TOKEN_PIN_ADMIN:
+		return SECURITY_LOG_PIN_TOKEN_ADMIN;
+	default:
+		return SECURITY_LOG_PIN_TOKEN_USER;
+	}
+}
+
+/**
+ * @brief Record a wrong PIN in the security event log: with the retries left, or as blocked when
+ * it took the last retry.
+ *
+ * @param pin PIN.
+ * @param failures Wrong presentations, this one included.
+ */
+static void token_pin_record_wrong(enum token_pin pin, uint8_t failures)
+{
+	const uint8_t detail = (uint8_t)token_pin_log_pin(pin);
+
+	if (failures < TOKEN_AREA_PIN_RETRIES) {
+		security_log_record(SECURITY_LOG_EVENT_PIN_WRONG, detail,
+				    TOKEN_AREA_PIN_RETRIES - failures, 0U);
+	} else {
+		security_log_record(SECURITY_LOG_EVENT_PIN_BLOCKED, detail,
+				    SECURITY_LOG_PIN_BLOCK_UNTIL_RESET, 0U);
+	}
+}
+
+/**
  * @brief Present a PIN.
+ *
+ * A wrong PIN is recorded in the security event log with the retries left, or as blocked when it
+ * takes the last retry. A presentation of a blocked PIN is not recorded.
  *
  * @param pin PIN.
  * @param value PIN presented. May be NULL if length is 0.
@@ -201,6 +244,7 @@ int token_pin_present(enum token_pin pin, const uint8_t *value, size_t length,
 
 	right = (length == stored_length) && token_pin_equal(mac, stored_mac, sizeof(mac));
 	if (!right) {
+		token_pin_record_wrong(pin, failures);
 		*outcome = TOKEN_PIN_OUTCOME_WRONG;
 		return 0;
 	}

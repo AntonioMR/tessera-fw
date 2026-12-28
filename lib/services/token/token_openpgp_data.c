@@ -310,7 +310,7 @@ uint16_t token_openpgp_put_data(struct token_openpgp_session *session,
 			return TOKEN_APDU_STATUS_SECURITY_STATUS_NOT_SATISFIED;
 		}
 		return token_openpgp_set_pin(response, TOKEN_PIN_RESETTING_CODE, command->data,
-					     command->data_length);
+					     command->data_length, SECURITY_LOG_PIN_CHANGE_SET);
 	}
 
 	if (!token_openpgp_data_allowed(session, access)) {

@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <tessera/security_log.h>
 #include <tessera/token.h>
 
 #include "token_apdu.h"
@@ -67,18 +68,22 @@ const uint8_t *token_openpgp_operational_area(struct token_openpgp_response *res
 					      uint16_t *status_word);
 
 /**
- * @brief Set a new value of a PIN after its checks.
+ * @brief Set a new value of a PIN after its checks, and record the change in the security event
+ * log.
  *
  * @param response Response of the command, whose health it notes.
  * @param pin PIN.
  * @param value New value. May be NULL if length is 0.
- * @param length Length of the new value.
+ * @param length Length of the new value: 0 clears the resetting code.
+ * @param change How the PIN changes, for the security event log: an empty value is recorded as
+ *               cleared.
  *
  * @return TOKEN_APDU_STATUS_SUCCESS, wrong length for a value out of the limits of the PIN, or
  *         the status word of the error.
  */
 uint16_t token_openpgp_set_pin(struct token_openpgp_response *response, enum token_pin pin,
-			       const uint8_t *value, size_t length);
+			       const uint8_t *value, size_t length,
+			       enum security_log_pin_change change);
 
 /**
  * @brief GET DATA: read a data object, or the cardholder certificate of the current occurrence.

@@ -31,7 +31,8 @@
 /**
  * @brief Terminate the card and erase the token.
  *
- * A terminated card only finishes its erase if a power loss cut it.
+ * A terminated card only finishes its erase if a power loss cut it. The end of the erase is
+ * recorded in the security event log.
  *
  * @return 0 once the card is terminated and erased, -EPERM in the factory state, or an error of
  *         the top of this file: the card then stays terminating, and the next call, resume or
@@ -42,6 +43,8 @@ int token_lifecycle_terminate(void);
 /**
  * @brief Finish the erase of a terminating card: a power loss cut it.
  *
+ * The end of a finished erase is recorded in the security event log.
+ *
  * @return 0, also when there is nothing to finish or the unit is not paired, or an error of the
  *         top of this file.
  */
@@ -49,6 +52,8 @@ int token_lifecycle_resume(void);
 
 /**
  * @brief Bring a terminated card back to its factory state, after its erase is finished.
+ *
+ * The return of a terminated card to its factory state is recorded in the security event log.
  *
  * @return 0, also without effect for a card that is not terminated, or an error of the top of
  *         this file.

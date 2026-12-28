@@ -56,6 +56,7 @@
 #include <tessera/application.h>
 #include <tessera/drivers/provisioning_data.h>
 #include <tessera/module_runtime.h>
+#include <tessera/security_log.h>
 #include <tessera/token.h>
 
 #include "token_apdu.h"
@@ -638,7 +639,38 @@ static void token_module_on_release(struct module_runtime_work *work)
 }
 
 /**
- * @brief End the setup that waits for the user: erase its PINs and withdraw its request.
+ * @brief Record the end of a setup in the security event log: done, rejected, timed out or
+ * failed. A cancelled or busy setup is not recorded.
+ *
+ * @param status Status of the setup.
+ */
+static void token_module_record_setup(enum token_setup_status status)
+{
+	enum security_log_outcome outcome;
+
+	switch (status) {
+	case TOKEN_SETUP_STATUS_DONE:
+		outcome = SECURITY_LOG_OUTCOME_SUCCEEDED;
+		break;
+	case TOKEN_SETUP_STATUS_REJECTED:
+		outcome = SECURITY_LOG_OUTCOME_REJECTED;
+		break;
+	case TOKEN_SETUP_STATUS_TIMED_OUT:
+		outcome = SECURITY_LOG_OUTCOME_TIMED_OUT;
+		break;
+	case TOKEN_SETUP_STATUS_FAILED:
+		outcome = SECURITY_LOG_OUTCOME_FAILED;
+		break;
+	default:
+		return;
+	}
+
+	security_log_record(SECURITY_LOG_EVENT_PIN_SETUP, (uint8_t)outcome, 0U, 0U);
+}
+
+/**
+ * @brief End the setup that waits for the user: erase its PINs, withdraw its request, and record
+ * its end in the security event log.
  *
  * @param status Status of the setup.
  */
@@ -649,6 +681,7 @@ static void token_module_end_setup(enum token_setup_status status)
 	token_module_setup.pending = false;
 	token_module_setup.status = status;
 	token_module_announce(APPLICATION_CONFIRMATION_REQUEST_NONE);
+	token_module_record_setup(status);
 }
 
 /**

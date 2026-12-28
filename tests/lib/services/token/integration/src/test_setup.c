@@ -18,6 +18,8 @@
 #include <zephyr/ztest.h>
 
 #include <tessera/application.h>
+#include <tessera/security_log.h>
+#include <tessera/test/security_log_reports.h>
 #include <tessera/token.h>
 
 #include "token_apdu.h"
@@ -70,7 +72,7 @@ static void setup_after(void *fixture)
 
 ZTEST_SUITE(token_setup, NULL, setup_setup, setup_before, setup_after, NULL);
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-25 */
 ZTEST(token_setup, test_setup_waits_for_the_user_then_stores_the_pins)
 {
 	struct token_setup_state state;
@@ -103,9 +105,15 @@ ZTEST(token_setup, test_setup_waits_for_the_user_then_stores_the_pins)
 	/* Once only. */
 	zassert_equal(token_integration_request_setup(TEST_USER_PIN, TEST_ADMIN_PIN, NULL, NULL),
 		      -EALREADY);
+
+	/* Security event log: one setup done, never a PIN. */
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PIN_SETUP,
+							 SECURITY_LOG_OUTCOME_SUCCEEDED),
+		      1U);
+	zassert_equal(test_security_log_reports_count(), 1U);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-25 */
 ZTEST(token_setup, test_setup_without_confirmation_leaves_the_factory_state)
 {
 	static const struct {
@@ -133,6 +141,15 @@ ZTEST(token_setup, test_setup_without_confirmation_leaves_the_factory_state)
 		zassert_equal(state.status, outcomes[index].status, "outcome %u",
 			      (unsigned int)index);
 	}
+
+	/* Security event log: the rejected and timed out setups, not the cancelled or busy ones. */
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PIN_SETUP,
+							 SECURITY_LOG_OUTCOME_REJECTED),
+		      1U);
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_PIN_SETUP,
+							 SECURITY_LOG_OUTCOME_TIMED_OUT),
+		      1U);
+	zassert_equal(test_security_log_reports_count(), 2U);
 
 	/* The next request is confirmed. */
 	token_integration_set_up(TEST_USER_PIN, TEST_ADMIN_PIN, NULL);

@@ -20,6 +20,7 @@
 
 #include <zephyr/sys/util.h>
 
+#include <tessera/security_log.h>
 #include <tessera/token.h>
 
 #include "token_apdu.h"
@@ -298,18 +299,22 @@ static uint16_t token_openpgp_presentation_status_word(struct token_openpgp_resp
 }
 
 /**
- * @brief Set a new value of a PIN after its checks.
+ * @brief Set a new value of a PIN after its checks, and record the change in the security event
+ * log.
  *
  * @param response Response of the command, whose health it notes.
  * @param pin PIN.
  * @param value New value. May be NULL if length is 0.
- * @param length Length of the new value.
+ * @param length Length of the new value: 0 clears the resetting code.
+ * @param change How the PIN changes, for the security event log: an empty value is recorded as
+ *               cleared.
  *
  * @return TOKEN_APDU_STATUS_SUCCESS, wrong length for a value out of the limits of the PIN, or
  *         the status word of the error.
  */
 uint16_t token_openpgp_set_pin(struct token_openpgp_response *response, enum token_pin pin,
-			       const uint8_t *value, size_t length)
+			       const uint8_t *value, size_t length,
+			       enum security_log_pin_change change)
 {
 	int result;
 
@@ -318,8 +323,14 @@ uint16_t token_openpgp_set_pin(struct token_openpgp_response *response, enum tok
 	}
 
 	result = token_openpgp_track(response, token_pin_set(pin, value, length));
+	if (result != 0) {
+		return token_openpgp_error_status_word(result);
+	}
 
-	return (result == 0) ? TOKEN_APDU_STATUS_SUCCESS : token_openpgp_error_status_word(result);
+	security_log_record(SECURITY_LOG_EVENT_PIN_CHANGED, (uint8_t)token_pin_log_pin(pin),
+			    (length == 0U) ? SECURITY_LOG_PIN_CHANGE_CLEARED : change, 0U);
+
+	return TOKEN_APDU_STATUS_SUCCESS;
 }
 
 /**
@@ -446,7 +457,7 @@ static uint16_t token_openpgp_change_reference_data(const struct token_apdu_comm
 	return token_openpgp_set_pin(
 		response, pin,
 		(command->data_length > current_length) ? &command->data[current_length] : NULL,
-		command->data_length - current_length);
+		command->data_length - current_length, SECURITY_LOG_PIN_CHANGE_CHANGED);
 }
 
 /**
@@ -500,7 +511,10 @@ static uint16_t token_openpgp_reset_retry_counter(const struct token_openpgp_ses
 	return token_openpgp_set_pin(
 		response, TOKEN_PIN_USER,
 		(command->data_length > code_length) ? &command->data[code_length] : NULL,
-		command->data_length - code_length);
+		command->data_length - code_length,
+		(command->parameter_1 == TOKEN_OPENPGP_RESET_AFTER_ADMIN_PIN)
+			? SECURITY_LOG_PIN_CHANGE_RESET_WITH_ADMIN_PIN
+			: SECURITY_LOG_PIN_CHANGE_RESET_WITH_RESETTING_CODE);
 }
 
 /**
