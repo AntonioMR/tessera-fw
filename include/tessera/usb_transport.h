@@ -95,6 +95,8 @@ enum management_request {
 	MANAGEMENT_REQUEST_REBOOT,
 	/** An image upload is complete: its last chunk is written. Closes the upload window. */
 	MANAGEMENT_REQUEST_UPLOAD_COMPLETED,
+	/** The host closes the access window of the management interface. */
+	MANAGEMENT_REQUEST_ACCESS_WINDOW_CLOSE,
 };
 
 /** Message of management_request_channel. */

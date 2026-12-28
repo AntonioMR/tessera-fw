@@ -30,7 +30,7 @@ ZBUS_CHAN_DEFINE(application_state_channel, struct application_state_message, NU
 			       .error_code = APPLICATION_ERROR_CODE_NONE, .quarantined_modules = 0,
 			       .confirmation_requester = APPLICATION_CONFIRMATION_REQUESTER_NONE,
 			       .confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE,
-			       .upload_window_open = false));
+			       .upload_window_open = false, .management_access_open = false));
 
 BUILD_ASSERT(sizeof(struct application_event_message) <=
 		     CONFIG_ZBUS_MSG_SUBSCRIBER_NET_BUF_STATIC_DATA_SIZE,

@@ -238,6 +238,8 @@ struct application_state_machine_context {
 	enum application_confirmation_request confirmation_request;
 	/** Upload window user mode: the transports accept image uploads. */
 	bool upload_window_open;
+	/** Access window of the management interface: the commands that need an access run. */
+	bool management_access_open;
 	/** Facts of each service. */
 	struct application_service_facts facts[APPLICATION_SERVICE_COUNT];
 	/** Lifecycle state to publish. */
@@ -268,6 +270,9 @@ static struct module_runtime_delayable_work application_quiesce_work;
 static struct module_runtime_delayable_work application_confirmation_work;
 /** Timeout of the upload window. */
 static struct module_runtime_delayable_work application_upload_window_work;
+
+/** Closes the access window of the management interface at its timeout. */
+static struct module_runtime_delayable_work application_access_window_work;
 /** Self-test timeout of an image in test mode, in Init. */
 static struct module_runtime_delayable_work application_self_test_work;
 /** States of the state machine, defined after their functions. */
@@ -439,6 +444,7 @@ static void application_state_machine_publish(void)
 		.confirmation_requester = application_context.confirmation_requester,
 		.confirmation_request = application_context.confirmation_request,
 		.upload_window_open = application_context.upload_window_open,
+		.management_access_open = application_context.management_access_open,
 		.typing = application_context.typing,
 		.image_in_test_mode =
 			(application_context.lifecycle_state == APPLICATION_LIFECYCLE_STATE_INIT) &&
@@ -452,6 +458,7 @@ static void application_state_machine_publish(void)
 		       (message.confirmation_requester != previous->confirmation_requester) ||
 		       (message.confirmation_request != previous->confirmation_request) ||
 		       (message.upload_window_open != previous->upload_window_open) ||
+		       (message.management_access_open != previous->management_access_open) ||
 		       (message.image_in_test_mode != previous->image_in_test_mode);
 
 	if (application_context.published && !state_changed && !fault_changed && !mode_changed) {
@@ -526,6 +533,8 @@ application_state_machine_request_name(enum application_confirmation_request req
 		return "token setup";
 	case APPLICATION_CONFIRMATION_REQUEST_TOKEN_RESET:
 		return "token reset";
+	case APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS:
+		return "management access";
 	default:
 		return "unknown";
 	}
@@ -586,6 +595,36 @@ static void application_state_machine_close_upload_window(const char *reason)
 }
 
 /**
+ * @brief Open the access window of the management interface, or restart its timeout if it is
+ * open. Does not publish the state.
+ */
+static void application_state_machine_open_access_window(void)
+{
+	application_context.management_access_open = true;
+	(void)module_runtime_delayable_work_reschedule(
+		&application_access_window_work,
+		K_SECONDS(CONFIG_TESSERA_APPLICATION_ACCESS_WINDOW_TIMEOUT_S));
+	LOG_INF("Access window open for %d s", CONFIG_TESSERA_APPLICATION_ACCESS_WINDOW_TIMEOUT_S);
+}
+
+/**
+ * @brief Close the access window of the management interface if it is open. Does not publish
+ * the state.
+ *
+ * @param reason Why the window closes, for the log.
+ */
+static void application_state_machine_close_access_window(const char *reason)
+{
+	if (!application_context.management_access_open) {
+		return;
+	}
+
+	application_context.management_access_open = false;
+	(void)module_runtime_delayable_work_cancel(&application_access_window_work);
+	LOG_INF("Access window closed: %s", reason);
+}
+
+/**
  * @brief Clear the pending confirmation and stop its timeout. Does not publish the state.
  */
 static void application_state_machine_clear_confirmation(void)
@@ -597,7 +636,7 @@ static void application_state_machine_clear_confirmation(void)
 
 /**
  * @brief Record the outcome of a request of the management interface in the security event log:
- * the upload window. A cancelled or busy request is not recorded.
+ * the upload window and the access window. A cancelled or busy request is not recorded.
  *
  * @param request Request.
  * @param outcome One of the APPLICATION_EVENT_TYPE_CONFIRMATION_* types.
@@ -605,9 +644,17 @@ static void application_state_machine_clear_confirmation(void)
 static void application_state_machine_record_outcome(enum application_confirmation_request request,
 						     enum application_event_type outcome)
 {
+	enum security_log_event_type type;
 	enum security_log_outcome log_outcome;
 
-	if (request != APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW) {
+	switch (request) {
+	case APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW:
+		type = SECURITY_LOG_EVENT_UPLOAD_WINDOW;
+		break;
+	case APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS:
+		type = SECURITY_LOG_EVENT_ACCESS_WINDOW;
+		break;
+	default:
 		return;
 	}
 
@@ -625,8 +672,7 @@ static void application_state_machine_record_outcome(enum application_confirmati
 		return;
 	}
 
-	application_platform_record_event(SECURITY_LOG_EVENT_UPLOAD_WINDOW, (uint8_t)log_outcome,
-					  0U, 0U);
+	application_platform_record_event(type, (uint8_t)log_outcome, 0U, 0U);
 }
 
 /**
@@ -648,8 +694,9 @@ static void application_state_machine_record_upload(void)
 /**
  * @brief Publish the outcome of a confirmation for its requester and apply it.
  *
- * A confirmed upload window request opens the upload window: the application owns it. The
- * outcome comes before the state, as for the gestures. Does not publish the state.
+ * A confirmed upload window request opens the upload window, and a confirmed access request the
+ * access window of the management interface: the application owns them. The outcome comes before
+ * the state, as for the gestures. Does not publish the state.
  *
  * @param requester Requester of the request.
  * @param request   Request.
@@ -675,9 +722,16 @@ application_state_machine_publish_outcome(enum application_confirmation_requeste
 	application_state_machine_publish_event(&message);
 	application_state_machine_record_outcome(request, outcome);
 
-	if ((outcome == APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED) &&
-	    (request == APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW)) {
+	if (outcome != APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED) {
+		return;
+	}
+
+	if (request == APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW) {
 		application_state_machine_open_upload_window();
+	} else if (request == APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS) {
+		application_state_machine_open_access_window();
+	} else {
+		/* The other requesters apply their confirmation themselves. */
 	}
 }
 
@@ -721,14 +775,15 @@ static void application_state_machine_cancel_deep_sleep(const char *reason)
 }
 
 /**
- * @brief End the pending confirmation, the upload window and the pending deep sleep, at a change
- * of the lifecycle state or of the Run substate. Does not publish the state.
+ * @brief End the pending confirmation, the upload and access windows and the pending deep sleep,
+ * at a change of the lifecycle state or of the Run substate. Does not publish the state.
  */
 static void application_state_machine_end_user_modes(void)
 {
 	application_state_machine_end_confirmation(APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
 						   APPLICATION_GESTURE_ACTION_NONE);
 	application_state_machine_close_upload_window("state changed");
+	application_state_machine_close_access_window("state changed");
 	application_state_machine_cancel_deep_sleep("state changed");
 }
 
@@ -736,7 +791,7 @@ static void application_state_machine_end_user_modes(void)
  * @brief Set the state to publish and publish it.
  *
  * A change of the lifecycle state or of the Run substate (the power source) ends the pending
- * confirmation, closes the upload window and cancels the pending deep sleep first.
+ * confirmation, closes the upload and access windows and cancels the pending deep sleep first.
  *
  * @param lifecycle_state Lifecycle state.
  * @param run_substate    Run substate.
@@ -1507,6 +1562,19 @@ application_state_machine_upload_window_expired(struct module_runtime_delayable_
 }
 
 /**
+ * @brief Access window timer: the access window of the management interface closes.
+ *
+ * @param work Access window work item.
+ */
+static void
+application_state_machine_access_window_expired(struct module_runtime_delayable_work *work)
+{
+	ARG_UNUSED(work);
+	application_state_machine_close_access_window("timeout");
+	application_state_machine_publish();
+}
+
+/**
  * @brief Record the start-up faults: failed and quarantined modules, failed self-test, faults
  * that no module caused.
  *
@@ -1556,6 +1624,7 @@ void application_state_machine_start(const struct application_startup_result *re
 	(void)module_runtime_delayable_work_cancel(&application_quiesce_work);
 	(void)module_runtime_delayable_work_cancel(&application_confirmation_work);
 	(void)module_runtime_delayable_work_cancel(&application_upload_window_work);
+	(void)module_runtime_delayable_work_cancel(&application_access_window_work);
 	(void)module_runtime_delayable_work_cancel(&application_self_test_work);
 	module_runtime_delayable_work_init(&application_inactivity_work,
 					   MODULE_RUNTIME_GET(application),
@@ -1569,6 +1638,9 @@ void application_state_machine_start(const struct application_startup_result *re
 	module_runtime_delayable_work_init(&application_upload_window_work,
 					   MODULE_RUNTIME_GET(application),
 					   application_state_machine_upload_window_expired);
+	module_runtime_delayable_work_init(&application_access_window_work,
+					   MODULE_RUNTIME_GET(application),
+					   application_state_machine_access_window_expired);
 	module_runtime_delayable_work_init(&application_self_test_work,
 					   MODULE_RUNTIME_GET(application),
 					   application_state_machine_self_test_expired);
@@ -2167,6 +2239,10 @@ void application_state_machine_on_management_request(
 	case MANAGEMENT_REQUEST_UPLOAD_COMPLETED:
 		application_state_machine_record_upload();
 		application_state_machine_close_upload_window("upload completed");
+		application_state_machine_publish();
+		break;
+	case MANAGEMENT_REQUEST_ACCESS_WINDOW_CLOSE:
+		application_state_machine_close_access_window("closed by the host");
 		application_state_machine_publish();
 		break;
 	default:

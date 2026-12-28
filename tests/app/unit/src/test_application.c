@@ -75,6 +75,8 @@
 	K_MSEC((CONFIG_TESSERA_APPLICATION_CONFIRMATION_TIMEOUT_S * 1000) + 100)
 #define TEST_AFTER_UPLOAD_WINDOW_TIMEOUT                                                           \
 	K_MSEC((CONFIG_TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S * 1000) + 100)
+#define TEST_AFTER_ACCESS_WINDOW_TIMEOUT                                                           \
+	K_MSEC((CONFIG_TESSERA_APPLICATION_ACCESS_WINDOW_TIMEOUT_S * 1000) + 100)
 
 FAKE_VOID_FUNC(application_platform_take_update_report,
 	       struct application_platform_update_report *);
@@ -2618,4 +2620,114 @@ ZTEST(application, test_update_check_writes_the_record_only_when_it_changes)
 			     SECURITY_LOG_INSTALLATION_NEW_VERSION, SECURITY_LOG_VERSION(1, 6, 0),
 			     SECURITY_LOG_VERSION(1, 5, 0));
 	zassert_equal(application_platform_firmware_record_set_fake.call_count, 1U);
+}
+
+/**
+ * @brief Restart in Run on USB power with the access request of the USB transport pending.
+ */
+static void test_restart_with_access_request(void)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS);
+}
+
+/**
+ * @brief Restart with the access window open: request confirmed by a short press.
+ */
+static void test_restart_with_access_window_open(void)
+{
+	test_restart_with_access_request();
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	zassert_true(test_last_state()->management_access_open);
+	recorded_event_count = 0;
+	RESET_FAKE(application_platform_record_event);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_short_press_confirms_the_access_request_and_opens_the_access_window)
+{
+	test_restart_with_access_request();
+	test_assert_pending_confirmation(APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT,
+					 APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS);
+
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+
+	test_assert_single_event(APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED,
+				 APPLICATION_GESTURE_ACTION_CONFIRM);
+	zassert_equal(recorded_events[0].confirmation_request,
+		      APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS);
+	test_assert_no_pending_confirmation();
+	zassert_true(test_last_state()->management_access_open);
+	zassert_false(test_last_state()->upload_window_open, "only the access window opens");
+	test_assert_recorded(SECURITY_LOG_EVENT_ACCESS_WINDOW, SECURITY_LOG_OUTCOME_SUCCEEDED, 0U,
+			     0U);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_refused_access_requests_are_recorded_and_open_nothing)
+{
+	test_restart_with_access_request();
+	test_publish_gesture(INPUT_SERVICE_GESTURE_MULTIPLE_PRESS);
+	zassert_false(test_last_state()->management_access_open);
+	test_assert_recorded(SECURITY_LOG_EVENT_ACCESS_WINDOW, SECURITY_LOG_OUTCOME_REJECTED, 0U,
+			     0U);
+
+	test_restart_with_access_request();
+	test_sleep(TEST_AFTER_CONFIRMATION_TIMEOUT);
+	zassert_false(test_last_state()->management_access_open);
+	test_assert_recorded(SECURITY_LOG_EVENT_ACCESS_WINDOW, SECURITY_LOG_OUTCOME_TIMED_OUT, 0U,
+			     0U);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_access_window_closes_after_its_timeout)
+{
+	test_restart_with_access_window_open();
+
+	test_sleep(TEST_AFTER_ACCESS_WINDOW_TIMEOUT);
+
+	zassert_false(test_last_state()->management_access_open);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_host_closes_the_access_window)
+{
+	test_restart_with_access_window_open();
+
+	test_publish_management_request(MANAGEMENT_REQUEST_ACCESS_WINDOW_CLOSE);
+	zassert_false(test_last_state()->management_access_open);
+
+	/* A close without an open window changes nothing. */
+	test_publish_management_request(MANAGEMENT_REQUEST_ACCESS_WINDOW_CLOSE);
+	zassert_false(test_last_state()->management_access_open);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_change_of_power_source_or_error_closes_the_access_window)
+{
+	test_restart_with_access_window_open();
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+	zassert_false(test_last_state()->management_access_open);
+
+	test_restart_with_access_window_open();
+	test_publish_crypto_health(false);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_false(test_last_state()->management_access_open);
+}
+
+ZTEST(application, test_confirmed_access_request_restarts_an_open_access_window)
+{
+	test_restart_with_access_window_open();
+	test_sleep(K_MSEC(CONFIG_TESSERA_APPLICATION_ACCESS_WINDOW_TIMEOUT_S * 1000 / 2));
+
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	test_sleep(K_MSEC(CONFIG_TESSERA_APPLICATION_ACCESS_WINDOW_TIMEOUT_S * 1000 * 3 / 4));
+
+	zassert_true(test_last_state()->management_access_open, "the timeout started again");
 }

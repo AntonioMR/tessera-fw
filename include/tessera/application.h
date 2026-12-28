@@ -132,6 +132,12 @@ enum application_confirmation_request {
 	APPLICATION_CONFIRMATION_REQUEST_TOKEN_SETUP,
 	/** Reset the OpenPGP card of the token to its factory state, erasing its keys and data. */
 	APPLICATION_CONFIRMATION_REQUEST_TOKEN_RESET,
+	/**
+	 * Open the access window of the management interface: the commands that need an access
+	 * confirmed by the user run while it is open. The application opens it when the user
+	 * confirms.
+	 */
+	APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS,
 };
 
 /** Message of application_state_channel. */
@@ -161,6 +167,13 @@ struct application_state_message {
 	 * when the lifecycle state or the power source changes.
 	 */
 	bool upload_window_open;
+	/**
+	 * The access window of the management interface is open: the commands that need an access
+	 * confirmed by the user run. Opened by a confirmed access request; closed after its
+	 * timeout, on a request of the host, or when the lifecycle state or the power source
+	 * changes.
+	 */
+	bool management_access_open;
 	/**
 	 * Typing user mode: a password gesture was accepted and its password is being typed.
 	 * Ends with the outcome of the password keyboard service, when the USB device is no

@@ -90,6 +90,17 @@ config TESSERA_APPLICATION_UPLOAD_WINDOW_TIMEOUT_S
 	  Time the image upload window stays open after the user confirms
 	  the request, in seconds, unless an upload completes first.
 
+config TESSERA_APPLICATION_ACCESS_WINDOW_TIMEOUT_S
+	int "Access window of the management interface"
+	default 300
+	range 1 3600
+	help
+	  Time the access window of the management interface stays open
+	  after the user confirms the request, in seconds, unless the host
+	  closes it first. While it is open, the commands that need an
+	  access confirmed by the user run, such as the read of the
+	  security event log.
+
 module = TESSERA_APPLICATION
 module-str = Application
 source "subsys/logging/Kconfig.template.log_config"
