@@ -110,6 +110,7 @@ must be applied to `renode/tessera.repl` and to the pin variables of
 | LED-2 System Status | P0.23 | `sysbus.gpio0.sys_led`, active high; edges recorded by `led_watch` (§3.2) | Firmware |
 | LED-3 USB Session | P0.19 | `sysbus.gpio0.usb_led`, active high; edges recorded by `led_watch` (§3.2) | Firmware |
 | BOOT microswitch | P0.25 | `sysbus.gpio0.boot_button`, low when pressed | `board_input "boot_button"` |
+| USER microswitch | P0.27 | `sysbus.gpio0.user_button`, low when pressed | `board_input "user_button"` |
 | CHG_STAT | P0.4 | `sysbus.gpio0.charger_status`, low when charging; the firmware samples it while VBUS is present | `board_input "charger_status"`, charger keywords |
 | CHG_PG | P0.13 | `sysbus.gpio0.charger_power_good`, low when power is good; the firmware reads it at start-up and samples it while VBUS is present | `board_input "charger_power_good"`, `usb_connect` |
 | HW_VER_0, HW_VER_1, HW_VER_2 | P0.29, P0.28, P0.30 | `sysbus.gpio0.hardware_version_0` … `_2`, low by default (revision 0) | `board_input "hardware_version_<n>"` |
@@ -133,8 +134,8 @@ board_input "<input>" "<asserted|released>"
 connected. Quote both arguments: the monitor reads a bare word that matches a peripheral name
 (`boot_button`) as the peripheral itself.
 
-On the badge these inputs come from outside the SoC, so a reset does not change them: BOOT can be
-held through a reset and the charger keeps its outputs. Renode releases every Button model when
+On the badge these inputs come from outside the SoC, so a reset does not change them: a button can
+be held through a reset and the charger keeps its outputs. Renode releases every Button model when
 the machine resets. `board_input` remembers each level and the `reset` macro applies them again
 before the firmware runs.
 
@@ -142,10 +143,11 @@ Input changes made from the monitor take effect at the next synchronisation poin
 emulation. With the machine paused, run it briefly (`emulation RunFor "0.001"`) before reading
 the GPIO registers.
 
-The system tests press BOOT with the keywords `Press Button`, `Hold Button` and `Release Button`
-(`tests/system/backends/renode/renode.resource`). They pause the machine and run it for the
-times of the presses (`emulation RunFor`), so that a gesture has the same timing in virtual time
-whatever the speed of the host. Before a press they prime the button: see the GPIOTE row of §6.
+The system tests press BOOT and USER with the keywords `Press Button`, `Hold Button` and
+`Release Button` (`tests/system/backends/renode/renode.resource`). They pause the machine and run
+it for the times of the presses (`emulation RunFor`), so that a gesture has the same timing in
+virtual time whatever the speed of the host. Before a press they prime the button: see the GPIOTE
+row of §6.
 
 `Pause The Badge At The Log Line` waits for a log line with `Wait For Line On Uart` and
 `pauseEmulation=True`: the machine stops at that line, before the firmware goes on, and the test
@@ -472,7 +474,7 @@ The registers, the timing, the deviations and the monitor members (`WatchdogRese
 | USBD | Not in the nRF52840 platform. Renode's `NRF_USBD` model has no host attached | `tessera.repl` adds `NRF_USBD` (§5.6). The USB functions are tested on `native_sim`, where the Zephyr USB host stack enumerates the device on the virtual host controller | On Renode the device goes on the bus when VBUS arrives and off when it goes (`tests/system/usb/usb_power.robot`), and is never enumerated. Enumeration by a real host is tested on hardware (`needs-hw`) |
 | I2C | `NRF52840_I2C` models the legacy TWI, without EasyDMA. With the TWIM driver of Zephyr every transfer that carries data never ends and the driver gives up after its 500 ms timeout; an address-only transfer ends without error. No ST25DV or STSAFE-A120 model | TWIM model (§5.7), ST25DV model (§5.8) and STSAFE-A120 model (§5.9) | The application starts without a device fault: the NFC content service finds a factory-new tag and, without an ST25DV password in the provisioning data of the board, leaves it unconfigured; the driver identifies the secure element, and the Password service finds it unpaired (no host keys on the board). The key pairs, signatures, symmetric keys and host session of the secure element are tested on `native_sim` only |
 | NFC_INT edges | The first lost edge of the GPIOTE row below is a falling edge in toggle polarity. NFC_INT idles low and the ST25DV driver arms a rising edge (LoToHi polarity): its first edge is reported. In the source of the model (master branch), a pending IN event is overwritten at every edge of the pin, so an edge that does not match the polarity clears an event that the firmware has not handled yet, which the chip does not do | None needed: the interrupt handler runs within the pulse of the tag, 188 µs (IT_TIME 3) | `nfc_events.robot` checks that each pulse reaches the firmware: three passes of a reader give three one-shots of LED-2 |
-| GPIOTE event channel, toggle polarity | The model takes the previous level of the pin as low when the channel is configured. The first falling edge after that is not reported: for BOOT, active low and high when released, the first press after every start of the firmware is lost. Later edges are reported | The test keywords prime the button before each press (`Prime Button`): a pulse of 1 ms ends with a rising edge, which the model reports, and the gpio-keys debounce then reads the button released, as before, so the pulse gives no input event | None with the keywords. A test that drives `boot_button` with `board_input` must prime it the same way. A press held at power-up is not affected: its first edge is the release, which is reported |
+| GPIOTE event channel, toggle polarity | The model takes the previous level of the pin as low when the channel is configured. The first falling edge after that is not reported: for BOOT and USER, active low and high when released, the first press after every start of the firmware is lost. Later edges are reported | The test keywords prime the button before each press (`Prime Button`): a pulse of 1 ms ends with a rising edge, which the model reports, and the gpio-keys debounce then reads the button released, as before, so the pulse gives no input event | None with the keywords. A test that drives `boot_button` or `user_button` with `board_input` must prime it the same way. A press held at power-up is not affected: its first edge is the release, which is reported |
 | GPIO sense, PORT event | The `SENSE` field of `PIN_CNF` is stored and read back, but no DETECT signal or PORT event is raised: a pin configured for edge detection through the sense mechanism (`sense-edge-mask` of the GPIO node) gives no event | None: the board uses a GPIOTE event channel for BOOT. The charger outputs are sampled, not interrupt driven | The arming of the System OFF wake-up lines is checked through `PIN_CNF.SENSE`. If the board moves BOOT to the sense mechanism, for example to lower the idle current, the buttons stop working on Renode until a model is added |
 | Hardware watchdog | Renode's `NRF52840_Watchdog` stops at every reset of the machine, a soft reset included, and is not reported in `RESETREAS` | WDT model (§5.11) | A watchdog reset is tested on Renode. Its timing on the chip (the low-frequency clock) and the content of the RAM after it are tested on hardware (`needs-hw`) |
 | FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | Flash geometry and part information set (§5.5) | Code that reads other FICR values (device ID, variant) sees zeros |

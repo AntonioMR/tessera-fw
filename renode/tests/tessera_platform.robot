@@ -132,6 +132,7 @@ ${STSAFE_RESET_PIN}         8
 ${SYS_LED_PIN}              23
 ${USB_LED_PIN}              19
 ${BOOT_BUTTON_PIN}          25
+${USER_BUTTON_PIN}          27
 ${CHARGER_STATUS_PIN}       4
 ${CHARGER_POWER_GOOD_PIN}   13
 ${RESET_PIN}                18
@@ -161,6 +162,7 @@ Inputs Read Their Idle Levels
     Create Tessera Machine
     Run Emulation Briefly
     Input Pin Should Be    ${BOOT_BUTTON_PIN}    1
+    Input Pin Should Be    ${USER_BUTTON_PIN}    1
     Input Pin Should Be    ${CHARGER_STATUS_PIN}    1
     Input Pin Should Be    ${CHARGER_POWER_GOOD_PIN}    1
     Input Pin Should Be    29    0
@@ -177,6 +179,16 @@ Pressed BOOT Button Reads Low
     Run Emulation Briefly
     Input Pin Should Be    ${BOOT_BUTTON_PIN}    1
 
+Pressed USER Button Reads Low
+    Create Tessera Machine
+    Execute Command    board_input "user_button" "asserted"
+    Run Emulation Briefly
+    Input Pin Should Be    ${USER_BUTTON_PIN}    0
+    Input Pin Should Be    ${BOOT_BUTTON_PIN}    1
+    Execute Command    board_input "user_button" "released"
+    Run Emulation Briefly
+    Input Pin Should Be    ${USER_BUTTON_PIN}    1
+
 Hardware Version Straps Can Be Set
     Create Tessera Machine
     Execute Command    board_input "hardware_version_1" "asserted"
@@ -188,11 +200,13 @@ Hardware Version Straps Can Be Set
 External Inputs Keep Their Level Across A Reset
     Create Tessera Machine
     Execute Command    board_input "boot_button" "asserted"
+    Execute Command    board_input "user_button" "asserted"
     Execute Command    runMacro $usb_connect
     Execute Command    runMacro $charger_charging
     Execute Command    machine Reset
     Run Emulation Briefly
     Input Pin Should Be    ${BOOT_BUTTON_PIN}    0
+    Input Pin Should Be    ${USER_BUTTON_PIN}    0
     Input Pin Should Be    ${CHARGER_STATUS_PIN}    0
     Input Pin Should Be    ${CHARGER_POWER_GOOD_PIN}    0
     Register Should Be    ${POWER_USBREGSTATUS}    3

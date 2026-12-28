@@ -126,6 +126,11 @@ boot_button: Miscellaneous.Button @ gpio0 25
     invert: true
     -> gpio0@25
 
+// USER microswitch SW3 (P0.27) to GND with an external pull-up: high when released
+user_button: Miscellaneous.Button @ gpio0 27
+    invert: true
+    -> gpio0@27
+
 // Two-level inputs without a device model use the Button model too; "pressed" means the line
 // is asserted. Drive them with the board_input command (board_inputs.py), which keeps their
 // level across resets of the machine.

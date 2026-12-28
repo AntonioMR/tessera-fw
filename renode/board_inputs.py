@@ -11,12 +11,13 @@
 # peripheral itself.
 #
 # On the board these inputs are driven from outside the SoC, so a reset does not change them:
-# BOOT can be held through a reset and the charger keeps its outputs. In Renode a reset of the
+# a button can be held through a reset and the charger keeps its outputs. In Renode a reset of the
 # machine releases every Button model, so the reset macro of tessera_platform.resc calls
 # board_inputs_restore while the machine is still paused.
 #
 # Inputs:
 #   boot_button                 BOOT microswitch, asserted = pressed
+#   user_button                 USER microswitch, asserted = pressed
 #   charger_status              BQ25170 CHG_STAT, asserted = charging
 #   charger_power_good          BQ25170 CHG_PG, asserted = input power good
 #   hardware_version_0..2       HW_VER straps, asserted = reads 1
@@ -27,6 +28,7 @@
 
 BUTTON_INPUTS = (
     "boot_button",
+    "user_button",
     "charger_status",
     "charger_power_good",
     "hardware_version_0",

@@ -63,6 +63,7 @@ flash_state_load $state_directory
 # Idle level of every input: switches released, charger outputs not asserted, straps of
 # revision 0, no USB
 board_input "boot_button" "released"
+board_input "user_button" "released"
 board_input "charger_status" "released"
 board_input "charger_power_good" "released"
 board_input "hardware_version_0" "released"

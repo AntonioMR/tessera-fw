@@ -407,17 +407,19 @@ Release Button
     Execute Command    board_input "${input}" "released"
 
 Button Input
-    [Documentation]    The board input of a button (renode/board_inputs.py).
+    [Documentation]    The board input of a button, BOOT or USER (renode/board_inputs.py).
     [Arguments]    ${button}
-    IF    "${button}" != "BOOT"
-        Fail    Button ${button} is not on the Renode platform
+    IF    "${button}" == "BOOT"
+        RETURN    boot_button
+    ELSE IF    "${button}" == "USER"
+        RETURN    user_button
     END
-    RETURN    boot_button
+    Fail    Button ${button} is not on the Renode platform
 
 Prime Button
     [Documentation]    Workaround for the GPIOTE model of Renode 1.17, which misses the first edge
     ...    of a pin after its event channel is configured when that edge goes from high to low:
-    ...    the press of BOOT, active low. A pulse of ${BUTTON_PRIME_PULSE} seconds before the
+    ...    the press of a button, active low. A pulse of ${BUTTON_PRIME_PULSE} seconds before the
     ...    press ends with a rising edge, which the model reports. The debounce of gpio-keys
     ...    then reads the button released, as before, so the pulse gives no input event,
     ...    whether the model misses its falling edge or not. The machine must be paused; it
