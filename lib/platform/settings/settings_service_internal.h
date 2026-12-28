@@ -266,7 +266,8 @@ int settings_service_storage_delete_parameter(enum settings_service_parameter pa
 /**
  * @brief Erase every page of the storage partition and mount the empty storage.
  *
- * Works whether the storage is mounted or not.
+ * Works whether the storage is mounted or not. The other users of the storage wait for the end of
+ * the erase before they save, delete or load.
  *
  * @retval 0  Success.
  * @retval <0 The erase or the mount failed.

@@ -253,7 +253,8 @@ int settings_service_flush(k_timeout_t timeout);
  *
  * Erases every page of the storage partition, so that no copy of an earlier value remains, and
  * gives every parameter its default back. The other users of the storage (the BLE bonds) lose
- * their values: the caller stops them first.
+ * their values: the caller stops them first. A save, delete or load of another user during the
+ * erase waits for its end.
  *
  * @param timeout Longest wait for the end of the request.
  *

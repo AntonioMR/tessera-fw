@@ -46,6 +46,20 @@ LOG_MODULE_DECLARE(settings_service, CONFIG_TESSERA_SETTINGS_SERVICE_LOG_LEVEL);
 #define SETTINGS_SERVICE_STORAGE_SCHEMA_KEY SETTINGS_SERVICE_TREE "/" SETTINGS_SERVICE_SCHEMA_NAME
 
 /**
+ * @brief Take the lock of the settings storage of Zephyr, which every save, delete and load holds.
+ *
+ * Declared in the private header of the settings storage (subsys/settings/src/settings_priv.h).
+ */
+void settings_lock_take(void);
+
+/**
+ * @brief Release the lock of the settings storage of Zephyr.
+ *
+ * Declared in the private header of the settings storage (subsys/settings/src/settings_priv.h).
+ */
+void settings_lock_release(void);
+
+/**
  * Loaded content that the handler of the service fills, during settings_service_storage_load()
  * only: a load of the whole storage by another user leaves it NULL.
  */
@@ -191,7 +205,8 @@ int settings_service_storage_delete_parameter(enum settings_service_parameter pa
 /**
  * @brief Erase every page of the storage partition and mount the empty storage.
  *
- * Works whether the storage is mounted or not.
+ * Works whether the storage is mounted or not. The other users of the storage wait for the end of
+ * the erase before they save, delete or load.
  *
  * @retval 0  Success.
  * @retval <0 The erase or the mount failed.
@@ -199,7 +214,9 @@ int settings_service_storage_delete_parameter(enum settings_service_parameter pa
  * @internal
  * Once mounted, the settings storage keeps the state of its NVS in RAM (the write positions, the
  * last name identifier): after the erase the NVS of its backend is mounted again in place. If the
- * storage never mounted, the settings storage is initialised again.
+ * storage never mounted, the settings storage is initialised again. The lock of the settings
+ * storage is held from the erase to the end of the mount: a save of another thread in between
+ * would write to the pages being erased, or to an NVS whose state no longer matches the flash.
  * @endinternal
  */
 int settings_service_storage_erase(void)
@@ -208,23 +225,26 @@ int settings_service_storage_erase(void)
 	void *storage = NULL;
 	int result;
 
+	settings_lock_take();
+
 	result = flash_area_open(SETTINGS_SERVICE_STORAGE_PARTITION, &area);
-	if (result != 0) {
-		return result;
+	if (result == 0) {
+		result = flash_area_erase(area, 0, area->fa_size);
+		flash_area_close(area);
 	}
 
-	result = flash_area_erase(area, 0, area->fa_size);
-	flash_area_close(area);
-	if (result != 0) {
-		return result;
+	if (result == 0) {
+		if ((settings_storage_get(&storage) == 0) && (storage != NULL)) {
+			struct settings_nvs *backend =
+				CONTAINER_OF((struct nvs_fs *)storage, struct settings_nvs, cf_nvs);
+
+			result = settings_nvs_backend_init(backend);
+		} else {
+			result = settings_subsys_init();
+		}
 	}
 
-	if ((settings_storage_get(&storage) == 0) && (storage != NULL)) {
-		struct settings_nvs *backend =
-			CONTAINER_OF((struct nvs_fs *)storage, struct settings_nvs, cf_nvs);
+	settings_lock_release();
 
-		return settings_nvs_backend_init(backend);
-	}
-
-	return settings_subsys_init();
+	return result;
 }

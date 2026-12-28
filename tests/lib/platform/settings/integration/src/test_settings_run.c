@@ -306,4 +306,19 @@ ZTEST(settings_service, test_erase_removes_every_value_from_the_flash)
 	zassert_equal(settings_test_read_value(SETTINGS_TEST_STABLE_BOOT_KEY), 33U);
 }
 
+ZTEST(settings_service, test_save_of_another_user_during_an_erase_waits_for_its_end)
+{
+	settings_test_clear_parameters();
+	(void)atomic_set(&settings_test_other_save_ended_before_erase, 0);
+	(void)atomic_set(&settings_test_save_during_next_erase, 1);
+
+	zassert_ok(settings_service_erase(SETTINGS_TEST_TIMEOUT));
+
+	zassert_ok(settings_test_wait_for_other_save());
+	zassert_equal(atomic_get(&settings_test_other_save_ended_before_erase), 0,
+		      "the save ran while the storage was erased");
+	zassert_equal(settings_test_read_value(SETTINGS_TEST_OTHER_USER_KEY),
+		      SETTINGS_TEST_OTHER_SAVE_VALUE);
+}
+
 #endif /* CONFIG_SETTINGS_TEST_STORAGE_EMPTY && CONFIG_SETTINGS_TEST_APPLICATION_RUNS */

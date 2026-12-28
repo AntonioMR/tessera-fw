@@ -70,6 +70,18 @@ extern atomic_t settings_test_failing_deletes;
 /** Number of the next erases of the flash (flash_area_erase()) that fail with -EIO. */
 extern atomic_t settings_test_failing_erases;
 
+/** Value that another thread saves at SETTINGS_TEST_OTHER_USER_KEY during an erase. */
+#define SETTINGS_TEST_OTHER_SAVE_VALUE 51341U
+
+/**
+ * Set to 1 by a test: the next erase of the flash wakes another thread, which saves
+ * SETTINGS_TEST_OTHER_SAVE_VALUE, and lets it run before the flash is erased.
+ */
+extern atomic_t settings_test_save_during_next_erase;
+
+/** 1 when the save of the other thread had ended before the flash was erased. */
+extern atomic_t settings_test_other_save_ended_before_erase;
+
 /**
  * @brief Publish an application state.
  *
@@ -134,5 +146,12 @@ bool settings_test_partition_holds(uint32_t value);
  * @brief Give every parameter its default back and write it, for a test that starts clean.
  */
 void settings_test_clear_parameters(void);
+
+/**
+ * @brief Wait for the end of the save of the other thread, started by an erase.
+ *
+ * @return Result of its settings_save_one(), or -EAGAIN if it did not end within 1 s.
+ */
+int settings_test_wait_for_other_save(void);
 
 #endif /* SETTINGS_TEST_H_ */

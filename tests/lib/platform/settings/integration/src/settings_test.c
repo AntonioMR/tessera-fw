@@ -44,6 +44,29 @@ atomic_t settings_test_last_change;
 atomic_t settings_test_failing_writes;
 atomic_t settings_test_failing_deletes;
 atomic_t settings_test_failing_erases;
+atomic_t settings_test_save_during_next_erase;
+atomic_t settings_test_other_save_ended_before_erase;
+
+/**
+ * Priority of the other thread that saves during an erase: above the queue of the settings
+ * service, so that it runs as soon as the erase wakes it.
+ */
+#define SETTINGS_TEST_OTHER_SAVE_PRIORITY (CONFIG_TESSERA_SETTINGS_SERVICE_QUEUE_PRIORITY - 2)
+
+/** Stack size of the other thread: a save of the settings storage. */
+#define SETTINGS_TEST_OTHER_SAVE_STACK_SIZE 2048
+
+/** Time that the erase leaves the other thread to run before it erases the flash. */
+#define SETTINGS_TEST_OTHER_SAVE_TIME K_MSEC(10)
+
+/** Wakes the other thread. */
+static K_SEM_DEFINE(settings_test_other_save_start, 0, 1);
+
+/** Given by the other thread at the end of its save. */
+static K_SEM_DEFINE(settings_test_other_save_done, 0, 1);
+
+/** Result of the save of the other thread. */
+static atomic_t settings_test_other_save_result;
 
 int __real_settings_save_one(const char *name, const void *value, size_t value_length);
 int __real_settings_delete(const char *name);
@@ -136,7 +159,52 @@ int __wrap_flash_area_erase(const struct flash_area *area, off_t offset, size_t 
 		return -EIO;
 	}
 
+	if (atomic_cas(&settings_test_save_during_next_erase, 1, 0)) {
+		k_sem_reset(&settings_test_other_save_done);
+		k_sem_give(&settings_test_other_save_start);
+		k_sleep(SETTINGS_TEST_OTHER_SAVE_TIME);
+		(void)atomic_set(&settings_test_other_save_ended_before_erase,
+				 (k_sem_count_get(&settings_test_other_save_done) != 0U) ? 1 : 0);
+	}
+
 	return __real_flash_area_erase(area, offset, length);
+}
+
+/**
+ * @brief Save a value of another user of the storage each time an erase wakes the thread.
+ *
+ * @param first Unused.
+ * @param second Unused.
+ * @param third Unused.
+ */
+static void settings_test_other_save(void *first, void *second, void *third)
+{
+	const uint32_t value = SETTINGS_TEST_OTHER_SAVE_VALUE;
+
+	ARG_UNUSED(first);
+	ARG_UNUSED(second);
+	ARG_UNUSED(third);
+
+	for (;;) {
+		(void)k_sem_take(&settings_test_other_save_start, K_FOREVER);
+		(void)atomic_set(
+			&settings_test_other_save_result,
+			settings_save_one(SETTINGS_TEST_OTHER_USER_KEY, &value, sizeof(value)));
+		k_sem_give(&settings_test_other_save_done);
+	}
+}
+
+K_THREAD_DEFINE(settings_test_other_save_thread, SETTINGS_TEST_OTHER_SAVE_STACK_SIZE,
+		settings_test_other_save, NULL, NULL, NULL, SETTINGS_TEST_OTHER_SAVE_PRIORITY, 0,
+		0);
+
+int settings_test_wait_for_other_save(void)
+{
+	if (k_sem_take(&settings_test_other_save_done, K_SECONDS(1)) != 0) {
+		return -EAGAIN;
+	}
+
+	return (int)atomic_get(&settings_test_other_save_result);
 }
 
 /**
