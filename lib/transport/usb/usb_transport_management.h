@@ -46,6 +46,9 @@
 /** Group of the parameter commands: the runtime parameters of the settings service. */
 #define USB_TRANSPORT_MANAGEMENT_GROUP_PARAMETER 106U
 
+/** Group of the security log commands: the events of the security event log. */
+#define USB_TRANSPORT_MANAGEMENT_GROUP_SECURITY_LOG 107U
+
 /** System group: enter the bootloader (write, empty map). */
 #define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_BOOTLOADER 0U
 
@@ -56,6 +59,18 @@
  * usb_transport_management_upload_window_status).
  */
 #define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_UPLOAD_WINDOW 1U
+
+/**
+ * System group: the access window of the management interface, which the commands that need an
+ * access confirmed by the user wait for. Write: empty map, asks the user to confirm the window on
+ * a button; the response does not wait for the user. Read: response {"open": bool, "request":
+ * uint}, the window and the status of the last request (enum
+ * usb_transport_management_access_window_status).
+ */
+#define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_ACCESS_WINDOW 2U
+
+/** System group: close the access window. Write: empty map. */
+#define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_ACCESS_WINDOW_CLOSE 3U
 
 /**
  * vCard group: the vCard of the NFC tag. Read: response {"vcard": bytes}. Write: request
@@ -148,6 +163,15 @@
  */
 #define USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_RESET 2U
 
+/**
+ * Security log group: the events, a page at a time. Read: request {"from": uint}, the first
+ * sequence number, optional (from the oldest event kept); response {"events": [[sequence, boot,
+ * uptime, time, type, detail, count, value, value2], ...], "next": uint, "latest": uint, "healthy":
+ * bool}, at most SECURITY_LOG_PAGE_EVENTS events by sequence number. The client reads again from
+ * "next" while it is not above "latest". Needs the access window.
+ */
+#define USB_TRANSPORT_MANAGEMENT_SECURITY_LOG_COMMAND_EVENTS 0U
+
 /** Errors of the system group. */
 enum usb_transport_management_system_error {
 	/** No error. */
@@ -180,6 +204,42 @@ enum usb_transport_management_upload_window_status {
 	 * waiting for the user.
 	 */
 	USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_BUSY = 6,
+};
+
+/** Status of the last access window request, in the read response of the access window command. */
+enum usb_transport_management_access_window_status {
+	/** No request since the start-up. */
+	USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_NONE = 0,
+	/** The request waits for the user. */
+	USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_PENDING = 1,
+	/** The user confirmed it: the window opened. */
+	USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_CONFIRMED = 2,
+	/** The user rejected it. */
+	USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_REJECTED = 3,
+	/** The user did not answer within the confirmation timeout of the application. */
+	USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_TIMED_OUT = 4,
+	/**
+	 * Cancelled: the application left Run or changed power source, or the USB device left the
+	 * configured state.
+	 */
+	USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_CANCELLED = 5,
+	/**
+	 * Not started: a request of another service, announced at the same time, was already
+	 * waiting for the user.
+	 */
+	USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_BUSY = 6,
+};
+
+/** Errors of the security log group. */
+enum usb_transport_management_security_log_error {
+	/** No error. */
+	USB_TRANSPORT_MANAGEMENT_SECURITY_LOG_ERROR_OK = 0,
+	/** An error that no other code describes. */
+	USB_TRANSPORT_MANAGEMENT_SECURITY_LOG_ERROR_UNKNOWN = 1,
+	/** The security event log is busy, or did not answer in time: try again. */
+	USB_TRANSPORT_MANAGEMENT_SECURITY_LOG_ERROR_BUSY = 2,
+	/** The security event log is not running. */
+	USB_TRANSPORT_MANAGEMENT_SECURITY_LOG_ERROR_UNAVAILABLE = 3,
 };
 
 /** Errors of the vCard group. */
@@ -337,6 +397,42 @@ void usb_transport_management_on_application_event(const struct application_even
  * transport: a pending upload window request is cancelled.
  */
 void usb_transport_management_on_unconfigured(void);
+
+/**
+ * @brief Access window command (write): ask the user to confirm the access window.
+ *
+ * Runs on the work queue of MCUmgr. The request is announced on usb_transport_state_channel from
+ * the queue of the USB transport.
+ *
+ * @retval 0       The request is announced.
+ * @retval -EBUSY  A confirmation is pending: this request, or one of another requester.
+ * @retval -ENODEV The USB transport module was not prepared: its queue does not run.
+ * @retval <0      Other error from the work queue.
+ */
+int usb_transport_management_access_window_request(void);
+
+/**
+ * @brief Status of the last access window request.
+ *
+ * @return Status.
+ */
+enum usb_transport_management_access_window_status
+usb_transport_management_access_window_status(void);
+
+/**
+ * @brief Handle an event of the application on the queue of the USB transport: the outcome of
+ * the access window request ends it.
+ *
+ * @param message Event of application_event_channel.
+ */
+void usb_transport_management_access_on_application_event(
+	const struct application_event_message *message);
+
+/**
+ * @brief Handle the end of the configured state of the USB device, on the queue of the USB
+ * transport: a pending access window request is cancelled.
+ */
+void usb_transport_management_access_on_unconfigured(void);
 
 /**
  * @brief Announce a request that waits for a confirmation of the user on

@@ -23,6 +23,7 @@
 #include <zephyr/sys/atomic.h>
 
 #include <tessera/application.h>
+#include <tessera/module_runtime.h>
 #include <tessera/nfc.h>
 #include <tessera/password.h>
 #include <tessera/token.h>
@@ -42,6 +43,12 @@ DECLARE_FAKE_VALUE_FUNC(int, token_request_setup, const struct token_setup_pins 
 DECLARE_FAKE_VALUE_FUNC(int, token_read_setup, struct token_setup_state *, k_timeout_t);
 
 /** Size of the SMP header. */
+/** Longest wait for the USB transport to announce or withdraw a request. */
+#define USB_TRANSPORT_TEST_ANNOUNCE_WAIT_MS 500
+
+/** Step of the wait for the USB transport. */
+#define USB_TRANSPORT_TEST_ANNOUNCE_STEP K_MSEC(10)
+
 #define USB_TRANSPORT_TEST_HEADER_SIZE 8U
 
 /** Version field of the SMP header for the SMP version 2 protocol, in the operation byte. */
@@ -187,6 +194,16 @@ extern struct password_slot_status usb_transport_test_stored_slots[PASSWORD_SLOT
 void usb_transport_test_set_state(enum application_lifecycle_state state);
 
 /**
+ * @brief Publish the state of the application in Run, with a pending confirmation and the
+ * access window of the tests.
+ *
+ * @param request Request of the pending confirmation of the USB transport, NONE without one.
+ * @param access_open The access window is open.
+ */
+void usb_transport_test_set_access_state(enum application_confirmation_request request,
+					 bool access_open);
+
+/**
  * @brief Send a command as an SMP client (SMP version 2) and decode its response.
  *
  * @param operation MGMT_OP_READ or MGMT_OP_WRITE.
@@ -279,11 +296,28 @@ void usb_transport_test_expect_request(enum management_request request);
 void usb_transport_test_expect_no_request(void);
 
 /**
+ * @brief Wait until the USB transport announces a request on usb_transport_state_channel.
+ *
+ * @param request Expected request, APPLICATION_CONFIRMATION_REQUEST_NONE for none.
+ *
+ * @retval true  The request is announced.
+ * @retval false Not within USB_TRANSPORT_TEST_ANNOUNCE_WAIT_MS.
+ */
+bool usb_transport_test_wait_for_announcement(enum application_confirmation_request request);
+
+/**
  * @brief Suite setup: start the USB transport module, for its queue, and the dummy transport.
  *
  * @return No fixture.
  */
 void *usb_transport_test_setup(void);
+
+/**
+ * @brief Prepare and start a module of the tests, once for every suite that needs it.
+ *
+ * @param module The module: nothing if it is already initialised.
+ */
+void usb_transport_test_start_module(const struct module_runtime_module *module);
 
 /**
  * @brief Before each test: application in Run, fakes and records cleared.

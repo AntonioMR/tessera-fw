@@ -227,6 +227,27 @@ config TESSERA_USB_TRANSPORT_MANAGEMENT_FAULT
 	  counters and the stacks are CBOR lists of maps in the response
 	  map: three levels.
 
+config TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
+	bool "Access window of the management interface"
+	default y
+	help
+	  The commands of the system group that request and close the
+	  access window: the user confirms it on a button, and the commands
+	  that need an access confirmed by the user, such as the read of the
+	  security event log, run while it is open.
+
+config TESSERA_USB_TRANSPORT_MANAGEMENT_SECURITY_LOG
+	bool "Security log commands"
+	default y
+	depends on TESSERA_SECURITY_LOG_MODULE
+	depends on TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
+	select MCUMGR_SMP_CBOR_MIN_ENCODING_LEVEL_3
+	help
+	  Read the security event log (FW-25), a page of events at a time.
+	  The read needs the access window, which the user confirms on a
+	  button, and runs in Run only. Each event is a CBOR list in the
+	  list of the events of the response map: three levels.
+
 config TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
 	bool "Image management commands and upload window"
 	default y

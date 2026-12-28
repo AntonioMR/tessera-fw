@@ -15,6 +15,11 @@
  *
  * The upload window command asks the user to confirm the image upload window on a button
  * (usb_transport_management_image.c). Its read gives the window and the status of the request.
+ *
+ * The access window command asks the user to confirm the access window on a button
+ * (usb_transport_management_access.c), which the commands that need an access confirmed by the
+ * user, such as the read of the security event log, need open. Its read gives the window and the
+ * status of the request. The access window close command asks the application to close it.
  */
 
 #include <errno.h>
@@ -132,6 +137,94 @@ static int usb_transport_management_system_upload_window_read(struct smp_streame
 }
 #endif /* CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE */
 
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
+/**
+ * @brief Access window command (write): ask the user to confirm the access window.
+ *
+ * The response does not wait for the user: the client reads the command until the request ends.
+ *
+ * @param context SMP request and response.
+ *
+ * @retval MGMT_ERR_EOK      Response encoded: empty on success, else a group error.
+ * @retval MGMT_ERR_EMSGSIZE The group error does not fit in the response.
+ */
+static int usb_transport_management_system_access_window_write(struct smp_streamer *context)
+{
+	uint16_t error;
+	int result;
+
+	result = usb_transport_management_access_window_request();
+	if (result == 0) {
+		return MGMT_ERR_EOK;
+	}
+
+	if (result == -EBUSY) {
+		LOG_WRN("Access window request refused: a confirmation is pending");
+		error = USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_BUSY;
+	} else {
+		LOG_ERR("Access window request not announced (%d)", result);
+		error = USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_UNKNOWN;
+	}
+
+	return smp_add_cmd_err(context->writer->zs, USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM, error)
+		       ? MGMT_ERR_EOK
+		       : MGMT_ERR_EMSGSIZE;
+}
+
+/**
+ * @brief Access window command (read): the window and the status of the last request.
+ *
+ * @param context SMP request and response.
+ *
+ * @retval MGMT_ERR_EOK      Response encoded: {"open": bool, "request": uint}.
+ * @retval MGMT_ERR_EMSGSIZE The response does not fit.
+ */
+static int usb_transport_management_system_access_window_read(struct smp_streamer *context)
+{
+	struct application_state_message state = {
+		.management_access_open = false,
+	};
+	zcbor_state_t *encoder = context->writer->zs;
+	bool encoded;
+
+	(void)zbus_chan_read(&application_state_channel, &state,
+			     USB_TRANSPORT_MANAGEMENT_SYSTEM_CHANNEL_TIMEOUT);
+
+	encoded = zcbor_tstr_put_lit(encoder, "open") &&
+		  zcbor_bool_put(encoder, state.management_access_open) &&
+		  zcbor_tstr_put_lit(encoder, "request") &&
+		  zcbor_uint32_put(encoder,
+				   (uint32_t)usb_transport_management_access_window_status());
+
+	return encoded ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
+}
+
+/**
+ * @brief Access window close command (write): ask the application to close the access window.
+ *
+ * @param context SMP request and response.
+ *
+ * @retval MGMT_ERR_EOK      Response encoded: empty on success, else a group error.
+ * @retval MGMT_ERR_EMSGSIZE The group error does not fit in the response.
+ */
+static int usb_transport_management_system_access_window_close(struct smp_streamer *context)
+{
+	int result = usb_transport_management_request_now(MANAGEMENT_REQUEST_ACCESS_WINDOW_CLOSE);
+
+	if (result == 0) {
+		LOG_INF("Access window closed on the management interface");
+		return MGMT_ERR_EOK;
+	}
+
+	LOG_ERR("Access window close not handed to the application (%d)", result);
+
+	return smp_add_cmd_err(context->writer->zs, USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM,
+			       USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_UNKNOWN)
+		       ? MGMT_ERR_EOK
+		       : MGMT_ERR_EMSGSIZE;
+}
+#endif /* CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS */
+
 #ifdef CONFIG_MCUMGR_SMP_SUPPORT_ORIGINAL_PROTOCOL
 /**
  * @brief Translate an error of the system group for a client of the original SMP protocol.
@@ -167,6 +260,16 @@ static const struct mgmt_handler usb_transport_management_system_handlers[] = {
 	[USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_UPLOAD_WINDOW] = {
 		.mh_read = usb_transport_management_system_upload_window_read,
 		.mh_write = usb_transport_management_system_upload_window_write,
+	},
+#endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
+	[USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_ACCESS_WINDOW] = {
+		.mh_read = usb_transport_management_system_access_window_read,
+		.mh_write = usb_transport_management_system_access_window_write,
+	},
+	[USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_ACCESS_WINDOW_CLOSE] = {
+		.mh_read = NULL,
+		.mh_write = usb_transport_management_system_access_window_close,
 	},
 #endif
 };

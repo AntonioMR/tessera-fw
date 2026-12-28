@@ -152,6 +152,9 @@ static void usb_transport_module_set_state(const struct usb_transport_state_mess
 #ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
 		usb_transport_management_on_unconfigured();
 #endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
+		usb_transport_management_access_on_unconfigured();
+#endif
 	}
 
 	result = zbus_chan_pub(&usb_transport_state_channel, &usb_transport_module_state,
@@ -309,6 +312,26 @@ usb_transport_module_on_device_event(const struct usb_transport_device_event_mes
 	usb_transport_module_update_state();
 }
 
+#if defined(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE) ||                                      \
+	defined(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS)
+/**
+ * @brief Pass an event of the application to the requests of the management interface that
+ * wait for a confirmation: the upload window and the access window.
+ *
+ * @param message Event of application_event_channel.
+ */
+static void
+usb_transport_module_on_application_event(const struct application_event_message *message)
+{
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+	usb_transport_management_on_application_event(message);
+#endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
+	usb_transport_management_access_on_application_event(message);
+#endif
+}
+#endif
+
 /**
  * @brief Listener of the observed channels.
  *
@@ -319,9 +342,10 @@ static void usb_transport_module_on_message(const struct zbus_channel *channel, 
 {
 	if (channel == &usb_transport_device_event_channel) {
 		usb_transport_module_on_device_event(message);
-#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+#if defined(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE) ||                                      \
+	defined(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS)
 	} else if (channel == &application_event_channel) {
-		usb_transport_management_on_application_event(message);
+		usb_transport_module_on_application_event(message);
 #endif
 #ifdef CONFIG_TESSERA_USB_TRANSPORT_CCID
 	} else if (channel == &token_state_channel) {
@@ -344,7 +368,8 @@ MODULE_RUNTIME_LISTENER_DEFINE(usb_transport, usb_transport_listener,
 
 ZBUS_CHAN_ADD_OBS(usb_transport_device_event_channel, usb_transport_listener,
 		  USB_TRANSPORT_MODULE_OBSERVER_PRIORITY);
-#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+#if defined(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE) ||                                      \
+	defined(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS)
 ZBUS_CHAN_ADD_OBS(application_event_channel, usb_transport_listener,
 		  USB_TRANSPORT_MODULE_OBSERVER_PRIORITY);
 #endif

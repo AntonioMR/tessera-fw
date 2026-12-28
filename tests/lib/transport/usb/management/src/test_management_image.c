@@ -40,12 +40,6 @@
 /** Magic number of an MCUboot image header. */
 #define USB_TRANSPORT_TEST_IMAGE_MAGIC 0x96f3b83dU
 
-/** Longest wait for the USB transport to announce or withdraw a request. */
-#define USB_TRANSPORT_TEST_ANNOUNCE_WAIT_MS 500
-
-/** Step of the wait for the USB transport. */
-#define USB_TRANSPORT_TEST_ANNOUNCE_STEP K_MSEC(10)
-
 /**
  * @brief Publish the state of the application in Run, with the user modes of the tests.
  *
@@ -66,30 +60,6 @@ static void usb_transport_test_set_run_state(enum application_confirmation_reque
 	};
 
 	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
-}
-
-/**
- * @brief Wait until the USB transport announces a request on usb_transport_state_channel.
- *
- * @param request Expected request, APPLICATION_CONFIRMATION_REQUEST_NONE for none.
- *
- * @retval true  The request is announced.
- * @retval false Not within USB_TRANSPORT_TEST_ANNOUNCE_WAIT_MS.
- */
-static bool usb_transport_test_wait_for_announcement(enum application_confirmation_request request)
-{
-	struct usb_transport_state_message state;
-	int64_t deadline = k_uptime_get() + USB_TRANSPORT_TEST_ANNOUNCE_WAIT_MS;
-
-	do {
-		zassert_ok(zbus_chan_read(&usb_transport_state_channel, &state, K_MSEC(100)));
-		if (state.confirmation_request == request) {
-			return true;
-		}
-		k_sleep(USB_TRANSPORT_TEST_ANNOUNCE_STEP);
-	} while (k_uptime_get() < deadline);
-
-	return false;
 }
 
 /**

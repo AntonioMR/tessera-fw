@@ -18,7 +18,9 @@
  *   allowed; in Init and Error, the commands that recover the device (reset, bootloader); while
  *   the device shuts down, only the commands that change nothing. A command missing from the
  *   policy is refused in every state. Image upload and erase also need the upload window of the
- *   application open (FW-15), and are refused with MGMT_ERR_EACCESSDENIED while it is closed.
+ *   application open (FW-15), and are refused with MGMT_ERR_EACCESSDENIED while it is closed. The
+ *   commands that need an access confirmed by the user need its access window open, refused the
+ *   same way while it is closed.
  * - The reset command of the OS group does not reboot the device itself: it asks the application
  *   to reboot, which quiesces the services first. The bootloader command of the system group does
  *   the same. The request leaves after a delay, so that the response reaches the host first.
@@ -86,6 +88,12 @@ enum usb_transport_management_access {
 /** The command also needs the upload window of the application open (FW-15). */
 #define USB_TRANSPORT_MANAGEMENT_NEEDS_UPLOAD_WINDOW BIT(7)
 
+/**
+ * The command also needs the access window of the application open: an access confirmed by the
+ * user.
+ */
+#define USB_TRANSPORT_MANAGEMENT_NEEDS_ACCESS BIT(6)
+
 /** Access levels of a command, for its read and write operations. */
 struct usb_transport_management_command_policy {
 	/** Command group. */
@@ -94,7 +102,7 @@ struct usb_transport_management_command_policy {
 	uint8_t command;
 	/**
 	 * Access levels that allow the command, USB_TRANSPORT_MANAGEMENT_ALLOWED_* flags, and
-	 * USB_TRANSPORT_MANAGEMENT_NEEDS_UPLOAD_WINDOW.
+	 * USB_TRANSPORT_MANAGEMENT_NEEDS_UPLOAD_WINDOW or USB_TRANSPORT_MANAGEMENT_NEEDS_ACCESS.
 	 */
 	uint8_t allowed;
 };
@@ -140,6 +148,19 @@ static const struct usb_transport_management_command_policy usb_transport_manage
 	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL},
 	{USB_TRANSPORT_MANAGEMENT_GROUP_PARAMETER, USB_TRANSPORT_MANAGEMENT_PARAMETER_COMMAND_RESET,
 	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL},
+#endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
+	{USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM,
+	 USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_ACCESS_WINDOW,
+	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL},
+	{USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM,
+	 USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_ACCESS_WINDOW_CLOSE,
+	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL},
+#endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_SECURITY_LOG
+	{USB_TRANSPORT_MANAGEMENT_GROUP_SECURITY_LOG,
+	 USB_TRANSPORT_MANAGEMENT_SECURITY_LOG_COMMAND_EVENTS,
+	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL | USB_TRANSPORT_MANAGEMENT_NEEDS_ACCESS},
 #endif
 #ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
 	{USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM,
@@ -197,7 +218,8 @@ usb_transport_management_access(const struct application_state_message *state)
  *
  * @retval MGMT_ERR_EOK           The command is allowed.
  * @retval MGMT_ERR_EBADSTATE     The state does not allow it, or it is not in the policy.
- * @retval MGMT_ERR_EACCESSDENIED The command needs the upload window, which is closed.
+ * @retval MGMT_ERR_EACCESSDENIED The command needs the upload window or the access window, which
+ *                                is closed.
  */
 static int usb_transport_management_check(uint16_t group, uint8_t command)
 {
@@ -224,6 +246,11 @@ static int usb_transport_management_check(uint16_t group, uint8_t command)
 
 		if (((policy->allowed & USB_TRANSPORT_MANAGEMENT_NEEDS_UPLOAD_WINDOW) != 0U) &&
 		    !state.upload_window_open) {
+			return MGMT_ERR_EACCESSDENIED;
+		}
+
+		if (((policy->allowed & USB_TRANSPORT_MANAGEMENT_NEEDS_ACCESS) != 0U) &&
+		    !state.management_access_open) {
 			return MGMT_ERR_EACCESSDENIED;
 		}
 

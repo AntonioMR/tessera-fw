@@ -221,6 +221,23 @@ void usb_transport_test_set_state(enum application_lifecycle_state state)
 	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
 }
 
+void usb_transport_test_set_access_state(enum application_confirmation_request request,
+					 bool access_open)
+{
+	const struct application_state_message message = {
+		.lifecycle_state = APPLICATION_LIFECYCLE_STATE_RUN,
+		.run_substate = APPLICATION_RUN_SUBSTATE_USB_POWERED,
+		.confirmation_requester =
+			(request == APPLICATION_CONFIRMATION_REQUEST_NONE)
+				? APPLICATION_CONFIRMATION_REQUESTER_NONE
+				: APPLICATION_CONFIRMATION_REQUESTER_USB_TRANSPORT,
+		.confirmation_request = request,
+		.management_access_open = access_open,
+	};
+
+	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
+}
+
 /**
  * @brief Decode the group error map of a response. zcbor decoder for zcbor_map_decode_bulk().
  *
@@ -587,6 +604,19 @@ void *usb_transport_test_setup(void)
 	return NULL;
 }
 
+void usb_transport_test_start_module(const struct module_runtime_module *module)
+{
+	struct module_runtime_status status;
+
+	module_runtime_status_get(module, &status);
+	if (status.initialised) {
+		return;
+	}
+
+	zassert_ok(module_runtime_prepare(module));
+	zassert_ok(module_runtime_start(module, K_SECONDS(1)));
+}
+
 /**
  * @brief Before each test: application in Run, fakes and records cleared.
  *
@@ -620,4 +650,20 @@ void usb_transport_test_before(void *fixture)
 
 	k_sem_reset(&usb_transport_test_request_published);
 	(void)atomic_set(&usb_transport_test_request_count, 0);
+}
+
+bool usb_transport_test_wait_for_announcement(enum application_confirmation_request request)
+{
+	struct usb_transport_state_message state;
+	int64_t deadline = k_uptime_get() + USB_TRANSPORT_TEST_ANNOUNCE_WAIT_MS;
+
+	do {
+		zassert_ok(zbus_chan_read(&usb_transport_state_channel, &state, K_MSEC(100)));
+		if (state.confirmation_request == request) {
+			return true;
+		}
+		k_sleep(USB_TRANSPORT_TEST_ANNOUNCE_STEP);
+	} while (k_uptime_get() < deadline);
+
+	return false;
 }

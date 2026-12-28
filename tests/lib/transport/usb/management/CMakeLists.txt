@@ -19,10 +19,12 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/management_test.c
   src/test_management.c
+  src/test_management_access.c
   src/test_management_fault.c
   src/test_management_image.c
   src/test_management_parameter.c
   src/test_management_password.c
+  src/test_management_security_log.c
   src/test_management_token.c
   src/test_management_version.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
