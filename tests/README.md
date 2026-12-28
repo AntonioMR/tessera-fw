@@ -112,17 +112,21 @@ badge plugged into a USB port.
   of the badge command groups (`scripts/smpmgr/tessera_group.py`), as a host tool would; the
   version information among them, compared with the record of the build, and the runtime
   parameters: listed, set and reset, and in the Error state listed without changes.
-- `test_password_keyboard.py`: the passwords that the BOOT gestures type, read as key events from
-  the event device (evdev) that Linux created for the keyboard; the management interface lists
-  the slots, never the passwords. Each test takes the event device for itself (EVIOCGRAB) before
-  the gesture, so no key reaches the console or the desktop session of the host.
+- `test_gesture_map.py`: the USB column of the gesture map for BOOT and USER, the gestures that
+  act on nothing or are refused, each checked by the outcome that the application logs.
+- `test_password_keyboard.py`: the passwords that the gestures of BOOT and USER type, slots 0 to 3,
+  read as key events from the event device (evdev) that Linux created for the keyboard; the
+  management interface lists the slots, never the passwords. Each test takes the event device for
+  itself (EVIOCGRAB) before the gesture, so no key reaches the console or the desktop session of the
+  host.
 - The scenario `tessera.application.usbip.error` builds the application for another hardware
   revision: the self-test fails and the application enters the Error state. It runs only the
   tests marked `error_state`.
-- `test_upload_window.py`: the upload window of image management. smpmgr requests the window,
-  the test confirms or rejects it with BOOT, then uploads a test image signed with the imgtool of
-  MCUboot (without a key) to the secondary slot of the flash simulator. Uploads are refused while
-  the window is closed, and a completed upload closes it.
+- `test_upload_window.py`: the upload window of image management. smpmgr requests the window, the
+  test confirms or rejects it with BOOT or USER, then uploads a test image signed with the imgtool
+  of MCUboot (without a key) to the secondary slot of the flash simulator. Uploads are refused while
+  the window is closed, and a completed upload closes it. While the request is pending, a password
+  gesture types nothing.
 - `test_security_key.py`: the security key from two FIDO2 clients on its hidraw node, each
   verifying the attestations and the signatures: python-fido2 through `scripts/fido2_client.py`
   (run with `test-python`, JSON output, the PIN on standard input) and the libfido2 tools
@@ -146,12 +150,11 @@ badge plugged into a USB port.
   the signatures and the ECDH secrets checked by the `cryptography` package of the Python of the
   tests, the user interaction flag confirmed and rejected on BOOT, and the factory reset as GnuPG
   sends it.
-- The scenario `tessera.application.usbip.usb_powered` adds `app/native_sim_shell.conf`, so that
-  the tests press BOOT, and `app/usbip_usb_powered.conf`: the application starts on USB power,
-  the secure element is paired with test host keys and configured at start-up, the user
-  confirmation and the upload window are short, and a parameter change is written after 3 s
-  instead of 1 s. It runs only the tests marked `usb_powered`, and the first scenario all the
-  others.
+- The scenario `tessera.application.usbip.usb_powered` adds `app/native_sim_shell.conf`, so that the
+  tests press BOOT and USER, and `app/usbip_usb_powered.conf`: the application starts on USB power,
+  the secure element is paired with test host keys and configured at start-up, the user confirmation
+  and the upload window are short, and a parameter change is written after 3 s instead of 1 s. It
+  runs only the tests marked `usb_powered`, and the first scenario all the others.
 - Tests marked `reboots_device` end the firmware instance that the session shares, and run last.
 
 They need:
@@ -247,9 +250,13 @@ Limitations:
 Button tests (L2, `tests/buttons/`): the scenario `tessera.application.buttons` builds the debug
 application for `native_sim` with `app/native_sim_shell.conf`, which puts the Zephyr shell on the
 standard input and output of the process, and starts it again for each test. The tests press
-BOOT with the shell command `input report 1 11 <1|0>`: a key event with the key code of BOOT
-(`INPUT_KEY_0`), pressed or released, which reaches the input service as a press of the
-gpio-keys driver does. They read the log of the application. `native_sim` runs in real time, so
+BOOT with the shell command `input report 1 11 <1|0>` and USER with `input report 1 2 <1|0>`: a
+key event with the key code of the button (`INPUT_KEY_0`, `INPUT_KEY_1`), pressed or released,
+which reaches the input service as a press of the gpio-keys driver does. They read the log of the
+application: the battery column of the gesture map for both buttons, the deep sleep on the
+extra-long press of USER at its release, and no bootloader on battery. The harness drops the
+output that it has not read when the process ends, so the deep-sleep test releases USER within
+the accepted one-shot of LED-2, whose end delays the power-off. `native_sim` runs in real time, so
 the sleeps of a test are the times of its presses. No set-up is needed.
 
 ```bash
@@ -300,11 +307,12 @@ the MCUboot keys: an application signed with a reserve key revokes the keys befo
 update signed with one only once confirmed and never when reverted, and images signed with a
 revoked key are refused).
 `system/boot/recovery.robot` runs the same builds: the entry into the recovery
-mode of MCUboot with BOOT held at reset, with and without USB power, through a bootloader request
-of the application and without a valid application, with the bootloader pattern of LED-2, and its
-end on a reset or when USB power goes away, LED-2 off. `system/boot/boot_latency.robot` runs the
-same builds and estimates the boot time of the hardware from the boot milestones (NFR-05,
-[docs/boot_latency.md](../docs/boot_latency.md)): the largest release application of the primary
+mode of MCUboot with BOOT held at reset, with and without USB power (USER held is ignored),
+through a bootloader request of the application and without a valid application, with the
+bootloader pattern of LED-2, and its end on a reset or when USB power goes away, LED-2 off.
+`system/boot/boot_latency.robot` runs the same builds and estimates the boot time of the hardware
+from the boot milestones (NFR-05, [docs/boot_latency.md](../docs/boot_latency.md)): the largest
+release application of the primary
 slot (`application_full_size.hex`) within the figure on USB power and on battery, and other boots
 reported without a limit. Renode has no USB host for serial recovery itself (see
 [docs/renode_platform.md](../docs/renode_platform.md), section 6): `system/boot/serial_recovery.robot`
@@ -329,12 +337,18 @@ devices (see [Device vectors](#device-vectors)), and
 shows the NFC one-shot of LED-2 and nothing else, a burst of passes one one-shot, passes farther
 apart than the quiet time one each (every pulse on NFC_INT reaches the firmware), and the start-up
 check of the tag waits for a reader that holds it.
+`system/input/buttons.robot` presses BOOT and USER through their board inputs: the deep sleep on
+the extra-long press of USER at its release, cancelled by USB power, and in Error; the bootloader
+on the extra-long press of BOOT with USB power only; the gestures without action; a button held at
+power-up, ignored until its release.
 `system/power/power_source.robot` plugs and unplugs the USB cable, drives the charger outputs,
-checks the low-power state of the idle badge on battery and the wake-up lines armed for System OFF.
+checks the low-power state of the idle badge on battery and the wake-up lines armed for System OFF:
+BOOT, USER and NFC_INT.
 `system/led/led_patterns.robot` measures the LED-2 patterns on the edges that the platform records
 with their badge time, each step within 2 ms ([docs/renode_platform.md](../docs/renode_platform.md),
 section 3.2): the application start, the charge in progress, complete and faulty, the held button,
-a refused and an accepted gesture (before System OFF), and the error codes of a quarantined module
+a refused gesture, the accepted deep-sleep gesture (held button, accepted, off until the release
+of USER, then System OFF), and the error codes of a quarantined module
 and of the Error state. `system/led/led_usb_session.robot` checks that LED-3 stays off without a
 token session, on battery and with USB power alone: the platform has no USB host to open one.
 `system/fault/fault_handling.robot` injects faults from the test bench, with CPU hooks on functions

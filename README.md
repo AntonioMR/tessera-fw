@@ -2,8 +2,8 @@
 
 Firmware for the Tessera badge, an open-hardware cryptographic identity badge in credit-card
 format: a Nordic nRF52840 (Insight SiP ISP1807 module), an STMicroelectronics ST25DV NFC tag and
-an STMicroelectronics STSAFE-A120 secure element, with USB-C, two buttons and LEDs. The firmware is
-built on Zephyr RTOS through the **nRF Connect SDK v3.4.1**. The hardware design is in
+an STMicroelectronics STSAFE-A120 secure element, with USB-C, three buttons and LEDs. The firmware
+is built on Zephyr RTOS through the **nRF Connect SDK v3.4.1**. The hardware design is in
 [tessera-hw](https://github.com/AntonioMR/tessera-hw).
 
 > **Status: work in progress.** No badge prototype exists yet: the firmware runs on emulated
@@ -266,7 +266,8 @@ nets must update the table and the board devicetree
 | NFC_LOW_PWR | P0.15 | 37 | ST25DV LPD | Active high (low-power-down); no external pull | `st25dv` `lpd-gpios` |
 | SYS_LED | P0.23 | 47 | LED-2 via Q3 N-MOSFET | Active high; 510 kΩ gate pull-down | `sys_led` (`led0`) |
 | USB_LED | P0.19 | 45 | LED-3 via Q2 N-MOSFET (populate option) | Active high; 510 kΩ gate pull-down | `usb_led` (`led1`) |
-| USR_PB | P0.25 | 41 | BOOT microswitch SW2 to GND | Active low; R37 510 kΩ pull-up | `boot_button` (`sw0`, `mcuboot-button0`); `system_off_wake_up` |
+| BOOT_PB | P0.25 | 41 | BOOT microswitch SW2 to GND, TP18 | Active low; R37 510 kΩ pull-up | `boot_button` (`sw0`, `mcuboot-button0`); `system_off_wake_up` |
+| USR_PB | P0.27 | 39 | USER microswitch SW3 to GND, TP20 | Active low; R46 510 kΩ pull-up. Not read by MCUboot | `user_button`; `system_off_wake_up` |
 | RST_PB | P0.18 | 13 | RESET microswitch SW1, J3.10 | nRESET | `&uicr` `gpio-as-nreset` |
 | CHG_STAT | P0.04 | 35 | BQ25170 STAT | Open drain, active low; R44 100 kΩ pull-up | `charger` `stat-gpios` |
 | CHG_PG | P0.13 | 29 | BQ25170 /PG | Open drain, active low; R45 100 kΩ pull-up | `charger` `pg-gpios` |

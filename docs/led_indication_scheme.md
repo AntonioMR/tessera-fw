@@ -73,10 +73,13 @@ waiting pattern ends with the state.
   going away: the one-shot marks the approach of the reader, not the end of a read. The service
   publishes no event while it is quiesced.
 - Init shows nothing: the patterns start with Run.
+- Deep sleep: the extra-long press of USER shows "accepted" when the press reaches 5 s, and
+  System OFF waits for the release of USER. Meanwhile LED-2 shows the held button, off past the
+  discarded press threshold.
 - Transient states (revert, reboot, entry into the bootloader, System OFF): a running one-shot of
-  priority 3 ends, such as the accepted double press before System OFF, then LED-2 turns off. The
-  LED service reports itself quiesced once LED-3 is off too (below), within the quiesce timeout of
-  the application.
+  priority 3 ends, such as the accepted deep-sleep gesture when USER is released during it, then
+  LED-2 turns off. The LED service reports itself quiesced once LED-3 is off too (below), within
+  the quiesce timeout of the application.
 - The patterns of the application stop at the reboot. MCUboot turns LED-2 off at each start
   (`CONFIG_MCUBOOT_INDICATION_LED`) and shows the bootloader pattern itself, from a lit step, in
   recovery mode and while it installs or reverts an update (the swap of the slots), in the debug
