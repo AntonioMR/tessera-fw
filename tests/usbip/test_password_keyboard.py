@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The password keyboard over USB/IP: the passwords that the BOOT gestures type, as Linux reads
-them.
+"""The password keyboard over USB/IP: the passwords that the gestures of BOOT and USER type, as
+Linux reads them.
 
 Scenario tessera.application.usbip.usb_powered (marker usb_powered): the application runs on USB
-power with a paired secure element, and the tests press BOOT with the `input report` shell
+power with a paired secure element, and the tests press the buttons with the `input report` shell
 command. The keyboard reports reach the HID driver of Linux, and the tests read the key events of
 its event device (evdev). The trusted phone is never connected in this image: the badge types a
 password without its last characters, and never Enter.
@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 import pytest
-from boot_button import password_gesture, second_password_gesture
+from buttons import password_gesture, second_password_gesture
 
 pytestmark = pytest.mark.usb_powered
 
@@ -76,11 +76,22 @@ TYPED_KEYS_WITH_CAPS_LOCK = [
 ]
 # Slot 1: no character left out, typed only while the trusted phone is connected.
 PASSWORD_ONLY_WITH_THE_PHONE = "Zq7-Wt4"
-PASSWORDS = (PASSWORD, PASSWORD[:-OMITTED], PASSWORD_ONLY_WITH_THE_PHONE)
+# Slots 2 and 3, the slots of USER: Spanish (Spain), the last 3 characters left out, no Enter.
+SLOT_2_PASSWORD = "ab1xyz"
+SLOT_2_TYPED_KEYS = [(KEY_A, False), (KEY_B, False), (KEY_1, False)]
+SLOT_3_PASSWORD = "BA1xyz"
+SLOT_3_TYPED_KEYS = [(KEY_B, True), (KEY_A, True), (KEY_1, False)]
+PASSWORDS = (
+    PASSWORD,
+    PASSWORD[:-OMITTED],
+    PASSWORD_ONLY_WITH_THE_PHONE,
+    SLOT_2_PASSWORD,
+    SLOT_3_PASSWORD,
+)
 
 # Logged by the Input service once a gesture is recognised: its sequence of presses has ended, so
 # the presses of the next test start a new one.
-GESTURE_RECOGNISED = r"input_service: Gesture: {gesture} on BOOT"
+GESTURE_RECOGNISED = r"input_service: Gesture: {gesture} on {button}"
 # Logged by the application. The password keyboard service logs the same outcome text first: the
 # module prefix tells them apart, so that no outcome line is left for the next test.
 PASSWORD_OUTCOME = r"application: Password of slot {slot} (not )?typed"
@@ -223,7 +234,8 @@ class GrabbedKeyboard:
 @pytest.fixture(scope="module")
 def stored_passwords(management):
     """Slot 0 holds PASSWORD, which leaves out OMITTED characters; slot 1 holds a password typed
-    only with the trusted phone. Every password is erased at the end."""
+    only with the trusted phone; slots 2 and 3 hold the passwords of USER, which leave out OMITTED
+    characters. Every password is erased at the end."""
     assert_success(management("tessera", "password", "clear-all", "--yes"))
     assert_success(
         management(
@@ -252,6 +264,21 @@ def stored_passwords(management):
             standard_input=f"{PASSWORD_ONLY_WITH_THE_PHONE}\n",
         )
     )
+    for slot, password in ((2, SLOT_2_PASSWORD), (3, SLOT_3_PASSWORD)):
+        assert_success(
+            management(
+                "tessera",
+                "password",
+                "write",
+                str(slot),
+                "--omitted",
+                str(OMITTED),
+                "--layout",
+                "es-ES",
+                "--stdin",
+                standard_input=f"{password}\n",
+            )
+        )
     yield
     assert_success(management("tessera", "password", "clear-all", "--yes"))
 
@@ -264,13 +291,20 @@ def keyboard(usb_device):
         yield grabbed
 
 
-def type_slot_0(dut, keyboard) -> None:
-    """Make the gesture of slot 0 and wait for its outcome and for its last key events."""
-    password_gesture(dut)
-    wait_for_log(dut, GESTURE_RECOGNISED.format(gesture="password gesture"))
-    lines = wait_for_log(dut, PASSWORD_OUTCOME.format(slot=0))
+def type_slot(dut, keyboard, button: str, gesture, gesture_name: str, slot: int) -> None:
+    """Make the gesture of a slot with its button and wait for its outcome and for its last key
+    events."""
+    gesture(dut, button)
+    wait_for_log(dut, GESTURE_RECOGNISED.format(gesture=gesture_name, button=button))
+    lines = wait_for_log(dut, PASSWORD_OUTCOME.format(slot=slot))
     assert "not typed" not in lines[-1], lines[-1]
     keyboard.wait_until_quiet()
+
+
+def type_slot_0(dut, keyboard) -> None:
+    """Make the gesture of slot 0, the password gesture of BOOT, and wait for its outcome and for
+    its last key events."""
+    type_slot(dut, keyboard, "BOOT", password_gesture, "password gesture", 0)
 
 
 @pytest.mark.verifies("FR-15")
@@ -303,12 +337,26 @@ def test_password_typed_only_with_the_trusted_phone_is_refused_without_it(
 ):
     """A slot that leaves out no character types nothing while the trusted phone is not
     connected: the application refuses the gesture."""
-    second_password_gesture(dut)
-    wait_for_log(dut, GESTURE_RECOGNISED.format(gesture="second password gesture"))
+    second_password_gesture(dut, "BOOT")
+    wait_for_log(dut, GESTURE_RECOGNISED.format(gesture="second password gesture", button="BOOT"))
     wait_for_log(dut, GESTURE_REFUSED.format(slot=1))
     keyboard.wait_until_quiet()
 
     assert keyboard.typed_keys() == []
+
+
+@pytest.mark.verifies("FR-15", "SW-10")
+def test_password_gesture_of_user_types_slot_2(stored_passwords, keyboard, dut):
+    type_slot(dut, keyboard, "USER", password_gesture, "password gesture", 2)
+
+    assert keyboard.typed_keys() == SLOT_2_TYPED_KEYS
+
+
+@pytest.mark.verifies("FR-15", "SW-10")
+def test_second_password_gesture_of_user_types_slot_3(stored_passwords, keyboard, dut):
+    type_slot(dut, keyboard, "USER", second_password_gesture, "second password gesture", 3)
+
+    assert keyboard.typed_keys() == SLOT_3_TYPED_KEYS
 
 
 @pytest.mark.verifies("FR-15")
@@ -318,6 +366,7 @@ def test_management_interface_lists_the_settings_never_the_passwords(stored_pass
 
     assert "Slot 0: es-ES, 3 characters left out without the trusted phone, Enter" in result.stdout
     assert "Slot 1: es-ES, typed only with the trusted phone" in result.stdout
-    assert "Slot 2: empty" in result.stdout
+    assert "Slot 2: es-ES, 3 characters left out without the trusted phone" in result.stdout
+    assert "Slot 3: es-ES, 3 characters left out without the trusted phone" in result.stdout
     for password in PASSWORDS:
         assert password not in result.stdout + result.stderr

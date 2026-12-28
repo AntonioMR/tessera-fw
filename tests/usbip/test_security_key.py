@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 import pytest
-from boot_button import press_boot
+from buttons import press
 
 pytestmark = pytest.mark.usb_powered
 
@@ -96,7 +96,7 @@ class SecurityKeyClients:
         try:
             for _ in range(presses):
                 self.dut.readlines_until(regex=USER_PRESENCE_PENDING, timeout=LOG_TIMEOUT)
-                press_boot(self.dut)
+                press(self.dut, "BOOT")
             return process.communicate(timeout=CLIENT_TIMEOUT)
         finally:
             if process.poll() is None:

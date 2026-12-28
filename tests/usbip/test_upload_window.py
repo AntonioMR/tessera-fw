@@ -2,10 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The upload window over USB/IP: image uploads only after the user confirmed the window on BOOT.
+"""The upload window over USB/IP: image uploads only after the user confirmed the window on a
+button, BOOT or USER.
 
-Scenario tessera.application.usbip.usb_powered (marker usb_powered): the tests press BOOT with
-the `input report` shell command, and app/usbip_usb_powered.conf shortens the confirmation
+Scenario tessera.application.usbip.usb_powered (marker usb_powered): the tests press the buttons
+with the `input report` shell command, and app/usbip_usb_powered.conf shortens the confirmation
 timeout to 10 s and the upload window to 60 s. smpmgr requests the window with the plugin of the
 badge groups (`tessera upload-window open`, which waits for the user), and uploads with its own
 image group to the secondary slot of the flash simulator. native_sim has no bootloader: the
@@ -19,10 +20,11 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
-from boot_button import multiple_press_boot, press_boot
+from buttons import multiple_press, password_gesture, press
 
 pytestmark = pytest.mark.usb_powered
 
@@ -49,10 +51,16 @@ UPLOAD_WINDOW_OPEN = r"application: Upload window open for \d+ s"
 UPLOAD_WINDOW_CLOSED_BY_UPLOAD = r"application: Upload window closed: upload completed"
 CONFIRMATION_REJECTED = r"application: Confirmation rejected: upload window"
 CONFIRMATION_TIMED_OUT = r"application: Confirmation timed out: upload window"
+# Logged by the Input service once a gesture is recognised.
+GESTURE_RECOGNISED = r"input_service: Gesture: {gesture} on {button}"
+# Lines of the application that an ignored gesture must not give: an outcome or a typing.
+GESTURE_EFFECTS = ("application: Gesture", "application: Confirmation", "Password of slot")
 # Logged by the USB transport.
 UPLOAD_REFUSED = r"usb_transport: Management command 1/1 refused: upload window closed"
 UPLOAD_COMPLETE = r"usb_transport: Image upload complete"
 LOG_TIMEOUT = 10.0  # seconds
+# Time after a gesture for its outcome to appear in the log, if it has one.
+OUTCOME_TIME = 0.5
 # The application times the request out after CONFIG_TESSERA_APPLICATION_CONFIRMATION_TIMEOUT_S.
 CONFIRMATION_TIMEOUT_LOG_TIMEOUT = 20.0
 # smpmgr ends a refused upload with the generic SMP error of the response, by its number:
@@ -133,15 +141,16 @@ def test_upload_is_refused_while_the_window_is_closed(management, dut, test_imag
     wait_for_log(dut, UPLOAD_REFUSED)
 
 
-@pytest.mark.verifies("FW-15")
+@pytest.mark.verifies("FW-15", "SW-10")
+@pytest.mark.parametrize("button", ["BOOT", "USER"])
 def test_confirmed_window_takes_an_upload_that_closes_it(
-    management, management_in_background, dut, test_image
+    management, management_in_background, dut, test_image, button
 ):
-    """A short press confirms the window; the upload reaches the secondary slot and closes the
-    window, which then refuses the next upload."""
+    """A short press of either button confirms the window; the upload reaches the secondary slot
+    and closes the window, which then refuses the next upload."""
     process = management_in_background("tessera", "upload-window", "open")
     wait_for_log(dut, CONFIRMATION_PENDING)
-    press_boot(dut)
+    press(dut, button)
     status, output = finish(process)
     assert status == 0, output
     assert "Upload window open, last request: confirmed" in output
@@ -160,11 +169,14 @@ def test_confirmed_window_takes_an_upload_that_closes_it(
     assert upload(management, test_image).returncode != 0
 
 
-@pytest.mark.verifies("FW-15")
-def test_multiple_press_rejects_the_window(management, management_in_background, dut, test_image):
+@pytest.mark.verifies("FW-15", "SW-10")
+@pytest.mark.parametrize("button", ["BOOT", "USER"])
+def test_multiple_press_rejects_the_window(
+    management, management_in_background, dut, test_image, button
+):
     process = management_in_background("tessera", "upload-window", "open")
     wait_for_log(dut, CONFIRMATION_PENDING)
-    multiple_press_boot(dut)
+    multiple_press(dut, button)
     status, output = finish(process)
 
     assert status == 1, output
@@ -182,3 +194,24 @@ def test_unanswered_window_request_times_out(management_in_background, dut):
     assert status == 1, output
     assert "Upload window closed, last request: timed out" in output
     wait_for_log(dut, CONFIRMATION_TIMED_OUT, timeout=CONFIRMATION_TIMEOUT_LOG_TIMEOUT)
+
+
+@pytest.mark.verifies("SW-10")
+def test_only_confirm_and_reject_act_while_the_window_request_is_pending(
+    management_in_background, dut
+):
+    """While a confirmation is pending, the password gesture of USER types nothing and leaves the
+    request pending; the multiple press of USER then rejects it."""
+    process = management_in_background("tessera", "upload-window", "open")
+    wait_for_log(dut, CONFIRMATION_PENDING)
+    password_gesture(dut, "USER")
+    wait_for_log(dut, GESTURE_RECOGNISED.format(gesture="password gesture", button="USER"))
+    time.sleep(OUTCOME_TIME)
+    lines = dut.readlines()
+    assert not any(effect in line for line in lines for effect in GESTURE_EFFECTS), lines
+
+    multiple_press(dut, "USER")
+    status, output = finish(process)
+    assert status == 1, output
+    assert "Upload window closed, last request: rejected" in output
+    wait_for_log(dut, CONFIRMATION_REJECTED)

@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 
 import pytest
-from boot_button import multiple_press_boot, press_boot
+from buttons import multiple_press, press
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed, encode_dss_signature
@@ -400,7 +400,7 @@ def answer_on_boot(dut, pending: str, answer, *apdus: str) -> dict:
     )
     try:
         dut.readlines_until(regex=pending, timeout=LOG_TIMEOUT)
-        answer(dut)
+        answer(dut, "BOOT")
         stdout, stderr = process.communicate(timeout=CLIENT_TIMEOUT)
     finally:
         if process.poll() is None:
@@ -462,7 +462,7 @@ def factory_reset(dut) -> list[str]:
     output = answer_on_boot(
         dut,
         TOKEN_RESET_PENDING,
-        press_boot,
+        press,
         SELECT_OPENPGP,
         *[wrong_signature_pin] * (PIN_RETRIES + 1),
         *[wrong_admin_pin] * (PIN_RETRIES + 1),
@@ -486,7 +486,7 @@ def operational_card(pcscd, management, dut):
     )
     assert result.returncode == 0, f"smpmgr failed: {result.stdout}{result.stderr}"
     dut.readlines_until(regex=SETUP_PENDING, timeout=LOG_TIMEOUT)
-    press_boot(dut)
+    press(dut, "BOOT")
     wait_for_card_state(management, STATE_OPERATIONAL)
     yield
     if STATE_FACTORY not in card_state(management):
@@ -592,12 +592,12 @@ def test_user_interaction_flag_waits_for_boot(operational_card, dut):
     )
 
     # A short press: the card signs.
-    output = answer_on_boot(dut, USER_PRESENCE_PENDING, press_boot, *signature)
+    output = answer_on_boot(dut, USER_PRESENCE_PENDING, press, *signature)
     assert statuses(output) == [SUCCESS] * 3
     check_signature(public_point, output["responses"][2]["data"])
 
     # A multiple press rejects: nothing is signed.
-    output = answer_on_boot(dut, USER_PRESENCE_PENDING, multiple_press_boot, *signature)
+    output = answer_on_boot(dut, USER_PRESENCE_PENDING, multiple_press, *signature)
     assert statuses(output) == [SUCCESS, SUCCESS, NOT_CONFIRMED]
     assert output["responses"][2]["data"] == ""
 

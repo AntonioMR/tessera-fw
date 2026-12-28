@@ -17,8 +17,9 @@ Three scenarios run these tests: tessera.application.usbip, with the application
 battery; tessera.application.usbip.error, built for another hardware revision so that the
 application enters the Error state at start-up (marker error_state); and
 tessera.application.usbip.usb_powered, with the application in Run on USB power, a paired secure
-element and the shell that presses BOOT (marker usb_powered). One firmware instance with USB/IP
-can run at a time (it needs the TAP interface and port 3240): each session takes a lock first.
+element and the shell that presses BOOT and USER (marker usb_powered). One firmware instance with
+USB/IP can run at a time (it needs the TAP interface and port 3240): each session takes a lock
+first.
 """
 
 import fcntl

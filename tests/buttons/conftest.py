@@ -52,6 +52,13 @@ class Badge:
         time.sleep(held)
         self.report(button, False)
 
+    def make_gesture(self, button: str, presses: list[tuple[float, float]]) -> None:
+        """Press a button once per item of the sequence: the time the press is held, then the
+        time before the next press."""
+        for held, wait in presses:
+            self.press(button, held)
+            time.sleep(wait)
+
     def log_lines(self, duration: float) -> list[str]:
         """The log lines written within the time."""
         time.sleep(duration)
