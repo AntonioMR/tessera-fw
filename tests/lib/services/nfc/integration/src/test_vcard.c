@@ -18,6 +18,8 @@
 #include <tessera/drivers/st25dv.h>
 #include <tessera/drivers/st25dv_emulator.h>
 #include <tessera/nfc.h>
+#include <tessera/security_log.h>
+#include <tessera/test/security_log_reports.h>
 
 #include "nfc_tag_content.h"
 #include "nfc_test.h"
@@ -182,7 +184,7 @@ static void nfc_test_after_vcard(void *fixture)
 ZTEST_SUITE(nfc_vcard, NULL, nfc_test_start_module, nfc_test_before_vcard, nfc_test_after_vcard,
 	    NULL);
 
-/** @verifies FR-03, SW-08 */
+/** @verifies FR-03, SW-08, FW-25 */
 ZTEST(nfc_vcard, test_written_vcard_reads_back_over_i2c_and_rf)
 {
 	size_t length = 0;
@@ -197,6 +199,12 @@ ZTEST(nfc_vcard, test_written_vcard_reads_back_over_i2c_and_rf)
 
 	nfc_test_check_tag_image(nfc_test_vcard, nfc_test_vcard_length);
 	zassert_true(nfc_test_read_state().configured);
+
+	/* Security event log: the vCard written, never its content. */
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_VCARD_CHANGED,
+							 SECURITY_LOG_CHANGE_WRITTEN),
+		      1U);
+	zassert_equal(test_security_log_reports_count(), 1U);
 }
 
 ZTEST(nfc_vcard, test_unprovisioned_unit_still_writes_the_vcard)
@@ -246,6 +254,9 @@ ZTEST(nfc_vcard, test_empty_vcard_erases_the_tag)
 	nfc_test_check_tag_image(NULL, 0);
 	zassert_ok(nfc_read_vcard(nfc_test_read, sizeof(nfc_test_read), &length, NFC_TEST_TIMEOUT));
 	zassert_equal(length, 0);
+	zassert_equal(test_security_log_reports_count_of(SECURITY_LOG_EVENT_VCARD_CHANGED,
+							 SECURITY_LOG_CHANGE_ERASED),
+		      1U);
 }
 
 ZTEST(nfc_vcard, test_factory_tag_has_no_vcard)
@@ -292,6 +303,7 @@ ZTEST(nfc_vcard, test_invalid_vcard_is_rejected_before_the_tag_is_touched)
 		      -EMSGSIZE);
 
 	zassert_equal(nfc_test_programmed_rows(), 0);
+	zassert_equal(test_security_log_reports_count(), 0U, "a refused vCard is no event");
 }
 
 ZTEST(nfc_vcard, test_capability_container_locked_by_rf_is_unlocked_before_a_rewrite)

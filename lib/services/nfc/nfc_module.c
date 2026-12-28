@@ -32,6 +32,7 @@
 #include <tessera/application.h>
 #include <tessera/module_runtime.h>
 #include <tessera/nfc.h>
+#include <tessera/security_log.h>
 
 #include "nfc_event_debounce.h"
 #include "nfc_tag.h"
@@ -222,7 +223,8 @@ static void nfc_module_report_configuration(int result)
 }
 
 /**
- * @brief Report the end of a write or a read: log of a write, and health.
+ * @brief Report the end of a write or a read: log of a write, the security event log of a
+ * written or erased vCard, and health.
  *
  * @param operation Operation: NFC_MODULE_OPERATION_WRITE_VCARD or
  *                  NFC_MODULE_OPERATION_READ_VCARD.
@@ -235,6 +237,10 @@ static void nfc_module_report_operation(enum nfc_module_operation operation, siz
 	if (operation == NFC_MODULE_OPERATION_WRITE_VCARD) {
 		if (result == 0) {
 			LOG_INF("vCard written (%zu bytes)", length);
+			security_log_record(SECURITY_LOG_EVENT_VCARD_CHANGED,
+					    (length == 0U) ? SECURITY_LOG_CHANGE_ERASED
+							   : SECURITY_LOG_CHANGE_WRITTEN,
+					    0U, 0U);
 		} else {
 			LOG_WRN("vCard not written (%d)", result);
 		}
