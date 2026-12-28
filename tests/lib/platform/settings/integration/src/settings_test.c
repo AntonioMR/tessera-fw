@@ -29,6 +29,7 @@
 #include <tessera/application.h>
 #include <tessera/module_runtime.h>
 #include <tessera/settings_service.h>
+#include <tessera/test/security_log_reports.h>
 
 #include "settings_test.h"
 
@@ -337,6 +338,7 @@ void settings_test_clear_parameters(void)
 	zassert_ok(settings_service_parameter_reset_all(SETTINGS_TEST_TIMEOUT));
 	zassert_ok(settings_service_flush(SETTINGS_TEST_TIMEOUT));
 	(void)atomic_set(&settings_test_change_count, 0);
+	test_security_log_reports_reset();
 }
 
 /**

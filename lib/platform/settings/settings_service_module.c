@@ -20,6 +20,9 @@
  * confirmed: until then the changes, the schema of a new storage, the result of a migration and
  * the recovery of an unreadable storage wait. An image in test mode that is reverted leaves the
  * storage as it found it.
+ *
+ * A change of a parameter by a request, a set or a reset that changes a value, is recorded in the
+ * security event log.
  */
 
 #include <errno.h>
@@ -34,6 +37,7 @@
 
 #include <tessera/application.h>
 #include <tessera/module_runtime.h>
+#include <tessera/security_log.h>
 #include <tessera/settings_service.h>
 
 #include "settings_service_internal.h"
@@ -56,6 +60,9 @@ LOG_MODULE_REGISTER(settings_service, CONFIG_TESSERA_SETTINGS_SERVICE_LOG_LEVEL)
 /** Job time limit of the work items that write or erase the storage. */
 #define SETTINGS_SERVICE_MODULE_STORAGE_TIME_LIMIT                                                 \
 	K_MSEC(CONFIG_TESSERA_SETTINGS_SERVICE_STORAGE_TIME_LIMIT_MS)
+
+BUILD_ASSERT((unsigned int)SETTINGS_SERVICE_PARAMETER_COUNT <= (UINT8_MAX + 1U),
+	     "A parameter identifier is not a detail of the security event log");
 
 /** Operation of a request. */
 enum settings_service_module_operation {
@@ -344,7 +351,7 @@ static void settings_service_module_mark_dirty(enum settings_service_parameter p
 }
 
 /**
- * @brief Set the value of a parameter.
+ * @brief Set the value of a parameter, and record a change in the security event log.
  *
  * @param parameter Parameter, valid.
  * @param value Value, in range.
@@ -364,12 +371,14 @@ static int settings_service_module_set(enum settings_service_parameter parameter
 	values.stored |= BIT(parameter);
 	settings_service_module_apply(&values);
 	settings_service_module_mark_dirty(parameter);
+	security_log_record(SECURITY_LOG_EVENT_PARAMETER_CHANGED, (uint8_t)parameter, value,
+			    SECURITY_LOG_PARAMETER_CHANGE_SET);
 
 	return 0;
 }
 
 /**
- * @brief Give a parameter its default back.
+ * @brief Give a parameter its default back, and record a change in the security event log.
  *
  * @param parameter Parameter, valid.
  *
@@ -390,6 +399,8 @@ static int settings_service_module_reset(enum settings_service_parameter paramet
 	values.stored &= ~BIT(parameter);
 	settings_service_module_apply(&values);
 	settings_service_module_mark_dirty(parameter);
+	security_log_record(SECURITY_LOG_EVENT_PARAMETER_CHANGED, (uint8_t)parameter,
+			    defaults.values[parameter], SECURITY_LOG_PARAMETER_CHANGE_DEFAULT);
 
 	return 0;
 }
@@ -510,6 +521,7 @@ static int settings_service_module_run(enum settings_service_module_operation op
  *
  * The value is applied at once and published on parameter_change_channel if it changed, then
  * written to the storage after the write delay. A value equal to the stored one changes nothing.
+ * A change is recorded in the security event log.
  *
  * @param parameter Parameter.
  * @param value New value.
@@ -539,7 +551,7 @@ int settings_service_parameter_set(enum settings_service_parameter parameter, ui
  * @brief Give a parameter its default back.
  *
  * The stored value is deleted after the write delay, so that the parameter follows its default,
- * also when a later firmware changes it.
+ * also when a later firmware changes it. A change is recorded in the security event log.
  *
  * @param parameter Parameter.
  * @param timeout Longest wait for the end of the request.

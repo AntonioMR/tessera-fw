@@ -143,7 +143,8 @@ uint8_t *settings_test_partition(size_t *size);
 bool settings_test_partition_holds(uint32_t value);
 
 /**
- * @brief Give every parameter its default back and write it, for a test that starts clean.
+ * @brief Give every parameter its default back and write it, for a test that starts clean: no
+ * change counted, no event recorded.
  */
 void settings_test_clear_parameters(void);
 

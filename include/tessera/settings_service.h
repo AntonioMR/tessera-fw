@@ -192,6 +192,7 @@ bool settings_service_parameter_is_stored(enum settings_service_parameter parame
  *
  * The value is applied at once and published on parameter_change_channel if it changed, then
  * written to the storage after the write delay. A value equal to the stored one changes nothing.
+ * A change is recorded in the security event log.
  *
  * @param parameter Parameter.
  * @param value New value.
@@ -210,7 +211,7 @@ int settings_service_parameter_set(enum settings_service_parameter parameter, ui
  * @brief Give a parameter its default back.
  *
  * The stored value is deleted after the write delay, so that the parameter follows its default,
- * also when a later firmware changes it.
+ * also when a later firmware changes it. A change is recorded in the security event log.
  *
  * @param parameter Parameter.
  * @param timeout Longest wait for the end of the request.

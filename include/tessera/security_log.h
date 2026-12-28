@@ -142,8 +142,8 @@ enum security_log_event_type {
 	/** A bootloader request was accepted. */
 	SECURITY_LOG_EVENT_BOOTLOADER_REQUEST = 15,
 	/**
-	 * A runtime parameter changed: detail, its identifier; value, its new value; value2, 1 when
-	 * it went back to its default.
+	 * A runtime parameter changed: detail, its identifier (an enum settings_service_parameter);
+	 * value, its new value; value2, an enum security_log_parameter_change.
 	 */
 	SECURITY_LOG_EVENT_PARAMETER_CHANGED = 16,
 	/** Reserved: a BLE bond was created. */
@@ -232,6 +232,14 @@ enum security_log_installation {
 	SECURITY_LOG_INSTALLATION_TEST_CONFIRMED = 1,
 	/** Another version runs at the start-up: a permanent update or a serial recovery. */
 	SECURITY_LOG_INSTALLATION_NEW_VERSION = 2,
+};
+
+/** How a runtime parameter changed: value2 of SECURITY_LOG_EVENT_PARAMETER_CHANGED. */
+enum security_log_parameter_change {
+	/** A value was set. */
+	SECURITY_LOG_PARAMETER_CHANGE_SET = 0,
+	/** The parameter went back to its default. */
+	SECURITY_LOG_PARAMETER_CHANGE_DEFAULT = 1,
 };
 
 /** An event of the log. */

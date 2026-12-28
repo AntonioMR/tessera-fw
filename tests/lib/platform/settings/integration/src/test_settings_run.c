@@ -17,7 +17,9 @@
 #include <zephyr/ztest.h>
 
 #include <tessera/application.h>
+#include <tessera/security_log.h>
 #include <tessera/settings_service.h>
+#include <tessera/test/security_log_reports.h>
 
 #include "settings_test.h"
 
@@ -208,6 +210,69 @@ ZTEST(settings_service, test_reset_all_gives_every_default_back)
 	zassert_equal(
 		settings_test_read_entry(SETTINGS_TEST_STABLE_BOOT_KEY, &value, sizeof(value)),
 		-ENOENT);
+}
+
+/**
+ * @brief Check the last change of a parameter recorded in the security event log.
+ *
+ * @param parameter Parameter.
+ * @param value Expected new value.
+ * @param change Expected change.
+ */
+static void test_expect_recorded_change(enum settings_service_parameter parameter, uint32_t value,
+					enum security_log_parameter_change change)
+{
+	struct test_security_log_report report;
+
+	zassert_true(test_security_log_reports_last_of(SECURITY_LOG_EVENT_PARAMETER_CHANGED,
+						       (uint8_t)parameter, &report),
+		     "no change of parameter %d recorded", parameter);
+	zassert_equal(report.value, value);
+	zassert_equal(report.value2, change);
+}
+
+/** @verifies FW-25 */
+ZTEST(settings_service, test_every_change_and_only_a_change_is_recorded_in_the_security_log)
+{
+	settings_test_clear_parameters();
+
+	zassert_ok(settings_service_parameter_set(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT, 3000U,
+						  SETTINGS_TEST_TIMEOUT));
+	zassert_equal(test_security_log_reports_count(), 1U);
+	test_expect_recorded_change(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT, 3000U,
+				    SECURITY_LOG_PARAMETER_CHANGE_SET);
+
+	/* Nothing changes: the same value, a value out of range, a reset at the default. */
+	zassert_ok(settings_service_parameter_set(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT, 3000U,
+						  SETTINGS_TEST_TIMEOUT));
+	zassert_equal(settings_service_parameter_set(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT,
+						     499U, SETTINGS_TEST_TIMEOUT),
+		      -ERANGE);
+	zassert_ok(settings_service_parameter_reset(SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME,
+						    SETTINGS_TEST_TIMEOUT));
+	zassert_equal(test_security_log_reports_count(), 1U);
+
+	zassert_ok(settings_service_parameter_reset(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT,
+						    SETTINGS_TEST_TIMEOUT));
+	zassert_equal(test_security_log_reports_count(), 2U);
+	test_expect_recorded_change(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT,
+				    CONFIG_TESSERA_SETTINGS_SERVICE_QUIESCE_TIMEOUT_MS,
+				    SECURITY_LOG_PARAMETER_CHANGE_DEFAULT);
+
+	/* A reset of every parameter records the parameters that change only. */
+	zassert_ok(settings_service_parameter_set(
+		SETTINGS_SERVICE_PARAMETER_FAULTS_BEFORE_QUARANTINE, 9U, SETTINGS_TEST_TIMEOUT));
+	zassert_ok(settings_service_parameter_set(SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME, 99U,
+						  SETTINGS_TEST_TIMEOUT));
+	test_security_log_reports_reset();
+	zassert_ok(settings_service_parameter_reset_all(SETTINGS_TEST_TIMEOUT));
+	zassert_equal(test_security_log_reports_count(), 2U);
+	test_expect_recorded_change(SETTINGS_SERVICE_PARAMETER_FAULTS_BEFORE_QUARANTINE,
+				    CONFIG_TESSERA_SETTINGS_SERVICE_FAULTS_BEFORE_QUARANTINE,
+				    SECURITY_LOG_PARAMETER_CHANGE_DEFAULT);
+	test_expect_recorded_change(SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME,
+				    CONFIG_TESSERA_SETTINGS_SERVICE_STABLE_BOOT_TIME_S,
+				    SECURITY_LOG_PARAMETER_CHANGE_DEFAULT);
 }
 
 ZTEST(settings_service, test_flush_writes_at_once)

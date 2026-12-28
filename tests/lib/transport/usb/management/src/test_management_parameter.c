@@ -26,7 +26,9 @@
 
 #include <tessera/application.h>
 #include <tessera/module_runtime.h>
+#include <tessera/security_log.h>
 #include <tessera/settings_service.h>
+#include <tessera/test/security_log_reports.h>
 
 #include "management_test.h"
 #include "usb_transport_management.h"
@@ -257,22 +259,15 @@ static void usb_transport_test_release_settings(void)
  */
 static void *usb_transport_test_parameter_setup(void)
 {
-	static bool started;
-
 	(void)usb_transport_test_setup();
-	if (!started) {
-		zassert_ok(module_runtime_prepare(MODULE_RUNTIME_GET(settings_service)));
-		zassert_ok(module_runtime_start(MODULE_RUNTIME_GET(settings_service),
-						USB_TRANSPORT_TEST_SETTINGS_TIMEOUT));
-		started = true;
-	}
+	usb_transport_test_start_module(MODULE_RUNTIME_GET(settings_service));
 
 	return NULL;
 }
 
 /**
  * @brief Before each test: the shared support (the application in Run), then every parameter at
- * its default.
+ * its default, with no event recorded.
  *
  * @param fixture Unused.
  */
@@ -280,6 +275,7 @@ static void usb_transport_test_parameter_before(void *fixture)
 {
 	usb_transport_test_before(fixture);
 	zassert_ok(settings_service_parameter_reset_all(USB_TRANSPORT_TEST_SETTINGS_TIMEOUT));
+	test_security_log_reports_reset();
 }
 
 ZTEST_SUITE(usb_transport_management_parameter, NULL, usb_transport_test_parameter_setup,
@@ -307,7 +303,7 @@ ZTEST(usb_transport_management_parameter, test_list_gives_every_parameter_in_ord
 	}
 }
 
-/** @verifies FW-12 */
+/** @verifies FW-12, FW-25 */
 ZTEST(usb_transport_management_parameter, test_set_changes_the_value_and_stores_it)
 {
 	usb_transport_test_parameter_set("stable_boot_time_s", 120U);
@@ -315,6 +311,10 @@ ZTEST(usb_transport_management_parameter, test_set_changes_the_value_and_stores_
 
 	zassert_equal(settings_service_parameter_get(SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME),
 		      120U);
+	zassert_equal(test_security_log_reports_count_of(
+			      SECURITY_LOG_EVENT_PARAMETER_CHANGED,
+			      (uint8_t)SETTINGS_SERVICE_PARAMETER_STABLE_BOOT_TIME),
+		      1U, "the change is recorded in the security event log");
 	usb_transport_test_parameter_list();
 	zassert_equal(usb_transport_test_parameters.parameters[1].value, 120U);
 	zassert_true(usb_transport_test_parameters.parameters[1].stored);
@@ -446,10 +446,17 @@ ZTEST(usb_transport_management_parameter, test_busy_settings_service_is_reported
 					   "quiesce_timeout_ms", false, 0U);
 	usb_transport_test_expect_parameter_error(USB_TRANSPORT_MANAGEMENT_PARAMETER_ERROR_BUSY);
 
-	/* The set still runs once the service goes on; the reset was never queued. */
+	/*
+	 * The set still runs once the service goes on, and its change is recorded in the security
+	 * event log; the reset was never queued.
+	 */
 	usb_transport_test_release_settings();
 	zassert_equal(settings_service_parameter_get(SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT),
 		      3000U);
+	zassert_equal(test_security_log_reports_count_of(
+			      SECURITY_LOG_EVENT_PARAMETER_CHANGED,
+			      (uint8_t)SETTINGS_SERVICE_PARAMETER_QUIESCE_TIMEOUT),
+		      1U);
 }
 
 ZTEST(usb_transport_management_parameter, test_errors_of_the_group_for_an_original_smp_client)
