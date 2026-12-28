@@ -16,13 +16,16 @@
  * without sysbuild) reports a confirmed image and no update. The quarantine and the stable boot
  * come from the fault service; without it no module is quarantined. A bootloader request sets the
  * boot mode that MCUboot reads at the next boot; a target without a boot mode (native_sim) reboots
- * the application.
+ * the application. The security event log takes the events and keeps the firmware record; without
+ * its module there is no record.
  */
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/logging/log_ctrl.h>
 #include <zephyr/retention/bootmode.h>
@@ -30,6 +33,7 @@
 #include <zephyr/sys/reboot.h>
 
 #include <tessera/power.h>
+#include <tessera/security_log.h>
 #include <tessera/version.h>
 
 #ifdef CONFIG_BOOTLOADER_MCUBOOT
@@ -411,3 +415,173 @@ void application_platform_quiesce_failed(void)
 {
 	LOG_ERR("Services did not quiesce: System OFF aborted");
 }
+
+/** Longest wait for a request of the security event log, in Init. */
+#define APPLICATION_PLATFORM_SECURITY_LOG_TIMEOUT K_MSEC(500)
+
+#ifdef CONFIG_TESSERA_VERSION_INFO
+/**
+ * @brief Get the version of the running image.
+ *
+ * @return major.minor.revision (SECURITY_LOG_VERSION()).
+ *
+ * @internal
+ * From the version information of the image.
+ * @endinternal
+ */
+uint32_t application_platform_running_version(void)
+{
+	const struct version_info *info = version_firmware();
+
+	return SECURITY_LOG_VERSION(info->version, info->subversion, info->revision);
+}
+#else
+/**
+ * @brief Get the version of the running image.
+ *
+ * @return major.minor.revision (SECURITY_LOG_VERSION()).
+ *
+ * @internal
+ * Without version information: 0.0.0.
+ * @endinternal
+ */
+uint32_t application_platform_running_version(void)
+{
+	return 0U;
+}
+#endif
+
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
+/**
+ * @brief Read the version of the image in the secondary slot.
+ *
+ * @param[out] version Version of the image.
+ *
+ * @retval 0       The secondary slot holds an image.
+ * @retval -ENOENT It holds none, or the target has no secondary slot.
+ *
+ * @internal
+ * From the header of the secondary slot: an erased slot has no header magic.
+ * @endinternal
+ */
+int application_platform_secondary_image_version(struct application_image_version *version)
+{
+	struct mcuboot_img_header header;
+
+	if (boot_read_bank_header(PARTITION_ID(slot1_partition), &header, sizeof(header)) != 0) {
+		return -ENOENT;
+	}
+
+	*version = (struct application_image_version){
+		.major = header.h.v1.sem_ver.major,
+		.minor = header.h.v1.sem_ver.minor,
+		.revision = header.h.v1.sem_ver.revision,
+		.build_number = header.h.v1.sem_ver.build_num,
+	};
+
+	return 0;
+}
+#else
+/**
+ * @brief Read the version of the image in the secondary slot.
+ *
+ * @param[out] version Version of the image.
+ *
+ * @retval 0       The secondary slot holds an image.
+ * @retval -ENOENT It holds none, or the target has no secondary slot.
+ *
+ * @internal
+ * Without MCUboot there is no secondary slot.
+ * @endinternal
+ */
+int application_platform_secondary_image_version(struct application_image_version *version)
+{
+	ARG_UNUSED(version);
+
+	return -ENOENT;
+}
+#endif
+
+/**
+ * @brief Record an event in the security event log, without waiting.
+ *
+ * @param type Type.
+ * @param detail Detail.
+ * @param value First value.
+ * @param value2 Second value.
+ */
+void application_platform_record_event(enum security_log_event_type type, uint8_t detail,
+				       uint32_t value, uint32_t value2)
+{
+	security_log_record(type, detail, value, value2);
+}
+
+#ifdef CONFIG_TESSERA_SECURITY_LOG_MODULE
+/**
+ * @brief Get the firmware record of the security event log. Called in Init only.
+ *
+ * @param[out] record The record.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV No security event log runs.
+ * @retval <0      The log did not answer.
+ */
+int application_platform_firmware_record_get(struct security_log_firmware *record)
+{
+	return security_log_firmware_get(record, APPLICATION_PLATFORM_SECURITY_LOG_TIMEOUT);
+}
+
+/**
+ * @brief Set the firmware record of the security event log. Called in Init only.
+ *
+ * @param record The record.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV No security event log runs.
+ * @retval <0      The log did not answer, or the write failed.
+ */
+int application_platform_firmware_record_set(const struct security_log_firmware *record)
+{
+	return security_log_firmware_set(record, APPLICATION_PLATFORM_SECURITY_LOG_TIMEOUT);
+}
+#else
+/**
+ * @brief Get the firmware record of the security event log. Called in Init only.
+ *
+ * @param[out] record The record.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV No security event log runs.
+ * @retval <0      The log did not answer.
+ *
+ * @internal
+ * Without the module of the log: no record.
+ * @endinternal
+ */
+int application_platform_firmware_record_get(struct security_log_firmware *record)
+{
+	ARG_UNUSED(record);
+
+	return -ENODEV;
+}
+
+/**
+ * @brief Set the firmware record of the security event log. Called in Init only.
+ *
+ * @param record The record.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV No security event log runs.
+ * @retval <0      The log did not answer, or the write failed.
+ *
+ * @internal
+ * Without the module of the log: no record.
+ * @endinternal
+ */
+int application_platform_firmware_record_set(const struct security_log_firmware *record)
+{
+	ARG_UNUSED(record);
+
+	return -ENODEV;
+}
+#endif

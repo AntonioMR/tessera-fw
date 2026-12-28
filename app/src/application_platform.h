@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #include <tessera/application.h>
+#include <tessera/security_log.h>
 
 /** Report of the bootloader on the last update. */
 struct application_platform_update_report {
@@ -132,5 +133,55 @@ void application_platform_power_off(void);
  * @brief Record that the services did not quiesce before System OFF, which was aborted.
  */
 void application_platform_quiesce_failed(void);
+
+/**
+ * @brief Get the version of the running image.
+ *
+ * @return major.minor.revision (SECURITY_LOG_VERSION()).
+ */
+uint32_t application_platform_running_version(void);
+
+/**
+ * @brief Read the version of the image in the secondary slot.
+ *
+ * @param[out] version Version of the image.
+ *
+ * @retval 0       The secondary slot holds an image.
+ * @retval -ENOENT It holds none, or the target has no secondary slot.
+ */
+int application_platform_secondary_image_version(struct application_image_version *version);
+
+/**
+ * @brief Record an event in the security event log, without waiting.
+ *
+ * @param type Type.
+ * @param detail Detail.
+ * @param value First value.
+ * @param value2 Second value.
+ */
+void application_platform_record_event(enum security_log_event_type type, uint8_t detail,
+				       uint32_t value, uint32_t value2);
+
+/**
+ * @brief Get the firmware record of the security event log. Called in Init only.
+ *
+ * @param[out] record The record.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV No security event log runs.
+ * @retval <0      The log did not answer.
+ */
+int application_platform_firmware_record_get(struct security_log_firmware *record);
+
+/**
+ * @brief Set the firmware record of the security event log. Called in Init only.
+ *
+ * @param record The record.
+ *
+ * @retval 0       Success.
+ * @retval -ENODEV No security event log runs.
+ * @retval <0      The log did not answer, or the write failed.
+ */
+int application_platform_firmware_record_set(const struct security_log_firmware *record);
 
 #endif /* TESSERA_APPLICATION_PLATFORM_H_ */

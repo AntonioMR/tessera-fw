@@ -33,6 +33,7 @@
 #include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/security_key.h>
+#include <tessera/security_log.h>
 #include <tessera/settings_service.h>
 #include <tessera/token.h>
 #include <tessera/usb_transport.h>
@@ -111,6 +112,14 @@ void application_state_machine_on_settings_state(const struct settings_state_mes
  * @param message LED health and quiesce state.
  */
 void application_state_machine_on_led_state(const struct led_state_message *message);
+
+/**
+ * @brief Handle a message of security_log_state_channel.
+ *
+ * @param message Security event log health and quiesce state.
+ */
+void application_state_machine_on_security_log_state(
+	const struct security_log_state_message *message);
 
 /**
  * @brief Handle a message of parameter_change_channel: apply the new value of a parameter.

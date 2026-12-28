@@ -37,12 +37,14 @@
 #include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/security_key.h>
+#include <tessera/security_log.h>
 #include <tessera/settings_service.h>
 #include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
 #include "application_platform.h"
 #include "application_state_machine.h"
+#include "application_update.h"
 #include "settings_service_internal.h"
 
 #define TEST_SERVICE_QUEUE_PRIORITY    6
@@ -87,6 +89,14 @@ FAKE_VALUE_FUNC(int, application_platform_prepare_power_off);
 FAKE_VOID_FUNC(application_platform_power_off);
 FAKE_VOID_FUNC(application_platform_quiesce_failed);
 FAKE_VOID_FUNC(application_platform_fault_parameters_set, uint32_t, uint32_t);
+FAKE_VALUE_FUNC(uint32_t, application_platform_running_version);
+FAKE_VALUE_FUNC(int, application_platform_secondary_image_version,
+		struct application_image_version *);
+FAKE_VOID_FUNC(application_platform_record_event, enum security_log_event_type, uint8_t, uint32_t,
+	       uint32_t);
+FAKE_VALUE_FUNC(int, application_platform_firmware_record_get, struct security_log_firmware *);
+FAKE_VALUE_FUNC(int, application_platform_firmware_record_set,
+		const struct security_log_firmware *);
 
 /* Empty modules with the names of the services: crypto is essential, the others are not. */
 MODULE_RUNTIME_DEFINE(crypto, 10, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE, true,
@@ -105,6 +115,8 @@ MODULE_RUNTIME_DEFINE(settings_service, 70, TEST_SERVICE_QUEUE_PRIORITY,
 		      TEST_SERVICE_QUEUE_STACK_SIZE, false, NULL, TEST_SERVICE_JOB_TIME_LIMIT_MS);
 MODULE_RUNTIME_DEFINE(led, 80, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE, false,
 		      NULL, TEST_SERVICE_JOB_TIME_LIMIT_MS);
+MODULE_RUNTIME_DEFINE(security_log, 90, TEST_SERVICE_QUEUE_PRIORITY, TEST_SERVICE_QUEUE_STACK_SIZE,
+		      false, NULL, TEST_SERVICE_JOB_TIME_LIMIT_MS);
 
 MODULE_RUNTIME_DECLARE(application);
 
@@ -121,6 +133,23 @@ static unsigned int startup_update_report_calls;
 
 /** Calls of application_platform_fault_parameters_set() by the real start-up sequence. */
 static unsigned int startup_fault_parameter_calls;
+
+/** Calls of application_platform_firmware_record_get() by the real start-up sequence. */
+static unsigned int startup_firmware_record_calls;
+
+/** Version of the image in the secondary slot, as test_secondary_image_version() gives it. */
+static const struct application_image_version test_secondary_version = {
+	.major = 1U,
+	.minor = 6U,
+	.revision = 2U,
+	.build_number = 9U,
+};
+
+/** Firmware record of the log, as test_firmware_record_get() gives it. */
+static struct security_log_firmware test_firmware_record;
+
+/** Last firmware record given to application_platform_firmware_record_set(). */
+static struct security_log_firmware test_firmware_record_written;
 
 /** Faults before quarantine and stable-boot time given by the real start-up sequence. */
 static uint32_t startup_quarantine_faults;
@@ -436,11 +465,16 @@ static void test_publish_services_except_led(bool healthy, bool quiesced)
 		.storage = SETTINGS_SERVICE_STORAGE_LOADED,
 		.quiesced = quiesced,
 	};
+	const struct security_log_state_message security_log = {
+		.healthy = healthy,
+		.quiesced = quiesced,
+	};
 
 	zassert_ok(zbus_chan_pub(&crypto_state_channel, &crypto, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&ble_transport_state_channel, &ble, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&nfc_state_channel, &nfc, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&settings_state_channel, &settings, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&security_log_state_channel, &security_log, TEST_PUBLISH_TIMEOUT));
 	test_application_drain();
 }
 
@@ -602,7 +636,14 @@ static void test_reset_platform_fakes(void)
 	RESET_FAKE(application_platform_power_off);
 	RESET_FAKE(application_platform_quiesce_failed);
 	RESET_FAKE(application_platform_fault_parameters_set);
+	RESET_FAKE(application_platform_running_version);
+	RESET_FAKE(application_platform_secondary_image_version);
+	RESET_FAKE(application_platform_record_event);
+	RESET_FAKE(application_platform_firmware_record_get);
+	RESET_FAKE(application_platform_firmware_record_set);
 	application_platform_image_is_confirmed_fake.return_val = true;
+	application_platform_secondary_image_version_fake.return_val = -ENOENT;
+	application_platform_firmware_record_get_fake.return_val = -ENODEV;
 }
 
 /** @brief Give every parameter its default back in use. */
@@ -849,6 +890,7 @@ static void *application_setup(void)
 
 	startup_update_report_calls = application_platform_take_update_report_fake.call_count;
 	startup_fault_parameter_calls = application_platform_fault_parameters_set_fake.call_count;
+	startup_firmware_record_calls = application_platform_firmware_record_get_fake.call_count;
 	startup_quarantine_faults = application_platform_fault_parameters_set_fake.arg0_val;
 	startup_stable_boot_time_s = application_platform_fault_parameters_set_fake.arg1_val;
 	startup_state_count = MIN(recorded_state_count, ARRAY_SIZE(startup_states));
@@ -883,6 +925,7 @@ ZTEST(application, test_startup_sequence_starts_modules_and_runs_on_battery)
 	zassert_equal(startup_states[1].error_code, APPLICATION_ERROR_CODE_NONE);
 	zassert_false(startup_states[0].image_in_test_mode);
 	zassert_equal(startup_update_report_calls, 1);
+	zassert_equal(startup_firmware_record_calls, 1, "the updates checked once");
 
 	module_runtime_status_get(MODULE_RUNTIME_GET(crypto), &status);
 	zassert_true(status.initialised);
@@ -2270,12 +2313,14 @@ ZTEST(application, test_reboot_waits_for_the_settings_to_quiesce)
 		.quiesced = true,
 	};
 	const struct nfc_state_message nfc = {.healthy = true, .quiesced = true};
+	const struct security_log_state_message security_log = {.healthy = true, .quiesced = true};
 
 	test_restart(&startup);
 	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
 	zassert_ok(zbus_chan_pub(&crypto_state_channel, &crypto, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&ble_transport_state_channel, &ble, TEST_PUBLISH_TIMEOUT));
 	zassert_ok(zbus_chan_pub(&nfc_state_channel, &nfc, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&security_log_state_channel, &security_log, TEST_PUBLISH_TIMEOUT));
 	test_publish_led_state(true, true);
 	zassert_equal(application_platform_reboot_fake.call_count, 0, "settings not quiesced");
 
@@ -2315,4 +2360,262 @@ ZTEST(application, test_fault_of_the_settings_runs_degraded_with_the_lowest_prio
 
 	test_publish_settings_state(true, false, false);
 	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
+}
+
+/**
+ * @brief Give the version of the image in the secondary slot. Custom fake of
+ * application_platform_secondary_image_version().
+ *
+ * @param[out] version test_secondary_version.
+ *
+ * @retval 0 Always: the slot holds an image.
+ */
+static int test_secondary_image_version(struct application_image_version *version)
+{
+	*version = test_secondary_version;
+	return 0;
+}
+
+/**
+ * @brief Give the firmware record of the log. Custom fake of
+ * application_platform_firmware_record_get().
+ *
+ * @param[out] record test_firmware_record.
+ *
+ * @retval 0 Always.
+ */
+static int test_firmware_record_get(struct security_log_firmware *record)
+{
+	*record = test_firmware_record;
+	return 0;
+}
+
+/**
+ * @brief Keep the firmware record given to the log. Custom fake of
+ * application_platform_firmware_record_set().
+ *
+ * @param record Record, copied to test_firmware_record_written.
+ *
+ * @retval 0 Always.
+ */
+static int test_firmware_record_set(const struct security_log_firmware *record)
+{
+	test_firmware_record_written = *record;
+	return 0;
+}
+
+/**
+ * @brief Check the last event recorded in the security event log.
+ *
+ * @param type Expected type.
+ * @param detail Expected detail.
+ * @param value Expected first value.
+ * @param value2 Expected second value.
+ */
+static void test_assert_recorded(enum security_log_event_type type, uint8_t detail, uint32_t value,
+				 uint32_t value2)
+{
+	zassert_true(application_platform_record_event_fake.call_count > 0U, "nothing recorded");
+	zassert_equal(application_platform_record_event_fake.arg0_val, type);
+	zassert_equal(application_platform_record_event_fake.arg1_val, detail);
+	zassert_equal(application_platform_record_event_fake.arg2_val, value);
+	zassert_equal(application_platform_record_event_fake.arg3_val, value2);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_upload_window_outcomes_are_recorded_in_the_security_log)
+{
+	test_restart_with_upload_window_request();
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	zassert_equal(application_platform_record_event_fake.call_count, 1U);
+	test_assert_recorded(SECURITY_LOG_EVENT_UPLOAD_WINDOW, SECURITY_LOG_OUTCOME_SUCCEEDED, 0U,
+			     0U);
+
+	RESET_FAKE(application_platform_record_event);
+	test_restart_with_upload_window_request();
+	test_publish_gesture(INPUT_SERVICE_GESTURE_MULTIPLE_PRESS);
+	test_assert_recorded(SECURITY_LOG_EVENT_UPLOAD_WINDOW, SECURITY_LOG_OUTCOME_REJECTED, 0U,
+			     0U);
+
+	RESET_FAKE(application_platform_record_event);
+	test_restart_with_upload_window_request();
+	test_sleep(TEST_AFTER_CONFIRMATION_TIMEOUT);
+	test_assert_recorded(SECURITY_LOG_EVENT_UPLOAD_WINDOW, SECURITY_LOG_OUTCOME_TIMED_OUT, 0U,
+			     0U);
+
+	/* A cancelled request is not an attempt of the host: nothing is recorded. */
+	RESET_FAKE(application_platform_record_event);
+	test_restart_with_upload_window_request();
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+	zassert_equal(application_platform_record_event_fake.call_count, 0U);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_accepted_bootloader_request_is_recorded_in_the_security_log)
+{
+	const struct application_startup_result on_battery =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+	const struct application_startup_result on_usb = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&on_battery);
+	test_publish_management_request(MANAGEMENT_REQUEST_ENTER_BOOTLOADER);
+	zassert_equal(application_platform_record_event_fake.call_count, 0U, "refused request");
+
+	test_restart(&on_usb);
+	test_publish_management_request(MANAGEMENT_REQUEST_ENTER_BOOTLOADER);
+	zassert_equal(application_platform_record_event_fake.call_count, 1U);
+	test_assert_recorded(SECURITY_LOG_EVENT_BOOTLOADER_REQUEST, 0U, 0U, 0U);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_completed_upload_records_the_version_of_the_uploaded_image)
+{
+	test_restart_with_upload_window_open();
+	RESET_FAKE(application_platform_record_event);
+	application_platform_secondary_image_version_fake.custom_fake =
+		test_secondary_image_version;
+
+	test_publish_management_request(MANAGEMENT_REQUEST_UPLOAD_COMPLETED);
+
+	zassert_equal(application_platform_record_event_fake.call_count, 1U);
+	test_assert_recorded(SECURITY_LOG_EVENT_IMAGE_UPLOADED, 0U, SECURITY_LOG_VERSION(1, 6, 2),
+			     0U);
+
+	/* A header that cannot be read gives the version 0.0.0. */
+	application_platform_secondary_image_version_fake.custom_fake = NULL;
+	test_restart_with_upload_window_open();
+	RESET_FAKE(application_platform_record_event);
+	test_publish_management_request(MANAGEMENT_REQUEST_UPLOAD_COMPLETED);
+	test_assert_recorded(SECURITY_LOG_EVENT_IMAGE_UPLOADED, 0U, 0U, 0U);
+}
+
+ZTEST(application, test_reboot_waits_for_the_security_log_to_quiesce)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+	const struct security_log_state_message quiesced = {.healthy = true, .quiesced = true};
+	const struct security_log_state_message writing = {
+		.healthy = true,
+		.writes_pending = true,
+	};
+
+	test_restart(&startup);
+	zassert_ok(zbus_chan_pub(&security_log_state_channel, &writing, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
+	test_publish_services_except_led(true, true);
+	zassert_ok(zbus_chan_pub(&security_log_state_channel, &writing, TEST_PUBLISH_TIMEOUT));
+	test_publish_led_state(true, true);
+	zassert_equal(application_platform_reboot_fake.call_count, 0, "log not quiesced");
+
+	zassert_ok(zbus_chan_pub(&security_log_state_channel, &quiesced, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+	zassert_equal(application_platform_reboot_fake.call_count, 1);
+}
+
+ZTEST(application, test_fault_of_the_security_log_shows_no_error_code)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+	const struct security_log_state_message faulty = {.healthy = false};
+
+	test_restart(&startup);
+	zassert_ok(zbus_chan_pub(&security_log_state_channel, &faulty, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+	zassert_equal(test_last_state()->error_code, APPLICATION_ERROR_CODE_NONE);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_update_check_without_the_log_records_nothing)
+{
+	const struct application_platform_update_report report = {.reverted = true};
+
+	application_update_check(&report, true);
+
+	zassert_equal(application_platform_firmware_record_get_fake.call_count, 1U);
+	zassert_equal(application_platform_record_event_fake.call_count, 0U);
+	zassert_equal(application_platform_firmware_record_set_fake.call_count, 0U);
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_update_check_records_a_refused_upload_and_clears_it)
+{
+	const struct application_platform_update_report report = {0};
+
+	test_firmware_record = (struct security_log_firmware){
+		.running_known = true,
+		.running = SECURITY_LOG_VERSION(1, 5, 0),
+		.pending = true,
+		.pending_version = SECURITY_LOG_VERSION(1, 4, 0),
+	};
+	application_platform_firmware_record_get_fake.custom_fake = test_firmware_record_get;
+	application_platform_firmware_record_set_fake.custom_fake = test_firmware_record_set;
+	application_platform_running_version_fake.return_val = SECURITY_LOG_VERSION(1, 5, 0);
+
+	application_update_check(&report, true);
+
+	zassert_equal(application_platform_record_event_fake.call_count, 1U);
+	test_assert_recorded(SECURITY_LOG_EVENT_UPDATE_REFUSED, 0U, SECURITY_LOG_VERSION(1, 4, 0),
+			     SECURITY_LOG_VERSION(1, 5, 0));
+	zassert_equal(application_platform_firmware_record_set_fake.call_count, 1U);
+	zassert_false(test_firmware_record_written.pending);
+	zassert_equal(test_firmware_record_written.running, SECURITY_LOG_VERSION(1, 5, 0));
+}
+
+/** @verifies FW-25 */
+ZTEST(application, test_update_check_records_a_revert_with_the_reverted_version)
+{
+	const struct application_platform_update_report report = {
+		.reverted = true,
+		.version_known = true,
+		.version = {.major = 2U, .minor = 0U, .revision = 1U, .build_number = 4U},
+	};
+
+	test_firmware_record = (struct security_log_firmware){
+		.running_known = true,
+		.running = SECURITY_LOG_VERSION(1, 5, 0),
+		.pending = true,
+		.pending_version = SECURITY_LOG_VERSION(2, 0, 1),
+	};
+	application_platform_firmware_record_get_fake.custom_fake = test_firmware_record_get;
+	application_platform_firmware_record_set_fake.custom_fake = test_firmware_record_set;
+	application_platform_running_version_fake.return_val = SECURITY_LOG_VERSION(1, 5, 0);
+	application_platform_secondary_image_version_fake.custom_fake =
+		test_secondary_image_version;
+
+	application_update_check(&report, true);
+
+	zassert_equal(application_platform_record_event_fake.call_count, 1U);
+	test_assert_recorded(SECURITY_LOG_EVENT_UPDATE_REVERTED, 1U, SECURITY_LOG_VERSION(2, 0, 1),
+			     SECURITY_LOG_VERSION(1, 5, 0));
+	zassert_false(test_firmware_record_written.pending);
+}
+
+/** @verifies FW-25, FW-11 */
+ZTEST(application, test_update_check_writes_the_record_only_when_it_changes)
+{
+	const struct application_platform_update_report report = {0};
+
+	test_firmware_record = (struct security_log_firmware){
+		.running_known = true,
+		.running = SECURITY_LOG_VERSION(1, 5, 0),
+	};
+	application_platform_firmware_record_get_fake.custom_fake = test_firmware_record_get;
+	application_platform_running_version_fake.return_val = SECURITY_LOG_VERSION(1, 5, 0);
+
+	application_update_check(&report, true);
+
+	zassert_equal(application_platform_record_event_fake.call_count, 0U);
+	zassert_equal(application_platform_firmware_record_set_fake.call_count, 0U);
+
+	/* A record that cannot be written is reported only. */
+	application_platform_running_version_fake.return_val = SECURITY_LOG_VERSION(1, 6, 0);
+	application_platform_firmware_record_set_fake.return_val = -EIO;
+	application_update_check(&report, true);
+	test_assert_recorded(SECURITY_LOG_EVENT_FIRMWARE_INSTALLED,
+			     SECURITY_LOG_INSTALLATION_NEW_VERSION, SECURITY_LOG_VERSION(1, 6, 0),
+			     SECURITY_LOG_VERSION(1, 5, 0));
+	zassert_equal(application_platform_firmware_record_set_fake.call_count, 1U);
 }

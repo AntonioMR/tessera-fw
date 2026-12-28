@@ -31,5 +31,6 @@ target_sources(app PRIVATE
   src/application_module.c
   src/application_platform.c
   src/application_state_machine.c
+  src/application_update.c
   src/main.c
 )

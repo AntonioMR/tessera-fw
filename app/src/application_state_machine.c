@@ -40,12 +40,14 @@
 #include <tessera/input_service.h>
 #include <tessera/module_runtime.h>
 #include <tessera/password.h>
+#include <tessera/security_log.h>
 #include <tessera/settings_service.h>
 #include <tessera/usb_transport.h>
 
 #include "application_gesture_map.h"
 #include "application_platform.h"
 #include "application_state_machine.h"
+#include "application_update.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(application, CONFIG_TESSERA_APPLICATION_LOG_LEVEL);
@@ -75,6 +77,8 @@ enum application_service {
 	APPLICATION_SERVICE_SETTINGS,
 	/** LED service. */
 	APPLICATION_SERVICE_LED,
+	/** Security event log. */
+	APPLICATION_SERVICE_SECURITY_LOG,
 	/** Number of services. */
 	APPLICATION_SERVICE_COUNT,
 };
@@ -122,6 +126,8 @@ static const struct application_service_description
 		[APPLICATION_SERVICE_SETTINGS] = {"settings_service",
 						  APPLICATION_ERROR_CODE_SETTINGS, true, true},
 		[APPLICATION_SERVICE_LED] = {"led", APPLICATION_ERROR_CODE_NONE, true, false},
+		[APPLICATION_SERVICE_SECURITY_LOG] = {"security_log", APPLICATION_ERROR_CODE_NONE,
+						      true, false},
 };
 
 /** Event handled by the run functions of the states. */
@@ -590,6 +596,56 @@ static void application_state_machine_clear_confirmation(void)
 }
 
 /**
+ * @brief Record the outcome of a request of the management interface in the security event log:
+ * the upload window. A cancelled or busy request is not recorded.
+ *
+ * @param request Request.
+ * @param outcome One of the APPLICATION_EVENT_TYPE_CONFIRMATION_* types.
+ */
+static void application_state_machine_record_outcome(enum application_confirmation_request request,
+						     enum application_event_type outcome)
+{
+	enum security_log_outcome log_outcome;
+
+	if (request != APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW) {
+		return;
+	}
+
+	switch (outcome) {
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED:
+		log_outcome = SECURITY_LOG_OUTCOME_SUCCEEDED;
+		break;
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED:
+		log_outcome = SECURITY_LOG_OUTCOME_REJECTED;
+		break;
+	case APPLICATION_EVENT_TYPE_CONFIRMATION_TIMED_OUT:
+		log_outcome = SECURITY_LOG_OUTCOME_TIMED_OUT;
+		break;
+	default:
+		return;
+	}
+
+	application_platform_record_event(SECURITY_LOG_EVENT_UPLOAD_WINDOW, (uint8_t)log_outcome,
+					  0U, 0U);
+}
+
+/**
+ * @brief Record an image uploaded to the secondary slot in the security event log, with its
+ * version, 0.0.0 when its header cannot be read.
+ */
+static void application_state_machine_record_upload(void)
+{
+	struct application_image_version version = {0};
+
+	if (application_platform_secondary_image_version(&version) != 0) {
+		LOG_WRN("Version of the uploaded image unknown");
+	}
+
+	application_platform_record_event(SECURITY_LOG_EVENT_IMAGE_UPLOADED, 0U,
+					  application_update_version(&version), 0U);
+}
+
+/**
  * @brief Publish the outcome of a confirmation for its requester and apply it.
  *
  * A confirmed upload window request opens the upload window: the application owns it. The
@@ -617,6 +673,7 @@ application_state_machine_publish_outcome(enum application_confirmation_requeste
 	LOG_INF("Confirmation %s: %s", application_state_machine_outcome_name(outcome),
 		application_state_machine_request_name(request));
 	application_state_machine_publish_event(&message);
+	application_state_machine_record_outcome(request, outcome);
 
 	if ((outcome == APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED) &&
 	    (request == APPLICATION_CONFIRMATION_REQUEST_UPLOAD_WINDOW)) {
@@ -1336,6 +1393,7 @@ static void application_state_reboot_entry(void *object)
 static void application_state_enter_bootloader_entry(void *object)
 {
 	ARG_UNUSED(object);
+	application_platform_record_event(SECURITY_LOG_EVENT_BOOTLOADER_REQUEST, 0U, 0U, 0U);
 	application_state_machine_enter_transient(APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER,
 						  APPLICATION_PLATFORM_REBOOT_TARGET_BOOTLOADER);
 }
@@ -1639,6 +1697,18 @@ void application_state_machine_on_led_state(const struct led_state_message *mess
 {
 	application_state_machine_on_service_state(APPLICATION_SERVICE_LED, message->healthy,
 						   message->quiesced, false);
+}
+
+/**
+ * @brief Handle a message of security_log_state_channel.
+ *
+ * @param message Security event log health and quiesce state.
+ */
+void application_state_machine_on_security_log_state(
+	const struct security_log_state_message *message)
+{
+	application_state_machine_on_service_state(APPLICATION_SERVICE_SECURITY_LOG,
+						   message->healthy, message->quiesced, false);
 }
 
 /**
@@ -2095,6 +2165,7 @@ void application_state_machine_on_management_request(
 		application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_REBOOT_REQUEST);
 		break;
 	case MANAGEMENT_REQUEST_UPLOAD_COMPLETED:
+		application_state_machine_record_upload();
 		application_state_machine_close_upload_window("upload completed");
 		application_state_machine_publish();
 		break;

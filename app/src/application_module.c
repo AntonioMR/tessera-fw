@@ -33,12 +33,14 @@
 #include <tessera/password.h>
 #include <tessera/power.h>
 #include <tessera/security_key.h>
+#include <tessera/security_log.h>
 #include <tessera/settings_service.h>
 #include <tessera/token.h>
 #include <tessera/usb_transport.h>
 
 #include "application_platform.h"
 #include "application_state_machine.h"
+#include "application_update.h"
 
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_REGISTER(application, CONFIG_TESSERA_APPLICATION_LOG_LEVEL);
@@ -98,6 +100,8 @@ static void application_module_on_message(const struct zbus_channel *channel, co
 		application_state_machine_on_led_state(message);
 	} else if (channel == &parameter_change_channel) {
 		application_state_machine_on_parameter_change(message);
+	} else if (channel == &security_log_state_channel) {
+		application_state_machine_on_security_log_state(message);
 	} else {
 		LOG_WRN("Message of an unexpected channel");
 	}
@@ -130,6 +134,8 @@ ZBUS_CHAN_ADD_OBS(settings_state_channel, application_listener,
 		  APPLICATION_MODULE_OBSERVER_PRIORITY);
 ZBUS_CHAN_ADD_OBS(led_state_channel, application_listener, APPLICATION_MODULE_OBSERVER_PRIORITY);
 ZBUS_CHAN_ADD_OBS(parameter_change_channel, application_listener,
+		  APPLICATION_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(security_log_state_channel, application_listener,
 		  APPLICATION_MODULE_OBSERVER_PRIORITY);
 
 /**
@@ -199,6 +205,9 @@ static int application_module_init(void)
 	result.self_test_result =
 		(prepare_result < 0) ? prepare_result : application_platform_self_test();
 	result.image_confirmed = application_platform_image_is_confirmed();
+
+	/* The security event log has started: the outcome of the last update. */
+	application_update_check(&result.update_report, result.image_confirmed);
 
 	if (zbus_chan_read(&power_state_channel, &power_state,
 			   APPLICATION_MODULE_CHANNEL_READ_TIMEOUT) == 0) {
