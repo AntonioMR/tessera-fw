@@ -36,11 +36,16 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
   read in every state, Error included (`smpmgr ... tessera fault report`, `tessera version`).
   The runtime parameters are listed in every state and set in Run (`tessera parameter list`,
   `set`, `reset`).
+- **Security event log:** the latest 64 security events (wrong and changed PINs, factory resets,
+  changes of the vCard, the passwords and the parameters, the updates and their outcome, the
+  windows of the management interface) are kept in the settings storage, without personal data.
+  The host reads them (`tessera log read`) while the access window, confirmed on a button of the
+  badge, is open (`tessera access open`).
 - **Crypto service:** one PSA-shaped interface for every key, held in the STSAFE-A120 (over its
   secure channel) or in the nRF52840.
 - **Secure boot:** b0 (NSIB) → MCUboot → application, ECDSA P-256 signatures, MCUboot hardened
   against fault injection. A cold boot of the largest application, verifications included, takes
-  an estimated 761 ms, within 1000 ms ([docs/boot_latency.md](docs/boot_latency.md)).
+  an estimated 763 ms, within 1000 ms ([docs/boot_latency.md](docs/boot_latency.md)).
 - **Tests:** unit and integration suites on `native_sim`, the complete image on Renode, and the
   USB functions end to end through USB/IP with the host stacks
   ([tests/README.md](tests/README.md)).
@@ -205,7 +210,27 @@ nets must update the table and the board devicetree
   self-test of an update; a confirmed image erases it and goes on with the
   defaults. A new parameter is only appended and a stored value keeps its
   name, type and unit, so an older firmware reads the values it knows after a
-  rollback. The management interface lists and sets them (group 106).
+  rollback. The management interface lists and sets them (group 106). Each change of a
+  parameter is recorded in the security event log.
+- **Security event log:** the security log (`lib/platform/security_log`)
+  keeps the latest 64 events in the settings storage, one key per event. An
+  event holds its sequence number, the number of the start-up, the uptime, a
+  time (0 until the badge has a clock), its type, detail and count, and two
+  values: never a PIN, a key, a password, a vCard or a bond address. A
+  repetition in the same start-up is merged into its event, and a bucket
+  bounds the writes (32, one more each minute): a flood of events cannot wear
+  the flash, and what waits beyond the room of the log is counted and
+  recorded. The state of the log (start-up count, bucket, merged counts,
+  waiting events) lives in the retained RAM region, checked at start-up and
+  rebuilt from the storage when it is not valid; after a power loss the
+  start-up count goes on from the latest event. The log writes only once the
+  image is confirmed: the events of an update on trial wait for its
+  confirmation and are dropped if it is reverted. The application records the
+  outcome of each update at start-up (installed, reverted, or refused by the
+  bootloader), and each service its own events. The management interface
+  reads the log (group 107) in Run, while the access window that the user
+  confirms on a button is open; no command clears it, and the user cannot
+  turn it off.
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads
@@ -231,8 +256,8 @@ nets must update the table and the board devicetree
 - **RAM layout:** frozen too, since b0 cannot be updated. The last 1 KB of the
   RAM (`0x2003FC00`) is a retained region outside the RAM of every image (b0,
   MCUboot, application: 255 KB from `0x20000000`), so that its content
-  survives a soft reset through the bootloaders. The fault record of the
-  application lives there. The application keeps the region powered in System
+  survives a soft reset through the bootloaders. The fault record and the
+  state of the security event log live there. The application keeps the region powered in System
   OFF; the bootloaders do not, so a System OFF of MCUboot loses it, like a power
   loss.
 

@@ -26,7 +26,7 @@ included:
   application runs its self-tests before it confirms it), the entry into recovery mode, and a boot
   with BOOT held, which adds the 30 ms debounce of MCUboot (reported in §4).
 
-The figure is the estimate of §3 for that case, 761 ms, with a reserve of 25 % for what the
+The figure is the estimate of §3 for that case, 763 ms, with a reserve of 25 % for what the
 application does not do yet (the start of BLE), rounded up to a multiple of 50 ms. It holds until
 the prototype measures the boot (§7). `tests/system/boot/boot_latency.robot` fails when the
 estimate exceeds it.
@@ -79,7 +79,7 @@ figure        = boot × 1.25, rounded up to a multiple of 50 ms
 
 ## 4. Results
 
-Measured on 2026-12-27, firmware version 0.1.0, release build: application 232 598 bytes signed,
+Measured on 2026-12-29, firmware version 0.1.0, release build: application 240 323 bytes signed,
 MCUboot 60 392 bytes (slot S0: 80 KB). The test images come from `scripts/make_boot_test_images.py`;
 the largest application, `application_full_size.hex`, fills 401 258 bytes signed (§5).
 
@@ -90,12 +90,12 @@ Largest release application on USB power, the case of the figure:
 | b0 start-up | 0.337 | 3 735 | 0.300 | 0.4 |
 | b0 verifies MCUboot | 40.910 | 4 090 979 | 0 | 95.9 |
 | MCUboot start-up | 0.745 | 73 681 | 0.009 | 1.7 |
-| MCUboot verifies the application | 169.430 | 16 942 995 | 0 | 397.1 |
+| MCUboot verifies the application | 169.430 | 16 943 013 | 0 | 397.1 |
 | MCUboot starts the application | 0.006 | 650 | 0 | 0.02 |
-| Application start-up | 2.471 | 247 137 | 0 | 5.8 |
-| Application Init | 4.447 | 445 951 | 0 | 10.5 |
+| Application start-up | 2.611 | 261 101 | 0 | 6.1 |
+| Application Init | 4.971 | 498 320 | 0 | 11.7 |
 | LFXO start-up (hardware only) | | | | 250.0 |
-| **Total** | 218.348 | 21 805 128 | 0.309 | **761.4** |
+| **Total** | 219.011 | 21 871 479 | 0.309 | **762.9** |
 
 The two verifications take 65 % of the boot: SHA-256 and ECDSA P-256 in b0 for MCUboot, and in
 MCUboot for the application. The hash of the application grows with its size, about 0.88 ms of
@@ -106,16 +106,16 @@ Every boot of `boot_latency.robot`:
 
 | Boot | Image | Hardware estimate (ms) | Within NFR-05 |
 |------|-------|-----------------------:|---------------|
-| Largest application, USB power | Release | 761.4 | Checked (limit) |
-| Largest application, battery | Release | 761.3 | Checked (limit) |
-| Application of the build, battery | Release | 616.1 | Reported |
-| Largest application, USB power | Debug | 772.8 | Reported |
-| BOOT held on battery | Release, largest | 791.4 | Reported (+30 ms debounce) |
-| Pin reset, USB power | Release, largest | 761.1 | Reported |
-| First boot of an update, battery | Release | 1178.2 | Reported, outside the figure |
+| Largest application, USB power | Release | 762.9 | Checked (limit) |
+| Largest application, battery | Release | 762.6 | Checked (limit) |
+| Application of the build, battery | Release | 624.0 | Reported |
+| Largest application, USB power | Debug | 774.8 | Reported |
+| BOOT held on battery | Release, largest | 792.7 | Reported (+30 ms debounce) |
+| Pin reset, USB power | Release, largest | 762.7 | Reported |
+| First boot of an update, battery | Release | 1199.7 | Reported, outside the figure |
 | Entry into recovery mode, BOOT and USB power | Release, largest | 775.1 | Reported, outside the figure |
 
-- USB power and battery boot alike: Init takes 0.04 ms more on USB power.
+- USB power and battery boot alike: Init takes 0.3 ms more on USB power.
 - The first boot of an update takes about 20 M instructions more in MCUboot (the update verified,
   then the swap, without the erase time of the flash), and its Init waits 100 ms for the self-tests
   of an image on trial. On the hardware the erases of the swap add several seconds.

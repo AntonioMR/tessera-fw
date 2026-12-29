@@ -92,7 +92,9 @@ python firmware/scripts/summarize_coverage.py compare \
 `native_sim`: with `CONFIG_NATIVE_SIM_REBOOT` the process starts again with the same command line,
 on the same flash file (`--flash=`; not `--flash_rm`, whose removal the reboot would run), and the
 reset cause tells the first start from the second. The coverage of the first start is lost: the
-process image is replaced before gcov writes it.
+process image is replaced before gcov writes it. `tessera.platform.security_log.reboot` does the
+same for the security event log: three events recorded at the first start are read back after the
+reboot, and a fourth one takes the number of the second start-up.
 
 Scenarios spanning several modules (L2, `tests/integration/`): each suite starts the real modules
 of a flow on their emulators. `nfc_led/` (`tessera.integration.nfc_led`) runs the NFC content
@@ -112,6 +114,12 @@ badge plugged into a USB port.
   of the badge command groups (`scripts/smpmgr/tessera_group.py`), as a host tool would; the
   version information among them, compared with the record of the build, and the runtime
   parameters: listed, set and reset, and in the Error state listed without changes.
+- `test_security_log.py`: the security event log, read with smpmgr (`tessera log read --json`)
+  once the user has opened the access window (`tessera access open`, confirmed on BOOT through the
+  shell; `management_access.py`): refused while the window is closed, the vCard and a password
+  changed during the session found in it, the window rejected by a multiple press. The tests count
+  the events of a type and a detail, merged repetitions included: the log of the session already
+  holds those of the earlier tests.
 - `test_gesture_map.py`: the USB column of the gesture map for BOOT and USER, the gestures that
   act on nothing or are refused, each checked by the outcome that the application logs.
 - `test_password_keyboard.py`: the passwords that the gestures of BOOT and USER type, slots 0 to 3,
@@ -146,10 +154,10 @@ badge plugged into a USB port.
   it finds the reader and off after its grace period (5 s), on while a client holds the card
   (`pcsc_client.py transmit --hold`), and kept on after the session until a parameter changed
   during it is written. Then the OpenPGP card from its first use to its factory reset: the PINs
-  set with `smpmgr ... tessera token setup` and a press of BOOT, the keys generated and used, with
-  the signatures and the ECDH secrets checked by the `cryptography` package of the Python of the
-  tests, the user interaction flag confirmed and rejected on BOOT, and the factory reset as GnuPG
-  sends it.
+  set with `smpmgr ... tessera token setup` and a press of BOOT, a wrong user PIN read back from
+  the security event log with its retries left, the keys generated and used, with the signatures
+  and the ECDH secrets checked by the `cryptography` package of the Python of the tests, the user
+  interaction flag confirmed and rejected on BOOT, and the factory reset as GnuPG sends it.
 - The scenario `tessera.application.usbip.usb_powered` adds `app/native_sim_shell.conf`, so that the
   tests press BOOT and USER, and `app/usbip_usb_powered.conf`: the application starts on USB power,
   the secure element is paired with test host keys and configured at start-up, the user confirmation
@@ -361,6 +369,12 @@ flash model: the schema written at the first start and read after a power loss, 
 storage erased once the badge runs, and an update on trial that finds the storage unreadable,
 reverted without a write to it, which the test bench checks while the badge stops at the Revert
 state.
+`system/security_log/security_log.robot` runs the security event log of the debug boot chain, read
+in the lines that the debug image logs for each new event: a permanent update recorded at the
+start-up of the new version, the state of the log kept by a reset and the events read again from
+the storage after a power loss, an update on trial held until its confirmation, a reverted update
+recorded without the events of the update, and the state kept across System OFF (a reset stands
+for the wake-up, which Renode does not model).
 A suite that runs a test image names it in its settings, and `scripts/run_renode_tests.sh` builds
 it for the board without bootloaders:
 
