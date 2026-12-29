@@ -141,6 +141,9 @@ static bool security_log_module_storage_available;
 /** Origin of the values of the settings storage, as last published by the settings service. */
 static enum settings_service_storage security_log_module_storage;
 
+/** Erases of the settings storage on request, as last published by the settings service. */
+static uint32_t security_log_module_erase_count;
+
 /** The application quiesces the services: reboot, bootloader request, System OFF or revert. */
 static bool security_log_module_quiescing;
 
@@ -660,24 +663,30 @@ static void security_log_module_storage_lost(bool keep_events)
  * @brief React to the state of the settings service: the storage becomes unreadable, is recovered
  * or erased.
  *
+ * Each erase on request starts the log again, also when an earlier one of this start-up left the
+ * same origin of the values.
+ *
  * @param message State of the settings service.
  */
 static void security_log_module_on_settings_state(const struct settings_state_message *message)
 {
-	if (message->storage == security_log_module_storage) {
+	const bool erased = (message->erase_count != security_log_module_erase_count);
+
+	if (!erased && (message->storage == security_log_module_storage)) {
 		return;
 	}
 
 	security_log_module_storage = message->storage;
+	security_log_module_erase_count = message->erase_count;
 	security_log_module_storage_available =
 		(message->storage != SETTINGS_SERVICE_STORAGE_UNREADABLE);
 
-	if (message->storage == SETTINGS_SERVICE_STORAGE_RECOVERED) {
-		LOG_WRN("Settings storage recovered: the events of the start-up written again");
-		security_log_module_storage_lost(true);
-	} else if (message->storage == SETTINGS_SERVICE_STORAGE_ERASED) {
+	if (erased) {
 		LOG_INF("Settings storage erased: the log starts again");
 		security_log_module_storage_lost(false);
+	} else if (message->storage == SETTINGS_SERVICE_STORAGE_RECOVERED) {
+		LOG_WRN("Settings storage recovered: the events of the start-up written again");
+		security_log_module_storage_lost(true);
 	} else {
 		/* Loaded, new or unreadable: the events in the storage are those read at the start.
 		 */
@@ -996,9 +1005,11 @@ static int security_log_module_init(void)
 		security_log_module_write_now, SECURITY_LOG_MODULE_STORAGE_TIME_LIMIT);
 
 	security_log_module_storage = SETTINGS_SERVICE_STORAGE_EMPTY;
+	security_log_module_erase_count = 0U;
 	if (zbus_chan_read(&settings_state_channel, &settings_state,
 			   SECURITY_LOG_MODULE_CHANNEL_TIMEOUT) == 0) {
 		security_log_module_storage = settings_state.storage;
+		security_log_module_erase_count = settings_state.erase_count;
 	}
 	security_log_module_storage_available =
 		(security_log_module_storage != SETTINGS_SERVICE_STORAGE_UNREADABLE);

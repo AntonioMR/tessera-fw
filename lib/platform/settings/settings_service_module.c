@@ -112,6 +112,7 @@ static struct module_runtime_work settings_service_module_storage_work;
 static struct settings_state_message settings_service_module_state = {
 	.healthy = true,
 	.storage = SETTINGS_SERVICE_STORAGE_EMPTY,
+	.erase_count = 0U,
 	.writes_pending = false,
 	.quiesced = false,
 	.self_test_done = false,
@@ -145,6 +146,7 @@ static void settings_service_module_set_state(const struct settings_state_messag
 
 	if (!always && (state->healthy == settings_service_module_state.healthy) &&
 	    (state->storage == settings_service_module_state.storage) &&
+	    (state->erase_count == settings_service_module_state.erase_count) &&
 	    (state->writes_pending == settings_service_module_state.writes_pending) &&
 	    (state->quiesced == settings_service_module_state.quiesced) &&
 	    (state->self_test_done == settings_service_module_state.self_test_done)) {
@@ -434,6 +436,7 @@ static int settings_service_module_erase(void)
 	settings_service_module_schema_dirty = true;
 	state.healthy = true;
 	state.storage = SETTINGS_SERVICE_STORAGE_ERASED;
+	state.erase_count++;
 	settings_service_module_set_state(&state, false);
 
 	return settings_service_module_write_pending();

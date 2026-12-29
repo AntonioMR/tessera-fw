@@ -224,6 +224,29 @@ ZTEST(security_log, test_erase_of_the_settings_storage_keeps_the_sequence_number
 }
 
 /** @verifies FW-25 */
+ZTEST(security_log, test_each_erase_of_a_start_up_starts_the_log_again)
+{
+	struct security_log_event event;
+	struct security_log_page page;
+	uint32_t latest;
+
+	for (unsigned int erase = 0U; erase < 2U; erase++) {
+		security_log_test_record(SECURITY_LOG_EVENT_VCARD_CHANGED,
+					 SECURITY_LOG_CHANGE_WRITTEN, erase, 0U);
+		latest = security_log_test_latest();
+		zassert_ok(security_log_test_stored_event(latest, &event));
+
+		zassert_ok(settings_service_erase(SECURITY_LOG_TEST_TIMEOUT));
+		k_sleep(SECURITY_LOG_TEST_HANDLING_TIME);
+
+		zassert_equal(security_log_test_stored_event(latest, &event), -ENOENT);
+		zassert_ok(security_log_read(1U, &page, SECURITY_LOG_TEST_TIMEOUT));
+		zassert_equal(page.count, 0U, "an event stays after erase %u", erase + 1U);
+		zassert_equal(page.latest, latest, "the sequence numbers go on");
+	}
+}
+
+/** @verifies FW-25 */
 ZTEST(security_log, test_failed_write_marks_the_log_unhealthy_until_a_retry_succeeds)
 {
 	const uint32_t latest = security_log_test_latest();

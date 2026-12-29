@@ -115,6 +115,11 @@ struct settings_state_message {
 	bool healthy;
 	/** Origin of the values. */
 	enum settings_service_storage storage;
+	/**
+	 * Erases of the storage on request (settings_service_erase()) since the start-up: a user of
+	 * the storage tells by it a new erase from the state of an earlier one.
+	 */
+	uint32_t erase_count;
 	/** Changes wait to be written to the storage. */
 	bool writes_pending;
 	/**

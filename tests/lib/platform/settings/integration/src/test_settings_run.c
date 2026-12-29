@@ -371,6 +371,16 @@ ZTEST(settings_service, test_erase_removes_every_value_from_the_flash)
 	zassert_equal(settings_test_read_value(SETTINGS_TEST_STABLE_BOOT_KEY), 33U);
 }
 
+ZTEST(settings_service, test_each_erase_is_counted_and_published)
+{
+	const uint32_t before = settings_test_read_state().erase_count;
+
+	for (uint32_t erase = 1U; erase <= 2U; erase++) {
+		zassert_ok(settings_service_erase(SETTINGS_TEST_TIMEOUT));
+		zassert_equal(settings_test_read_state().erase_count, before + erase);
+	}
+}
+
 ZTEST(settings_service, test_save_of_another_user_during_an_erase_waits_for_its_end)
 {
 	settings_test_clear_parameters();
