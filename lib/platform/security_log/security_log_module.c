@@ -307,7 +307,8 @@ static int security_log_module_write_entry(size_t index, uint32_t now)
 }
 
 /**
- * @brief Take a new event into a free entry, as a waiting event.
+ * @brief Take a new event into a free entry, as a waiting event, and log its number, type and
+ * detail: never its values.
  *
  * @param type Type.
  * @param detail Detail.
@@ -345,6 +346,8 @@ static int security_log_module_add(uint8_t type, uint8_t detail, uint32_t value,
 	};
 	entry->state = SECURITY_LOG_ENTRY_WAITING;
 	entry->unconfirmed = security_log_module_confirmed ? 0U : 1U;
+	LOG_INF("Event %u: type %u, detail %u%s", entry->event.sequence, type, detail,
+		(entry->unconfirmed != 0U) ? ", held until the image is confirmed" : "");
 
 	return index;
 }
