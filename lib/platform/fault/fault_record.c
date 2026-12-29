@@ -267,6 +267,22 @@ void fault_record_clear_counters(struct fault_record *record)
 }
 
 /**
+ * @brief Erase a record: no report, no counter, a first start-up and the default faults before
+ * quarantine. The image of the start-up stays, so that the next one is not taken for another image.
+ *
+ * @param record Valid record.
+ */
+void fault_record_erase(struct fault_record *record)
+{
+	const struct fault_image_identity image = record->image;
+
+	fault_record_create(record);
+	record->image = image;
+	record->boot_count = 1U;
+	fault_record_seal(record);
+}
+
+/**
  * @brief Set the faults before quarantine (K) of a record.
  *
  * @param record Valid record.

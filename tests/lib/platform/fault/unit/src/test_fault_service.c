@@ -352,6 +352,26 @@ ZTEST(fault_service, test_pin_reset_clears_the_counters_of_the_device)
 	zassert_true(status.report_valid, "the last report is kept");
 }
 
+/** @verifies REG-08 */
+ZTEST(fault_service, test_erase_leaves_no_fault_to_report)
+{
+	struct fault_status status;
+	struct fault_counter counter;
+
+	test_alpha_fault_and_reboot();
+	fault_status_get(&status);
+	zassert_true(status.fault_caused_reset);
+
+	fault_erase();
+
+	fault_status_get(&status);
+	zassert_false(status.fault_caused_reset);
+	zassert_false(status.report_valid);
+	zassert_equal(status.boot_count, 1U);
+	zassert_equal(status.unattributable_faults, 0U);
+	zassert_equal(fault_counters_get(&counter, 1U), 0U);
+}
+
 /** @verifies FW-06 */
 ZTEST(fault_service, test_fault_of_a_module_this_image_lacks_quarantines_nothing)
 {

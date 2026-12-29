@@ -486,3 +486,21 @@ bool fault_stable_boot_check(void)
 
 	return true;
 }
+
+/**
+ * @brief Erase the fault record of the device, as part of the erase of the user data.
+ *
+ * The last report, the counters and the number of start-ups go, and this start-up no longer counts
+ * as caused by a fault. The modules quarantined at this start-up stay so until the next one. The
+ * faults before quarantine (K) go back to their default.
+ */
+void fault_erase(void)
+{
+	unsigned int key = irq_lock();
+
+	fault_record_erase(&fault_service_record);
+	atomic_clear_bit(&fault_service_flags, (int)FAULT_SERVICE_FLAG_FAULT_CAUSED_RESET);
+	irq_unlock(key);
+
+	LOG_INF("Fault record erased");
+}

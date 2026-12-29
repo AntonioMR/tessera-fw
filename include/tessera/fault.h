@@ -273,6 +273,15 @@ void fault_run_state_set(bool running);
 bool fault_stable_boot_check(void);
 
 /**
+ * @brief Erase the fault record of the device, as part of the erase of the user data.
+ *
+ * The last report, the counters and the number of start-ups go, and this start-up no longer counts
+ * as caused by a fault. The modules quarantined at this start-up stay so until the next one. The
+ * faults before quarantine (K) go back to their default.
+ */
+void fault_erase(void);
+
+/**
  * @brief Run the supervisor in the calling thread, the main thread: start the hardware watchdog,
  * then check the modules on every check period.
  *

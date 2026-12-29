@@ -305,6 +305,33 @@ ZTEST(fault_record, test_cleared_counters_keep_the_report)
 	zassert_equal(test_record.report_valid, 1U);
 }
 
+/** @verifies REG-08 */
+ZTEST(fault_record, test_erased_record_holds_no_fault_and_knows_its_image)
+{
+	struct fault_record_boot_result result;
+	const struct fault_report no_report = {0};
+
+	(void)test_fault_and_reboot(TEST_MODULE_ORDER);
+	(void)test_fault_and_reboot(FAULT_MODULE_UNATTRIBUTABLE);
+	fault_record_set_quarantine_faults(&test_record, FAULT_QUARANTINE_FAULTS_MAXIMUM);
+
+	fault_record_erase(&test_record);
+
+	zassert_true(fault_record_is_valid(&test_record));
+	zassert_equal(test_record.report_valid, 0U);
+	zassert_mem_equal(&test_record.report, &no_report, sizeof(no_report));
+	zassert_equal(fault_record_module_faults(&test_record, TEST_MODULE_ORDER), 0U);
+	zassert_equal(test_record.unattributable_faults, 0U);
+	zassert_equal(test_record.boot_count, 1U);
+	zassert_equal(test_record.quarantine_faults, CONFIG_TESSERA_FAULT_QUARANTINE_FAULTS);
+
+	/* The next start-up neither creates the record again nor sees another image. */
+	result = test_boot(RESET_SOFTWARE);
+	zassert_false(result.record_created);
+	zassert_false(result.counters_cleared);
+	zassert_false(result.fault_caused_reset);
+}
+
 /** @verifies FW-06 */
 ZTEST(fault_record, test_module_beyond_a_full_table_counts_as_unattributable)
 {
