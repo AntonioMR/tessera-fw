@@ -29,7 +29,8 @@ through the management interface with smpmgr, the keys generated and used with c
 the user interaction flag and TERMINATE DF confirmed on BOOT through the shell. The host checks
 the signatures and the shared secrets with the cryptography package of the Python of the tests.
 These tests run after those of the factory state, in their order, and leave the card in its
-factory state.
+factory state. A wrong PIN is read back from the security event log, through the access window
+that BOOT confirms (management_access.py).
 """
 
 import contextlib
@@ -49,6 +50,17 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed, encode_dss_signature
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from management_access import (
+    EVENT_PIN_SETUP,
+    EVENT_PIN_WRONG,
+    OUTCOME_SUCCEEDED,
+    PIN_TOKEN_USER,
+    access_window,
+    last_event,
+    occurrences,
+    read_log,
+    read_log_until,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PCSC_CLIENT = REPOSITORY_ROOT / "scripts" / "pcsc_client.py"
@@ -95,6 +107,7 @@ INACTIVITY_SET = r"Parameter inactivity_timeout_s set to 600 on the management i
 
 # PINs of the tests, and the wrong PIN with which GnuPG blocks PW1 and PW3 before a factory reset.
 USER_PIN = b"123456"
+WRONG_USER_PIN = b"654321"
 ADMIN_PIN = b"12345678"
 GNUPG_WRONG_PIN = b"\x40" * 32
 PIN_RETRIES = 3
@@ -507,6 +520,31 @@ def test_first_pins_are_set_through_the_management_interface(operational_card, m
 
     # PW1 for the other commands is not verified yet: 3 retries left.
     assert statuses(output) == [SUCCESS, SUCCESS, SUCCESS, f"63c{PIN_RETRIES}"]
+
+
+@pytest.mark.usb_powered
+@pytest.mark.verifies("FW-25")
+def test_wrong_pin_is_read_from_the_security_log(
+    operational_card, management, management_in_background, dut
+):
+    """A wrong user PIN is in the log with the retries left, after the setup of the PINs; the
+    right PIN then gives the retries back, as the factory reset of the module expects."""
+    with access_window(management, management_in_background, dut):
+        before = read_log(management)
+        wrong = occurrences(before, EVENT_PIN_WRONG, PIN_TOKEN_USER)
+        refused = transmit(SELECT_OPENPGP, apdu(VERIFY_USER_PIN, WRONG_USER_PIN))
+        after = read_log_until(
+            management, lambda log: occurrences(log, EVENT_PIN_WRONG, PIN_TOKEN_USER) > wrong
+        )
+    right = transmit(SELECT_OPENPGP, apdu(VERIFY_USER_PIN, USER_PIN))
+    output = transmit(SELECT_OPENPGP, apdu(VERIFY_USER_PIN))
+
+    assert statuses(refused) == [SUCCESS, SECURITY_STATUS_NOT_SATISFIED]
+    assert occurrences(before, EVENT_PIN_SETUP, OUTCOME_SUCCEEDED) >= 1
+    assert occurrences(after, EVENT_PIN_WRONG, PIN_TOKEN_USER) == wrong + 1
+    assert last_event(after, EVENT_PIN_WRONG, PIN_TOKEN_USER)["value"] == PIN_RETRIES - 1
+    assert statuses(right) == [SUCCESS, SUCCESS]
+    assert statuses(output) == [SUCCESS, f"63c{PIN_RETRIES}"], "the retries given back"
 
 
 @pytest.mark.usb_powered

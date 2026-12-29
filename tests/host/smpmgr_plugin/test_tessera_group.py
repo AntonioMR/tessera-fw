@@ -8,6 +8,7 @@ The group and command IDs and the error codes are those of the firmware
 (lib/transport/usb/usb_transport_management.h).
 """
 
+import asyncio
 import struct
 
 import cbor2
@@ -69,6 +70,9 @@ def test_error_codes_match_the_firmware(tessera_group):
     assert [kind.value for kind in tessera_group.FaultKind] == list(range(6))
     assert [error.value for error in tessera_group.VersionGroupError] == [0]
     assert [error.value for error in tessera_group.ParameterGroupError] == list(range(6))
+    assert [status.value for status in tessera_group.AccessWindowStatus] == list(range(7))
+    assert [error.value for error in tessera_group.SecurityLogGroupError] == list(range(4))
+    assert [kind.value for kind in tessera_group.SecurityLogEventType] == list(range(1, 20))
 
 
 def test_plugin_is_an_smpmgr_command_group(tessera_group):
@@ -630,3 +634,210 @@ def test_parameter_commands_are_in_the_plugin(tessera_group):
     names = {command.name for command in tessera_group.parameter_app.registered_commands}
 
     assert names == {"list", "set", "reset"}
+
+
+@pytest.mark.verifies("FW-25")
+def test_access_window_commands_are_commands_2_and_3_of_the_system_group(tessera_group):
+    write = tessera_group.AccessWindowWrite()
+    read = tessera_group.AccessWindowRead()
+    close = tessera_group.AccessWindowClose()
+
+    assert header(write) == (SMP_OPERATION_WRITE, SMP_VERSION_2, 100, 2)
+    assert payload(write) == {}
+    assert header(read) == (SMP_OPERATION_READ, SMP_VERSION_2, 100, 2)
+    assert payload(read) == {}
+    assert header(close) == (SMP_OPERATION_WRITE, SMP_VERSION_2, 100, 3)
+    assert payload(close) == {}
+
+
+@pytest.mark.verifies("FW-25")
+def test_access_window_read_gives_the_window_and_the_request_status(tessera_group):
+    confirmed = tessera_group.AccessWindowReadResponse.loads(
+        response_bytes(1, 100, 2, {"open": True, "request": 2})
+    )
+    cancelled = tessera_group.AccessWindowReadResponse.loads(
+        response_bytes(1, 100, 2, {"open": False, "request": 5})
+    )
+
+    assert tessera_group.describe_access_window(confirmed) == (
+        "Access window open, last request: confirmed"
+    )
+    assert tessera_group.describe_access_window(cancelled) == (
+        "Access window closed, last request: cancelled"
+    )
+
+
+@pytest.mark.verifies("FW-25")
+def test_log_read_is_a_read_of_the_security_log_group_from_a_sequence_number(tessera_group):
+    oldest = tessera_group.SecurityLogEventsRead()
+    later = tessera_group.SecurityLogEventsRead(first=13)
+
+    assert header(oldest) == (SMP_OPERATION_READ, SMP_VERSION_2, 107, 0)
+    assert payload(oldest) == {}
+    assert header(later) == (SMP_OPERATION_READ, SMP_VERSION_2, 107, 0)
+    assert payload(later) == {"from": 13}
+
+
+@pytest.mark.verifies("FW-25")
+def test_page_of_events_gives_each_event_with_its_fields(tessera_group):
+    body = {
+        "events": [[7, 3, 42, 0, 7, 1, 1, 0, 0], [8, 3, 50, 0, 3, 1, 2, 1, 0]],
+        "next": 9,
+        "latest": 8,
+        "healthy": True,
+    }
+
+    response = tessera_group.SecurityLogEventsReadResponse.loads(response_bytes(1, 107, 0, body))
+    events = [tessera_group.SecurityLogEvent.from_fields(fields) for fields in response.events]
+
+    assert events[1] == tessera_group.SecurityLogEvent(
+        sequence=8, boot=3, uptime=50, time=0, type=3, detail=1, count=2, value=1, value2=0
+    )
+    assert [tessera_group.describe_security_log_event(event) for event in events] == [
+        "7: start-up 3, 42 s: vCard written",
+        "8: start-up 3, 50 s: wrong token user PIN (PW1), 1 retries left (2 times)",
+    ]
+    with pytest.raises(ValueError):
+        tessera_group.SecurityLogEvent.from_fields([7, 3, 42, 0, 7, 1, 1, 0])
+
+
+def event_of(tessera_group, kind: int, detail: int = 0, value: int = 0, value2: int = 0):
+    """An event of the first start-up, once."""
+    return tessera_group.SecurityLogEvent(
+        sequence=1,
+        boot=1,
+        uptime=0,
+        time=0,
+        type=kind,
+        detail=detail,
+        count=1,
+        value=value,
+        value2=value2,
+    )
+
+
+@pytest.mark.verifies("FW-25")
+@pytest.mark.parametrize(
+    ("fields", "text"),
+    [
+        ((1, 0, 4, 1), "events not recorded: 4 above the write rate, 1 lost before the log"),
+        ((2, 2), "token PIN setup rejected"),
+        ((4, 4, 2), "security key PIN blocked until a power cycle"),
+        ((5, 1, 2), "token user PIN (PW1) reset with the resetting code"),
+        ((6, 2, 3), "factory reset of the security key: back to its factory state"),
+        ((8, 0xFF, 2), "every password erased"),
+        ((8, 3, 1), "password 3 written"),
+        (
+            (9, 1, 0x01020003, 0x01010000),
+            "firmware 1.2.3 installed (update in test mode confirmed), after 1.1.0",
+        ),
+        ((10, 1, 0x01020003, 0x01010000), "update 1.2.3 reverted by the bootloader, 1.1.0 runs"),
+        ((10, 0, 0, 0x01010000), "update reverted by the bootloader, 1.1.0 runs"),
+        ((11, 0, 0x00020000, 0x01010000), "update 0.2.0 refused by the bootloader, 1.1.0 runs"),
+        ((12, 0, 0x01020003), "image 1.2.3 uploaded"),
+        ((13, 3), "upload window request timed out"),
+        ((14, 1), "access window request confirmed"),
+        ((15,), "bootloader request accepted"),
+        ((16, 1, 120, 0), "parameter stable_boot_time_s set to 120"),
+        ((16, 3, 2000, 1), "parameter quiesce_timeout_ms back to its default 2000"),
+        ((16, 9, 5, 0), "parameter 9 set to 5"),
+        ((19,), "user data erased"),
+        ((3, 9, 1), "wrong value 9, 1 retries left"),
+        ((40, 1, 2, 3), "event of type 40, detail 1, values 2 and 3"),
+    ],
+)
+def test_events_of_the_catalog_are_described(tessera_group, fields, text):
+    assert tessera_group.describe_event(event_of(tessera_group, *fields)) == text
+
+
+def test_time_of_an_event_is_shown_in_utc_when_the_badge_knew_it(tessera_group):
+    event = tessera_group.SecurityLogEvent(
+        sequence=2,
+        boot=1,
+        uptime=5,
+        time=1798502400,
+        type=15,
+        detail=0,
+        count=1,
+        value=0,
+        value2=0,
+    )
+
+    assert tessera_group.describe_security_log_event(event) == (
+        "2: start-up 1, 5 s (2026-12-29T00:00:00+00:00): bootloader request accepted"
+    )
+
+
+def page_response(tessera_group, events: list[list[int]], next_sequence: int, latest: int):
+    """A page of events as the badge answers it, the log healthy."""
+    body = {"events": events, "next": next_sequence, "latest": latest, "healthy": True}
+    return tessera_group.SecurityLogEventsReadResponse.loads(response_bytes(1, 107, 0, body))
+
+
+def event_fields(sequence: int) -> list[int]:
+    """The fields of an event of the vCard written, with a sequence number."""
+    return [sequence, 1, sequence, 0, 7, 1, 1, 0, 0]
+
+
+@pytest.mark.verifies("FW-25")
+def test_read_follows_the_pages_until_the_latest_event(tessera_group):
+    pages = {
+        None: page_response(tessera_group, [event_fields(3), event_fields(4)], 5, 6),
+        5: page_response(tessera_group, [event_fields(5), event_fields(6)], 7, 6),
+    }
+    requests = []
+
+    async def exchange(request):
+        requests.append(request.first)
+        return pages[request.first]
+
+    content = asyncio.run(tessera_group.read_events(exchange, None))
+
+    assert requests == [None, 5]
+    assert [event.sequence for event in content.events] == [3, 4, 5, 6]
+    assert content.latest == 6
+    assert content.healthy
+
+
+def test_read_of_an_empty_log_asks_once(tessera_group):
+    requests = []
+
+    async def exchange(request):
+        requests.append(request.first)
+        return page_response(tessera_group, [], 1, 0)
+
+    content = asyncio.run(tessera_group.read_events(exchange, 1))
+
+    assert requests == [1]
+    assert content.events == []
+    assert content.latest == 0
+
+
+def test_refused_read_ends_the_command(tessera_group):
+    payload_bytes = cbor2.dumps({"rc": 11})
+    response_header = SMP_HEADER.pack(1 | SMP_VERSION_2, 0, len(payload_bytes), 107, 0, 0)
+    refused = tessera_group.SecurityLogErrorV1.loads(response_header + payload_bytes)
+
+    async def exchange(request):
+        return refused
+
+    assert tessera_group.describe_error(refused) == "SMP error EACCESSDENIED"
+    with pytest.raises(typer.Exit):
+        asyncio.run(tessera_group.read_events(exchange, None))
+
+
+def test_busy_security_log_is_described(tessera_group):
+    payload_bytes = cbor2.dumps({"err": {"group": 107, "rc": 2}})
+    response_header = SMP_HEADER.pack(1 | SMP_VERSION_2, 0, len(payload_bytes), 107, 0, 0)
+
+    response = tessera_group.SecurityLogErrorV2.loads(response_header + payload_bytes)
+
+    assert tessera_group.describe_error(response) == "group 107 error BUSY"
+
+
+def test_access_and_log_commands_are_in_the_plugin(tessera_group):
+    access = {command.name for command in tessera_group.access_app.registered_commands}
+    log = {command.name for command in tessera_group.log_app.registered_commands}
+
+    assert access == {"open", "status", "close"}
+    assert log == {"read"}

@@ -11,7 +11,8 @@ come with an equals sign and before the command:
 
 Groups and commands of the badge (SMP, the protocol of MCUmgr):
 
-- system, group 100: bootloader (command 0, write), upload window (command 1, read and write).
+- system, group 100: bootloader (command 0, write), upload window (command 1, read and write),
+  access window (2, read and write), access window close (3, write).
 - vCard, group 101: the vCard of the NFC tag (command 0, read and write).
 - password, group 102: the password slots, never their passwords: slots (command 0, read),
   password (1, write), clear (2, write), clear all (3, write).
@@ -26,6 +27,8 @@ Groups and commands of the badge (SMP, the protocol of MCUmgr):
   read), in every state; set (1, write) and reset (2, write), in Run only. A parameter is named by
   its name, which never changes; the list keeps the order of the firmware, where a new parameter
   comes last.
+- security log, group 107: the events of the security event log (command 0, read), a page at a
+  time, in Run only and while the access window is open.
 
 The badge receives messages of up to 640 bytes, enough for a whole vCard. Without --line-length
 or --line-buffers, smpmgr sends at most two lines of 128 bytes, about 170 bytes of message, so
@@ -34,6 +37,10 @@ these commands then send up to six lines, as many as the badge buffers.
 Image uploads use the image group of smpmgr itself, while the upload window is open: open it with
 `tessera upload-window open` and a short press on a button of the badge, then run
 `smpmgr --line-buffers 6 image upload FILE`. A completed upload closes the window.
+
+The security event log is read while the access window is open: open it with `tessera access open`
+and a short press on a button of the badge, then run `tessera log read`. The window closes after
+its timeout, when the badge leaves normal operation, or with `tessera access close`.
 """
 
 from __future__ import annotations
@@ -41,14 +48,16 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime
+import json
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from enum import IntEnum, unique
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, NamedTuple, cast
 
 import typer
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from smp import error as smperror
 from smp import message as smpmessage
 from smpclient import SMPClient
@@ -61,6 +70,8 @@ PASSWORD_GROUP = 102
 TOKEN_GROUP = 103
 BOOTLOADER_COMMAND = 0
 UPLOAD_WINDOW_COMMAND = 1
+ACCESS_WINDOW_COMMAND = 2
+ACCESS_WINDOW_CLOSE_COMMAND = 3
 VCARD_COMMAND = 0
 PASSWORD_SLOTS_COMMAND = 0
 PASSWORD_COMMAND = 1
@@ -92,6 +103,8 @@ PARAMETER_GROUP = 106
 PARAMETERS_COMMAND = 0
 PARAMETER_SET_COMMAND = 1
 PARAMETER_RESET_COMMAND = 2
+SECURITY_LOG_GROUP = 107
+SECURITY_LOG_EVENTS_COMMAND = 0
 VCARD_SIZE_MAX = 483
 """Largest vCard that the NFC tag holds, in bytes."""
 LINE_BUFFERS = 6
@@ -115,6 +128,47 @@ TOKEN_PIN_SIZE_MIN = {"pw1": 6, "pw3": 8, "rc": 8}
 TOKEN_SETUP_WAIT = 40.0
 """Longest wait for the user to answer a setup request, in seconds: above the 30 s confirmation
 timeout of the badge."""
+ACCESS_WINDOW_WAIT = 40.0
+"""Longest wait for the user to answer an access window request, in seconds: above the 30 s
+confirmation timeout of the badge."""
+SECURITY_LOG_PAGES_MAX = 64
+"""Most pages that a read asks for: the log keeps 64 events, at least one per page."""
+# Values of the details and values of the events (include/tessera/security_log.h).
+SECURITY_LOG_PINS = {
+    1: "token user PIN (PW1)",
+    2: "token resetting code",
+    3: "token admin PIN (PW3)",
+    4: "security key PIN",
+}
+SECURITY_LOG_PIN_BLOCKS = {1: "until a reset", 2: "until a power cycle"}
+SECURITY_LOG_PIN_CHANGES = {
+    1: "changed",
+    2: "reset with the resetting code",
+    3: "reset after the admin PIN",
+    4: "set",
+    5: "cleared",
+}
+SECURITY_LOG_OUTCOMES = {1: "confirmed", 2: "rejected", 3: "timed out", 4: "failed"}
+SECURITY_LOG_FUNCTIONS = {1: "token", 2: "security key"}
+SECURITY_LOG_FACTORY_RESET_STEPS = {
+    1: "erased",
+    2: "erase completed after a power loss",
+    3: "back to its factory state",
+}
+SECURITY_LOG_CHANGES = {1: "written", 2: "erased"}
+SECURITY_LOG_INSTALLATIONS = {1: "update in test mode confirmed", 2: "new version at start-up"}
+SECURITY_LOG_PARAMETER_CHANGES = {0: "set to", 1: "back to its default"}
+SECURITY_LOG_ALL_SLOTS = 0xFF
+"""Detail of a password event about every slot."""
+SECURITY_LOG_VERSION_KNOWN = 1
+"""Detail of an update reverted whose value holds the version of the reverted image."""
+PARAMETER_NAMES = (
+    "faults_before_quarantine",
+    "stable_boot_time_s",
+    "inactivity_timeout_s",
+    "quiesce_timeout_ms",
+)
+"""Names of the runtime parameters by identifier (enum settings_service_parameter)."""
 
 
 @unique
@@ -131,6 +185,28 @@ class SystemGroupError(IntEnum):
 @unique
 class UploadWindowStatus(IntEnum):
     """Status of the last upload window request."""
+
+    NONE = 0
+    """No request since the start-up of the badge."""
+    PENDING = 1
+    """The request waits for the user."""
+    CONFIRMED = 2
+    """The user confirmed it: the window opened."""
+    REJECTED = 3
+    """The user rejected it."""
+    TIMED_OUT = 4
+    """The user did not answer in time."""
+    CANCELLED = 5
+    """Cancelled: the badge left normal operation or changed power source, or the host
+    unconfigured the USB device."""
+    BUSY = 6
+    """Not started: a request of another function, made at the same time, was already waiting
+    for the user. Try again later."""
+
+
+@unique
+class AccessWindowStatus(IntEnum):
+    """Status of the last access window request."""
 
     NONE = 0
     """No request since the start-up of the badge."""
@@ -275,6 +351,44 @@ class ParameterGroupError(IntEnum):
     """The settings service did not answer in time; the change may still apply."""
     UNAVAILABLE = 5
     """The settings service does not run."""
+
+
+@unique
+class SecurityLogGroupError(IntEnum):
+    """Errors of the security log group."""
+
+    OK = 0
+    UNKNOWN = 1
+    BUSY = 2
+    """The security event log did not answer in time: try again."""
+    UNAVAILABLE = 3
+    """The security event log does not run."""
+
+
+@unique
+class SecurityLogEventType(IntEnum):
+    """Type of an event of the security log (enum security_log_event_type of
+    include/tessera/security_log.h). A new type comes last."""
+
+    EVENTS_SUPPRESSED = 1
+    PIN_SETUP = 2
+    PIN_WRONG = 3
+    PIN_BLOCKED = 4
+    PIN_CHANGED = 5
+    FACTORY_RESET = 6
+    VCARD_CHANGED = 7
+    PASSWORD_CHANGED = 8
+    FIRMWARE_INSTALLED = 9
+    UPDATE_REVERTED = 10
+    UPDATE_REFUSED = 11
+    IMAGE_UPLOADED = 12
+    UPLOAD_WINDOW = 13
+    ACCESS_WINDOW = 14
+    BOOTLOADER_REQUEST = 15
+    PARAMETER_CHANGED = 16
+    BOND_CREATED = 17
+    BOND_REMOVED = 18
+    USER_DATA_ERASED = 19
 
 
 @unique
@@ -436,6 +550,18 @@ class ParameterErrorV2(group_error_v2(ParameterGroupError)):
     """Smallest valid value: OUT_OF_RANGE."""
     maximum: int | None = None
     """Largest valid value: OUT_OF_RANGE."""
+
+
+class SecurityLogErrorV1(smperror.ErrorV1):
+    """Error of the security log group, SMP version 1: the generic MCUmgr error."""
+
+    _GROUP_ID = SECURITY_LOG_GROUP
+
+
+class SecurityLogErrorV2(group_error_v2(SecurityLogGroupError)):
+    """Error of the security log group."""
+
+    _GROUP_ID = SECURITY_LOG_GROUP
 
 
 class BootloaderWriteRequest(smpmessage.WriteRequest):
@@ -891,6 +1017,126 @@ class ParameterResetWriteResponse(smpmessage.WriteResponse):
     _COMMAND_ID = PARAMETER_RESET_COMMAND
 
 
+class AccessWindowWriteRequest(smpmessage.WriteRequest):
+    """Ask the user to confirm the access window on a button."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = ACCESS_WINDOW_COMMAND
+
+
+class AccessWindowWriteResponse(smpmessage.WriteResponse):
+    """The request waits for the user: the response does not wait."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = ACCESS_WINDOW_COMMAND
+
+
+class AccessWindowReadRequest(smpmessage.ReadRequest):
+    """Read the access window and the status of the last request."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = ACCESS_WINDOW_COMMAND
+
+
+class AccessWindowReadResponse(smpmessage.ReadResponse):
+    """The access window and the status of the last request."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = ACCESS_WINDOW_COMMAND
+
+    open: bool
+    """The window is open: the badge runs the commands that need it."""
+    request: int
+    """Status of the last request, a value of AccessWindowStatus."""
+
+
+class AccessWindowCloseWriteRequest(smpmessage.WriteRequest):
+    """Ask the badge to close the access window."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = ACCESS_WINDOW_CLOSE_COMMAND
+
+
+class AccessWindowCloseWriteResponse(smpmessage.WriteResponse):
+    """The close was handed to the application."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = ACCESS_WINDOW_CLOSE_COMMAND
+
+
+class SecurityLogEventsReadRequest(smpmessage.ReadRequest):
+    """Read a page of events of the security log."""
+
+    _GROUP_ID = SECURITY_LOG_GROUP
+    _COMMAND_ID = SECURITY_LOG_EVENTS_COMMAND
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    first: int | None = Field(default=None, alias="from")
+    """Sequence number of the first event, or left out of the request for the oldest event
+    kept."""
+
+
+class SecurityLogEventsReadResponse(smpmessage.ReadResponse):
+    """A page of events, oldest first."""
+
+    _GROUP_ID = SECURITY_LOG_GROUP
+    _COMMAND_ID = SECURITY_LOG_EVENTS_COMMAND
+
+    events: list[list[int]]
+    """Events, each the list of its fields in the order of SecurityLogEvent."""
+    next: int
+    """Sequence number of the next page: the read is complete once it is above latest."""
+    latest: int
+    """Sequence number of the latest event, 0 when the log is empty."""
+    healthy: bool
+    """No write of the log failed: false while the latest events wait in the RAM of the
+    badge."""
+
+
+class SecurityLogEvent(NamedTuple):
+    """An event of the security log. A named tuple: smpmgr does not register its plugins in
+    sys.modules, where a dataclass looks its annotations up."""
+
+    sequence: int
+    """Number of the event since the log was created, from 1."""
+    boot: int
+    """Number of the start-up of the badge in which it happened, from 1."""
+    uptime: int
+    """Seconds since that start-up."""
+    time: int
+    """Seconds since 1970 (UTC), 0 when the badge did not know the time."""
+    type: int
+    """A value of SecurityLogEventType."""
+    detail: int
+    """Detail, by type."""
+    count: int
+    """Occurrences merged into the event, from 1."""
+    value: int
+    """First value, by type, of the latest occurrence."""
+    value2: int
+    """Second value, by type, of the latest occurrence."""
+
+    @classmethod
+    def from_fields(cls, fields: list[int]) -> SecurityLogEvent:
+        """The event of the list of its fields in a response."""
+        expected = len(cls._fields)
+        if len(fields) != expected:
+            raise ValueError(f"an event has {expected} fields, not {len(fields)}")
+        return cls(*fields)
+
+
+class SecurityLogContent(NamedTuple):
+    """The events of a read of the security log, with the state of the log."""
+
+    events: list[SecurityLogEvent]
+    """Events, oldest first."""
+    latest: int
+    """Sequence number of the latest event, 0 when the log is empty."""
+    healthy: bool
+    """No write of the log failed."""
+
+
 class BootloaderWrite(BootloaderWriteRequest):
     """Bootloader request, with its responses for smpclient."""
 
@@ -1027,10 +1273,42 @@ class ParameterReset(ParameterResetWriteRequest):
     _ErrorV2 = ParameterErrorV2
 
 
+class AccessWindowWrite(AccessWindowWriteRequest):
+    """Access window request, with its responses for smpclient."""
+
+    _Response = AccessWindowWriteResponse
+    _ErrorV1 = SystemErrorV1
+    _ErrorV2 = SystemErrorV2
+
+
+class AccessWindowRead(AccessWindowReadRequest):
+    """Access window read, with its responses for smpclient."""
+
+    _Response = AccessWindowReadResponse
+    _ErrorV1 = SystemErrorV1
+    _ErrorV2 = SystemErrorV2
+
+
+class AccessWindowClose(AccessWindowCloseWriteRequest):
+    """Access window close, with its responses for smpclient."""
+
+    _Response = AccessWindowCloseWriteResponse
+    _ErrorV1 = SystemErrorV1
+    _ErrorV2 = SystemErrorV2
+
+
+class SecurityLogEventsRead(SecurityLogEventsReadRequest):
+    """Read of a page of events, with its responses for smpclient."""
+
+    _Response = SecurityLogEventsReadResponse
+    _ErrorV1 = SecurityLogErrorV1
+    _ErrorV2 = SecurityLogErrorV2
+
+
 app = typer.Typer(
     name="tessera",
     help="Command groups of the Tessera badge: system (100), vCard (101), password (102), "
-    "token (103), fault (104), version (105) and parameter (106).",
+    "token (103), fault (104), version (105), parameter (106) and security log (107).",
 )
 upload_window_app = typer.Typer(
     name="upload-window",
@@ -1058,6 +1336,16 @@ parameter_app = typer.Typer(
     help="The runtime parameters (group 106): listed in every state, set and reset in Run.",
 )
 app.add_typer(parameter_app)
+access_app = typer.Typer(
+    name="access",
+    help="The access window (group 100): the security log is read only while the user opened it.",
+)
+app.add_typer(access_app)
+log_app = typer.Typer(
+    name="log",
+    help="The security event log (group 107), read while the access window is open.",
+)
+app.add_typer(log_app)
 
 
 def badge_client(context: typer.Context) -> SMPClient:
@@ -1574,3 +1862,233 @@ def parameter_reset(
         typer.confirm("Give every parameter its default back?", abort=True)
     send(context, ParameterReset(name=name))
     typer.echo(f"{name} has its default" if name is not None else "Every parameter has its default")
+
+
+def describe_access_window(response: AccessWindowReadResponse) -> str:
+    """Text of the access window and of the status of its last request."""
+    window = "open" if response.open else "closed"
+    try:
+        status = AccessWindowStatus(response.request).name.lower().replace("_", " ")
+    except ValueError:
+        status = str(response.request)
+    return f"Access window {window}, last request: {status}"
+
+
+@access_app.command("open")
+def access_open(
+    context: typer.Context,
+    wait: Annotated[
+        bool,
+        typer.Option(help="Wait for the answer of the user, and exit with 1 unless confirmed."),
+    ] = True,
+) -> None:
+    """Ask the user to open the access window: a short press on a button of the badge confirms,
+    a multiple press rejects."""
+    client = badge_client(context)
+
+    async def request_window() -> AccessWindowReadResponse | None:
+        await connect_with_spinner(client)
+        refuse_on_error(await smp_request(client, AccessWindowWrite()))  # type: ignore[arg-type]
+        if not wait:
+            return None
+        typer.echo("Confirm on the badge: a short press on a button (a multiple press rejects)")
+        deadline = time.monotonic() + ACCESS_WINDOW_WAIT
+        while True:
+            response = await smp_request(client, AccessWindowRead())  # type: ignore[arg-type]
+            refuse_on_error(response)
+            state = cast(AccessWindowReadResponse, response)
+            if state.request != AccessWindowStatus.PENDING or time.monotonic() > deadline:
+                return state
+            await asyncio.sleep(UPLOAD_WINDOW_POLL_INTERVAL)
+
+    state = asyncio.run(request_window())
+    if state is None:
+        typer.echo("Access window requested")
+        return
+    typer.echo(describe_access_window(state))
+    if not state.open or state.request != AccessWindowStatus.CONFIRMED:
+        raise typer.Exit(code=1)
+
+
+@access_app.command("status")
+def access_status(context: typer.Context) -> None:
+    """Show whether the access window is open, and the status of its last request."""
+    response = cast(AccessWindowReadResponse, send(context, AccessWindowRead()))
+    typer.echo(describe_access_window(response))
+
+
+@access_app.command("close")
+def access_close(context: typer.Context) -> None:
+    """Close the access window before its timeout."""
+    send(context, AccessWindowClose())
+    typer.echo("Access window closed")
+
+
+def describe_version_number(version: int) -> str:
+    """Text of a version of an event: major.minor.revision in 8, 8 and 16 bits."""
+    return f"{version >> 24}.{(version >> 16) & 0xFF}.{version & 0xFFFF}"
+
+
+def describe_value(names: dict[int, str], value: int) -> str:
+    """Text of a value of a catalog table, or its number when the table does not have it."""
+    return names.get(value, f"value {value}")
+
+
+def describe_parameter_name(identifier: int) -> str:
+    """Name of a runtime parameter by its identifier, or the identifier if the plugin does not
+    know it."""
+    return PARAMETER_NAMES[identifier] if identifier < len(PARAMETER_NAMES) else str(identifier)
+
+
+def describe_event(event: SecurityLogEvent) -> str:
+    """Text of what an event of the security log tells, without its time."""
+    detail, value, value2 = event.detail, event.value, event.value2
+    kind = SecurityLogEventType
+    match event.type:
+        case kind.EVENTS_SUPPRESSED:
+            return (
+                f"events not recorded: {value} above the write rate, {value2} lost before the log"
+            )
+        case kind.PIN_SETUP:
+            return "token PIN setup " + describe_value(SECURITY_LOG_OUTCOMES, detail)
+        case kind.PIN_WRONG:
+            return f"wrong {describe_value(SECURITY_LOG_PINS, detail)}, {value} retries left"
+        case kind.PIN_BLOCKED:
+            return f"{describe_value(SECURITY_LOG_PINS, detail)} blocked " + describe_value(
+                SECURITY_LOG_PIN_BLOCKS, value
+            )
+        case kind.PIN_CHANGED:
+            return f"{describe_value(SECURITY_LOG_PINS, detail)} " + describe_value(
+                SECURITY_LOG_PIN_CHANGES, value
+            )
+        case kind.FACTORY_RESET:
+            return (
+                f"factory reset of the {describe_value(SECURITY_LOG_FUNCTIONS, detail)}: "
+                + describe_value(SECURITY_LOG_FACTORY_RESET_STEPS, value)
+            )
+        case kind.VCARD_CHANGED:
+            return "vCard " + describe_value(SECURITY_LOG_CHANGES, detail)
+        case kind.PASSWORD_CHANGED:
+            slot = "every password" if detail == SECURITY_LOG_ALL_SLOTS else f"password {detail}"
+            return f"{slot} {describe_value(SECURITY_LOG_CHANGES, value)}"
+        case kind.FIRMWARE_INSTALLED:
+            return (
+                f"firmware {describe_version_number(value)} installed "
+                f"({describe_value(SECURITY_LOG_INSTALLATIONS, detail)}), "
+                f"after {describe_version_number(value2)}"
+            )
+        case kind.UPDATE_REVERTED:
+            reverted = (
+                f"update {describe_version_number(value)}"
+                if detail == SECURITY_LOG_VERSION_KNOWN
+                else "update"
+            )
+            return f"{reverted} reverted by the bootloader, {describe_version_number(value2)} runs"
+        case kind.UPDATE_REFUSED:
+            return (
+                f"update {describe_version_number(value)} refused by the bootloader, "
+                f"{describe_version_number(value2)} runs"
+            )
+        case kind.IMAGE_UPLOADED:
+            return f"image {describe_version_number(value)} uploaded"
+        case kind.UPLOAD_WINDOW:
+            return "upload window request " + describe_value(SECURITY_LOG_OUTCOMES, detail)
+        case kind.ACCESS_WINDOW:
+            return "access window request " + describe_value(SECURITY_LOG_OUTCOMES, detail)
+        case kind.BOOTLOADER_REQUEST:
+            return "bootloader request accepted"
+        case kind.PARAMETER_CHANGED:
+            return (
+                f"parameter {describe_parameter_name(detail)} "
+                f"{describe_value(SECURITY_LOG_PARAMETER_CHANGES, value2)} {value}"
+            )
+        case kind.BOND_CREATED:
+            return "BLE bond created"
+        case kind.BOND_REMOVED:
+            return "BLE bond removed"
+        case kind.USER_DATA_ERASED:
+            return "user data erased"
+        case _:
+            return f"event of type {event.type}, detail {detail}, values {value} and {value2}"
+
+
+def describe_security_log_event(event: SecurityLogEvent) -> str:
+    """Text of an event of the security log: its number, its time and what it tells."""
+    text = f"{event.sequence}: start-up {event.boot}, {event.uptime} s"
+    if event.time:
+        moment = datetime.datetime.fromtimestamp(event.time, datetime.UTC)
+        text += f" ({moment.isoformat(timespec='seconds')})"
+    text += f": {describe_event(event)}"
+    if event.count > 1:
+        text += f" ({event.count} times)"
+    return text
+
+
+async def read_events(
+    exchange: Callable[[SecurityLogEventsRead], Awaitable[smpmessage.Response]],
+    first: int | None,
+) -> SecurityLogContent:
+    """Read the events of the security log from a sequence number on, page after page.
+
+    exchange sends a request and returns its response; an error response ends the command.
+    """
+    events: list[SecurityLogEvent] = []
+    request = SecurityLogEventsRead() if first is None else SecurityLogEventsRead(first=first)
+    for _ in range(SECURITY_LOG_PAGES_MAX):
+        response = await exchange(request)
+        refuse_on_error(response)
+        page = cast(SecurityLogEventsReadResponse, response)
+        events.extend(SecurityLogEvent.from_fields(fields) for fields in page.events)
+        if page.next > page.latest or not page.events:
+            break
+        request = SecurityLogEventsRead(first=page.next)
+    return SecurityLogContent(events=events, latest=page.latest, healthy=page.healthy)
+
+
+@log_app.command("read")
+def log_read(
+    context: typer.Context,
+    first: Annotated[
+        int | None,
+        typer.Option(
+            "--from", help="Sequence number of the first event; the oldest event kept without it."
+        ),
+    ] = None,
+    json_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--json",
+            help="Write the events to this file as JSON, with their fields, instead of showing "
+            "them.",
+        ),
+    ] = None,
+) -> None:
+    """Show the events of the security log, oldest first. Needs the access window open."""
+    client = badge_client(context)
+
+    async def read() -> SecurityLogContent:
+        await connect_with_spinner(client)
+
+        async def exchange(request: SecurityLogEventsRead) -> smpmessage.Response:
+            return await smp_request(client, request)  # type: ignore[arg-type]
+
+        return await read_events(exchange, first)
+
+    content = asyncio.run(read())
+    if json_file is not None:
+        document = {
+            "events": [
+                event._asdict() | {"description": describe_event(event)} for event in content.events
+            ],
+            "latest": content.latest,
+            "healthy": content.healthy,
+        }
+        json_file.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        typer.echo(f"{len(content.events)} events written to {json_file}")
+        return
+    for event in content.events:
+        typer.echo(describe_security_log_event(event))
+    if not content.events:
+        typer.echo("No events")
+    if not content.healthy:
+        typer.echo("A write of the log failed: the latest events wait in the RAM of the badge")
