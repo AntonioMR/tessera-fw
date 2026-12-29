@@ -40,9 +40,10 @@ Test Tags           debug-image
 *** Variables ***
 ${FAULTY_MODULE}            nfc
 # Error code of the NFC content service, and its bit in the mask of the quarantined modules (the
-# fourth module in the start order: application, settings service, power, NFC content)
+# fifth module in the start order: application, settings service, security log, power, NFC
+# content)
 ${FAULTY_MODULE_ERROR_CODE}    5
-${FAULTY_MODULE_MASK}    0x00000008
+${FAULTY_MODULE_MASK}    0x00000010
 ${NO_QUARANTINE_MASK}       0x00000000
 # Error code of the faults that no module caused
 ${UNATTRIBUTABLE_ERROR_CODE}    3
