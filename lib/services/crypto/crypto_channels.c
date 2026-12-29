@@ -27,5 +27,7 @@ BUILD_ASSERT(sizeof(struct crypto_state_message) <=
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 ZBUS_CHAN_DEFINE(crypto_state_channel, struct crypto_state_message, NULL, NULL,
 		 ZBUS_OBSERVERS_EMPTY,
-		 ZBUS_MSG_INIT(.activity = CRYPTO_ACTIVITY_IDLE, .healthy = true,
-			       .quiesced = false));
+		 ZBUS_MSG_INIT(.activity = CRYPTO_ACTIVITY_IDLE, .healthy = true, .quiesced = false,
+			       .self_test_done = false, .erase_marker_checked = false,
+			       .erase_marked = false, .erase_step = USER_DATA_ERASE_STEP_NONE,
+			       .erase_result = USER_DATA_ERASE_RESULT_NONE));

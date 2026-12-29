@@ -162,6 +162,17 @@ void crypto_test_publish_init(bool image_in_test_mode)
 	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
 }
 
+void crypto_test_publish_erase(enum user_data_erase_step step)
+{
+	const struct application_state_message message = {
+		.lifecycle_state = APPLICATION_LIFECYCLE_STATE_ERASE,
+		.run_substate = APPLICATION_RUN_SUBSTATE_NONE,
+		.user_data_erase_step = (uint8_t)step,
+	};
+
+	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
+}
+
 struct crypto_state_message crypto_test_read_state(void)
 {
 	struct crypto_state_message state = {0};

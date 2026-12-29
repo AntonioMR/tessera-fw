@@ -18,6 +18,8 @@
 
 #include <zephyr/zbus/zbus.h>
 
+#include <tessera/user_data_erase.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -55,6 +57,8 @@ enum application_lifecycle_state {
 	APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER,
 	/** Transient: quiescing before System OFF. */
 	APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF,
+	/** The user data are being erased, by the steps of enum user_data_erase_step. */
+	APPLICATION_LIFECYCLE_STATE_ERASE,
 };
 
 /** Substate of the Run state. */
@@ -186,6 +190,11 @@ struct application_state_message {
 	 * secure element). false outside Init.
 	 */
 	bool image_in_test_mode;
+	/**
+	 * Step of the erase of the user data, of enum user_data_erase_step:
+	 * USER_DATA_ERASE_STEP_NONE outside the Erase state.
+	 */
+	uint8_t user_data_erase_step;
 };
 
 /** Action of a button gesture, from the gesture map of the application. */

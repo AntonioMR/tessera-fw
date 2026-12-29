@@ -50,14 +50,12 @@ ZTEST(crypto_self_test, test_secure_element_not_answering_fails_the_self_test)
 }
 
 /** @verifies FW-13 */
-ZTEST(crypto_self_test, test_confirmed_image_starts_without_a_transfer)
+ZTEST(crypto_self_test, test_confirmed_image_starts_without_a_self_test)
 {
 	crypto_test_publish_init(false);
 	k_sleep(K_MSEC(CRYPTO_TEST_NO_REACTION_MS));
 
 	zassert_false(crypto_test_read_state().self_test_done);
-	zassert_equal(crypto_test_power_ups(), 0U);
-	zassert_equal(crypto_test_commands(), 0U);
 }
 
 ZTEST(crypto_self_test, test_self_test_runs_once_in_init)

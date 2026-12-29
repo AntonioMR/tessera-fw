@@ -20,8 +20,15 @@
  * Self-test of an image in test mode: in Init, when the application reports an image in test mode,
  * the service powers the secure element and sends it an Echo, once. The result is its health,
  * reported with self_test_done: the application reverts the image if the secure element does not
- * answer. A confirmed image starts without any transfer, as the first operation powers and
- * identifies the device.
+ * answer.
+ *
+ * Erase of the user data (<tessera/user_data_erase.h>). Once per start-up, when the application
+ * reports a confirmed image, the service looks for the marker of an erase that did not end. It
+ * does not change its health: without an answer the start-up goes on, and the first operation
+ * finds the fault. In the first step of an erase the service writes the marker, then erases the
+ * zones of private key slots 1 to 4 and of the trusted public keys (crypto_module_erase.c), before
+ * the services that use those slots destroy their keys; in the last step it removes the marker.
+ * Each zone is a work item of its own.
  *
  * Keys of the private key slots. The record in the zone of a slot (crypto_key_record.h) makes its
  * key exist: generation writes it after the key pair, destruction erases its version byte. The
@@ -64,6 +71,7 @@
 #include <tessera/crypto_interface.h>
 #include <tessera/drivers/stsafe_a120.h>
 #include <tessera/module_runtime.h>
+#include <tessera/user_data_erase.h>
 
 #include "crypto_key_record.h"
 #include "crypto_module.h"
@@ -129,6 +137,24 @@ BUILD_ASSERT(TESSERA_CRYPTO_KEY_CERTIFICATE_SIZE_MAX ==
  */
 static const uint8_t crypto_module_restricted_zones[] = {1U, 2U, 3U, 4U, 9U, 10U, 11U};
 
+/**
+ * Work items of the first step of an erase: the marker, the zones of private key slots 1 to 4, and
+ * the zone of the trusted public keys.
+ */
+enum crypto_module_erase_job {
+	/** Write the marker. */
+	CRYPTO_MODULE_ERASE_JOB_MARKER = 0,
+	/** Erase the zone of private key slot 1, then those of the next slots. */
+	CRYPTO_MODULE_ERASE_JOB_FIRST_SLOT = 1,
+	/** Erase the zone of the trusted public keys, after the last private key slot. */
+	CRYPTO_MODULE_ERASE_JOB_TRUSTED_KEYS = TESSERA_CRYPTO_PRIVATE_SLOT_LAST + 1,
+	/**
+	 * Remove the marker: the only work item of the last step. In the first step it follows a
+	 * marker whose write failed.
+	 */
+	CRYPTO_MODULE_ERASE_JOB_REMOVE_MARKER,
+};
+
 /** What the service knows of a private key slot. */
 enum crypto_module_key_state {
 	/** Not learnt yet. */
@@ -184,6 +210,21 @@ static bool crypto_module_powered;
  */
 static bool crypto_module_stopped;
 
+/** The marker of an erase is still to be looked for in this start-up. Module queue only. */
+static bool crypto_module_erase_check_pending;
+
+/** The application is in Init. Module queue only. */
+static bool crypto_module_in_init;
+
+/** Runs the work items of a step of the erase, one after another. */
+static struct module_runtime_work crypto_module_erase_work;
+
+/** Work item of the erase to run next. Module queue only. */
+static enum crypto_module_erase_job crypto_module_erase_job;
+
+/** A work item of the step in progress failed. Module queue only. */
+static bool crypto_module_erase_failed;
+
 /** Private key slots 0 to 4, as the service knows them. Module queue only. */
 static struct crypto_module_key crypto_module_keys[CRYPTO_MODULE_KEY_COUNT];
 
@@ -201,6 +242,10 @@ static struct crypto_state_message crypto_module_state = {
 	.healthy = true,
 	.quiesced = false,
 	.self_test_done = false,
+	.erase_marker_checked = false,
+	.erase_marked = false,
+	.erase_step = USER_DATA_ERASE_STEP_NONE,
+	.erase_result = USER_DATA_ERASE_RESULT_NONE,
 };
 
 /** Message of the Echo of the self-test: any bytes, which the secure element returns unchanged. */
@@ -219,7 +264,11 @@ static void crypto_module_set_state(const struct crypto_state_message *state)
 	if ((state->activity == crypto_module_state.activity) &&
 	    (state->healthy == crypto_module_state.healthy) &&
 	    (state->quiesced == crypto_module_state.quiesced) &&
-	    (state->self_test_done == crypto_module_state.self_test_done)) {
+	    (state->self_test_done == crypto_module_state.self_test_done) &&
+	    (state->erase_marker_checked == crypto_module_state.erase_marker_checked) &&
+	    (state->erase_marked == crypto_module_state.erase_marked) &&
+	    (state->erase_step == crypto_module_state.erase_step) &&
+	    (state->erase_result == crypto_module_state.erase_result)) {
 		return;
 	}
 
@@ -870,6 +919,58 @@ static void crypto_module_switch_off(struct module_runtime_delayable_work *work)
 }
 
 /**
+ * @brief Start an operation of the secure element: publish the service as busy, and power it.
+ *
+ * Ended by crypto_module_end_operation().
+ *
+ * @retval PSA_SUCCESS The secure element is powered.
+ * @return Otherwise the status of the power-up.
+ */
+static psa_status_t crypto_module_begin_operation(void)
+{
+	struct crypto_state_message state = crypto_module_state;
+	int result;
+
+	state.activity = CRYPTO_ACTIVITY_BUSY;
+	crypto_module_set_state(&state);
+	crypto_module_operation_health = CRYPTO_MODULE_HEALTH_UNCHANGED;
+
+	result = crypto_module_power_on();
+	if (result == 0) {
+		return PSA_SUCCESS;
+	}
+
+	/* A power-up that fails is a fault; one that succeeds proves nothing. */
+	return crypto_status_from_error(crypto_module_device_result(result));
+}
+
+/**
+ * @brief End an operation of the secure element, which stays powered until the idle time after it,
+ * and publish the health of the service.
+ *
+ * @param[in,out] state State to publish, with the results of the operation: the activity and the
+ *                      health are set here.
+ */
+static void crypto_module_end_operation(struct crypto_state_message *state)
+{
+	if (crypto_module_powered) {
+		(void)module_runtime_delayable_work_reschedule(
+			&crypto_module_power_off_work,
+			K_MSEC(CONFIG_TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS));
+	}
+
+	state->activity = CRYPTO_ACTIVITY_IDLE;
+	if (crypto_module_operation_health == CRYPTO_MODULE_HEALTH_FAULT) {
+		state->healthy = false;
+	} else if (crypto_module_operation_health == CRYPTO_MODULE_HEALTH_ANSWERED) {
+		state->healthy = true;
+	} else {
+		/* No call of the driver: the health stays as it is. */
+	}
+	crypto_module_set_state(state);
+}
+
+/**
  * @brief Run an operation of the secure element, which stays powered until the idle time after it.
  *
  * Publishes the service as busy for the time of the operation, then its health.
@@ -881,38 +982,20 @@ static void crypto_module_switch_off(struct module_runtime_delayable_work *work)
  */
 static psa_status_t crypto_module_run_operation(struct crypto_module_request *request)
 {
-	struct crypto_state_message state = crypto_module_state;
+	struct crypto_state_message state;
 	psa_status_t status;
-	int result;
 
 	if (crypto_module_stopped) {
 		return PSA_ERROR_BAD_STATE;
 	}
 
-	state.activity = CRYPTO_ACTIVITY_BUSY;
-	crypto_module_set_state(&state);
-	crypto_module_operation_health = CRYPTO_MODULE_HEALTH_UNCHANGED;
-
-	result = crypto_module_power_on();
-	if (result == 0) {
+	status = crypto_module_begin_operation();
+	if (status == PSA_SUCCESS) {
 		status = crypto_module_execute(request);
-		(void)module_runtime_delayable_work_reschedule(
-			&crypto_module_power_off_work,
-			K_MSEC(CONFIG_TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS));
-	} else {
-		/* A power-up that fails is a fault; one that succeeds proves nothing. */
-		status = crypto_status_from_error(crypto_module_device_result(result));
 	}
 
-	state.activity = CRYPTO_ACTIVITY_IDLE;
-	if (crypto_module_operation_health == CRYPTO_MODULE_HEALTH_FAULT) {
-		state.healthy = false;
-	} else if (crypto_module_operation_health == CRYPTO_MODULE_HEALTH_ANSWERED) {
-		state.healthy = true;
-	} else {
-		/* No call of the driver: the health stays as it is. */
-	}
-	crypto_module_set_state(&state);
+	state = crypto_module_state;
+	crypto_module_end_operation(&state);
 
 	return status;
 }
@@ -1524,8 +1607,163 @@ static void crypto_module_self_test(struct crypto_state_message *state)
 }
 
 /**
- * @brief React to the application state: self-test of an image in test mode in Init, stop in the
- * Error state and quiesce in the transient states.
+ * @brief Look for the marker of an erase of the user data that did not end, once per start-up.
+ *
+ * A unit that is not paired holds no marker. The health of the service stays as it is.
+ *
+ * @param[in,out] state State to publish: erase_marker_checked and erase_marked are set.
+ */
+static void crypto_module_check_erase_marker(struct crypto_state_message *state)
+{
+	bool marked = false;
+	int result = crypto_module_power_on();
+
+	crypto_module_erase_check_pending = false;
+
+	if (result == 0) {
+		result = crypto_module_erase_read_marker(&marked);
+		(void)module_runtime_delayable_work_reschedule(
+			&crypto_module_power_off_work,
+			K_MSEC(CONFIG_TESSERA_CRYPTO_POWER_IDLE_TIMEOUT_MS));
+	}
+
+	if (crypto_module_is_fault(result)) {
+		LOG_WRN("Cannot tell whether an erase of the user data is to be completed (%d)",
+			result);
+	} else if (marked) {
+		LOG_WRN("Erase of the user data to be completed");
+	} else {
+		/* No marker, or a unit that is not paired. */
+	}
+
+	state->erase_marker_checked = true;
+	state->erase_marked = marked;
+}
+
+/**
+ * @brief Run the current work item of the erase, the secure element powered.
+ *
+ * @param[in,out] state State to publish: erase_marked follows the marker.
+ *
+ * @return Status of the work item.
+ */
+static psa_status_t crypto_module_run_erase_job(struct crypto_state_message *state)
+{
+	const enum crypto_module_erase_job job = crypto_module_erase_job;
+	psa_status_t status;
+	uint8_t slot;
+
+	switch (job) {
+	case CRYPTO_MODULE_ERASE_JOB_MARKER:
+		status = crypto_module_erase_write_marker(true);
+		state->erase_marked = (status == PSA_SUCCESS);
+		return status;
+	case CRYPTO_MODULE_ERASE_JOB_TRUSTED_KEYS:
+		return crypto_module_erase_zone(CRYPTO_MODULE_TRUSTED_KEY_ZONE,
+						CRYPTO_MODULE_TRUSTED_KEY_ZONE_SIZE);
+	case CRYPTO_MODULE_ERASE_JOB_REMOVE_MARKER:
+		status = crypto_module_erase_write_marker(false);
+		state->erase_marked =
+			(status != PSA_SUCCESS) && (state->erase_step == USER_DATA_ERASE_STEP_END);
+		return status;
+	default:
+		/* The zone of a private key slot has the number of the slot. */
+		slot = (uint8_t)job;
+		status = crypto_module_erase_zone(slot, CRYPTO_MODULE_KEY_ZONE_SIZE);
+		crypto_module_keys[slot].state = (status == PSA_SUCCESS)
+							 ? CRYPTO_MODULE_KEY_ABSENT
+							 : CRYPTO_MODULE_KEY_UNKNOWN;
+		return status;
+	}
+}
+
+/**
+ * @brief Run a work item of the erase, then submit the next one or publish the result of the step.
+ * Handler of the erase work item.
+ *
+ * A zone that cannot be erased does not stop the next ones. Without the marker nothing is erased.
+ *
+ * @param work Unused.
+ */
+static void crypto_module_erase_next(struct module_runtime_work *work)
+{
+	struct crypto_state_message state;
+	psa_status_t status;
+	bool last;
+
+	ARG_UNUSED(work);
+
+	/* The application left the Erase state. */
+	if (crypto_module_state.erase_step == USER_DATA_ERASE_STEP_NONE) {
+		return;
+	}
+
+	status = crypto_module_begin_operation();
+	state = crypto_module_state;
+	if (status == PSA_SUCCESS) {
+		status = crypto_module_run_erase_job(&state);
+	}
+	if (status != PSA_SUCCESS) {
+		crypto_module_erase_failed = true;
+	}
+
+	last = (crypto_module_erase_job >= CRYPTO_MODULE_ERASE_JOB_TRUSTED_KEYS);
+	if (last) {
+		state.erase_result = crypto_module_erase_failed ? USER_DATA_ERASE_RESULT_FAILED
+								: USER_DATA_ERASE_RESULT_DONE;
+	}
+	crypto_module_end_operation(&state);
+
+	if (last) {
+		return;
+	}
+
+	if ((crypto_module_erase_job == CRYPTO_MODULE_ERASE_JOB_MARKER) &&
+	    (status != PSA_SUCCESS)) {
+		/* The response may be lost after the write: nothing is erased, so no later start-up
+		 * may find a marker.
+		 */
+		crypto_module_erase_job = CRYPTO_MODULE_ERASE_JOB_REMOVE_MARKER;
+	} else {
+		crypto_module_erase_job =
+			(enum crypto_module_erase_job)((unsigned int)crypto_module_erase_job + 1U);
+	}
+	(void)module_runtime_work_submit(&crypto_module_erase_work);
+}
+
+/**
+ * @brief React to a step of the erase of the user data: start its work items.
+ *
+ * @param step Step of the application, USER_DATA_ERASE_STEP_NONE outside the Erase state.
+ * @param[in,out] state State to publish: the step of the service and no result yet.
+ */
+static void crypto_module_on_erase_step(enum user_data_erase_step step,
+					struct crypto_state_message *state)
+{
+	if (step == USER_DATA_ERASE_STEP_NONE) {
+		state->erase_step = USER_DATA_ERASE_STEP_NONE;
+		state->erase_result = USER_DATA_ERASE_RESULT_NONE;
+		return;
+	}
+
+	if (((step != USER_DATA_ERASE_STEP_BEGIN) && (step != USER_DATA_ERASE_STEP_END)) ||
+	    (step == state->erase_step)) {
+		return;
+	}
+
+	state->erase_step = step;
+	state->erase_result = USER_DATA_ERASE_RESULT_NONE;
+	crypto_module_erase_failed = false;
+	crypto_module_erase_job = (step == USER_DATA_ERASE_STEP_BEGIN)
+					  ? CRYPTO_MODULE_ERASE_JOB_MARKER
+					  : CRYPTO_MODULE_ERASE_JOB_REMOVE_MARKER;
+	(void)module_runtime_work_submit(&crypto_module_erase_work);
+}
+
+/**
+ * @brief React to the application state: self-test of an image in test mode in Init, search for the
+ * marker of an erase, steps of an erase, stop in the Error state and quiesce in the transient
+ * states.
  *
  * The operation in progress has ended: the reaction runs on the module queue after it. The
  * service is quiesced once the secure element is switched off. A stopped service forgets what it
@@ -1533,8 +1771,12 @@ static void crypto_module_self_test(struct crypto_state_message *state)
  * again.
  *
  * @param message Application state.
+ * @param published The application published the state: false for the state read at the start of
+ *                  the module, which may be the initial value of the channel, and does not tell
+ *                  whether the image is confirmed.
  */
-static void crypto_module_on_application_state(const struct application_state_message *message)
+static void crypto_module_on_application_state(const struct application_state_message *message,
+					       bool published)
 {
 	struct crypto_state_message state = crypto_module_state;
 
@@ -1542,12 +1784,41 @@ static void crypto_module_on_application_state(const struct application_state_me
 		state.self_test_done = false;
 	}
 
+	/* Each entry into Init is a start-up. */
+	if ((message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_INIT) &&
+	    !crypto_module_in_init) {
+		crypto_module_erase_check_pending = true;
+		state.erase_marker_checked = false;
+		state.erase_marked = false;
+	}
+	crypto_module_in_init = (message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_INIT);
+
+	crypto_module_on_erase_step(
+		(message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_ERASE)
+			? (enum user_data_erase_step)message->user_data_erase_step
+			: USER_DATA_ERASE_STEP_NONE,
+		&state);
+
 	switch (message->lifecycle_state) {
 	case APPLICATION_LIFECYCLE_STATE_INIT:
 		crypto_module_stopped = false;
 		state.quiesced = false;
-		if (message->image_in_test_mode && !state.self_test_done) {
-			crypto_module_self_test(&state);
+		if (message->image_in_test_mode) {
+			if (!state.self_test_done) {
+				crypto_module_self_test(&state);
+			}
+		} else if (published && crypto_module_erase_check_pending) {
+			crypto_module_check_erase_marker(&state);
+		} else {
+			/* Nothing to do before the application publishes its state. */
+		}
+		break;
+	case APPLICATION_LIFECYCLE_STATE_RUN:
+		crypto_module_stopped = false;
+		state.quiesced = false;
+		/* An image in test mode until now: confirmed at the entry into Run. */
+		if (crypto_module_erase_check_pending) {
+			crypto_module_check_erase_marker(&state);
 		}
 		break;
 	case APPLICATION_LIFECYCLE_STATE_ERROR:
@@ -1556,6 +1827,7 @@ static void crypto_module_on_application_state(const struct application_state_me
 	case APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER:
 	case APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF:
 		crypto_module_stopped = true;
+		crypto_module_erase_check_pending = false;
 		memset(crypto_module_keys, 0, sizeof(crypto_module_keys));
 		crypto_module_forget_symmetric_keys();
 		if (crypto_module_power_off() < 0) {
@@ -1581,7 +1853,7 @@ static void crypto_module_on_application_state(const struct application_state_me
 static void crypto_module_on_message(const struct zbus_channel *channel, const void *message)
 {
 	if (channel == &application_state_channel) {
-		crypto_module_on_application_state(message);
+		crypto_module_on_application_state(message, true);
 	} else {
 		LOG_WRN("Message of an unexpected channel");
 	}
@@ -1614,10 +1886,12 @@ static int crypto_module_init(void)
 				    crypto_module_handle_request);
 	module_runtime_delayable_work_init(&crypto_module_power_off_work,
 					   MODULE_RUNTIME_GET(crypto), crypto_module_switch_off);
+	module_runtime_work_init(&crypto_module_erase_work, MODULE_RUNTIME_GET(crypto),
+				 crypto_module_erase_next);
 
 	if (zbus_chan_read(&application_state_channel, &application_state,
 			   CRYPTO_MODULE_CHANNEL_TIMEOUT) == 0) {
-		crypto_module_on_application_state(&application_state);
+		crypto_module_on_application_state(&application_state, false);
 	}
 
 	return 0;

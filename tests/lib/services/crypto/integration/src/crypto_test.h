@@ -20,6 +20,7 @@
 #include <tessera/application.h>
 #include <tessera/crypto.h>
 #include <tessera/drivers/provisioning_data.h>
+#include <tessera/user_data_erase.h>
 
 /** Longest wait for the service to react to an application state or to end an operation. */
 #define CRYPTO_TEST_REACTION_TIMEOUT_MS 2000
@@ -83,6 +84,13 @@ void crypto_test_publish_application_state(enum application_lifecycle_state life
  * @param image_in_test_mode The image runs in test mode: the service runs its self-test.
  */
 void crypto_test_publish_init(bool image_in_test_mode);
+
+/**
+ * @brief Publish the Erase lifecycle state with a step of the erase of the user data.
+ *
+ * @param step Step.
+ */
+void crypto_test_publish_erase(enum user_data_erase_step step);
 
 /**
  * @brief Read the state of the service.

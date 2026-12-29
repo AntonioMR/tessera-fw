@@ -184,8 +184,11 @@ extern "C" {
 /** Size of data zone 0, in bytes. */
 #define TESSERA_CRYPTO_DATA_ZONE_0_SIZE 5120U
 
-/** Size of data zone 1, in bytes. */
-#define TESSERA_CRYPTO_DATA_ZONE_1_SIZE 2944U
+/**
+ * Size of data zone 1, in bytes: the zone of the secure element without its last 16 bytes, which
+ * hold the marker of an erase of the user data.
+ */
+#define TESSERA_CRYPTO_DATA_ZONE_1_SIZE 2928U
 
 /** Most bytes of one read or write of a data zone. */
 #define TESSERA_CRYPTO_DATA_ZONE_ACCESS_SIZE_MAX 1000U

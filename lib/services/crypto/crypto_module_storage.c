@@ -46,13 +46,8 @@
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-1: Zephyr logging macro */
 LOG_MODULE_DECLARE(crypto, CONFIG_TESSERA_CRYPTO_LOG_LEVEL);
 
-/** Zone of the trusted public keys. */
-#define CRYPTO_MODULE_TRUSTED_KEY_ZONE       10U
 /** Size of each entry in the zone of the trusted public keys. */
 #define CRYPTO_MODULE_TRUSTED_KEY_ENTRY_SIZE 192U
-
-/** Size of the zone of the trusted public keys (SPL05 profile). */
-#define CRYPTO_MODULE_TRUSTED_KEY_ZONE_SIZE 3072U
 
 /** Number of trusted public keys. */
 #define CRYPTO_MODULE_TRUSTED_KEY_COUNT (TESSERA_CRYPTO_TRUSTED_KEY_LAST + 1U)

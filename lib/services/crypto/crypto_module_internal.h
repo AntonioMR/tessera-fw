@@ -47,6 +47,12 @@
 #define CRYPTO_MODULE_OUTPUT_SIZE_MAX                                                              \
 	MAX(STSAFE_A120_ECB_SIZE_MAX, STSAFE_A120_DERIVED_KEY_SIZE_MAX)
 
+/** Zone of the trusted public keys. */
+#define CRYPTO_MODULE_TRUSTED_KEY_ZONE 10U
+
+/** Size of the zone of the trusted public keys (SPL05 profile). */
+#define CRYPTO_MODULE_TRUSTED_KEY_ZONE_SIZE 3072U
+
 /** Operation of a request. */
 enum crypto_module_operation {
 	/** Pair the secure element: tessera_crypto_pair_secure_element(). */
@@ -235,5 +241,44 @@ void crypto_module_forget_symmetric_keys(void);
  * @return Status of the operation.
  */
 psa_status_t crypto_module_execute_storage(struct crypto_module_request *request);
+
+/**
+ * @brief Read whether the marker of an erase in progress is in the secure element, powered.
+ *
+ * Leaves the health of the service as it is: the start-up goes on without an answer. Module queue
+ * only.
+ *
+ * @param[out] marked The marker is there.
+ *
+ * @retval 0  Read.
+ * @retval <0 Error of the driver: marked is false.
+ */
+int crypto_module_erase_read_marker(bool *marked);
+
+/**
+ * @brief Write the marker of an erase in progress, or zeros in its place, the secure element
+ * powered.
+ *
+ * Module queue only.
+ *
+ * @param marked True to write the marker, false to remove it.
+ *
+ * @retval PSA_SUCCESS Written.
+ * @return Otherwise the status of the write.
+ */
+psa_status_t crypto_module_erase_write_marker(bool marked);
+
+/**
+ * @brief Write zeros over a whole zone, the secure element powered.
+ *
+ * Module queue only.
+ *
+ * @param zone Zone of the secure element.
+ * @param size Size of the zone.
+ *
+ * @retval PSA_SUCCESS Erased.
+ * @return Otherwise the status of the write that failed: the rest of the zone stays.
+ */
+psa_status_t crypto_module_erase_zone(uint8_t zone, size_t size);
 
 #endif /* TESSERA_CRYPTO_MODULE_INTERNAL_H_ */
