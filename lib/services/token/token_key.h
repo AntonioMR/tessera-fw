@@ -166,6 +166,25 @@ int token_key_delete(enum token_key key);
 int token_key_unwrap_decryption(uint8_t *private_key, size_t size, size_t *length);
 
 /**
+ * @brief Erase the key pair of a private key slot of the secure element.
+ *
+ * The key is destroyed, then a throwaway NIST P-256 key pair is generated and destroyed, so that
+ * the earlier key does not stay in the secure element. Can run again, also on an empty slot.
+ *
+ * @param key TOKEN_KEY_SIGNATURE or TOKEN_KEY_AUTHENTICATION.
+ *
+ * @return 0, or an error of the top of this file.
+ */
+int token_key_wipe_pair(enum token_key key);
+
+/**
+ * @brief Destroy the wrapping key: a stored decryption key cannot be decrypted any more.
+ *
+ * @return 0, also when the slot holds no key, or an error of the top of this file.
+ */
+int token_key_destroy_wrapping_key(void);
+
+/**
  * @brief Erase the keys of the card in the secure element.
  *
  * In private key slots TOKEN_KEY_SLOT_SIGNATURE and TOKEN_KEY_SLOT_AUTHENTICATION, the key is

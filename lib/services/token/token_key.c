@@ -770,6 +770,49 @@ static int token_key_destroy_if_present(psa_key_id_t id)
 }
 
 /**
+ * @brief Erase the key pair of a private key slot of the secure element.
+ *
+ * The key is destroyed, then a throwaway NIST P-256 key pair is generated and destroyed, so that
+ * the earlier key does not stay in the secure element. Can run again, also on an empty slot.
+ *
+ * @param key TOKEN_KEY_SIGNATURE or TOKEN_KEY_AUTHENTICATION.
+ *
+ * @return 0, or an error of the top of this file.
+ */
+int token_key_wipe_pair(enum token_key key)
+{
+	const psa_key_id_t id = token_key_secure_element_id(key);
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	psa_key_id_t generated = PSA_KEY_ID_NULL;
+	int result = token_key_destroy_if_present(id);
+
+	if (result != 0) {
+		return result;
+	}
+
+	psa_set_key_id(&attributes, id);
+	psa_set_key_lifetime(&attributes, TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120);
+	psa_set_key_type(&attributes, token_key_curves[TOKEN_DATA_CURVE_P256].type);
+	psa_set_key_bits(&attributes, token_key_curves[TOKEN_DATA_CURVE_P256].bits);
+	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH);
+	psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+	result = token_crypto_error(tessera_crypto_generate_key(&attributes, &generated));
+
+	return (result == 0) ? token_key_destroy_if_present(id) : result;
+}
+
+/**
+ * @brief Destroy the wrapping key: a stored decryption key cannot be decrypted any more.
+ *
+ * @return 0, also when the slot holds no key, or an error of the top of this file.
+ */
+int token_key_destroy_wrapping_key(void)
+{
+	return token_key_destroy_if_present(
+		TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(TOKEN_KEY_WRAPPING_SLOT));
+}
+
+/**
  * @brief Erase the keys of the card in the secure element.
  *
  * In private key slots TOKEN_KEY_SLOT_SIGNATURE and TOKEN_KEY_SLOT_AUTHENTICATION, the key is
@@ -781,34 +824,13 @@ static int token_key_destroy_if_present(psa_key_id_t id)
  */
 int token_key_wipe(void)
 {
-	static const enum token_key keys[] = {TOKEN_KEY_SIGNATURE, TOKEN_KEY_AUTHENTICATION};
-	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-	psa_key_id_t generated = PSA_KEY_ID_NULL;
-	int result = 0;
-
-	for (size_t index = 0U; (result == 0) && (index < ARRAY_SIZE(keys)); index++) {
-		const psa_key_id_t id = token_key_secure_element_id(keys[index]);
-
-		result = token_key_destroy_if_present(id);
-		if (result != 0) {
-			break;
-		}
-
-		psa_set_key_id(&attributes, id);
-		psa_set_key_lifetime(&attributes, TESSERA_CRYPTO_KEY_LIFETIME_STSAFE_A120);
-		psa_set_key_type(&attributes, token_key_curves[TOKEN_DATA_CURVE_P256].type);
-		psa_set_key_bits(&attributes, token_key_curves[TOKEN_DATA_CURVE_P256].bits);
-		psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH);
-		psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
-		result = token_crypto_error(tessera_crypto_generate_key(&attributes, &generated));
-		if (result == 0) {
-			result = token_key_destroy_if_present(id);
-		}
-	}
+	int result = token_key_wipe_pair(TOKEN_KEY_SIGNATURE);
 
 	if (result == 0) {
-		result = token_key_destroy_if_present(
-			TESSERA_CRYPTO_KEY_ID_SYMMETRIC_SLOT(TOKEN_KEY_WRAPPING_SLOT));
+		result = token_key_wipe_pair(TOKEN_KEY_AUTHENTICATION);
+	}
+	if (result == 0) {
+		result = token_key_destroy_wrapping_key();
 	}
 
 	return result;

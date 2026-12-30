@@ -344,3 +344,104 @@ ZTEST(token_lifecycle, test_erase_stays_inside_its_places)
 		-ENOSPC);
 	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_UPDATE], 1U);
 }
+
+/**
+ * @brief Run every part of the erase of the user data, going on after an error.
+ *
+ * @return First error, 0 without one.
+ */
+static int test_erase_every_part(void)
+{
+	int error = 0;
+
+	for (size_t part = 0U; part < TOKEN_LIFECYCLE_ERASE_PART_COUNT; part++) {
+		const int result = token_lifecycle_erase_part(part);
+
+		if (error == 0) {
+			error = result;
+		}
+	}
+
+	return error;
+}
+
+/**
+ * @brief Check that no key is left, that the area and the certificates are zeros, and that the
+ * bytes around them are kept.
+ */
+static void test_check_factory(void)
+{
+	zassert_false(fake_crypto.private_key[TOKEN_KEY_SLOT_SIGNATURE].present);
+	zassert_false(fake_crypto.private_key[TOKEN_KEY_SLOT_AUTHENTICATION].present);
+	zassert_false(fake_crypto.symmetric[TOKEN_KEY_WRAPPING_SLOT].present);
+	zassert_false(fake_crypto.symmetric[TOKEN_PIN_KEY_SLOT].present);
+	zassert_true(
+		test_bytes_are(&fake_crypto.zone_0[TOKEN_AREA_ZONE_OFFSET], TOKEN_AREA_SIZE, 0U));
+	zassert_true(test_bytes_are(
+		&fake_crypto.zone_1[TOKEN_STORE_CERTIFICATES_OFFSET],
+		TOKEN_STORE_CERTIFICATE_COUNT * TOKEN_STORE_CERTIFICATE_PLACE_SIZE, 0U));
+	zassert_true(
+		test_bytes_are(fake_crypto.zone_0, TOKEN_AREA_ZONE_OFFSET, TEST_NEIGHBOUR_BYTE));
+	zassert_true(test_bytes_are(fake_crypto.zone_1, TOKEN_STORE_CERTIFICATES_OFFSET,
+				    TEST_NEIGHBOUR_BYTE));
+
+	token_store_forget();
+	zassert_ok(token_store_load());
+	zassert_true(token_area_is_factory(token_store_area()));
+}
+
+/** @verifies REG-08 */
+ZTEST(token_lifecycle, test_parts_erase_a_card_in_any_state)
+{
+	/* An operational card. */
+	test_fill_card();
+	zassert_ok(test_erase_every_part());
+	/* A throwaway key pair replaced each key of the secure element. */
+	zassert_equal(fake_crypto.calls[FAKE_CRYPTO_CALL_GENERATE], 2U);
+	test_check_factory();
+
+	/* The factory state: every part can run again. */
+	zassert_ok(test_erase_every_part());
+	test_check_factory();
+
+	/* A terminated card. */
+	test_fill_card();
+	zassert_ok(token_lifecycle_terminate());
+	zassert_ok(test_erase_every_part());
+	test_check_factory();
+
+	/* An area that is not valid. */
+	(void)memset(&fake_crypto.zone_0[TOKEN_AREA_ZONE_OFFSET], TEST_NEIGHBOUR_BYTE,
+		     TOKEN_AREA_SIZE);
+	token_store_forget();
+	zassert_equal(token_store_load(), -EBADMSG);
+	zassert_ok(test_erase_every_part());
+	test_check_factory();
+
+	zassert_equal(token_lifecycle_erase_part(TOKEN_LIFECYCLE_ERASE_PART_COUNT), -EINVAL);
+}
+
+/** @verifies REG-08 */
+ZTEST(token_lifecycle, test_part_that_fails_does_not_need_the_others)
+{
+	/* No key can be destroyed: the area and the certificates are erased. */
+	test_fill_card();
+	fake_crypto_fail(FAKE_CRYPTO_CALL_DESTROY, PSA_ERROR_COMMUNICATION_FAILURE, 0U);
+	zassert_equal(test_erase_every_part(), -EIO);
+	zassert_true(
+		test_bytes_are(&fake_crypto.zone_0[TOKEN_AREA_ZONE_OFFSET], TOKEN_AREA_SIZE, 0U));
+	zassert_true(fake_crypto.symmetric[TOKEN_PIN_KEY_SLOT].present);
+	fake_crypto_fail(FAKE_CRYPTO_CALL_DESTROY, PSA_SUCCESS, 0U);
+	zassert_ok(test_erase_every_part());
+	test_check_factory();
+
+	/* Nothing can be written: the keys are destroyed. */
+	test_fill_card();
+	fake_crypto_fail(FAKE_CRYPTO_CALL_UPDATE, PSA_ERROR_COMMUNICATION_FAILURE, 0U);
+	zassert_equal(test_erase_every_part(), -ENOSPC);
+	zassert_false(fake_crypto.private_key[TOKEN_KEY_SLOT_SIGNATURE].present);
+	zassert_false(fake_crypto.symmetric[TOKEN_PIN_KEY_SLOT].present);
+	fake_crypto_fail(FAKE_CRYPTO_CALL_UPDATE, PSA_SUCCESS, 0U);
+	zassert_ok(test_erase_every_part());
+	test_check_factory();
+}

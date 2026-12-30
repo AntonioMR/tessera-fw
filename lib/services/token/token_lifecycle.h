@@ -18,6 +18,8 @@
  *   loss, finishes its erase (token_lifecycle_resume()).
  * - **Back to the factory state.** token_lifecycle_activate() (ACTIVATE FILE) erases the header
  *   of a terminated card.
+ * - **Erase of the user data.** token_lifecycle_erase_part() erases everything and leaves the card
+ *   in its factory state, whatever its state, one part at a time.
  *
  * The security key, the passwords, the vCard and the pairing of the secure element are not
  * touched. A unit that is not paired has a card in its factory state.
@@ -27,6 +29,16 @@
 
 #ifndef TESSERA_TOKEN_LIFECYCLE_H_
 #define TESSERA_TOKEN_LIFECYCLE_H_
+
+#include <stddef.h>
+
+#include "token_store.h"
+
+/**
+ * Parts of token_lifecycle_erase_part(): the signature key, the authentication key, the wrapping
+ * key, the PIN key, each certificate, and the OpenPGP area.
+ */
+#define TOKEN_LIFECYCLE_ERASE_PART_COUNT (5U + TOKEN_STORE_CERTIFICATE_COUNT)
 
 /**
  * @brief Terminate the card and erase the token.
@@ -59,5 +71,20 @@ int token_lifecycle_resume(void);
  *         this file.
  */
 int token_lifecycle_activate(void);
+
+/**
+ * @brief Erase one part of the card in the erase of the user data: a key of the secure element, a
+ * certificate, or the OpenPGP area.
+ *
+ * Does not read the card first: a card that is not valid, terminated or in its factory state is
+ * erased too. After every part, the card is in its factory state. Each part can run again, and
+ * does not need the others: the caller goes on after an error. A part stops at the first access
+ * that fails. Nothing is recorded in the security event log.
+ *
+ * @param part Part, below TOKEN_LIFECYCLE_ERASE_PART_COUNT.
+ *
+ * @return 0, -EINVAL for another part, or an error of the top of token_lifecycle.h.
+ */
+int token_lifecycle_erase_part(size_t part);
 
 #endif /* TESSERA_TOKEN_LIFECYCLE_H_ */

@@ -17,6 +17,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/sys/util.h>
+
 #include <tessera/security_log.h>
 
 #include "token_area.h"
@@ -24,6 +26,26 @@
 #include "token_lifecycle.h"
 #include "token_pin.h"
 #include "token_store.h"
+
+/** Order of the parts of token_lifecycle_erase_part(). */
+enum token_lifecycle_erase_part {
+	/** Signature key. */
+	TOKEN_LIFECYCLE_ERASE_PART_SIGNATURE_KEY,
+	/** Authentication key. */
+	TOKEN_LIFECYCLE_ERASE_PART_AUTHENTICATION_KEY,
+	/** Wrapping key of the decryption key. */
+	TOKEN_LIFECYCLE_ERASE_PART_WRAPPING_KEY,
+	/** PIN key. */
+	TOKEN_LIFECYCLE_ERASE_PART_PIN_KEY,
+	/** OpenPGP area. */
+	TOKEN_LIFECYCLE_ERASE_PART_AREA,
+	/** First certificate: the others follow. */
+	TOKEN_LIFECYCLE_ERASE_PART_CERTIFICATES,
+};
+
+BUILD_ASSERT((TOKEN_LIFECYCLE_ERASE_PART_CERTIFICATES + TOKEN_STORE_CERTIFICATE_COUNT) ==
+		     TOKEN_LIFECYCLE_ERASE_PART_COUNT,
+	     "the certificates are the last parts");
 
 /**
  * @brief Erase the token of a terminating card, then record it as terminated.
@@ -170,4 +192,37 @@ int token_lifecycle_activate(void)
 	}
 
 	return result;
+}
+
+/**
+ * @brief Erase one part of the card in the erase of the user data: a key of the secure element, a
+ * certificate, or the OpenPGP area.
+ *
+ * Does not read the card first: a card that is not valid, terminated or in its factory state is
+ * erased too. After every part, the card is in its factory state. Each part can run again, and
+ * does not need the others: the caller goes on after an error. A part stops at the first access
+ * that fails. Nothing is recorded in the security event log.
+ *
+ * @param part Part, below TOKEN_LIFECYCLE_ERASE_PART_COUNT.
+ *
+ * @return 0, -EINVAL for another part, or an error of the top of token_lifecycle.h.
+ */
+int token_lifecycle_erase_part(size_t part)
+{
+	switch (part) {
+	case TOKEN_LIFECYCLE_ERASE_PART_SIGNATURE_KEY:
+		return token_key_wipe_pair(TOKEN_KEY_SIGNATURE);
+	case TOKEN_LIFECYCLE_ERASE_PART_AUTHENTICATION_KEY:
+		return token_key_wipe_pair(TOKEN_KEY_AUTHENTICATION);
+	case TOKEN_LIFECYCLE_ERASE_PART_WRAPPING_KEY:
+		return token_key_destroy_wrapping_key();
+	case TOKEN_LIFECYCLE_ERASE_PART_PIN_KEY:
+		return token_pin_destroy_key();
+	case TOKEN_LIFECYCLE_ERASE_PART_AREA:
+		return token_store_erase(TOKEN_AREA_HEADER_OFFSET, TOKEN_AREA_SIZE);
+	default:
+		/* Also refuses the parts after the last certificate. */
+		return token_store_erase_certificate(part -
+						     TOKEN_LIFECYCLE_ERASE_PART_CERTIFICATES);
+	}
 }

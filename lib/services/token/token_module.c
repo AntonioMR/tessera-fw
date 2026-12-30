@@ -22,6 +22,9 @@
  *   every session closes and the operations are refused, also those submitted before.
  * - **Serial number of the card.** The product serial number of the provisioning data, or else
  *   the low 32 bits of the device ID, read once by the init.
+ * - **Erase of the user data** (<tessera/user_data_erase.h>). In the services step, the token
+ *   erases the card one part at a time, and leaves it in its factory state. Outside Run no command
+ *   and no setup can write to it again.
  * - **First use.** The management interface asks for the setup through the request slot of the
  *   module: the handler checks the card and announces the request on token_state_channel, then
  *   returns. The application answers on application_event_channel; a confirmation stores the
@@ -58,6 +61,7 @@
 #include <tessera/module_runtime.h>
 #include <tessera/security_log.h>
 #include <tessera/token.h>
+#include <tessera/user_data_erase.h>
 
 #include "token_apdu.h"
 #include "token_area.h"
@@ -220,7 +224,23 @@ static struct token_state_message token_module_state = {
 	.available = false,
 	.healthy = true,
 	.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE,
+	.erase_result = USER_DATA_ERASE_RESULT_NONE,
 };
+
+/** Erases one part of the card in the erase of the user data. */
+static struct module_runtime_work token_module_erase_work;
+
+/**
+ * Step of the erase of the user data, USER_DATA_ERASE_STEP_NONE outside the Erase state. Used on
+ * the module queue only.
+ */
+static enum user_data_erase_step token_module_erase_step = USER_DATA_ERASE_STEP_NONE;
+
+/** Next part of the card to erase. Used on the module queue only. */
+static size_t token_module_erase_next_part;
+
+/** First error of the parts erased, 0 without one. Used on the module queue only. */
+static int token_module_erase_error;
 
 /** The request slot of the module, with the data of its request. */
 static struct token_module_request token_module_request;
@@ -279,7 +299,8 @@ static void token_module_set_state(const struct token_state_message *state)
 
 	if ((state->available == token_module_state.available) &&
 	    (state->healthy == token_module_state.healthy) &&
-	    (state->confirmation_request == token_module_state.confirmation_request)) {
+	    (state->confirmation_request == token_module_state.confirmation_request) &&
+	    (state->erase_result == token_module_state.erase_result)) {
 		return;
 	}
 
@@ -754,6 +775,81 @@ static void token_module_on_application_state(const struct application_state_mes
 }
 
 /**
+ * @brief Erase the next part of the card in the erase of the user data, and report the result
+ * after the last one. Handler of the erase work item.
+ *
+ * One part per run: a secure element that does not answer delays each part, and all of them
+ * together would exceed the job time limit. A part that fails does not stop the others.
+ *
+ * @param work Unused.
+ */
+static void token_module_erase_card(struct module_runtime_work *work)
+{
+	struct token_state_message state;
+	int result;
+
+	/* The application went on without the result. */
+	if (token_module_erase_step != USER_DATA_ERASE_STEP_SERVICES) {
+		return;
+	}
+
+	result = token_lifecycle_erase_part(token_module_erase_next_part);
+	if (result != 0) {
+		LOG_ERR("Part %zu of the card not erased (%d)", token_module_erase_next_part,
+			result);
+		if (token_module_erase_error == 0) {
+			token_module_erase_error = result;
+		}
+	}
+
+	token_module_erase_next_part++;
+	if (token_module_erase_next_part < TOKEN_LIFECYCLE_ERASE_PART_COUNT) {
+		(void)module_runtime_work_submit(work);
+		return;
+	}
+
+	/* The next need reads what the secure element holds. */
+	token_store_forget();
+	(void)token_module_note_result(token_module_erase_error);
+	state = token_module_state;
+	state.erase_result = (token_module_erase_error == 0) ? USER_DATA_ERASE_RESULT_DONE
+							     : USER_DATA_ERASE_RESULT_FAILED;
+	token_module_set_state(&state);
+}
+
+/**
+ * @brief React to the application state in the erase of the user data: erase the card in the
+ * services step, and forget the result after it.
+ *
+ * Called before token_module_on_application_state(), which may wait for the secure element: the
+ * result of an earlier erase does not stay meanwhile. The erase runs after both.
+ *
+ * @param message State of the application.
+ */
+static void token_module_on_erase_step(const struct application_state_message *message)
+{
+	const enum user_data_erase_step step =
+		(message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_ERASE)
+			? (enum user_data_erase_step)message->user_data_erase_step
+			: USER_DATA_ERASE_STEP_NONE;
+	struct token_state_message state = token_module_state;
+
+	if (step == token_module_erase_step) {
+		return;
+	}
+
+	token_module_erase_step = step;
+	state.erase_result = USER_DATA_ERASE_RESULT_NONE;
+	token_module_set_state(&state);
+
+	if (step == USER_DATA_ERASE_STEP_SERVICES) {
+		token_module_erase_next_part = 0U;
+		token_module_erase_error = 0;
+		(void)module_runtime_work_submit(&token_module_erase_work);
+	}
+}
+
+/**
  * @brief Apply the outcome of the confirmation of the command that waits for the user.
  *
  * @param type Outcome.
@@ -841,6 +937,7 @@ static void token_module_on_application_event(const struct application_event_mes
 static void token_module_on_message(const struct zbus_channel *channel, const void *message)
 {
 	if (channel == &application_state_channel) {
+		token_module_on_erase_step(message);
 		token_module_on_application_state(message);
 	} else if (channel == &application_event_channel) {
 		token_module_on_application_event(message);
@@ -1373,6 +1470,8 @@ static int token_module_init(void)
 	token_module_set_serial_number();
 	module_runtime_request_init(&token_module_request.request, MODULE_RUNTIME_GET(token),
 				    token_module_handle_request);
+	module_runtime_work_init(&token_module_erase_work, MODULE_RUNTIME_GET(token),
+				 token_module_erase_card);
 
 #ifdef CONFIG_TESSERA_TOKEN_TEST_SHELL
 	/* The test latency delays the exchange: its limit covers the longest one. */
@@ -1394,6 +1493,7 @@ static int token_module_init(void)
 
 	if (zbus_chan_read(&application_state_channel, &application_state,
 			   TOKEN_MODULE_CHANNEL_TIMEOUT) == 0) {
+		token_module_on_erase_step(&application_state);
 		token_module_on_application_state(&application_state);
 	}
 

@@ -63,6 +63,9 @@ extern "C" {
  * PIN, never the PIN, and counts each wrong PIN before it compares it, so that a reset gives no
  * attempt back. The unit must be paired with its secure element and configured for its symmetric
  * key slots.
+ *
+ * The erase of the user data (<tessera/user_data_erase.h>) erases the keys, the PINs, the
+ * certificates and the data objects, and leaves the card in its factory state.
  * @{
  */
 
