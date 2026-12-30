@@ -6,7 +6,8 @@
  * Integration tests of the security key service: authenticatorClientPIN over the FIDO HID
  * interface, with the PIN in the FIDO area of the emulated STSAFE-A120, the pinUvAuthToken in
  * registrations and authentications, the discoverable credentials, their management,
- * authenticatorReset, and the extensions credProtect and hmac-secret. The tests play the
+ * authenticatorReset, the erase of the user data, and the extensions credProtect and hmac-secret.
+ * The tests play the
  * platform: its key agreement key is a PSA key, and its side of the PIN/UV auth protocols uses the
  * functions of the service, checked against reference vectors in test_pin.c.
  */
@@ -19,14 +20,18 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
+#include <zephyr/zbus/zbus.h>
 #include <zephyr/ztest.h>
 
 #include <psa/crypto.h>
 
 #include <tessera/application.h>
+#include <tessera/crypto.h>
 #include <tessera/drivers/stsafe_a120_emulator.h>
+#include <tessera/security_key.h>
 #include <tessera/security_log.h>
 #include <tessera/test/security_log_reports.h>
+#include <tessera/user_data_erase.h>
 
 #include "fake_security_key_hid.h"
 #include "security_key_cbor.h"
@@ -2282,6 +2287,279 @@ ZTEST(security_key_residents, test_reset_needs_its_window_and_the_user)
 
 	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
 	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_OK, "nothing erased");
+}
+
+/* Longest wait for the result of the erase: each access without an answer takes a while. */
+#define TEST_ERASE_TIMEOUT_MS (5000 * SECURITY_KEY_TEST_TIME_FACTOR)
+
+/* Time given to the service to do nothing. */
+#define TEST_NO_REACTION_MS (100 * SECURITY_KEY_TEST_TIME_FACTOR)
+
+/* More refusals than the transfers of a test: the secure element does not answer. */
+#define TEST_SILENT_TRANSFERS 100000U
+
+/* Zone of the STSAFE-A120 that is data zone 0 of the crypto service: the FIDO area. */
+#define TEST_FIDO_DEVICE_ZONE 9U
+
+/* Byte of a FIDO area that the service did not write. */
+#define TEST_FOREIGN_BYTE 0xA5U
+
+/* Content of the FIDO area in the emulated secure element. */
+static uint8_t test_fido_area[SECURITY_KEY_STORE_AREA_SIZE];
+
+/**
+ * @brief Publish a step of the erase of the user data, as the application does.
+ *
+ * @param step Step.
+ */
+static void test_publish_erase(enum user_data_erase_step step)
+{
+	const struct application_state_message message = {
+		.lifecycle_state = APPLICATION_LIFECYCLE_STATE_ERASE,
+		.run_substate = APPLICATION_RUN_SUBSTATE_NONE,
+		.user_data_erase_step = (uint8_t)step,
+	};
+
+	zassert_ok(zbus_chan_pub(&application_state_channel, &message, K_MSEC(100)));
+}
+
+/**
+ * @brief Read the result of the service in the erase.
+ *
+ * @return Result.
+ */
+static enum user_data_erase_result test_erase_result(void)
+{
+	struct security_key_state_message state;
+
+	zassert_ok(zbus_chan_read(&security_key_state_channel, &state, K_MSEC(100)));
+
+	return state.erase_result;
+}
+
+/**
+ * @brief Wait for the result of the service in the erase.
+ *
+ * @return Result, USER_DATA_ERASE_RESULT_NONE without one in time.
+ */
+static enum user_data_erase_result test_wait_for_erase(void)
+{
+	for (int elapsed = 0; elapsed < TEST_ERASE_TIMEOUT_MS; elapsed++) {
+		const enum user_data_erase_result result = test_erase_result();
+
+		if (result != USER_DATA_ERASE_RESULT_NONE) {
+			return result;
+		}
+		k_sleep(K_MSEC(1));
+	}
+
+	return USER_DATA_ERASE_RESULT_NONE;
+}
+
+/**
+ * @brief Wait until the crypto service reports that the secure element does not answer.
+ *
+ * @retval true  Reported.
+ * @retval false Not in time.
+ */
+static bool test_wait_for_crypto_fault(void)
+{
+	struct crypto_state_message state;
+
+	for (int elapsed = 0; elapsed < TEST_ERASE_TIMEOUT_MS; elapsed++) {
+		zassert_ok(zbus_chan_read(&crypto_state_channel, &state, K_MSEC(100)));
+		if (!state.healthy) {
+			return true;
+		}
+		k_sleep(K_MSEC(1));
+	}
+
+	return false;
+}
+
+/**
+ * @brief Tell whether the FIDO area of the emulated secure element holds zeros only.
+ *
+ * @retval true  It does.
+ * @retval false It holds data.
+ */
+static bool test_fido_area_is_zero(void)
+{
+	zassert_ok(stsafe_a120_emulator_read_zone(security_key_test_emulator, TEST_FIDO_DEVICE_ZONE,
+						  SECURITY_KEY_STORE_AREA_OFFSET, test_fido_area,
+						  sizeof(test_fido_area)));
+	for (size_t index = 0U; index < sizeof(test_fido_area); index++) {
+		if (test_fido_area[index] != 0U) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/**
+ * @brief Tell whether the emulated secure element holds the master secret.
+ *
+ * @retval true  It does.
+ * @retval false The slot is empty.
+ */
+static bool test_master_secret_is_present(void)
+{
+	struct stsafe_a120_emulator_symmetric_key_slot slot;
+
+	zassert_ok(stsafe_a120_emulator_get_symmetric_key_slot(
+		security_key_test_emulator, SECURITY_KEY_CREDENTIAL_SECRET_SLOT, &slot));
+
+	return slot.present;
+}
+
+/**
+ * @brief After each test: the secure element answers, and the application is in Run.
+ *
+ * @param fixture Unused.
+ */
+static void erase_after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	stsafe_a120_emulator_refuse_next_transfers(security_key_test_emulator, 0U);
+	security_key_test_publish_application_state(false);
+	k_sleep(K_MSEC(TEST_NO_REACTION_MS));
+}
+
+ZTEST_SUITE(security_key_erase, NULL, client_pin_setup, residents_before, erase_after, NULL);
+
+/** @verifies REG-08, FR-14 */
+ZTEST(security_key_erase, test_services_step_erases_the_credentials_and_the_pin)
+{
+	const struct security_key_ctap_settings settings = {0};
+	uint8_t id[SECURITY_KEY_CREDENTIAL_ID_SIZE];
+
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+	test_register_discoverable(TEST_RELYING_PARTY, 0x02U, TEST_WITHOUT_TOKEN, NULL, NULL);
+	(void)test_register(TEST_RELYING_PARTY, TEST_WITHOUT_TOKEN, id);
+	zassert_equal(test_set_pin(TEST_PIN), SECURITY_KEY_CTAP_STATUS_OK);
+
+	test_publish_erase(USER_DATA_ERASE_STEP_BEGIN);
+	k_sleep(K_MSEC(TEST_NO_REACTION_MS));
+	zassert_equal(test_erase_result(), USER_DATA_ERASE_RESULT_NONE);
+	zassert_false(test_fido_area_is_zero());
+	zassert_true(test_master_secret_is_present());
+
+	/* Long after the window of authenticatorReset. */
+	k_sleep(K_MSEC(SECURITY_KEY_CTAP_RESET_WINDOW_MS + 1000));
+	test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);
+	zassert_equal(test_wait_for_erase(), USER_DATA_ERASE_RESULT_DONE);
+	zassert_true(test_fido_area_is_zero());
+	zassert_false(test_master_secret_is_present());
+
+	test_publish_erase(USER_DATA_ERASE_STEP_STORAGE);
+	k_sleep(K_MSEC(TEST_NO_REACTION_MS));
+	zassert_equal(test_erase_result(), USER_DATA_ERASE_RESULT_NONE);
+
+	/* As a new badge. */
+	security_key_test_publish_application_state(false);
+	k_sleep(K_MSEC(TEST_NO_REACTION_MS));
+	test_assert_info(&settings);
+	zassert_equal(test_retries(NULL), SECURITY_KEY_STORE_PIN_ATTEMPTS);
+	test_send_discoverable_assertion(TEST_RELYING_PARTY, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+	test_send_get_assertion(TEST_RELYING_PARTY, id, false, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
+}
+
+/** @verifies REG-08 */
+ZTEST(security_key_erase, test_area_that_is_not_valid_is_erased)
+{
+	(void)memset(test_fido_area, TEST_FOREIGN_BYTE, sizeof(test_fido_area));
+	zassert_ok(stsafe_a120_emulator_write_zone(
+		security_key_test_emulator, TEST_FIDO_DEVICE_ZONE, SECURITY_KEY_STORE_AREA_OFFSET,
+		test_fido_area, sizeof(test_fido_area)));
+	zassert_false(test_master_secret_is_present(), "no credential was made");
+
+	test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);
+
+	zassert_equal(test_wait_for_erase(), USER_DATA_ERASE_RESULT_DONE);
+	zassert_true(test_fido_area_is_zero());
+}
+
+/** @verifies REG-08 */
+ZTEST(security_key_erase, test_area_is_erased_when_the_master_secret_is_not)
+{
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+	zassert_ok(stsafe_a120_emulator_set_command_authorization(
+		security_key_test_emulator, STSAFE_A120_EMULATOR_COMMAND_EXTENDED,
+		STSAFE_A120_EMULATOR_EXTENDED_ERASE_SYMMETRIC_KEY,
+		STSAFE_A120_EMULATOR_COMMAND_ACCESS_NEVER, false, false));
+
+	test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);
+
+	zassert_equal(test_wait_for_erase(), USER_DATA_ERASE_RESULT_FAILED);
+	zassert_true(test_master_secret_is_present());
+	zassert_true(test_fido_area_is_zero());
+}
+
+/** @verifies REG-08 */
+ZTEST(security_key_erase, test_secure_element_without_an_answer_fails_and_a_later_erase_succeeds)
+{
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
+
+	stsafe_a120_emulator_refuse_next_transfers(security_key_test_emulator,
+						   TEST_SILENT_TRANSFERS);
+	test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);
+	zassert_equal(test_wait_for_erase(), USER_DATA_ERASE_RESULT_FAILED);
+	zassert_true(security_key_test_wait_for_health(false));
+
+	/* The crypto service gave up on the access, which still runs to its end. */
+	zassert_true(test_wait_for_crypto_fault());
+	stsafe_a120_emulator_refuse_next_transfers(security_key_test_emulator, 0U);
+	security_key_test_publish_application_state(false);
+	k_sleep(K_MSEC(TEST_NO_REACTION_MS));
+	zassert_equal(test_erase_result(), USER_DATA_ERASE_RESULT_NONE);
+
+	test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);
+	zassert_equal(test_wait_for_erase(), USER_DATA_ERASE_RESULT_DONE);
+	zassert_true(test_fido_area_is_zero());
+	zassert_false(test_master_secret_is_present());
+	zassert_true(security_key_test_wait_for_health(true));
+}
+
+/** @verifies REG-08 */
+ZTEST(security_key_erase, test_command_that_waits_for_the_user_is_cancelled)
+{
+	test_send_discoverable_registration(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN);
+	security_key_test_wait_for_announcement(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+
+	test_publish_erase(USER_DATA_ERASE_STEP_BEGIN);
+
+	zassert_ok(security_key_test_receive(SECURITY_KEY_TEST_COMMAND_TIMEOUT));
+	security_key_test_assert_cbor_status(test_channel,
+					     SECURITY_KEY_CTAP_STATUS_OPERATION_DENIED);
+	security_key_test_wait_for_announcement(APPLICATION_CONFIRMATION_REQUEST_NONE);
+
+	/* A late confirmation makes no credential. */
+	security_key_test_publish_outcome(APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED);
+	zassert_equal(security_key_test_receive(SECURITY_KEY_TEST_SILENCE), -EAGAIN);
+	zassert_true(test_fido_area_is_zero());
+}
+
+/** @verifies REG-08 */
+ZTEST(security_key_erase, test_no_command_is_run_until_the_erase_ends)
+{
+	test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);
+	zassert_equal(test_wait_for_erase(), USER_DATA_ERASE_RESULT_DONE);
+	test_publish_erase(USER_DATA_ERASE_STEP_STORAGE);
+
+	test_send_discoverable_registration(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN);
+	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+	zassert_equal(test_command(SECURITY_KEY_CTAP_COMMAND_RESET, false),
+		      SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED);
+	zassert_true(test_fido_area_is_zero());
+	zassert_false(test_master_secret_is_present());
+
+	security_key_test_publish_application_state(false);
+	k_sleep(K_MSEC(TEST_NO_REACTION_MS));
+	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
 }
 
 /* The key of hmac-secret in an extensions map, with its text head. */

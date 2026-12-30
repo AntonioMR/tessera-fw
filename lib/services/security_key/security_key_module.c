@@ -28,6 +28,10 @@
  * - **Power cycle.** The end of a configuration of the interface is a power cycle for ClientPIN:
  *   a new key agreement key, and no token. A new configuration opens the window of
  *   authenticatorReset.
+ * - **Erase of the user data** (<tessera/user_data_erase.h>). The service erases the credentials,
+ *   the PIN and the settings in the services step. During the whole erase it refuses the CTAP
+ *   commands, which could write a credential or a PIN after it, and a command that waited for the
+ *   user presence ends as cancelled.
  */
 
 #include <errno.h>
@@ -45,6 +49,7 @@
 #include <tessera/application.h>
 #include <tessera/module_runtime.h>
 #include <tessera/security_key.h>
+#include <tessera/user_data_erase.h>
 
 #include "security_key_client_pin.h"
 #include "security_key_ctap.h"
@@ -186,7 +191,14 @@ static uint32_t security_key_module_last_channel;
 static struct security_key_state_message security_key_module_state = {
 	.healthy = true,
 	.confirmation_request = APPLICATION_CONFIRMATION_REQUEST_NONE,
+	.erase_result = USER_DATA_ERASE_RESULT_NONE,
 };
+
+/**
+ * Step of the erase of the user data, USER_DATA_ERASE_STEP_NONE outside the Erase state. Changed
+ * on the module queue only.
+ */
+static enum user_data_erase_step security_key_module_erase_step = USER_DATA_ERASE_STEP_NONE;
 
 /** Handles the received reports. */
 static struct module_runtime_work security_key_module_receive_work;
@@ -196,6 +208,9 @@ static struct module_runtime_work security_key_module_ready_work;
 
 /** Sends the next report after one was sent. */
 static struct module_runtime_work security_key_module_report_done_work;
+
+/** Erases the credentials, the PIN and the settings in the erase of the user data. */
+static struct module_runtime_work security_key_module_erase_work;
 
 /** Drops a request whose continuation packets stopped coming. */
 static struct module_runtime_delayable_work security_key_module_packet_timeout_work;
@@ -216,7 +231,8 @@ static void security_key_module_set_state(const struct security_key_state_messag
 	int result;
 
 	if ((state->healthy == security_key_module_state.healthy) &&
-	    (state->confirmation_request == security_key_module_state.confirmation_request)) {
+	    (state->confirmation_request == security_key_module_state.confirmation_request) &&
+	    (state->erase_result == security_key_module_state.erase_result)) {
 		return;
 	}
 
@@ -455,6 +471,9 @@ static void security_key_module_ask_presence(uint32_t channel)
 /**
  * @brief Run a complete request.
  *
+ * A CTAP command during the erase of the user data is answered as not allowed: it could write a
+ * credential or a PIN that would stay after the erase.
+ *
  * @param result Result of the receiver: channel, command and length of the request.
  */
 static void security_key_module_run_request(const struct security_key_ctaphid_result *result)
@@ -469,6 +488,13 @@ static void security_key_module_run_request(const struct security_key_ctaphid_re
 					    security_key_module_request, result->length);
 		return;
 	case SECURITY_KEY_CTAPHID_COMMAND_CBOR:
+		if (security_key_module_erase_step != USER_DATA_ERASE_STEP_NONE) {
+			security_key_module_response_buffer[0] =
+				(uint8_t)SECURITY_KEY_CTAP_STATUS_NOT_ALLOWED;
+			security_key_module_respond(result->channel, result->command,
+						    security_key_module_response_buffer, 1U);
+			return;
+		}
 		step = security_key_ctap_start(
 			&security_key_module_ctap, security_key_module_request, result->length,
 			security_key_module_response_buffer,
@@ -804,6 +830,73 @@ security_key_module_on_application_event(const struct application_event_message 
 }
 
 /**
+ * @brief Erase the credentials, the PIN and the settings in the erase of the user data, and report
+ * the result. Handler of the erase work item.
+ *
+ * The buffers of the messages are cleared too, unless a message is being received or answered.
+ *
+ * @param work Unused.
+ */
+static void security_key_module_erase_user_data(struct module_runtime_work *work)
+{
+	struct security_key_state_message state;
+	int result;
+
+	ARG_UNUSED(work);
+
+	/* The application went on without the result. */
+	if (security_key_module_erase_step != USER_DATA_ERASE_STEP_SERVICES) {
+		return;
+	}
+
+	result = security_key_ctap_erase(&security_key_module_ctap);
+	security_key_module_apply_health();
+	if (!security_key_module_receiver.assembling && !security_key_module_receiver.busy) {
+		(void)memset(security_key_module_request, 0, sizeof(security_key_module_request));
+		(void)memset(security_key_module_response_buffer, 0,
+			     sizeof(security_key_module_response_buffer));
+	}
+
+	state = security_key_module_state;
+	state.erase_result =
+		(result == 0) ? USER_DATA_ERASE_RESULT_DONE : USER_DATA_ERASE_RESULT_FAILED;
+	security_key_module_set_state(&state);
+}
+
+/**
+ * @brief React to the application state in the erase of the user data: end the command that waits
+ * for the user, erase in the services step, and forget the result after it.
+ *
+ * @param message Application state.
+ */
+static void
+security_key_module_on_application_state(const struct application_state_message *message)
+{
+	const enum user_data_erase_step step =
+		(message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_ERASE)
+			? (enum user_data_erase_step)message->user_data_erase_step
+			: USER_DATA_ERASE_STEP_NONE;
+	struct security_key_state_message state;
+
+	if (step == security_key_module_erase_step) {
+		return;
+	}
+
+	security_key_module_erase_step = step;
+	if ((step != USER_DATA_ERASE_STEP_NONE) && security_key_module_waiting) {
+		security_key_module_finish_presence(SECURITY_KEY_CTAP_PRESENCE_CANCELLED);
+	}
+
+	state = security_key_module_state;
+	state.erase_result = USER_DATA_ERASE_RESULT_NONE;
+	security_key_module_set_state(&state);
+
+	if (step == USER_DATA_ERASE_STEP_SERVICES) {
+		(void)module_runtime_work_submit(&security_key_module_erase_work);
+	}
+}
+
+/**
  * @brief Listener of the observed channels.
  *
  * @param channel Channel of the message.
@@ -813,16 +906,20 @@ static void security_key_module_on_message(const struct zbus_channel *channel, c
 {
 	if (channel == &application_event_channel) {
 		security_key_module_on_application_event(message);
+	} else if (channel == &application_state_channel) {
+		security_key_module_on_application_state(message);
 	} else {
 		LOG_WRN("Message of an unexpected channel");
 	}
 }
 
-/** Listener of the application events, on the queue of the module. */
+/** Listener of the application channels, on the queue of the module. */
 /* codechecker_suppress [clang-diagnostic-reserved-identifier] D-3: Zephyr zbus macro */
 MODULE_RUNTIME_LISTENER_DEFINE(security_key, security_key_listener, security_key_module_on_message);
 
 ZBUS_CHAN_ADD_OBS(application_event_channel, security_key_listener,
+		  SECURITY_KEY_MODULE_OBSERVER_PRIORITY);
+ZBUS_CHAN_ADD_OBS(application_state_channel, security_key_listener,
 		  SECURITY_KEY_MODULE_OBSERVER_PRIORITY);
 
 /**
@@ -835,6 +932,7 @@ ZBUS_CHAN_ADD_OBS(application_event_channel, security_key_listener,
  */
 static int security_key_module_init(void)
 {
+	struct application_state_message application_state;
 	int result;
 
 	module_runtime_work_init(&security_key_module_receive_work,
@@ -844,6 +942,8 @@ static int security_key_module_init(void)
 	module_runtime_work_init(&security_key_module_report_done_work,
 				 MODULE_RUNTIME_GET(security_key),
 				 security_key_module_on_report_done);
+	module_runtime_work_init(&security_key_module_erase_work, MODULE_RUNTIME_GET(security_key),
+				 security_key_module_erase_user_data);
 	module_runtime_delayable_work_init(&security_key_module_packet_timeout_work,
 					   MODULE_RUNTIME_GET(security_key),
 					   security_key_module_on_packet_timeout);
@@ -862,6 +962,11 @@ static int security_key_module_init(void)
 		sizeof(security_key_module_request), CONFIG_TESSERA_SECURITY_KEY_PACKET_TIMEOUT_MS);
 	security_key_ctap_init(&security_key_module_ctap,
 			       CONFIG_TESSERA_SECURITY_KEY_MESSAGE_SIZE_MAX);
+
+	if (zbus_chan_read(&application_state_channel, &application_state,
+			   SECURITY_KEY_MODULE_CHANNEL_TIMEOUT) == 0) {
+		security_key_module_on_application_state(&application_state);
+	}
 
 	result = security_key_hid_register(&security_key_module_hid_callbacks);
 	if (result != 0) {

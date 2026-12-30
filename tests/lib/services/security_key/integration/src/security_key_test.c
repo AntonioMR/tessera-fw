@@ -84,6 +84,9 @@ int security_key_test_receive(k_timeout_t timeout)
 			break;
 		}
 		security_key_test_received.keepalives++;
+		zassert_true(security_key_test_received.keepalives <=
+				     SECURITY_KEY_TEST_KEEPALIVE_COUNT_MAX,
+			     "the command still waits for the user");
 		security_key_test_received.keepalive_status = report[7];
 	}
 

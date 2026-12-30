@@ -41,6 +41,9 @@
 /* Longest wait for the response of a command whose secure element refuses every transfer. */
 #define SECURITY_KEY_TEST_FAULT_TIMEOUT K_MSEC(5000 * SECURITY_KEY_TEST_TIME_FACTOR)
 
+/* More keepalives than the tests wait for: the command waits for a user who does not come. */
+#define SECURITY_KEY_TEST_KEEPALIVE_COUNT_MAX (50U * SECURITY_KEY_TEST_TIME_FACTOR)
+
 /* Longest wait for a report that must not come. */
 #define SECURITY_KEY_TEST_SILENCE K_MSEC(150)
 

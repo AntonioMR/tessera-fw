@@ -40,9 +40,10 @@ extern "C" {
  * A discoverable credential also keeps a record in the FIDO area of the secure element, with its
  * relying party and its user, for the authentications without an allow list and for the
  * credential management; the PIN and the settings are kept there too. authenticatorReset erases
- * them all, and the master secret with them. The extensions credProtect and hmac-secret are
- * answered: the level of credProtect is kept in the credential ID, and the secrets of
- * hmac-secret are derived from it.
+ * them all, and the master secret with them; so does the erase of the user data
+ * (<tessera/user_data_erase.h>), during which every CTAP command is refused. The extensions
+ * credProtect and hmac-secret are answered: the level of credProtect is kept in the credential ID,
+ * and the secrets of hmac-secret are derived from it.
  * @{
  */
 

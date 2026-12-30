@@ -211,6 +211,23 @@ void security_key_ctap_init(struct security_key_ctap_context *context, size_t me
 void security_key_ctap_configured(struct security_key_ctap_context *context);
 
 /**
+ * @brief Erase every credential, the PIN and the settings, and what the context keeps of the last
+ * commands: the erase of the user data.
+ *
+ * A failure does not stop the rest: the FIDO area is erased even if the master secret is not
+ * destroyed, unlike authenticatorReset, which then keeps the credentials. Needs no valid FIDO
+ * area. A command that waits for the user presence is forgotten.
+ *
+ * @param context Context: health set as after a command.
+ *
+ * @retval 0          Erased.
+ * @retval -EPERM     The unit cannot hold credentials.
+ * @retval -ESHUTDOWN The crypto service is stopped.
+ * @retval -EIO       The secure element fails.
+ */
+int security_key_ctap_erase(struct security_key_ctap_context *context);
+
+/**
  * @brief Start a command.
  *
  * @param context Context.

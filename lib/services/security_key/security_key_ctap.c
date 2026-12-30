@@ -1099,6 +1099,44 @@ static void security_key_ctap_get_next_assertion(struct security_key_ctap_contex
 }
 
 /**
+ * @brief Erase every credential, the PIN and the settings, and what the context keeps of the last
+ * commands: the erase of the user data.
+ *
+ * A failure does not stop the rest: the FIDO area is erased even if the master secret is not
+ * destroyed, unlike authenticatorReset, which then keeps the credentials. Needs no valid FIDO
+ * area. A command that waits for the user presence is forgotten.
+ *
+ * @param context Context: health set as after a command.
+ *
+ * @retval 0          Erased.
+ * @retval -EPERM     The unit cannot hold credentials.
+ * @retval -ESHUTDOWN The crypto service is stopped.
+ * @retval -EIO       The secure element fails.
+ */
+int security_key_ctap_erase(struct security_key_ctap_context *context)
+{
+	const size_t message_size_max = context->message_size_max;
+	const int64_t configured_ms = context->configured_ms;
+	const int secret_result = security_key_credential_destroy_master_secret();
+	const int store_result = security_key_store_erase();
+	const int result = (secret_result != 0) ? secret_result : store_result;
+
+	security_key_client_pin_power_cycle();
+	/* The relying party, the user and the hashes of the last commands. */
+	(void)memset(context, 0, sizeof(*context));
+	context->message_size_max = message_size_max;
+	context->configured_ms = configured_ms;
+
+	if (result != 0) {
+		(void)security_key_ctap_failure(context, result);
+		return result;
+	}
+	context->health = SECURITY_KEY_CTAP_HEALTH_HEALTHY;
+
+	return 0;
+}
+
+/**
  * @brief Erase every credential, the PIN and the settings: authenticatorReset, after the user
  * presence. The reset is recorded in the security event log.
  *
