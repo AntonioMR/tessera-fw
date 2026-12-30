@@ -37,7 +37,7 @@ When several states are true at once, the highest one is shown (1 is the highest
 | 3 | Update reverted by the bootloader | Application event of the start-up | As a refused gesture, 750 ms after the entry into Run |
 | 3 | Button held | Press phases of the input service | OFF up to the long press threshold (1 s), ON up to the discarded press threshold (3 s), OFF after |
 | 4 | Waiting for a user confirmation | Application state | 100 ms ON, 400 ms OFF, repeating |
-| 5 | Application start: the entry into Run | Application state | 3 × (50 ms ON, 200 ms OFF), one-shot |
+| 5 | Application start: the first entry into Run | Application state | 3 × (50 ms ON, 200 ms OFF), one-shot |
 | 6 | Crypto operation in progress | Crypto activity | 200 ms ON, 200 ms OFF, repeating, up to the end of the period in progress |
 | 7 | USB charging in progress | Charger state | 1000 ms ON, 1000 ms OFF, repeating |
 | 7 | USB charging complete | Charger state | Solid ON |
@@ -64,6 +64,12 @@ waiting pattern ends with the state.
 - Crypto: when the operation ends, a crypto pattern on show ends with its period of 400 ms in
   progress, so that it shows at least one blink. An operation that a higher pattern hides shows
   nothing.
+- Erase of the user data: LED-2 shows the crypto pattern during the whole Erase state, from the
+  confirmation to the reboot, whether the secure element is busy or not. Only an error
+  code shows over it, and a one-shot of priority 3 ends first, such as the "accepted" of the
+  confirmation. An erase that a start-up resumes after a power loss shows it from
+  Init, without an "accepted". After an erase with a failed part the application enters Run, and
+  the other patterns show again.
 - The update reverted by the bootloader shows "refused" once the time of the application start has
   passed, whether the start was visible or not.
 - NFC events: the NFC content service publishes an event when the field of a reader appears at the
@@ -72,7 +78,7 @@ waiting pattern ends with the state.
   reader that polls shows one one-shot. The tag signals neither a read nor, without VCC, the field
   going away: the one-shot marks the approach of the reader, not the end of a read. The service
   publishes no event while it is quiesced.
-- Init shows nothing: the patterns start with Run.
+- Init shows nothing: the patterns start with Run, or with a resumed erase of the user data.
 - Deep sleep: the extra-long press of USER shows "accepted" when the press reaches 5 s, and
   System OFF waits for the release of USER. Meanwhile LED-2 shows the held button, off past the
   discarded press threshold.
@@ -169,8 +175,8 @@ interface have no session that the host opens and closes.
   is in flight, and the changes may stay pending for good. LED-3 lights only after the entry into
   Run, where the settings service may write, so the changes that wait in Init (an image in test
   mode) never hold it.
-- Init and Error: the token is not available, the reader has no card, so no session opens. A
-  session that the Error state ends keeps LED-3 lit for the wait only.
+- Init, Erase and Error: the token is not available, the reader has no card, so no session opens. A
+  session that the Erase or the Error state ends keeps LED-3 lit for the wait only.
 - Transient states (revert, reboot, entry into the bootloader, System OFF) end the session: LED-3
   stays lit for the wait only. A reboot requested during a session thus waits for the end of the
   crypto operation and for the write of the pending changes before the LED service reports itself
@@ -185,11 +191,11 @@ interface have no session that the host opens and closes.
 
 ### States
 
-| USB state | Init | Run, degraded or not | Error, transient states |
+| USB state | Init | Run, degraded or not | Erase, Error, transient states |
 |-----------|------|----------------------|-------------------------|
 | `DETACHED`: no USB power | OFF | OFF at once | OFF at once |
 | `ATTACHED`, `CONFIGURED`, `SUSPENDED` | OFF | OFF, after the wait if it was ON | OFF, after the wait if it was ON |
-| `SESSION_OPEN` | Cannot occur: no card | ON, with a pulse per command | OFF after the wait (no card in Error) |
+| `SESSION_OPEN` | Cannot occur: no card | ON, with a pulse per command | OFF after the wait (no card in Erase or Error) |
 
 ### On a host
 

@@ -42,7 +42,7 @@ struct led_indication_choice {
  * @param lifecycle_state Lifecycle state.
  *
  * @retval true  Revert, Reboot, EnterBootloader or SystemOff.
- * @retval false Init, Run or Error.
+ * @retval false Init, Run, Erase or Error.
  */
 bool led_indication_is_transient(enum application_lifecycle_state lifecycle_state)
 {
@@ -265,6 +265,13 @@ static void led_indication_select(struct led_indication *indication,
 	} else if (indication->error_code != APPLICATION_ERROR_CODE_NONE) {
 		choice->pattern = led_pattern_make_error((uint8_t)indication->error_code);
 		choice->one_shot = NULL;
+	} else if (indication->lifecycle_state == APPLICATION_LIFECYCLE_STATE_ERASE) {
+		/* The outcome of its confirmation ends first. */
+		if (led_indication_one_shot_active(&indication->outcome)) {
+			led_indication_choose_one_shot(choice, &indication->outcome);
+		} else {
+			led_indication_choose(choice, LED_PATTERN_CRYPTO_OPERATION);
+		}
 	} else if (indication->upload_window_open) {
 		/* An accepted or refused one-shot that started before the window ends first. */
 		if (led_indication_one_shot_active(&indication->outcome) &&
@@ -355,8 +362,9 @@ void led_indication_init(struct led_indication *indication)
 /**
  * @brief Handle a message of application_state_channel.
  *
- * The entry into Run from Init starts the application start one-shot, and schedules the update
- * reverted one-shot when the bootloader reverted an update.
+ * The first entry into Run, from Init or after an erase of the user data that a start-up resumed,
+ * starts the application start one-shot, and schedules the update reverted one-shot when the
+ * bootloader reverted an update.
  *
  * @param indication Indication.
  * @param now_ms Time of the message.
@@ -367,12 +375,15 @@ void led_indication_on_application_state(struct led_indication *indication, int6
 					 const struct application_state_message *message,
 					 struct led_indication_output *output)
 {
-	const bool run_entered =
-		(indication->lifecycle_state == APPLICATION_LIFECYCLE_STATE_INIT) &&
-		(message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_RUN);
+	const bool first_run = !indication->run_entered &&
+			       (message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_RUN);
 
 	if (message->upload_window_open && !indication->upload_window_open) {
 		indication->upload_window_open_ms = now_ms;
+	}
+
+	if (message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_INIT) {
+		indication->run_entered = false;
 	}
 
 	indication->lifecycle_state = message->lifecycle_state;
@@ -381,7 +392,8 @@ void led_indication_on_application_state(struct led_indication *indication, int6
 	indication->confirmation_pending =
 		(message->confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_NONE);
 
-	if (run_entered) {
+	if (first_run) {
+		indication->run_entered = true;
 		led_indication_one_shot_start(&indication->application_start,
 					      LED_PATTERN_APPLICATION_START, now_ms);
 		if (indication->update_reverted_pending) {

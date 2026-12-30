@@ -1000,4 +1000,89 @@ ZTEST(led_indication, test_outcome_hidden_by_an_error_does_not_delay_the_quiesce
 	zassert_true(output.quiesced);
 }
 
+/** @verifies REG-08, FR-07 */
+ZTEST(led_indication, test_erase_shows_the_crypto_pattern_after_the_accepted_one)
+{
+	static const struct test_edge expected[] = {
+		/* Accepted for 500 ms, then the first lit step of the crypto pattern. */
+		{.time_ms = 0, .on = true},    {.time_ms = 700, .on = false},
+		{.time_ms = 900, .on = true},  {.time_ms = 1100, .on = false},
+		{.time_ms = 1300, .on = true}, {.time_ms = 1500, .on = false},
+		{.time_ms = 1700, .on = true}, {.time_ms = 1900, .on = false},
+	};
+	const int64_t confirmed_ms = TEST_START_MS + 2000;
+
+	test_enter_run(TEST_START_MS);
+	test_run_until(confirmed_ms - 1);
+	test_clear_edges();
+
+	test_send_application_event(confirmed_ms, APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED);
+	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_ERASE;
+	test_send_application_state(confirmed_ms + 1);
+	test_assert_pattern(LED_PATTERN_ACCEPTED);
+
+	/* The activity of the secure element and the other facts change nothing. */
+	test_send_crypto(confirmed_ms + 600, true);
+	test_send_crypto(confirmed_ms + 750, false);
+	test_send_charge(confirmed_ms + 1000, POWER_CHARGE_STATE_CHARGING);
+	test_send_nfc_event(confirmed_ms + 1200, NFC_EVENT_RF_FIELD_DETECTED);
+	test_run_until(confirmed_ms + 2000);
+	test_assert_pattern(LED_PATTERN_CRYPTO_OPERATION);
+	zassert_false(output.quiesced);
+	test_assert_edges(expected, ARRAY_SIZE(expected), confirmed_ms);
+
+	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_REBOOT;
+	test_send_application_state(confirmed_ms + 2150);
+	zassert_false(output.on);
+	zassert_true(output.quiesced);
+}
+
+/** @verifies FW-08 */
+ZTEST(led_indication, test_error_shows_over_the_erase)
+{
+	test_enter_run(TEST_START_MS);
+	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_ERASE;
+	test_send_application_state(TEST_START_MS + 2000);
+	test_assert_pattern(LED_PATTERN_CRYPTO_OPERATION);
+
+	application_state.error_code = APPLICATION_ERROR_CODE_NFC;
+	test_send_application_state(TEST_START_MS + 3000);
+	test_assert_pattern(LED_PATTERN_ERROR);
+
+	application_state.error_code = APPLICATION_ERROR_CODE_NONE;
+	test_send_application_state(TEST_START_MS + 4000);
+	test_assert_pattern(LED_PATTERN_CRYPTO_OPERATION);
+}
+
+/** @verifies REG-08, FR-07 */
+ZTEST(led_indication, test_failed_erase_returns_to_the_facts_of_run)
+{
+	test_enter_run(TEST_START_MS);
+	test_send_charge(TEST_START_MS + 1000, POWER_CHARGE_STATE_CHARGING);
+	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_ERASE;
+	test_send_application_state(TEST_START_MS + 2000);
+	test_assert_pattern(LED_PATTERN_CRYPTO_OPERATION);
+
+	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_RUN;
+	test_send_application_state(TEST_START_MS + 5000);
+	test_assert_pattern(LED_PATTERN_CHARGING);
+}
+
+/** @verifies REG-08, FR-07 */
+ZTEST(led_indication, test_erase_resumed_at_the_start_shows_then_the_application_starts)
+{
+	test_send_application_event(TEST_START_MS, APPLICATION_EVENT_TYPE_UPDATE_REVERTED);
+	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_ERASE;
+	test_send_application_state(TEST_START_MS + 100);
+	test_assert_pattern(LED_PATTERN_CRYPTO_OPERATION);
+	zassert_true(output.on);
+
+	/* A part failed: the first entry into Run, with what the start-up had to show. */
+	application_state.lifecycle_state = APPLICATION_LIFECYCLE_STATE_RUN;
+	test_send_application_state(TEST_START_MS + 5000);
+	test_assert_pattern(LED_PATTERN_APPLICATION_START);
+	test_run_until(TEST_START_MS + 5750);
+	test_assert_pattern(LED_PATTERN_REFUSED);
+}
+
 ZTEST_SUITE(led_indication, NULL, NULL, indication_before, NULL, NULL);

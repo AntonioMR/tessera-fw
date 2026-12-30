@@ -54,6 +54,8 @@ struct led_indication_one_shot {
 struct led_indication {
 	/** Lifecycle state of the application. */
 	enum application_lifecycle_state lifecycle_state;
+	/** The application has entered Run since the start-up. */
+	bool run_entered;
 	/** Error code of the application state. */
 	enum application_error_code error_code;
 	/** The image upload window is open. */
@@ -114,7 +116,7 @@ struct led_indication_output {
  * @param lifecycle_state Lifecycle state.
  *
  * @retval true  Revert, Reboot, EnterBootloader or SystemOff.
- * @retval false Init, Run or Error.
+ * @retval false Init, Run, Erase or Error.
  */
 bool led_indication_is_transient(enum application_lifecycle_state lifecycle_state);
 
@@ -128,8 +130,9 @@ void led_indication_init(struct led_indication *indication);
 /**
  * @brief Handle a message of application_state_channel.
  *
- * The entry into Run from Init starts the application start one-shot, and schedules the update
- * reverted one-shot when the bootloader reverted an update.
+ * The first entry into Run, from Init or after an erase of the user data that a start-up resumed,
+ * starts the application start one-shot, and schedules the update reverted one-shot when the
+ * bootloader reverted an update.
  *
  * @param indication Indication.
  * @param now_ms Time of the message.

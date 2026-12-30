@@ -65,6 +65,8 @@ extern "C" {
  * - Crypto: when the operation ends, a crypto pattern on show ends with its current period of
  *   400 ms, so that it shows at least one blink. An operation that a higher pattern hides shows
  *   nothing.
+ * - Erase of the user data: once a running one-shot of priority 3 ends, the crypto pattern shows
+ *   during the whole Erase state, over every state but an error.
  * - A pattern that is resumed, or that replaces another, starts from its first step.
  * - Transient states (revert, reboot, bootloader, System OFF): a running one-shot of priority 3
  *   ends, then LED-2 turns off. Once LED-3 is off too, the service reports quiesced on
