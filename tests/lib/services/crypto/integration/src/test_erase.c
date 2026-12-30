@@ -38,7 +38,7 @@
 #define TEST_CHUNK_SIZE 64U
 
 /** Longest wait for the result of a step: each access without an answer takes 1 s. */
-#define TEST_STEP_TIMEOUT_MS 5000
+#define TEST_STEP_TIMEOUT_MS 10000
 
 /** Time given to the service to do nothing. */
 #define TEST_NO_REACTION_MS 100
@@ -291,6 +291,47 @@ ZTEST(crypto_erase, test_erase_without_an_answer_of_the_secure_element_does_not_
 	zassert_false(state.erase_marked);
 	zassert_false(state.healthy);
 	zassert_false(test_marker_is_present());
+}
+
+/** @verifies REG-08 */
+ZTEST(crypto_erase, test_erase_that_did_not_end_goes_on_without_writing_the_marker_again)
+{
+	struct crypto_state_message state;
+
+	crypto_test_prepare_paired_unit();
+	(void)test_run_step(USER_DATA_ERASE_STEP_BEGIN);
+	zassert_true(test_start_up().erase_marked);
+	ARRAY_FOR_EACH_PTR(test_key_zones, zone) {
+		test_fill(zone);
+	}
+	zassert_ok(stsafe_a120_emulator_set_zone_access(crypto_test_emulator, TEST_MARKER_ZONE,
+							STSAFE_A120_EMULATOR_ZONE_ACCESS_ALWAYS,
+							STSAFE_A120_EMULATOR_ZONE_ACCESS_NEVER));
+
+	state = test_run_step(USER_DATA_ERASE_STEP_BEGIN);
+
+	zassert_equal(state.erase_result, USER_DATA_ERASE_RESULT_DONE);
+	zassert_true(state.erase_marked);
+	ARRAY_FOR_EACH_PTR(test_key_zones, zone) {
+		zassert_true(test_zone_is(zone, 0U), "zone %u not erased", zone->zone);
+	}
+}
+
+/** @verifies REG-08 */
+ZTEST(crypto_erase, test_erase_that_did_not_end_keeps_its_marker_without_an_answer)
+{
+	struct crypto_state_message state;
+
+	crypto_test_prepare_paired_unit();
+	(void)test_run_step(USER_DATA_ERASE_STEP_BEGIN);
+	zassert_true(test_start_up().erase_marked);
+	stsafe_a120_emulator_refuse_next_transfers(crypto_test_emulator, TEST_SILENT_TRANSFERS);
+
+	state = test_run_step(USER_DATA_ERASE_STEP_BEGIN);
+
+	zassert_equal(state.erase_result, USER_DATA_ERASE_RESULT_FAILED);
+	zassert_true(state.erase_marked, "the erase has started: it goes on");
+	zassert_true(test_marker_is_present());
 }
 
 /** @verifies REG-08 */

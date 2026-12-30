@@ -109,9 +109,17 @@ void crypto_test_reset(void *fixture)
 	crypto_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF);
 	zassert_true(crypto_test_wait_for_quiesced(true));
 
+	/* A start-up without host keys: the service forgets the marker of an erase of the previous
+	 * test.
+	 */
+	provisioning_data_emulated_erase(crypto_test_provisioning_data);
+	crypto_test_publish_init(false);
+	zassert_true(crypto_test_wait_for_quiesced(false));
+	crypto_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF);
+	zassert_true(crypto_test_wait_for_quiesced(true));
+
 	stsafe_a120_emulator_reset(crypto_test_emulator);
 	stsafe_a120_forget_device(crypto_test_device);
-	provisioning_data_emulated_erase(crypto_test_provisioning_data);
 
 	crypto_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_RUN);
 	zassert_true(crypto_test_wait_for_quiesced(false));

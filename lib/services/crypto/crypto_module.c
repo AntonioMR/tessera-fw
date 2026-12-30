@@ -1655,6 +1655,10 @@ static psa_status_t crypto_module_run_erase_job(struct crypto_state_message *sta
 
 	switch (job) {
 	case CRYPTO_MODULE_ERASE_JOB_MARKER:
+		/* The marker of an erase that did not end is there: it is not written again. */
+		if (state->erase_marked) {
+			return PSA_SUCCESS;
+		}
 		status = crypto_module_erase_write_marker(true);
 		state->erase_marked = (status == PSA_SUCCESS);
 		return status;
@@ -1682,6 +1686,8 @@ static psa_status_t crypto_module_run_erase_job(struct crypto_state_message *sta
  * Handler of the erase work item.
  *
  * A zone that cannot be erased does not stop the next ones. Without the marker nothing is erased.
+ * The marker of an erase that did not end stays, also when the secure element does not answer: that
+ * erase has started, and goes on.
  *
  * @param work Unused.
  */
@@ -1719,7 +1725,7 @@ static void crypto_module_erase_next(struct module_runtime_work *work)
 	}
 
 	if ((crypto_module_erase_job == CRYPTO_MODULE_ERASE_JOB_MARKER) &&
-	    (status != PSA_SUCCESS)) {
+	    (status != PSA_SUCCESS) && !state.erase_marked) {
 		/* The response may be lost after the write: nothing is erased, so no later start-up
 		 * may find a marker.
 		 */
