@@ -15,6 +15,9 @@
  * slots, the requests of the API (module runtime request slot) and the typing. The service keeps
  * no copy of the slots: it reads their headers from the secure element on every request, and
  * publishes the state from what it read.
+ *
+ * In the erase of the user data (<tessera/user_data_erase.h>) the service erases every password in
+ * the services step, and refuses to write another one until the erase ends.
  */
 
 #include <errno.h>
@@ -36,6 +39,7 @@
 #include <tessera/module_runtime.h>
 #include <tessera/password.h>
 #include <tessera/security_log.h>
+#include <tessera/user_data_erase.h>
 
 #include "password_module.h"
 #include "password_slot.h"
@@ -114,6 +118,15 @@ static struct module_runtime_work password_module_startup_work;
 /** Update of the typable slots after a change of the trusted phone. */
 static struct module_runtime_work password_module_trusted_phone_work;
 
+/** Erases every password in the erase of the user data. */
+static struct module_runtime_work password_module_erase_work;
+
+/**
+ * Step of the erase of the user data, USER_DATA_ERASE_STEP_NONE outside the Erase state. Used on
+ * the module queue only.
+ */
+static enum user_data_erase_step password_module_erase_step = USER_DATA_ERASE_STEP_NONE;
+
 /** The trusted phone is connected: set by password_module_set_trusted_phone(). */
 static atomic_t password_module_trusted_phone;
 
@@ -131,6 +144,7 @@ static struct password_state_message password_module_state = {
 	.typing = false,
 	.stored_slots = 0U,
 	.typable_slots = 0U,
+	.erase_result = USER_DATA_ERASE_RESULT_NONE,
 };
 
 /**
@@ -233,7 +247,8 @@ void password_module_set_state(const struct password_state_message *state)
 	    (state->keyboard_ready == password_module_state.keyboard_ready) &&
 	    (state->typing == password_module_state.typing) &&
 	    (state->stored_slots == password_module_state.stored_slots) &&
-	    (state->typable_slots == password_module_state.typable_slots)) {
+	    (state->typable_slots == password_module_state.typable_slots) &&
+	    (state->erase_result == password_module_state.erase_result)) {
 		return;
 	}
 
@@ -553,11 +568,13 @@ static void password_module_record_change(const struct password_module_request *
  * @brief Run the request of the slot. Handler of the request slot.
  *
  * Erases the copy of the password and the written bytes when the request ends, also when its
- * caller gave up. A change of the passwords is recorded in the security event log.
+ * caller gave up. A change of the passwords is recorded in the security event log. No password is
+ * written while the user data are being erased: it would stay after the erase.
  *
  * @param request Request slot.
  *
- * @return Result of the operation.
+ * @retval -ESHUTDOWN A write during the erase of the user data.
+ * @return Otherwise the result of the operation.
  */
 static int password_module_handle_request(struct module_runtime_request *request)
 {
@@ -571,7 +588,9 @@ static int password_module_handle_request(struct module_runtime_request *request
 		result = password_module_refresh(password_request->statuses);
 		break;
 	case PASSWORD_MODULE_OPERATION_WRITE:
-		result = password_module_write_password(password_request);
+		result = (password_module_erase_step == USER_DATA_ERASE_STEP_NONE)
+				 ? password_module_write_password(password_request)
+				 : -ESHUTDOWN;
 		break;
 	case PASSWORD_MODULE_OPERATION_CLEAR:
 		result = password_module_clear_password(password_request->slot);
@@ -783,6 +802,80 @@ int password_list(struct password_slot_status *statuses, k_timeout_t timeout)
 }
 
 /**
+ * @brief Erase every password in the erase of the user data, and report the result. Handler of the
+ * erase work item.
+ *
+ * Does not read the area first: data of another format are erased too. The state follows what the
+ * secure element holds.
+ *
+ * @param work Unused.
+ */
+static void password_module_erase_passwords(struct module_runtime_work *work)
+{
+	struct password_slot_status statuses[PASSWORD_SLOT_COUNT];
+	struct password_state_message state;
+	int result;
+
+	ARG_UNUSED(work);
+
+	/* The application went on without the result. */
+	if (password_module_erase_step != USER_DATA_ERASE_STEP_SERVICES) {
+		return;
+	}
+
+	result = password_module_clear_all();
+	if (result == 0) {
+		(void)password_module_refresh(statuses);
+	} else {
+		password_module_record_failure(result);
+	}
+
+	state = password_module_state;
+	state.erase_result =
+		(result == 0) ? USER_DATA_ERASE_RESULT_DONE : USER_DATA_ERASE_RESULT_FAILED;
+	password_module_set_state(&state);
+}
+
+/**
+ * @brief React to the application state in the erase of the user data: erase the passwords in the
+ * services step, and forget the result after it.
+ *
+ * @param message Application state.
+ */
+static void password_module_on_erase_step(const struct application_state_message *message)
+{
+	const enum user_data_erase_step step =
+		(message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_ERASE)
+			? (enum user_data_erase_step)message->user_data_erase_step
+			: USER_DATA_ERASE_STEP_NONE;
+	struct password_state_message state = password_module_state;
+
+	if (step == password_module_erase_step) {
+		return;
+	}
+
+	password_module_erase_step = step;
+	state.erase_result = USER_DATA_ERASE_RESULT_NONE;
+	password_module_set_state(&state);
+
+	if (step == USER_DATA_ERASE_STEP_SERVICES) {
+		(void)module_runtime_work_submit(&password_module_erase_work);
+	}
+}
+
+/**
+ * @brief React to the application state: the typing stops outside Run before the erase of the user
+ * data starts.
+ *
+ * @param message Application state.
+ */
+static void password_module_on_application_state(const struct application_state_message *message)
+{
+	password_module_typing_on_application_state(message);
+	password_module_on_erase_step(message);
+}
+
+/**
  * @brief Listener of the observed channels.
  *
  * @param channel Channel of the message.
@@ -791,7 +884,7 @@ int password_list(struct password_slot_status *statuses, k_timeout_t timeout)
 static void password_module_on_message(const struct zbus_channel *channel, const void *message)
 {
 	if (channel == &application_state_channel) {
-		password_module_typing_on_application_state(message);
+		password_module_on_application_state(message);
 	} else if (channel == &application_event_channel) {
 		password_module_typing_on_application_event(message);
 	} else {
@@ -841,6 +934,8 @@ static int password_module_init(void)
 				 password_module_read_at_startup);
 	module_runtime_work_init(&password_module_trusted_phone_work, MODULE_RUNTIME_GET(password),
 				 password_module_on_trusted_phone);
+	module_runtime_work_init(&password_module_erase_work, MODULE_RUNTIME_GET(password),
+				 password_module_erase_passwords);
 
 	result = password_module_typing_init();
 	if (result != 0) {
@@ -850,7 +945,7 @@ static int password_module_init(void)
 
 	if (zbus_chan_read(&application_state_channel, &application_state,
 			   PASSWORD_MODULE_CHANNEL_TIMEOUT) == 0) {
-		password_module_typing_on_application_state(&application_state);
+		password_module_on_application_state(&application_state);
 	}
 
 	result = module_runtime_work_submit(&password_module_startup_work);

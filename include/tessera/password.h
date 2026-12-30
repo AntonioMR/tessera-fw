@@ -71,7 +71,7 @@ extern "C" {
  *   one is cancelled. A request already queued still runs to its end.
  * - -EPERM: the secure element refuses the access: the unit is not paired with it.
  * - -ESHUTDOWN: the crypto service is stopped: the application is in the Error state, or stops,
- *   reboots or enters System OFF.
+ *   reboots or enters System OFF. Also a write while the user data are being erased.
  * - -EIO: the secure element does not answer, or its response is corrupted.
  * - -EBADMSG: the password area holds data of another format, or a record that is not valid.
  *   password_clear_all() formats the area again.
