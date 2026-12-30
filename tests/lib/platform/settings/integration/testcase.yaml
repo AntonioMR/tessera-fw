@@ -30,6 +30,12 @@ tests:
     extra_configs:
       - CONFIG_SETTINGS_TEST_STORAGE_UNREADABLE=y
       - CONFIG_SETTINGS_TEST_APPLICATION_RUNS=n
+  # The start-up after a power loss in the erase of the user data: the storage is half erased.
+  tessera.platform.settings.integration.erase_at_start:
+    extra_configs:
+      - CONFIG_SETTINGS_TEST_STORAGE_UNREADABLE=y
+      - CONFIG_SETTINGS_TEST_APPLICATION_RUNS=n
+      - CONFIG_SETTINGS_TEST_ERASE_AT_START=y
   # Values of an earlier schema.
   tessera.platform.settings.integration.older_schema:
     extra_configs:

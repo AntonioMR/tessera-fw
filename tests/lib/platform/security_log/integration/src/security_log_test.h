@@ -40,6 +40,9 @@ extern struct security_log_state_message security_log_test_state_at_start;
 /** Number of the next writes of the storage (settings_save_one()) that fail with -EIO. */
 extern atomic_t security_log_test_failing_writes;
 
+/** Set to 1 by a test: the next erase of the flash (flash_area_erase()) fails with -EIO. */
+extern atomic_t security_log_test_failing_erases;
+
 /**
  * @brief Publish an application state, and leave the services the time to handle it.
  *

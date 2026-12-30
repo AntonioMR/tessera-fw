@@ -105,7 +105,8 @@ usb_transport_management_parameter_reply_error(struct smp_streamer *context,
  *
  * @param context SMP request and response.
  * @param result Negative errno value from the settings service, once the name and the range are
- *               checked: -EAGAIN, or -ENODEV when the service does not run.
+ *               checked: -EAGAIN, -ESHUTDOWN while the user data are being erased, or -ENODEV
+ *               when the service does not run.
  *
  * @retval MGMT_ERR_EOK      The error is in the response.
  * @retval MGMT_ERR_EMSGSIZE The error does not fit in the response.

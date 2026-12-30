@@ -21,6 +21,10 @@
  * the recovery of an unreadable storage wait. An image in test mode that is reverted leaves the
  * storage as it found it.
  *
+ * In the erase of the user data (<tessera/user_data_erase.h>) the storage is erased in the storage
+ * step, also when the application has not entered Run since the start-up: only a confirmed image
+ * erases the user data. The changes of the parameters are refused during the whole erase.
+ *
  * A change of a parameter by a request, a set or a reset that changes a value, is recorded in the
  * security event log.
  */
@@ -39,6 +43,7 @@
 #include <tessera/module_runtime.h>
 #include <tessera/security_log.h>
 #include <tessera/settings_service.h>
+#include <tessera/user_data_erase.h>
 
 #include "settings_service_internal.h"
 
@@ -108,6 +113,15 @@ static struct module_runtime_delayable_work settings_service_module_write_delay_
 /** Writes the pending changes, and recovers an unreadable storage first. */
 static struct module_runtime_work settings_service_module_storage_work;
 
+/** Erases the storage in the erase of the user data. */
+static struct module_runtime_work settings_service_module_erase_work;
+
+/**
+ * Step of the erase of the user data, USER_DATA_ERASE_STEP_NONE outside the Erase state. Used on
+ * the module queue only.
+ */
+static enum user_data_erase_step settings_service_module_erase_step = USER_DATA_ERASE_STEP_NONE;
+
 /** State published on settings_state_channel. Changed on the module queue only. */
 static struct settings_state_message settings_service_module_state = {
 	.healthy = true,
@@ -116,6 +130,7 @@ static struct settings_state_message settings_service_module_state = {
 	.writes_pending = false,
 	.quiesced = false,
 	.self_test_done = false,
+	.erase_result = USER_DATA_ERASE_RESULT_NONE,
 };
 
 /** The application has entered Run: the image is confirmed and the storage may be written. */
@@ -149,7 +164,8 @@ static void settings_service_module_set_state(const struct settings_state_messag
 	    (state->erase_count == settings_service_module_state.erase_count) &&
 	    (state->writes_pending == settings_service_module_state.writes_pending) &&
 	    (state->quiesced == settings_service_module_state.quiesced) &&
-	    (state->self_test_done == settings_service_module_state.self_test_done)) {
+	    (state->self_test_done == settings_service_module_state.self_test_done) &&
+	    (state->erase_result == settings_service_module_state.erase_result)) {
 		return;
 	}
 
@@ -408,12 +424,13 @@ static int settings_service_module_reset(enum settings_service_parameter paramet
 }
 
 /**
- * @brief Erase the storage and give every parameter its default back.
+ * @brief Erase the storage and give every parameter its default back. The schema version then waits
+ * to be written.
  *
  * @retval 0    Success.
  * @retval -EIO The erase failed.
  */
-static int settings_service_module_erase(void)
+static int settings_service_module_erase_storage(void)
 {
 	struct settings_state_message state = settings_service_module_state;
 	struct settings_service_values defaults;
@@ -439,20 +456,79 @@ static int settings_service_module_erase(void)
 	state.erase_count++;
 	settings_service_module_set_state(&state, false);
 
-	return settings_service_module_write_pending();
+	return 0;
+}
+
+/**
+ * @brief Erase the storage, give every parameter its default back, and prepare the storage again.
+ *
+ * @retval 0    Success.
+ * @retval -EIO The erase or the write of the schema version failed.
+ */
+static int settings_service_module_erase(void)
+{
+	const int result = settings_service_module_erase_storage();
+
+	return (result == 0) ? settings_service_module_write_pending() : result;
+}
+
+/**
+ * @brief Erase the storage in the erase of the user data, and report the result. Handler of the
+ * erase work item.
+ *
+ * The result tells whether the data are gone: a schema version that cannot be written does not
+ * change it.
+ *
+ * @param work Unused.
+ */
+static void settings_service_module_erase_user_data(struct module_runtime_work *work)
+{
+	struct settings_state_message state;
+	int result;
+
+	ARG_UNUSED(work);
+
+	/* The application went on without the result. */
+	if (settings_service_module_erase_step != USER_DATA_ERASE_STEP_STORAGE) {
+		return;
+	}
+
+	result = settings_service_module_erase_storage();
+	state = settings_service_module_state;
+	state.erase_result =
+		(result == 0) ? USER_DATA_ERASE_RESULT_DONE : USER_DATA_ERASE_RESULT_FAILED;
+	settings_service_module_set_state(&state, false);
+
+	if (result == 0) {
+		/* The image is confirmed, also when the application has not entered Run yet. */
+		settings_service_module_writes_allowed = true;
+		(void)settings_service_module_write_pending();
+	}
 }
 
 /**
  * @brief Run the request of the slot. Handler of the request slot.
  *
+ * No parameter changes while the user data are being erased: the change would stay after it.
+ *
  * @param request Request slot.
  *
- * @return Result of the operation.
+ * @retval -ESHUTDOWN A change of a parameter during the erase of the user data.
+ * @return Otherwise the result of the operation.
  */
 static int settings_service_module_handle_request(struct module_runtime_request *request)
 {
 	struct settings_service_module_request *settings_request =
 		CONTAINER_OF(request, struct settings_service_module_request, request);
+	const bool changes_parameters =
+		(settings_request->operation == SETTINGS_SERVICE_MODULE_OPERATION_SET) ||
+		(settings_request->operation == SETTINGS_SERVICE_MODULE_OPERATION_RESET) ||
+		(settings_request->operation == SETTINGS_SERVICE_MODULE_OPERATION_RESET_ALL);
+
+	if (changes_parameters &&
+	    (settings_service_module_erase_step != USER_DATA_ERASE_STEP_NONE)) {
+		return -ESHUTDOWN;
+	}
 
 	switch (settings_request->operation) {
 	case SETTINGS_SERVICE_MODULE_OPERATION_SET:
@@ -533,6 +609,7 @@ static int settings_service_module_run(enum settings_service_module_operation op
  * @retval 0       Success.
  * @retval -EINVAL No such parameter.
  * @retval -ERANGE The value is outside the range of the parameter.
+ * @retval -ESHUTDOWN The user data are being erased.
  * @retval -ENODEV The service is not initialised.
  * @retval -EAGAIN The request did not end in time. It still runs.
  */
@@ -561,6 +638,7 @@ int settings_service_parameter_set(enum settings_service_parameter parameter, ui
  *
  * @retval 0       Success.
  * @retval -EINVAL No such parameter.
+ * @retval -ESHUTDOWN The user data are being erased.
  * @retval -ENODEV The service is not initialised.
  * @retval -EAGAIN The request did not end in time. It still runs.
  */
@@ -580,6 +658,7 @@ int settings_service_parameter_reset(enum settings_service_parameter parameter, 
  * @param timeout Longest wait for the end of the request.
  *
  * @retval 0       Success.
+ * @retval -ESHUTDOWN The user data are being erased.
  * @retval -ENODEV The service is not initialised.
  * @retval -EAGAIN The request did not end in time. It still runs.
  */
@@ -694,6 +773,33 @@ settings_service_module_on_application_state(const struct application_state_mess
 }
 
 /**
+ * @brief React to the application state in the erase of the user data: erase the storage in the
+ * storage step, and forget the result after it.
+ *
+ * @param message Application state.
+ */
+static void settings_service_module_on_erase_step(const struct application_state_message *message)
+{
+	const enum user_data_erase_step step =
+		(message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_ERASE)
+			? (enum user_data_erase_step)message->user_data_erase_step
+			: USER_DATA_ERASE_STEP_NONE;
+	struct settings_state_message state = settings_service_module_state;
+
+	if (step == settings_service_module_erase_step) {
+		return;
+	}
+
+	settings_service_module_erase_step = step;
+	state.erase_result = USER_DATA_ERASE_RESULT_NONE;
+	settings_service_module_set_state(&state, false);
+
+	if (step == USER_DATA_ERASE_STEP_STORAGE) {
+		(void)module_runtime_work_submit(&settings_service_module_erase_work);
+	}
+}
+
+/**
  * @brief Listener of the observed channels.
  *
  * @param channel Channel of the message.
@@ -703,6 +809,7 @@ static void settings_service_module_on_message(const struct zbus_channel *channe
 					       const void *message)
 {
 	if (channel == &application_state_channel) {
+		settings_service_module_on_erase_step(message);
 		settings_service_module_on_application_state(message);
 	} else {
 		LOG_WRN("Message of an unexpected channel");
@@ -797,6 +904,10 @@ static int settings_service_module_init(void)
 	module_runtime_work_init_with_limit(
 		&settings_service_module_storage_work, MODULE_RUNTIME_GET(settings_service),
 		settings_service_module_write_now, SETTINGS_SERVICE_MODULE_STORAGE_TIME_LIMIT);
+	module_runtime_work_init_with_limit(&settings_service_module_erase_work,
+					    MODULE_RUNTIME_GET(settings_service),
+					    settings_service_module_erase_user_data,
+					    SETTINGS_SERVICE_MODULE_STORAGE_TIME_LIMIT);
 
 	state.storage = settings_service_module_load();
 	state.writes_pending =
@@ -805,6 +916,7 @@ static int settings_service_module_init(void)
 
 	if (zbus_chan_read(&application_state_channel, &application_state,
 			   SETTINGS_SERVICE_MODULE_CHANNEL_TIMEOUT) == 0) {
+		settings_service_module_on_erase_step(&application_state);
 		settings_service_module_on_application_state(&application_state);
 	}
 

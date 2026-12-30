@@ -47,4 +47,11 @@ config SETTINGS_TEST_APPLICATION_RUNS
 	  service: the storage may be written. Without it the application
 	  stays in Init, as with an image in test mode.
 
+config SETTINGS_TEST_ERASE_AT_START
+	bool "The application erases the user data before it enters Run"
+	depends on !SETTINGS_TEST_APPLICATION_RUNS
+	help
+	  The start-up after an erase of the user data that a power loss
+	  interrupted.
+
 source "Kconfig.zephyr"

@@ -74,7 +74,8 @@ ZTEST(settings_service, test_entries_that_cannot_be_used_and_unknown_keys_are_ke
 
 #endif /* CONFIG_SETTINGS_TEST_STORAGE_STORED_VALUES */
 
-#if defined(CONFIG_SETTINGS_TEST_STORAGE_UNREADABLE)
+#if defined(CONFIG_SETTINGS_TEST_STORAGE_UNREADABLE) &&                                            \
+	!defined(CONFIG_SETTINGS_TEST_ERASE_AT_START)
 
 /** @verifies FW-13 */
 ZTEST(settings_service, test_unreadable_storage_fails_the_self_test_and_is_erased_once_running)
@@ -122,7 +123,7 @@ ZTEST(settings_service, test_unreadable_storage_fails_the_self_test_and_is_erase
 	zassert_equal(settings_test_read_value(SETTINGS_TEST_FAULTS_KEY), 7U);
 }
 
-#endif /* CONFIG_SETTINGS_TEST_STORAGE_UNREADABLE */
+#endif /* CONFIG_SETTINGS_TEST_STORAGE_UNREADABLE && !CONFIG_SETTINGS_TEST_ERASE_AT_START */
 
 #if defined(CONFIG_SETTINGS_TEST_STORAGE_OLDER_SCHEMA)
 

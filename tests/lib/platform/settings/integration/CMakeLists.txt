@@ -19,6 +19,7 @@ zephyr_ld_options(
 
 target_sources(app PRIVATE
   src/settings_test.c
+  src/test_settings_erase.c
   src/test_settings_failures.c
   src/test_settings_run.c
   src/test_settings_start.c

@@ -34,6 +34,7 @@ MODULE_RUNTIME_DECLARE(security_log);
 
 struct security_log_state_message security_log_test_state_at_start;
 atomic_t security_log_test_failing_writes;
+atomic_t security_log_test_failing_erases;
 
 int __real_settings_save_one(const char *name, const void *value, size_t value_length);
 int __wrap_settings_save_one(const char *name, const void *value, size_t value_length);
@@ -60,6 +61,28 @@ int __wrap_settings_save_one(const char *name, const void *value, size_t value_l
 	} while (!atomic_cas(&security_log_test_failing_writes, left, left - 1));
 
 	return -EIO;
+}
+
+int __real_flash_area_erase(const struct flash_area *area, off_t offset, size_t length);
+int __wrap_flash_area_erase(const struct flash_area *area, off_t offset, size_t length);
+
+/**
+ * @brief Erase the flash, or fail if a test asked for it.
+ *
+ * @param area Flash area.
+ * @param offset Offset in the area.
+ * @param length Length.
+ *
+ * @retval -EIO A failure asked for by a test.
+ * @return Otherwise the result of flash_area_erase().
+ */
+int __wrap_flash_area_erase(const struct flash_area *area, off_t offset, size_t length)
+{
+	if (atomic_cas(&security_log_test_failing_erases, 1, 0)) {
+		return -EIO;
+	}
+
+	return __real_flash_area_erase(area, offset, length);
 }
 
 void security_log_test_publish_application_state(enum application_lifecycle_state lifecycle_state,
@@ -193,6 +216,7 @@ static void security_log_test_before(void *fixture)
 	ARG_UNUSED(fixture);
 
 	(void)atomic_set(&security_log_test_failing_writes, 0);
+	(void)atomic_set(&security_log_test_failing_erases, 0);
 }
 
 ZTEST_SUITE(security_log, NULL, security_log_test_setup, security_log_test_before, NULL, NULL);

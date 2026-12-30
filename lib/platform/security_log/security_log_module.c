@@ -19,6 +19,11 @@
  * The log takes the confirmation of the image from the states that the application publishes,
  * never from the initial value of its channel: until the application has published Init, an
  * image is not known to be confirmed and nothing is written.
+ *
+ * In the erase of the user data (<tessera/user_data_erase.h>) nothing is written from the first
+ * step until the settings service has erased the storage: an event of before would reach the
+ * erased storage, or wait for the erase longer than the listener may run. The events that wait
+ * are erased too. The log then records the erase, and writes it at once.
  */
 
 #include <errno.h>
@@ -39,6 +44,7 @@
 #include <tessera/module_runtime.h>
 #include <tessera/security_log.h>
 #include <tessera/settings_service.h>
+#include <tessera/user_data_erase.h>
 
 #include "security_log_internal.h"
 
@@ -125,11 +131,30 @@ static struct module_runtime_delayable_work security_log_module_write_delay_work
 /** Writes what waits, with the job time limit of the storage. */
 static struct module_runtime_work security_log_module_write_work;
 
+/** Records the erase of the user data, with the job time limit of the storage. */
+static struct module_runtime_work security_log_module_erase_work;
+
+/**
+ * Step of the erase of the user data, USER_DATA_ERASE_STEP_NONE outside the Erase state. Used on
+ * the module queue only.
+ */
+static enum user_data_erase_step security_log_module_erase_step = USER_DATA_ERASE_STEP_NONE;
+
+/** Failed parts of the erase of the user data, as last published by the application. */
+static uint8_t security_log_module_erase_failed_parts;
+
+/** The settings service did not erase the storage in the erase of the user data. */
+static bool security_log_module_erase_storage_failed;
+
+/** The erase of the user data holds the writes, until the storage is erased. */
+static bool security_log_module_writes_held;
+
 /** State published on security_log_state_channel. Changed on the module queue only. */
 static struct security_log_state_message security_log_module_state = {
 	.healthy = true,
 	.writes_pending = false,
 	.quiesced = false,
+	.erase_result = USER_DATA_ERASE_RESULT_NONE,
 };
 
 /** The application published a state of a confirmed image. */
@@ -163,15 +188,16 @@ static struct security_log_firmware security_log_module_firmware_stored;
 static bool security_log_module_firmware_dirty;
 
 /**
- * @brief Tell whether the log may write the storage: the image is confirmed and the storage can be
- * written.
+ * @brief Tell whether the log may write the storage: the image is confirmed, the storage can be
+ * written, and no erase of the user data is about to erase it.
  *
  * @retval true  The log may write.
  * @retval false It may not.
  */
 static bool security_log_module_writes_allowed(void)
 {
-	return security_log_module_confirmed && security_log_module_storage_available;
+	return security_log_module_confirmed && security_log_module_storage_available &&
+	       !security_log_module_writes_held;
 }
 
 /**
@@ -208,7 +234,8 @@ static void security_log_module_set_state(const struct security_log_state_messag
 
 	if (!always && (state->healthy == security_log_module_state.healthy) &&
 	    (state->writes_pending == security_log_module_state.writes_pending) &&
-	    (state->quiesced == security_log_module_state.quiesced)) {
+	    (state->quiesced == security_log_module_state.quiesced) &&
+	    (state->erase_result == security_log_module_state.erase_result)) {
 		return;
 	}
 
@@ -233,6 +260,7 @@ static void security_log_module_update_state(bool healthy)
 	struct security_log_state_message state = {
 		.healthy = healthy,
 		.writes_pending = security_log_module_pending(),
+		.erase_result = security_log_module_state.erase_result,
 	};
 
 	state.quiesced = security_log_module_quiescing &&
@@ -572,6 +600,78 @@ static void security_log_module_on_report(const struct security_log_report_messa
 }
 
 /**
+ * @brief Record the erase of the user data, and report whether the record is in the storage.
+ * Handler of the erase work item.
+ *
+ * The storage has just been erased, or its erase failed. The record does not wait for a token of
+ * the bucket: the secure element keeps the marker of the erase until it is written. It is never
+ * merged, and its detail has the failed parts.
+ *
+ * @param work Unused.
+ */
+static void security_log_module_record_erase(struct module_runtime_work *work)
+{
+	const struct security_log_retained *retained = &security_log_module_retained;
+	struct security_log_state_message state;
+	uint8_t failed_parts = security_log_module_erase_failed_parts;
+	bool recorded = false;
+	int index;
+
+	ARG_UNUSED(work);
+
+	/* The application went on without the result, or the erase is recorded. */
+	if ((security_log_module_erase_step != USER_DATA_ERASE_STEP_STORAGE) ||
+	    (security_log_module_state.erase_result != USER_DATA_ERASE_RESULT_NONE)) {
+		return;
+	}
+
+	security_log_module_writes_held = false;
+	if (security_log_module_erase_storage_failed) {
+		failed_parts |= (uint8_t)BIT(USER_DATA_ERASE_PART_STORAGE);
+		/* The events of before stay: written now, they leave an entry for the record. */
+		security_log_module_write(true);
+	}
+
+	index = security_log_module_add(SECURITY_LOG_EVENT_USER_DATA_ERASED, failed_parts, 0U, 0U,
+					k_uptime_get_32() / MSEC_PER_SEC);
+	security_log_module_write(true);
+	if (index >= 0) {
+		recorded = (retained->entries[index].state == SECURITY_LOG_ENTRY_WRITTEN);
+	}
+
+	state = security_log_module_state;
+	state.erase_result = recorded ? USER_DATA_ERASE_RESULT_DONE : USER_DATA_ERASE_RESULT_FAILED;
+	security_log_module_set_state(&state, false);
+}
+
+/**
+ * @brief Note the step of the erase of the user data: hold the writes until the storage is erased,
+ * and forget the result after the storage step.
+ *
+ * @param message Application state.
+ */
+static void security_log_module_on_erase_step(const struct application_state_message *message)
+{
+	const enum user_data_erase_step step =
+		(message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_ERASE)
+			? (enum user_data_erase_step)message->user_data_erase_step
+			: USER_DATA_ERASE_STEP_NONE;
+	struct security_log_state_message state = security_log_module_state;
+
+	if (step == security_log_module_erase_step) {
+		return;
+	}
+
+	security_log_module_erase_step = step;
+	security_log_module_erase_failed_parts = message->user_data_erase_failed_parts;
+	security_log_module_writes_held = (step == USER_DATA_ERASE_STEP_BEGIN) ||
+					  (step == USER_DATA_ERASE_STEP_SERVICES) ||
+					  (step == USER_DATA_ERASE_STEP_STORAGE);
+	state.erase_result = USER_DATA_ERASE_RESULT_NONE;
+	security_log_module_set_state(&state, false);
+}
+
+/**
  * @brief Note that the image is confirmed: its events may be written.
  */
 static void security_log_module_confirm(void)
@@ -603,6 +703,8 @@ security_log_module_on_application_state(const struct application_state_message 
 		}
 		break;
 	case APPLICATION_LIFECYCLE_STATE_RUN:
+	case APPLICATION_LIFECYCLE_STATE_ERASE:
+		/* Only a confirmed image runs or erases the user data. */
 		security_log_module_confirm();
 		break;
 	case APPLICATION_LIFECYCLE_STATE_REVERT:
@@ -624,6 +726,7 @@ security_log_module_on_application_state(const struct application_state_message 
 	}
 
 	security_log_module_quiescing = quiescing;
+	security_log_module_on_erase_step(message);
 	security_log_module_write(quiescing);
 }
 
@@ -660,15 +763,15 @@ static void security_log_module_storage_lost(bool keep_events)
 }
 
 /**
- * @brief React to the state of the settings service: the storage becomes unreadable, is recovered
- * or erased.
+ * @brief React to a new storage of the settings service: it becomes unreadable, is recovered or
+ * erased.
  *
  * Each erase on request starts the log again, also when an earlier one of this start-up left the
  * same origin of the values.
  *
  * @param message State of the settings service.
  */
-static void security_log_module_on_settings_state(const struct settings_state_message *message)
+static void security_log_module_on_storage(const struct settings_state_message *message)
 {
 	const bool erased = (message->erase_count != security_log_module_erase_count);
 
@@ -693,6 +796,24 @@ static void security_log_module_on_settings_state(const struct settings_state_me
 	}
 
 	security_log_module_write(security_log_module_quiescing);
+}
+
+/**
+ * @brief React to the state of the settings service: a new storage, then its result in the erase
+ * of the user data, which the log records.
+ *
+ * @param message State of the settings service.
+ */
+static void security_log_module_on_settings_state(const struct settings_state_message *message)
+{
+	security_log_module_on_storage(message);
+
+	if ((message->erase_result != USER_DATA_ERASE_RESULT_NONE) &&
+	    (security_log_module_erase_step == USER_DATA_ERASE_STEP_STORAGE)) {
+		security_log_module_erase_storage_failed =
+			(message->erase_result == USER_DATA_ERASE_RESULT_FAILED);
+		(void)module_runtime_work_submit(&security_log_module_erase_work);
+	}
 }
 
 /**
@@ -1003,6 +1124,9 @@ static int security_log_module_init(void)
 	module_runtime_work_init_with_limit(
 		&security_log_module_write_work, MODULE_RUNTIME_GET(security_log),
 		security_log_module_write_now, SECURITY_LOG_MODULE_STORAGE_TIME_LIMIT);
+	module_runtime_work_init_with_limit(
+		&security_log_module_erase_work, MODULE_RUNTIME_GET(security_log),
+		security_log_module_record_erase, SECURITY_LOG_MODULE_STORAGE_TIME_LIMIT);
 
 	security_log_module_storage = SETTINGS_SERVICE_STORAGE_EMPTY;
 	security_log_module_erase_count = 0U;

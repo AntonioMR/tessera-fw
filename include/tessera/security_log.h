@@ -152,7 +152,10 @@ enum security_log_event_type {
 	SECURITY_LOG_EVENT_BOND_CREATED = 17,
 	/** Reserved: a BLE bond was removed. */
 	SECURITY_LOG_EVENT_BOND_REMOVED = 18,
-	/** Reserved: the user data were erased. */
+	/**
+	 * The user data were erased, and the earlier events with them: detail, the mask of the
+	 * parts that failed before the record (BIT() of enum user_data_erase_part), 0 for none.
+	 */
 	SECURITY_LOG_EVENT_USER_DATA_ERASED = 19,
 };
 

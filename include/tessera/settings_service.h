@@ -50,6 +50,10 @@ extern "C" {
  * mode never changes the storage, which stays as the previous image left it if the update is
  * reverted. A storage that cannot be read is erased once the application runs.
  *
+ * In the storage step of the erase of the user data (<tessera/user_data_erase.h>) the service
+ * erases the whole storage, as settings_service_erase() does. No parameter changes until the erase
+ * ends.
+ *
  * The state of the service is published on settings_state_channel.
  * @{
  */
@@ -104,7 +108,7 @@ enum settings_service_storage {
 	SETTINGS_SERVICE_STORAGE_UNREADABLE,
 	/** The storage could not be read and was erased: the defaults are used. */
 	SETTINGS_SERVICE_STORAGE_RECOVERED,
-	/** The storage was erased on request (settings_service_erase()). */
+	/** The storage was erased by settings_service_erase() or with the user data. */
 	SETTINGS_SERVICE_STORAGE_ERASED,
 };
 
@@ -118,8 +122,8 @@ struct settings_state_message {
 	/** Origin of the values. */
 	enum settings_service_storage storage;
 	/**
-	 * Erases of the storage on request (settings_service_erase()) since the start-up: a user of
-	 * the storage tells by it a new erase from the state of an earlier one.
+	 * Erases of the storage by settings_service_erase() or with the user data, since the
+	 * start-up: a user of the storage tells by it a new erase from the state of an earlier one.
 	 */
 	uint32_t erase_count;
 	/** Changes wait to be written to the storage. */
@@ -213,6 +217,7 @@ bool settings_service_parameter_is_stored(enum settings_service_parameter parame
  * @retval 0       Success.
  * @retval -EINVAL No such parameter.
  * @retval -ERANGE The value is outside the range of the parameter.
+ * @retval -ESHUTDOWN The user data are being erased.
  * @retval -ENODEV The service is not initialised.
  * @retval -EAGAIN The request did not end in time. It still runs.
  */
@@ -230,6 +235,7 @@ int settings_service_parameter_set(enum settings_service_parameter parameter, ui
  *
  * @retval 0       Success.
  * @retval -EINVAL No such parameter.
+ * @retval -ESHUTDOWN The user data are being erased.
  * @retval -ENODEV The service is not initialised.
  * @retval -EAGAIN The request did not end in time. It still runs.
  */
@@ -242,6 +248,7 @@ int settings_service_parameter_reset(enum settings_service_parameter parameter,
  * @param timeout Longest wait for the end of the request.
  *
  * @retval 0       Success.
+ * @retval -ESHUTDOWN The user data are being erased.
  * @retval -ENODEV The service is not initialised.
  * @retval -EAGAIN The request did not end in time. It still runs.
  */
