@@ -144,7 +144,8 @@ int nfc_configure_tag(k_timeout_t timeout);
  * @retval -EACCES    The tag refused the write, for example blocks locked by an RF reader that
  *                    the service cannot unlock without the ST25DV password.
  * @retval -EIO       The tag content does not read back as written.
- * @retval -ESHUTDOWN The service is quiesced for a reboot or System OFF.
+ * @retval -ESHUTDOWN The service is quiesced for a reboot or System OFF, or the user data are being
+ *                    erased.
  * @retval -ENODEV    See the common errors.
  * @retval -EAGAIN    See the common errors.
  * @retval -EBUSY     See the common errors.

@@ -16,6 +16,9 @@
  * application state. The RF field events run there too: the GPO interrupt only submits a work
  * item, which debounces the pulse and publishes the event without any I2C transfer, so that the
  * reader that has just appeared finds the tag free.
+ *
+ * In the erase of the user data (<tessera/user_data_erase.h>) the service erases the vCard in the
+ * services step, and refuses to write another one until the erase ends.
  */
 
 #include <errno.h>
@@ -33,6 +36,7 @@
 #include <tessera/module_runtime.h>
 #include <tessera/nfc.h>
 #include <tessera/security_log.h>
+#include <tessera/user_data_erase.h>
 
 #include "nfc_event_debounce.h"
 #include "nfc_tag.h"
@@ -58,6 +62,12 @@ LOG_MODULE_REGISTER(nfc, CONFIG_TESSERA_NFC_LOG_LEVEL);
  * reads, takes about 210 ms at 400 kHz.
  */
 #define NFC_MODULE_OPERATION_TIME_MAX_MS 300
+
+/**
+ * Runs of the erase of the vCard while an RF reader keeps the tag busy, each one with the retry
+ * time of an operation: a phone left on the badge does not fail the erase at once.
+ */
+#define NFC_MODULE_ERASE_RUNS_MAX 5U
 
 /** Result of the check of the tag configuration before an attempt has checked it. */
 #define NFC_MODULE_CONFIGURATION_NOT_CHECKED 1
@@ -111,6 +121,18 @@ static struct module_runtime_work nfc_module_startup_work;
  */
 static struct module_runtime_work nfc_module_event_work;
 
+/** Erases the vCard in the erase of the user data. */
+static struct module_runtime_work nfc_module_erase_work;
+
+/**
+ * Step of the erase of the user data, USER_DATA_ERASE_STEP_NONE outside the Erase state. Used on
+ * the module queue only.
+ */
+static enum user_data_erase_step nfc_module_erase_step = USER_DATA_ERASE_STEP_NONE;
+
+/** Runs of the erase of the vCard in this step. Used on the module queue only. */
+static unsigned int nfc_module_erase_runs;
+
 /** Debounce of the RF field events. Used on the module queue only. */
 static struct nfc_event_debounce nfc_module_debounce;
 
@@ -119,6 +141,7 @@ static struct nfc_state_message nfc_module_state = {
 	.healthy = true,
 	.quiesced = false,
 	.configured = false,
+	.erase_result = USER_DATA_ERASE_RESULT_NONE,
 };
 
 /**
@@ -132,7 +155,8 @@ static void nfc_module_set_state(const struct nfc_state_message *state)
 
 	if ((state->healthy == nfc_module_state.healthy) &&
 	    (state->quiesced == nfc_module_state.quiesced) &&
-	    (state->configured == nfc_module_state.configured)) {
+	    (state->configured == nfc_module_state.configured) &&
+	    (state->erase_result == nfc_module_state.erase_result)) {
 		return;
 	}
 
@@ -355,14 +379,22 @@ static int nfc_module_run_operation(enum nfc_module_operation operation, size_t 
 /**
  * @brief Run the request of the slot. Handler of the request slot.
  *
+ * No request writes a vCard while the user data are being erased: it would stay after the erase.
+ *
  * @param request Request slot.
  *
- * @return Result of the operation.
+ * @retval -ESHUTDOWN A write during the erase of the user data.
+ * @return Otherwise the result of the operation.
  */
 static int nfc_module_handle_request(struct module_runtime_request *request)
 {
 	struct nfc_module_request *nfc_request =
 		CONTAINER_OF(request, struct nfc_module_request, request);
+
+	if ((nfc_module_erase_step != USER_DATA_ERASE_STEP_NONE) &&
+	    (nfc_request->operation == NFC_MODULE_OPERATION_WRITE_VCARD)) {
+		return -ESHUTDOWN;
+	}
 
 	return nfc_module_run_operation(nfc_request->operation, &nfc_request->length);
 }
@@ -445,7 +477,8 @@ int nfc_configure_tag(k_timeout_t timeout)
  * @retval -EACCES    The tag refused the write, for example blocks locked by an RF reader that
  *                    the service cannot unlock without the ST25DV password.
  * @retval -EIO       The tag content does not read back as written.
- * @retval -ESHUTDOWN The service is quiesced for a reboot or System OFF.
+ * @retval -ESHUTDOWN The service is quiesced for a reboot or System OFF, or the user data are being
+ *                    erased.
  * @retval -ENODEV    See the common errors.
  * @retval -EAGAIN    See the common errors.
  * @retval -EBUSY     See the common errors.
@@ -530,7 +563,66 @@ int nfc_read_vcard(uint8_t *buffer, size_t size, size_t *length, k_timeout_t tim
 }
 
 /**
- * @brief React to the application state: quiesce in the transient states.
+ * @brief Erase the vCard in the erase of the user data, and report the result. Handler of the erase
+ * work item.
+ *
+ * While an RF reader keeps the tag busy the work item runs again, so that each run stays within the
+ * job time limit.
+ *
+ * @param work Erase work item.
+ */
+static void nfc_module_erase_vcard(struct module_runtime_work *work)
+{
+	struct nfc_state_message state;
+	size_t length = 0U;
+	int result;
+
+	/* The application went on without the result. */
+	if (nfc_module_erase_step != USER_DATA_ERASE_STEP_SERVICES) {
+		return;
+	}
+
+	result = nfc_module_run_operation(NFC_MODULE_OPERATION_WRITE_VCARD, &length);
+	nfc_module_erase_runs++;
+	if ((result == -EBUSY) && (nfc_module_erase_runs < NFC_MODULE_ERASE_RUNS_MAX)) {
+		(void)module_runtime_work_submit(work);
+		return;
+	}
+
+	/* The copy of the last request. */
+	(void)memset(nfc_module_vcard, 0, sizeof(nfc_module_vcard));
+
+	state = nfc_module_state;
+	state.erase_result =
+		(result == 0) ? USER_DATA_ERASE_RESULT_DONE : USER_DATA_ERASE_RESULT_FAILED;
+	nfc_module_set_state(&state);
+}
+
+/**
+ * @brief React to a step of the erase of the user data: erase the vCard in the services step.
+ *
+ * @param step Step, USER_DATA_ERASE_STEP_NONE outside the Erase state.
+ * @param[in,out] state State to publish: no result before the end of the services step, or outside
+ *                      it.
+ */
+static void nfc_module_on_erase_step(enum user_data_erase_step step,
+				     struct nfc_state_message *state)
+{
+	if (step == nfc_module_erase_step) {
+		return;
+	}
+
+	nfc_module_erase_step = step;
+	state->erase_result = USER_DATA_ERASE_RESULT_NONE;
+	if (step == USER_DATA_ERASE_STEP_SERVICES) {
+		nfc_module_erase_runs = 0U;
+		(void)module_runtime_work_submit(&nfc_module_erase_work);
+	}
+}
+
+/**
+ * @brief React to the application state: quiesce in the transient states, and take part in the
+ * erase of the user data.
  *
  * The tag is quiesced between two work items: no I2C security session stays open, and in low
  * power down the GPO follows its static configuration, which signals the RF field: the GPO setting
@@ -543,6 +635,11 @@ int nfc_read_vcard(uint8_t *buffer, size_t size, size_t *length, k_timeout_t tim
 static void nfc_module_on_application_state(const struct application_state_message *message)
 {
 	struct nfc_state_message state = nfc_module_state;
+
+	nfc_module_on_erase_step((message->lifecycle_state == APPLICATION_LIFECYCLE_STATE_ERASE)
+					 ? (enum user_data_erase_step)message->user_data_erase_step
+					 : USER_DATA_ERASE_STEP_NONE,
+				 &state);
 
 	switch (message->lifecycle_state) {
 	case APPLICATION_LIFECYCLE_STATE_REVERT:
@@ -681,6 +778,8 @@ static int nfc_module_init(void)
 				 nfc_module_check_at_startup);
 	module_runtime_work_init(&nfc_module_event_work, MODULE_RUNTIME_GET(nfc),
 				 nfc_module_publish_field_event);
+	module_runtime_work_init(&nfc_module_erase_work, MODULE_RUNTIME_GET(nfc),
+				 nfc_module_erase_vcard);
 
 	/* Armed until the next reset. */
 	result = nfc_tag_set_event_callback(nfc_module_on_gpo, NULL);
