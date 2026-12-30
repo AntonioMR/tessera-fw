@@ -155,6 +155,9 @@ static void usb_transport_module_set_state(const struct usb_transport_state_mess
 #ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
 		usb_transport_management_access_on_unconfigured();
 #endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE
+		usb_transport_management_user_data_erase_on_unconfigured();
+#endif
 	}
 
 	result = zbus_chan_pub(&usb_transport_state_channel, &usb_transport_module_state,
@@ -316,7 +319,7 @@ usb_transport_module_on_device_event(const struct usb_transport_device_event_mes
 	defined(CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS)
 /**
  * @brief Pass an event of the application to the requests of the management interface that
- * wait for a confirmation: the upload window and the access window.
+ * wait for a confirmation: the upload window, the access window and the erase of the user data.
  *
  * @param message Event of application_event_channel.
  */
@@ -328,6 +331,9 @@ usb_transport_module_on_application_event(const struct application_event_message
 #endif
 #ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
 	usb_transport_management_access_on_application_event(message);
+#endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE
+	usb_transport_management_user_data_erase_on_application_event(message);
 #endif
 }
 #endif

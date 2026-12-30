@@ -19,6 +19,8 @@
 #ifndef TESSERA_USB_TRANSPORT_MANAGEMENT_H_
 #define TESSERA_USB_TRANSPORT_MANAGEMENT_H_
 
+#include <stdbool.h>
+
 #include <tessera/usb_transport.h>
 
 /**
@@ -71,6 +73,26 @@
 
 /** System group: close the access window. Write: empty map. */
 #define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_ACCESS_WINDOW_CLOSE 3U
+
+/**
+ * System group: erase the user data and go back to the factory state. Write: empty map, asks the
+ * user to confirm the erase on a button; the response does not wait for the user. Needs the access
+ * window.
+ */
+#define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_USER_DATA_ERASE 4U
+
+/**
+ * System group: the erase of the user data. Read: response {"request": uint, "step": uint,
+ * "failed": uint}: the status of the last request (enum
+ * usb_transport_management_user_data_erase_request_status), the step in progress (enum
+ * user_data_erase_step) and the failed parts, one bit per enum user_data_erase_part.
+ *
+ * After an erase without failures the step is USER_DATA_ERASE_STEP_COMPLETED for a short time, then
+ * the device restarts. After one with failures the step goes back to USER_DATA_ERASE_STEP_NONE and
+ * "failed" is not 0; USER_DATA_ERASE_PARTS_ALL means that nothing was erased, as in a unit that is
+ * not paired with its secure element.
+ */
+#define USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_USER_DATA_ERASE_STATUS 5U
 
 /**
  * vCard group: the vCard of the NFC tag. Read: response {"vcard": bytes}. Write: request
@@ -176,7 +198,10 @@
 enum usb_transport_management_system_error {
 	/** No error. */
 	USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_OK = 0,
-	/** The request could not be handed to the application. */
+	/**
+	 * The request could not be handed to the application, or the state of the application
+	 * could not be read.
+	 */
 	USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_UNKNOWN = 1,
 	/** Another request waits for a confirmation of the user: try again later. */
 	USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_BUSY = 2,
@@ -228,6 +253,30 @@ enum usb_transport_management_access_window_status {
 	 * waiting for the user.
 	 */
 	USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_BUSY = 6,
+};
+
+/** Status of the last erase request, in the response of the user data erase status command. */
+enum usb_transport_management_user_data_erase_request_status {
+	/** No request since the start-up. */
+	USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE_REQUEST_STATUS_NONE = 0,
+	/** The request waits for the user. */
+	USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE_REQUEST_STATUS_PENDING = 1,
+	/** The user confirmed it: the erase starts. */
+	USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE_REQUEST_STATUS_CONFIRMED = 2,
+	/** The user rejected it. */
+	USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE_REQUEST_STATUS_REJECTED = 3,
+	/** The user did not answer within the confirmation timeout of the application. */
+	USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE_REQUEST_STATUS_TIMED_OUT = 4,
+	/**
+	 * Cancelled: the application left Run or changed power source, or the USB device left the
+	 * configured state.
+	 */
+	USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE_REQUEST_STATUS_CANCELLED = 5,
+	/**
+	 * Not started: a request of another service, announced at the same time, was already
+	 * waiting for the user.
+	 */
+	USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE_REQUEST_STATUS_BUSY = 6,
 };
 
 /** Errors of the security log group. */
@@ -364,6 +413,15 @@ int usb_transport_management_request(enum management_request request);
 int usb_transport_management_request_now(enum management_request request);
 
 /**
+ * @brief Tell whether a request of the USB transport waits for a confirmation of the user: the
+ * upload window, the access window or the erase of the user data.
+ *
+ * @retval true  One waits.
+ * @retval false None waits.
+ */
+bool usb_transport_management_confirmation_pending(void);
+
+/**
  * @brief Upload window command (write): ask the user to confirm the upload window.
  *
  * Runs on the work queue of MCUmgr. The request is announced on usb_transport_state_channel from
@@ -433,6 +491,42 @@ void usb_transport_management_access_on_application_event(
  * transport: a pending access window request is cancelled.
  */
 void usb_transport_management_access_on_unconfigured(void);
+
+/**
+ * @brief User data erase command (write): ask the user to confirm the erase of the user data.
+ *
+ * Runs on the work queue of MCUmgr. The request is announced on usb_transport_state_channel from
+ * the queue of the USB transport.
+ *
+ * @retval 0       The request is announced.
+ * @retval -EBUSY  A confirmation is pending: this request, or one of another requester.
+ * @retval -ENODEV The USB transport module was not prepared: its queue does not run.
+ * @retval <0      Other error from the work queue.
+ */
+int usb_transport_management_user_data_erase_request(void);
+
+/**
+ * @brief Status of the last request to erase the user data.
+ *
+ * @return Status.
+ */
+enum usb_transport_management_user_data_erase_request_status
+usb_transport_management_user_data_erase_request_status(void);
+
+/**
+ * @brief Handle an event of the application on the queue of the USB transport: the outcome of
+ * the erase request ends it.
+ *
+ * @param message Event of application_event_channel.
+ */
+void usb_transport_management_user_data_erase_on_application_event(
+	const struct application_event_message *message);
+
+/**
+ * @brief Handle the end of the configured state of the USB device, on the queue of the USB
+ * transport: a pending erase request is cancelled.
+ */
+void usb_transport_management_user_data_erase_on_unconfigured(void);
 
 /**
  * @brief Announce a request that waits for a confirmation of the user on

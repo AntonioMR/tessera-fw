@@ -26,6 +26,7 @@ target_sources(app PRIVATE
   src/test_management_password.c
   src/test_management_security_log.c
   src/test_management_token.c
+  src/test_management_user_data_erase.c
   src/test_management_version.c
   ${APPLICATION_SOURCE_DIRECTORY}/application_channels.c
 )

@@ -39,24 +39,24 @@ extern "C" {
  * @{
  */
 
-/** Step of the erase of the user data. */
+/** Step of the erase of the user data. The host reads it: the values are fixed. */
 enum user_data_erase_step {
 	/** No erase in progress. */
-	USER_DATA_ERASE_STEP_NONE,
+	USER_DATA_ERASE_STEP_NONE = 0,
 	/**
 	 * The crypto service writes the marker, then erases the public keys and certificates that
 	 * it keeps. Without the marker the erase does not start.
 	 */
-	USER_DATA_ERASE_STEP_BEGIN,
+	USER_DATA_ERASE_STEP_BEGIN = 1,
 	/** The domain services erase their data. */
-	USER_DATA_ERASE_STEP_SERVICES,
+	USER_DATA_ERASE_STEP_SERVICES = 2,
 	/** The settings storage is erased, and the security event log records the erase. */
-	USER_DATA_ERASE_STEP_STORAGE,
+	USER_DATA_ERASE_STEP_STORAGE = 3,
 	/** The crypto service removes the marker. */
-	USER_DATA_ERASE_STEP_END,
+	USER_DATA_ERASE_STEP_END = 4,
 	/** Every part is erased: the host can read it for a short time, then the device restarts.
 	 */
-	USER_DATA_ERASE_STEP_COMPLETED,
+	USER_DATA_ERASE_STEP_COMPLETED = 5,
 };
 
 /** Result of a service in the erase of the user data. */

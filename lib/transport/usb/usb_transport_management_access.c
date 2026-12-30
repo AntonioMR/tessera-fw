@@ -63,22 +63,6 @@ static void usb_transport_management_access_announce(struct module_runtime_work 
 }
 
 /**
- * @brief Tell whether the upload window request of the USB transport waits for the user.
- *
- * @retval true  It waits.
- * @retval false It does not, or the image commands are not built.
- */
-static bool usb_transport_management_access_upload_pending(void)
-{
-#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
-	return usb_transport_management_upload_window_status() ==
-	       USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_PENDING;
-#else
-	return false;
-#endif
-}
-
-/**
  * @brief Access window command (write): ask the user to confirm the access window.
  *
  * Runs on the work queue of MCUmgr. The request is announced on usb_transport_state_channel from
@@ -99,9 +83,7 @@ int usb_transport_management_access_window_request(void)
 	(void)zbus_chan_read(&application_state_channel, &state,
 			     USB_TRANSPORT_MANAGEMENT_ACCESS_CHANNEL_TIMEOUT);
 
-	if ((atomic_get(&usb_transport_management_access_status) ==
-	     USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_PENDING) ||
-	    usb_transport_management_access_upload_pending() ||
+	if (usb_transport_management_confirmation_pending() ||
 	    (state.confirmation_requester != APPLICATION_CONFIRMATION_REQUESTER_NONE)) {
 		return -EBUSY;
 	}

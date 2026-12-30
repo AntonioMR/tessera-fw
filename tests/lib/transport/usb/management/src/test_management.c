@@ -286,6 +286,7 @@ ZTEST(usb_transport_management, test_error_and_init_states_refuse_the_vcard_comm
 ZTEST(usb_transport_management, test_shutdown_states_allow_only_the_commands_that_change_nothing)
 {
 	static const enum application_lifecycle_state states[] = {
+		APPLICATION_LIFECYCLE_STATE_ERASE,
 		APPLICATION_LIFECYCLE_STATE_REVERT,
 		APPLICATION_LIFECYCLE_STATE_REBOOT,
 		APPLICATION_LIFECYCLE_STATE_ENTER_BOOTLOADER,

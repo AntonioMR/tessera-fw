@@ -16,7 +16,8 @@
  * - Before each command, the policy reads the lifecycle state of the application and refuses a
  *   command that the state does not allow, with MGMT_ERR_EBADSTATE. In Run every command is
  *   allowed; in Init and Error, the commands that recover the device (reset, bootloader); while
- *   the device shuts down, only the commands that change nothing. A command missing from the
+ *   the user data are erased or the device shuts down, only the commands that change nothing. A
+ *   command missing from the
  *   policy is refused in every state. Image upload and erase also need the upload window of the
  *   application open (FW-15), and are refused with MGMT_ERR_EACCESSDENIED while it is closed. The
  *   commands that need an access confirmed by the user need its access window open, refused the
@@ -67,7 +68,10 @@ enum usb_transport_management_access {
 	 * The device can always be rebooted or put in the bootloader.
 	 */
 	USB_TRANSPORT_MANAGEMENT_ACCESS_RECOVERY,
-	/** Revert, Reboot, EnterBootloader and SystemOff: only the commands that change nothing. */
+	/**
+	 * Erase, Revert, Reboot, EnterBootloader and SystemOff: only the commands that change
+	 * nothing. An erase of the user data ends before a reboot.
+	 */
 	USB_TRANSPORT_MANAGEMENT_ACCESS_SHUTDOWN,
 };
 
@@ -77,7 +81,7 @@ enum usb_transport_management_access {
 /** The command is allowed in Init and Error. */
 #define USB_TRANSPORT_MANAGEMENT_ALLOWED_RECOVERY BIT(USB_TRANSPORT_MANAGEMENT_ACCESS_RECOVERY)
 
-/** The command is allowed while the device shuts down. */
+/** The command is allowed while the user data are erased and while the device shuts down. */
 #define USB_TRANSPORT_MANAGEMENT_ALLOWED_SHUTDOWN BIT(USB_TRANSPORT_MANAGEMENT_ACCESS_SHUTDOWN)
 
 /** The command is allowed in every state. */
@@ -157,6 +161,14 @@ static const struct usb_transport_management_command_policy usb_transport_manage
 	 USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_ACCESS_WINDOW_CLOSE,
 	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL},
 #endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE
+	{USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM,
+	 USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_USER_DATA_ERASE,
+	 USB_TRANSPORT_MANAGEMENT_ALLOWED_FULL | USB_TRANSPORT_MANAGEMENT_NEEDS_ACCESS},
+	{USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM,
+	 USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_USER_DATA_ERASE_STATUS,
+	 USB_TRANSPORT_MANAGEMENT_ALLOWED_ALWAYS},
+#endif
 #ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_SECURITY_LOG
 	{USB_TRANSPORT_MANAGEMENT_GROUP_SECURITY_LOG,
 	 USB_TRANSPORT_MANAGEMENT_SECURITY_LOG_COMMAND_EVENTS,
@@ -203,6 +215,7 @@ usb_transport_management_access(const struct application_state_message *state)
 	case APPLICATION_LIFECYCLE_STATE_INIT:
 	case APPLICATION_LIFECYCLE_STATE_ERROR:
 		return USB_TRANSPORT_MANAGEMENT_ACCESS_RECOVERY;
+	case APPLICATION_LIFECYCLE_STATE_ERASE:
 	default:
 		return USB_TRANSPORT_MANAGEMENT_ACCESS_SHUTDOWN;
 	}
@@ -261,6 +274,33 @@ static int usb_transport_management_check(uint16_t group, uint8_t command)
 }
 
 /**
+ * @brief Tell whether a request of the USB transport waits for a confirmation of the user: the
+ * upload window, the access window or the erase of the user data.
+ *
+ * @retval true  One waits.
+ * @retval false None waits.
+ */
+bool usb_transport_management_confirmation_pending(void)
+{
+	bool pending = false;
+
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_IMAGE
+	pending = pending || (usb_transport_management_upload_window_status() ==
+			      USB_TRANSPORT_MANAGEMENT_UPLOAD_WINDOW_STATUS_PENDING);
+#endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
+	pending = pending || (usb_transport_management_access_window_status() ==
+			      USB_TRANSPORT_MANAGEMENT_ACCESS_WINDOW_STATUS_PENDING);
+#endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE
+	pending = pending || (usb_transport_management_user_data_erase_request_status() ==
+			      USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE_REQUEST_STATUS_PENDING);
+#endif
+
+	return pending;
+}
+
+/**
  * @brief MCUmgr hook before each command: apply the policy.
  *
  * @param event MGMT_EVT_OP_CMD_RECV.
@@ -297,7 +337,7 @@ static enum mgmt_cb_return usb_transport_management_on_command(uint32_t event,
 	}
 
 	if (check == MGMT_ERR_EACCESSDENIED) {
-		LOG_WRN("Management command %u/%u refused: upload window closed", command->group,
+		LOG_WRN("Management command %u/%u refused: its window is closed", command->group,
 			command->id);
 	} else {
 		LOG_WRN("Management command %u/%u refused in this state", command->group,

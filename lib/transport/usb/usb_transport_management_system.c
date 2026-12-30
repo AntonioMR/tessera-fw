@@ -20,6 +20,10 @@
  * (usb_transport_management_access.c), which the commands that need an access confirmed by the
  * user, such as the read of the security event log, need open. Its read gives the window and the
  * status of the request. The access window close command asks the application to close it.
+ *
+ * The user data erase command asks the user to confirm the erase of the user data on a button
+ * (usb_transport_management_user_data_erase.c). The user data erase status command gives the status
+ * of the request, the step of the erase and the parts that it could not erase.
  */
 
 #include <errno.h>
@@ -39,6 +43,7 @@
 
 #include <tessera/application.h>
 #include <tessera/usb_transport.h>
+#include <tessera/user_data_erase.h>
 
 #include "usb_transport_management.h"
 
@@ -225,6 +230,77 @@ static int usb_transport_management_system_access_window_close(struct smp_stream
 }
 #endif /* CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS */
 
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE
+/**
+ * @brief User data erase command (write): ask the user to confirm the erase of the user data.
+ *
+ * The response does not wait for the user: the client reads the user data erase status command.
+ *
+ * @param context SMP request and response.
+ *
+ * @retval MGMT_ERR_EOK      Response encoded: empty on success, else a group error.
+ * @retval MGMT_ERR_EMSGSIZE The group error does not fit in the response.
+ */
+static int usb_transport_management_system_user_data_erase(struct smp_streamer *context)
+{
+	uint16_t error;
+	int result;
+
+	result = usb_transport_management_user_data_erase_request();
+	if (result == 0) {
+		return MGMT_ERR_EOK;
+	}
+
+	if (result == -EBUSY) {
+		LOG_WRN("Erase request refused: a confirmation is pending");
+		error = USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_BUSY;
+	} else {
+		LOG_ERR("Erase request not announced (%d)", result);
+		error = USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_UNKNOWN;
+	}
+
+	return smp_add_cmd_err(context->writer->zs, USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM, error)
+		       ? MGMT_ERR_EOK
+		       : MGMT_ERR_EMSGSIZE;
+}
+
+/**
+ * @brief User data erase status command (read): the last request, the step and the failed parts.
+ *
+ * A state of the application that cannot be read is an error: its default would tell the client
+ * that no part failed.
+ *
+ * @param context SMP request and response.
+ *
+ * @retval MGMT_ERR_EOK      Response encoded: {"request": uint, "step": uint, "failed": uint}, or a
+ *                           group error.
+ * @retval MGMT_ERR_EMSGSIZE The response does not fit.
+ */
+static int usb_transport_management_system_user_data_erase_status(struct smp_streamer *context)
+{
+	const uint32_t request_status =
+		(uint32_t)usb_transport_management_user_data_erase_request_status();
+	struct application_state_message state;
+	zcbor_state_t *encoder = context->writer->zs;
+	bool encoded;
+
+	if (zbus_chan_read(&application_state_channel, &state,
+			   USB_TRANSPORT_MANAGEMENT_SYSTEM_CHANNEL_TIMEOUT) != 0) {
+		encoded = smp_add_cmd_err(encoder, USB_TRANSPORT_MANAGEMENT_GROUP_SYSTEM,
+					  USB_TRANSPORT_MANAGEMENT_SYSTEM_ERROR_UNKNOWN);
+	} else {
+		encoded = zcbor_tstr_put_lit(encoder, "request") &&
+			  zcbor_uint32_put(encoder, request_status) &&
+			  zcbor_tstr_put_lit(encoder, "step") &&
+			  zcbor_uint32_put(encoder, state.user_data_erase_step) &&
+			  zcbor_tstr_put_lit(encoder, "failed") &&
+			  zcbor_uint32_put(encoder, state.user_data_erase_failed_parts);
+	}
+
+	return encoded ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
+}
+#endif /* CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE */
+
 #ifdef CONFIG_MCUMGR_SMP_SUPPORT_ORIGINAL_PROTOCOL
 /**
  * @brief Translate an error of the system group for a client of the original SMP protocol.
@@ -270,6 +346,16 @@ static const struct mgmt_handler usb_transport_management_system_handlers[] = {
 	[USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_ACCESS_WINDOW_CLOSE] = {
 		.mh_read = NULL,
 		.mh_write = usb_transport_management_system_access_window_close,
+	},
+#endif
+#ifdef CONFIG_TESSERA_USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE
+	[USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_USER_DATA_ERASE] = {
+		.mh_read = NULL,
+		.mh_write = usb_transport_management_system_user_data_erase,
+	},
+	[USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_USER_DATA_ERASE_STATUS] = {
+		.mh_read = usb_transport_management_system_user_data_erase_status,
+		.mh_write = NULL,
 	},
 #endif
 };

@@ -236,6 +236,15 @@ config TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
 	  that need an access confirmed by the user, such as the read of the
 	  security event log, run while it is open.
 
+config TESSERA_USB_TRANSPORT_MANAGEMENT_USER_DATA_ERASE
+	bool "Erase of the user data"
+	default y
+	depends on TESSERA_USB_TRANSPORT_MANAGEMENT_ACCESS
+	help
+	  The commands of the system group that request the erase of the
+	  user data and read its progress. The request needs the access
+	  window, and a confirmation of its own on a button.
+
 config TESSERA_USB_TRANSPORT_MANAGEMENT_SECURITY_LOG
 	bool "Security log commands"
 	default y
