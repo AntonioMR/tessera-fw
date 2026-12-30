@@ -18,6 +18,7 @@
 #include <zephyr/zbus/zbus.h>
 
 #include <tessera/application.h>
+#include <tessera/user_data_erase.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -60,6 +61,11 @@ struct security_key_state_message {
 	 * outcome, and to withdraw the request.
 	 */
 	enum application_confirmation_request confirmation_request;
+	/**
+	 * In the services step of the erase of the user data: whether the credentials and the PIN
+	 * are erased. USER_DATA_ERASE_RESULT_NONE before the end, and outside that step.
+	 */
+	enum user_data_erase_result erase_result;
 };
 
 /** State of the security key service. Published by the security key service only. */

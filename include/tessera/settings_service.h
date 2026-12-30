@@ -20,6 +20,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/zbus/zbus.h>
 
+#include <tessera/user_data_erase.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -133,6 +135,11 @@ struct settings_state_message {
 	 * is true. false outside Init.
 	 */
 	bool self_test_done;
+	/**
+	 * In the storage step of the erase of the user data: whether the storage is erased.
+	 * USER_DATA_ERASE_RESULT_NONE before the end, and outside that step.
+	 */
+	enum user_data_erase_result erase_result;
 };
 
 /** State of the settings service. Published by the settings service only. */

@@ -18,6 +18,7 @@
  *     UsbPowered
  *     Battery
  *   Error
+ *   Erase               erase of the user data, by steps, then Reboot, or back to Run
  *   Shutdown            parent of the transient states: quiesce, then reset or power off
  *     Revert            reboot into the application, which the bootloader reverts
  *     Reboot            reboot into the application
@@ -43,6 +44,7 @@
 #include <tessera/security_log.h>
 #include <tessera/settings_service.h>
 #include <tessera/usb_transport.h>
+#include <tessera/user_data_erase.h>
 
 #include "application_gesture_map.h"
 #include "application_platform.h"
@@ -130,6 +132,31 @@ static const struct application_service_description
 						      true, false},
 };
 
+/** Part of the erase of the user data: who erases it, and when. */
+struct application_erase_part_description {
+	/** Part, a bit of the mask of the failed parts. */
+	enum user_data_erase_part part;
+	/** Step that erases it. */
+	enum user_data_erase_step step;
+	/** Service that erases it and reports the result in its state channel. */
+	enum application_service service;
+};
+
+/** Parts of the erase of the user data. A step ends when the services of its parts reported. */
+static const struct application_erase_part_description application_erase_parts[] = {
+	{USER_DATA_ERASE_PART_KEY_RECORDS, USER_DATA_ERASE_STEP_BEGIN, APPLICATION_SERVICE_CRYPTO},
+	{USER_DATA_ERASE_PART_VCARD, USER_DATA_ERASE_STEP_SERVICES, APPLICATION_SERVICE_NFC},
+	{USER_DATA_ERASE_PART_PASSWORDS, USER_DATA_ERASE_STEP_SERVICES,
+	 APPLICATION_SERVICE_PASSWORD},
+	{USER_DATA_ERASE_PART_SECURITY_KEY, USER_DATA_ERASE_STEP_SERVICES,
+	 APPLICATION_SERVICE_SECURITY_KEY},
+	{USER_DATA_ERASE_PART_TOKEN, USER_DATA_ERASE_STEP_SERVICES, APPLICATION_SERVICE_TOKEN},
+	{USER_DATA_ERASE_PART_STORAGE, USER_DATA_ERASE_STEP_STORAGE, APPLICATION_SERVICE_SETTINGS},
+	{USER_DATA_ERASE_PART_LOG_RECORD, USER_DATA_ERASE_STEP_STORAGE,
+	 APPLICATION_SERVICE_SECURITY_LOG},
+	{USER_DATA_ERASE_PART_MARKER, USER_DATA_ERASE_STEP_END, APPLICATION_SERVICE_CRYPTO},
+};
+
 /** Event handled by the run functions of the states. */
 enum application_state_machine_event {
 	/** The start-up sequence has ended: its result is in the context. */
@@ -154,6 +181,14 @@ enum application_state_machine_event {
 	APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_CHANGED,
 	/** The services did not report their self-test within the self-test timeout. */
 	APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_TIMEOUT,
+	/** The crypto service looked for the marker of an erase of the user data, or found it. */
+	APPLICATION_STATE_MACHINE_EVENT_ERASE_MARKER_CHANGED,
+	/** The user confirmed the erase of the user data. */
+	APPLICATION_STATE_MACHINE_EVENT_ERASE_REQUEST,
+	/** A service reported its result in the current step of the erase. */
+	APPLICATION_STATE_MACHINE_EVENT_ERASE_RESULT_CHANGED,
+	/** The time of the current step of the erase is over. */
+	APPLICATION_STATE_MACHINE_EVENT_ERASE_TIMEOUT,
 };
 
 /** States, indexes of application_states. */
@@ -168,6 +203,8 @@ enum application_state {
 	APPLICATION_STATE_RUN_BATTERY,
 	/** Error: unrecoverable functional fault. */
 	APPLICATION_STATE_ERROR,
+	/** Erase: the services erase the user data, step by step. */
+	APPLICATION_STATE_ERASE,
 	/** Shutdown: parent of the transient states, which quiesce, then reset or power off. */
 	APPLICATION_STATE_SHUTDOWN,
 	/** Shutdown.Revert: reboot into the application, which the bootloader reverts. */
@@ -193,6 +230,8 @@ struct application_service_facts {
 	bool quiesced;
 	/** In Init, the self-test of the service has run: its health is the result. */
 	bool self_test_done;
+	/** Result of the service in the current step of the erase of the user data. */
+	enum user_data_erase_result erase_result;
 };
 
 /** Context of the state machine. */
@@ -207,8 +246,19 @@ struct application_state_machine_context {
 	uint32_t startup_error_codes;
 	/** An essential module failed or the self-test failed. */
 	bool startup_essential_failure;
-	/** The services did not report their self-test within the self-test timeout. */
+	/**
+	 * The services did not report within the self-test timeout: their self-test, or the marker
+	 * of an erase for a confirmed image.
+	 */
 	bool self_test_timed_out;
+	/** The crypto service looked for the marker of an erase that did not end. */
+	bool erase_marker_checked;
+	/** The secure element holds the marker of an erase. */
+	bool erase_marked;
+	/** Current step of the erase, USER_DATA_ERASE_STEP_NONE outside Erase. */
+	enum user_data_erase_step erase_step;
+	/** Failed parts of the erase in progress, or of the last one. */
+	uint8_t erase_failed_parts;
 	/** Power source. */
 	enum power_source power_source;
 	/** A central is connected over BLE. */
@@ -275,6 +325,8 @@ static struct module_runtime_delayable_work application_upload_window_work;
 static struct module_runtime_delayable_work application_access_window_work;
 /** Self-test timeout of an image in test mode, in Init. */
 static struct module_runtime_delayable_work application_self_test_work;
+/** Time limit of a step of the erase, and time in its completed step. */
+static struct module_runtime_delayable_work application_erase_work;
 /** States of the state machine, defined after their functions. */
 static const struct smf_state application_states[APPLICATION_STATE_COUNT];
 
@@ -412,6 +464,8 @@ application_state_machine_state_name(enum application_lifecycle_state lifecycle_
 		return "EnterBootloader";
 	case APPLICATION_LIFECYCLE_STATE_SYSTEM_OFF:
 		return "SystemOff";
+	case APPLICATION_LIFECYCLE_STATE_ERASE:
+		return "Erase";
 	default:
 		return "Unknown";
 	}
@@ -449,17 +503,22 @@ static void application_state_machine_publish(void)
 		.image_in_test_mode =
 			(application_context.lifecycle_state == APPLICATION_LIFECYCLE_STATE_INIT) &&
 			!application_context.startup.image_confirmed,
+		.user_data_erase_step = (uint8_t)application_context.erase_step,
+		.user_data_erase_failed_parts = application_context.erase_failed_parts,
 	};
 	state_changed = (message.lifecycle_state != previous->lifecycle_state) ||
 			(message.run_substate != previous->run_substate);
 	fault_changed = (message.error_code != previous->error_code) ||
 			(message.quarantined_modules != previous->quarantined_modules);
-	mode_changed = (message.typing != previous->typing) ||
-		       (message.confirmation_requester != previous->confirmation_requester) ||
-		       (message.confirmation_request != previous->confirmation_request) ||
-		       (message.upload_window_open != previous->upload_window_open) ||
-		       (message.management_access_open != previous->management_access_open) ||
-		       (message.image_in_test_mode != previous->image_in_test_mode);
+	mode_changed =
+		(message.typing != previous->typing) ||
+		(message.confirmation_requester != previous->confirmation_requester) ||
+		(message.confirmation_request != previous->confirmation_request) ||
+		(message.upload_window_open != previous->upload_window_open) ||
+		(message.management_access_open != previous->management_access_open) ||
+		(message.image_in_test_mode != previous->image_in_test_mode) ||
+		(message.user_data_erase_step != previous->user_data_erase_step) ||
+		(message.user_data_erase_failed_parts != previous->user_data_erase_failed_parts);
 
 	if (application_context.published && !state_changed && !fault_changed && !mode_changed) {
 		return;
@@ -535,6 +594,8 @@ application_state_machine_request_name(enum application_confirmation_request req
 		return "token reset";
 	case APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS:
 		return "management access";
+	case APPLICATION_CONFIRMATION_REQUEST_USER_DATA_ERASE:
+		return "user data erase";
 	default:
 		return "unknown";
 	}
@@ -695,8 +756,9 @@ static void application_state_machine_record_upload(void)
  * @brief Publish the outcome of a confirmation for its requester and apply it.
  *
  * A confirmed upload window request opens the upload window, and a confirmed access request the
- * access window of the management interface: the application owns them. The outcome comes before
- * the state, as for the gestures. Does not publish the state.
+ * access window of the management interface: the application owns them. The caller starts the
+ * erase of the user data, which changes the state. The outcome comes before the state, as for the
+ * gestures. Does not publish the state.
  *
  * @param requester Requester of the request.
  * @param request   Request.
@@ -731,7 +793,7 @@ application_state_machine_publish_outcome(enum application_confirmation_requeste
 	} else if (request == APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS) {
 		application_state_machine_open_access_window();
 	} else {
-		/* The other requesters apply their confirmation themselves. */
+		/* The caller starts an erase; the other requesters apply their confirmation. */
 	}
 }
 
@@ -1060,6 +1122,63 @@ application_state_machine_run_state(const struct application_state_machine_conte
 }
 
 /**
+ * @brief State that follows Init or an erase that failed: Error if an essential service is faulty,
+ * otherwise Run.
+ *
+ * The services report their health while the application is in the other state, which does not
+ * react to it.
+ *
+ * @param context State machine context.
+ *
+ * @return APPLICATION_STATE_ERROR or the Run state that matches the power source.
+ */
+static enum application_state
+application_state_machine_operating_state(const struct application_state_machine_context *context)
+{
+	bool essential = false;
+
+	(void)application_state_machine_health_error_codes(&essential);
+
+	return essential ? APPLICATION_STATE_ERROR : application_state_machine_run_state(context);
+}
+
+/**
+ * @brief Leave Init with a confirmed image: complete an erase of the user data that did not end, or
+ * run.
+ *
+ * The application waits until the crypto service has looked for the marker of the erase, up to the
+ * self-test timeout. Without an answer the start-up goes on: a marker found later starts the erase
+ * from Run.
+ *
+ * @param context State machine context.
+ */
+static void
+application_state_machine_check_confirmed_image(struct application_state_machine_context *context)
+{
+	if (context->startup_essential_failure) {
+		application_state_machine_transition(context, APPLICATION_STATE_ERROR);
+		return;
+	}
+
+	if (!context->erase_marker_checked &&
+	    (application_state_machine_running_service(APPLICATION_SERVICE_CRYPTO) != NULL)) {
+		if (!context->self_test_timed_out) {
+			return;
+		}
+		LOG_WRN("Marker of an erase of the user data not looked for in time");
+	}
+
+	if (context->erase_marked) {
+		LOG_WRN("Erase of the user data not completed: it starts again");
+		application_state_machine_transition(context, APPLICATION_STATE_ERASE);
+		return;
+	}
+
+	application_state_machine_transition(context,
+					     application_state_machine_operating_state(context));
+}
+
+/**
  * @brief Leave Init with an image in test mode once its checks are known: confirm the image and
  * run, or revert it.
  *
@@ -1108,10 +1227,12 @@ static void application_state_machine_check_image_in_test_mode(
 /**
  * @brief Run of Init: leave Init with the result of the start-up sequence.
  *
- * A confirmed image leaves Init at once: to Error after a failed self-test or essential module,
- * otherwise to Run. An image in test mode is confirmed and runs once its checks pass, and is
- * reverted otherwise (application_state_machine_check_image_in_test_mode()). An update that the
- * bootloader reverted before this start-up is reported first.
+ * A confirmed image goes to Error after a failed self-test or essential module, otherwise to Run,
+ * or to Erase to complete an erase of the user data
+ * (application_state_machine_check_confirmed_image()). An image in test mode is confirmed and runs
+ * once its checks pass, and is reverted otherwise
+ * (application_state_machine_check_image_in_test_mode()). An update that the bootloader reverted
+ * before this start-up is reported first.
  *
  * @param object State machine context.
  *
@@ -1124,36 +1245,36 @@ static enum smf_state_result application_state_init_run(void *object)
 	switch (context->event) {
 	case APPLICATION_STATE_MACHINE_EVENT_STARTUP_COMPLETED:
 		application_state_machine_report_revert(&context->startup.update_report);
-		if (!context->startup.image_confirmed) {
-			(void)module_runtime_delayable_work_reschedule(
-				&application_self_test_work,
-				K_MSEC(CONFIG_TESSERA_APPLICATION_SELF_TEST_TIMEOUT_MS));
-		}
+		(void)module_runtime_delayable_work_reschedule(
+			&application_self_test_work,
+			K_MSEC(CONFIG_TESSERA_APPLICATION_SELF_TEST_TIMEOUT_MS));
 		break;
 	case APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_TIMEOUT:
 		context->self_test_timed_out = true;
 		break;
 	case APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_CHANGED:
 	case APPLICATION_STATE_MACHINE_EVENT_HEALTH_CHANGED:
+	case APPLICATION_STATE_MACHINE_EVENT_ERASE_MARKER_CHANGED:
 		break;
 	default:
 		return SMF_EVENT_HANDLED;
 	}
 
-	if (!context->startup.image_confirmed) {
-		application_state_machine_check_image_in_test_mode(context);
-	} else if (context->startup_essential_failure) {
-		application_state_machine_transition(context, APPLICATION_STATE_ERROR);
+	if (context->startup.image_confirmed) {
+		application_state_machine_check_confirmed_image(context);
 	} else {
-		application_state_machine_transition(context,
-						     application_state_machine_run_state(context));
+		application_state_machine_check_image_in_test_mode(context);
 	}
 
 	return SMF_EVENT_HANDLED;
 }
 
 /**
- * @brief Run of Run, after its substates: reboot request and faults of essential services.
+ * @brief Run of Run, after its substates: reboot request, faults of essential services, and erase
+ * of the user data.
+ *
+ * An erase starts on the request that the user confirmed, or when the crypto service finds the
+ * marker of one that did not end: with an image that was in test mode it looks for it in Run.
  *
  * @param object State machine context.
  *
@@ -1172,6 +1293,15 @@ static enum smf_state_result application_state_run_run(void *object)
 		(void)application_state_machine_health_error_codes(&essential);
 		if (essential) {
 			application_state_machine_transition(context, APPLICATION_STATE_ERROR);
+		}
+		break;
+	case APPLICATION_STATE_MACHINE_EVENT_ERASE_REQUEST:
+		application_state_machine_transition(context, APPLICATION_STATE_ERASE);
+		break;
+	case APPLICATION_STATE_MACHINE_EVENT_ERASE_MARKER_CHANGED:
+		if (context->erase_marked) {
+			LOG_WRN("Erase of the user data not completed: it starts again");
+			application_state_machine_transition(context, APPLICATION_STATE_ERASE);
 		}
 		break;
 	default:
@@ -1341,6 +1471,202 @@ static enum smf_state_result application_state_error_run(void *object)
 }
 
 /**
+ * @brief Result of the service that erases a part.
+ *
+ * @param description Part.
+ *
+ * @return USER_DATA_ERASE_RESULT_DONE for a service that the image does not have,
+ *         USER_DATA_ERASE_RESULT_FAILED for one that is not running (quarantined, or its start
+ *         failed), otherwise the result that it reported.
+ */
+static enum user_data_erase_result
+application_state_machine_erase_result(const struct application_erase_part_description *description)
+{
+	if (module_runtime_get_by_name(application_services[description->service].name) == NULL) {
+		return USER_DATA_ERASE_RESULT_DONE;
+	}
+
+	if (application_state_machine_running_service(description->service) == NULL) {
+		return USER_DATA_ERASE_RESULT_FAILED;
+	}
+
+	return application_context.facts[description->service].erase_result;
+}
+
+/**
+ * @brief Add the failed parts of the current step of the erase, once the step has ended.
+ *
+ * @param context State machine context.
+ * @param timed_out The time of the step is over: a service without a result has failed.
+ *
+ * @retval true  The step has ended.
+ * @retval false A service has not reported yet: nothing changed.
+ */
+static bool
+application_state_machine_erase_step_ended(struct application_state_machine_context *context,
+					   bool timed_out)
+{
+	uint8_t failed_parts = 0U;
+
+	ARRAY_FOR_EACH_PTR(application_erase_parts, description) {
+		enum user_data_erase_result result;
+
+		if (description->step != context->erase_step) {
+			continue;
+		}
+
+		result = application_state_machine_erase_result(description);
+		if ((result == USER_DATA_ERASE_RESULT_NONE) && !timed_out) {
+			return false;
+		}
+
+		if (result != USER_DATA_ERASE_RESULT_DONE) {
+			LOG_ERR("%s did not erase the user data (%s)",
+				application_services[description->service].name,
+				(result == USER_DATA_ERASE_RESULT_NONE) ? "no answer" : "failed");
+			failed_parts |= (uint8_t)BIT(description->part);
+		}
+	}
+
+	context->erase_failed_parts |= failed_parts;
+
+	return true;
+}
+
+/**
+ * @brief Start a step of the erase: forget the results of its services, start its time and publish
+ * it.
+ *
+ * @param context State machine context.
+ * @param step Step.
+ */
+static void
+application_state_machine_start_erase_step(struct application_state_machine_context *context,
+					   enum user_data_erase_step step)
+{
+	const int time_ms = (step == USER_DATA_ERASE_STEP_COMPLETED)
+				    ? CONFIG_TESSERA_APPLICATION_ERASE_COMPLETED_TIME_MS
+				    : CONFIG_TESSERA_APPLICATION_ERASE_STEP_TIMEOUT_MS;
+
+	ARRAY_FOR_EACH_PTR(application_erase_parts, description) {
+		if (description->step == step) {
+			context->facts[description->service].erase_result =
+				USER_DATA_ERASE_RESULT_NONE;
+		}
+	}
+
+	LOG_INF("Erase of the user data: step %d", (int)step);
+	context->erase_step = step;
+	(void)module_runtime_delayable_work_reschedule(&application_erase_work, K_MSEC(time_ms));
+	application_state_machine_enter(APPLICATION_LIFECYCLE_STATE_ERASE,
+					APPLICATION_RUN_SUBSTATE_NONE);
+}
+
+/**
+ * @brief Entry of Erase: the first step.
+ *
+ * @param object State machine context.
+ */
+static void application_state_erase_entry(void *object)
+{
+	struct application_state_machine_context *context = object;
+
+	context->erase_failed_parts = 0U;
+	application_state_machine_start_erase_step(context, USER_DATA_ERASE_STEP_BEGIN);
+}
+
+/**
+ * @brief Go on after a step of the erase that has ended: start the next step or leave Erase.
+ *
+ * Without the marker the first step erased nothing, and the erase does not start. The fault record
+ * goes before the marker. After the last step, Erase waits in the completed step if every part is
+ * erased; otherwise the device goes back to its normal operation, where the host reads the failed
+ * parts and the user may erase again.
+ *
+ * @param context State machine context.
+ */
+static void
+application_state_machine_erase_next_step(struct application_state_machine_context *context)
+{
+	switch (context->erase_step) {
+	case USER_DATA_ERASE_STEP_BEGIN:
+		if ((context->erase_failed_parts != 0U) && !context->erase_marked) {
+			LOG_ERR("Erase of the user data not started: nothing erased");
+			context->erase_failed_parts = USER_DATA_ERASE_PARTS_ALL;
+			application_state_machine_transition(
+				context, application_state_machine_operating_state(context));
+			break;
+		}
+		application_state_machine_start_erase_step(context, USER_DATA_ERASE_STEP_SERVICES);
+		break;
+	case USER_DATA_ERASE_STEP_SERVICES:
+		application_state_machine_start_erase_step(context, USER_DATA_ERASE_STEP_STORAGE);
+		break;
+	case USER_DATA_ERASE_STEP_STORAGE:
+		application_platform_fault_erase();
+		application_state_machine_start_erase_step(context, USER_DATA_ERASE_STEP_END);
+		break;
+	default:
+		if (context->erase_failed_parts == 0U) {
+			LOG_INF("User data erased");
+			application_state_machine_start_erase_step(context,
+								   USER_DATA_ERASE_STEP_COMPLETED);
+			break;
+		}
+		LOG_ERR("Erase of the user data incomplete: failed parts 0x%02x",
+			context->erase_failed_parts);
+		application_state_machine_transition(
+			context, application_state_machine_operating_state(context));
+		break;
+	}
+}
+
+/**
+ * @brief Run of Erase: go through the steps as the services report. Every other event is ignored,
+ * also the requests to reboot: the erase ends first.
+ *
+ * @param object State machine context.
+ *
+ * @return SMF_EVENT_HANDLED.
+ */
+static enum smf_state_result application_state_erase_run(void *object)
+{
+	struct application_state_machine_context *context = object;
+	const bool timed_out = (context->event == APPLICATION_STATE_MACHINE_EVENT_ERASE_TIMEOUT);
+
+	if (!timed_out &&
+	    (context->event != APPLICATION_STATE_MACHINE_EVENT_ERASE_RESULT_CHANGED)) {
+		return SMF_EVENT_HANDLED;
+	}
+
+	if (context->erase_step == USER_DATA_ERASE_STEP_COMPLETED) {
+		if (timed_out) {
+			application_state_machine_transition(context, APPLICATION_STATE_REBOOT);
+		}
+		return SMF_EVENT_HANDLED;
+	}
+
+	if (application_state_machine_erase_step_ended(context, timed_out)) {
+		application_state_machine_erase_next_step(context);
+	}
+
+	return SMF_EVENT_HANDLED;
+}
+
+/**
+ * @brief Exit of Erase: no step. The failed parts stay for the host.
+ *
+ * @param object State machine context.
+ */
+static void application_state_erase_exit(void *object)
+{
+	struct application_state_machine_context *context = object;
+
+	context->erase_step = USER_DATA_ERASE_STEP_NONE;
+	(void)module_runtime_delayable_work_cancel(&application_erase_work);
+}
+
+/**
  * @brief Entry of Shutdown, before the transient substate: start the quiesce timeout.
  *
  * @param object State machine context.
@@ -1481,6 +1807,9 @@ static const struct smf_state application_states[APPLICATION_STATE_COUNT] = {
 		NULL, &application_states[APPLICATION_STATE_RUN], NULL),
 	[APPLICATION_STATE_ERROR] = SMF_CREATE_STATE(
 		application_state_error_entry, application_state_error_run, NULL, NULL, NULL),
+	[APPLICATION_STATE_ERASE] = SMF_CREATE_STATE(
+		application_state_erase_entry, application_state_erase_run,
+		application_state_erase_exit, NULL, NULL),
 	[APPLICATION_STATE_SHUTDOWN] = SMF_CREATE_STATE(
 		application_state_shutdown_entry, application_state_shutdown_run,
 		application_state_shutdown_exit, NULL, NULL),
@@ -1532,6 +1861,17 @@ static void application_state_machine_self_test_expired(struct module_runtime_de
 {
 	ARG_UNUSED(work);
 	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_SELF_TEST_TIMEOUT);
+}
+
+/**
+ * @brief Erase timer: the time of the current step of the erase is over.
+ *
+ * @param work Erase work item.
+ */
+static void application_state_machine_erase_expired(struct module_runtime_delayable_work *work)
+{
+	ARG_UNUSED(work);
+	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_ERASE_TIMEOUT);
 }
 
 /**
@@ -1626,6 +1966,7 @@ void application_state_machine_start(const struct application_startup_result *re
 	(void)module_runtime_delayable_work_cancel(&application_upload_window_work);
 	(void)module_runtime_delayable_work_cancel(&application_access_window_work);
 	(void)module_runtime_delayable_work_cancel(&application_self_test_work);
+	(void)module_runtime_delayable_work_cancel(&application_erase_work);
 	module_runtime_delayable_work_init(&application_inactivity_work,
 					   MODULE_RUNTIME_GET(application),
 					   application_state_machine_inactivity_expired);
@@ -1644,6 +1985,8 @@ void application_state_machine_start(const struct application_startup_result *re
 	module_runtime_delayable_work_init(&application_self_test_work,
 					   MODULE_RUNTIME_GET(application),
 					   application_state_machine_self_test_expired);
+	module_runtime_delayable_work_init(&application_erase_work, MODULE_RUNTIME_GET(application),
+					   application_state_machine_erase_expired);
 
 	(void)memset(&application_context, 0, sizeof(application_context));
 	application_context.startup = *result;
@@ -1695,6 +2038,26 @@ static void application_state_machine_on_service_state(enum application_service 
 }
 
 /**
+ * @brief Update the result of a service in the current step of the erase of the user data, and run
+ * the event if it changed.
+ *
+ * @param service Service that reported its state.
+ * @param result Result, USER_DATA_ERASE_RESULT_NONE before the end.
+ */
+static void application_state_machine_on_erase_result(enum application_service service,
+						      enum user_data_erase_result result)
+{
+	struct application_service_facts *facts = &application_context.facts[service];
+
+	if (facts->erase_result == result) {
+		return;
+	}
+
+	facts->erase_result = result;
+	application_state_machine_run_event(APPLICATION_STATE_MACHINE_EVENT_ERASE_RESULT_CHANGED);
+}
+
+/**
  * @brief Handle a message of power_state_channel.
  *
  * A change of the power source cancels the pending deep sleep, also in Error, which has no Run
@@ -1729,13 +2092,31 @@ void application_state_machine_on_ble_transport_state(
 /**
  * @brief Handle a message of crypto_state_channel.
  *
- * @param message Crypto activity, health, quiesce state and self-test of Init.
+ * The result of the service in the erase of the user data counts for its own step only: the service
+ * takes part in the first step and in the last one.
+ *
+ * @param message Crypto activity, health, quiesce state, self-test of Init and erase of the user
+ *                data.
  */
 void application_state_machine_on_crypto_state(const struct crypto_state_message *message)
 {
+	const bool marker_changed =
+		(message->erase_marker_checked && !application_context.erase_marker_checked) ||
+		(message->erase_marked && !application_context.erase_marked);
+
 	application_context.crypto_busy = (message->activity == CRYPTO_ACTIVITY_BUSY);
+	application_context.erase_marker_checked = message->erase_marker_checked;
+	application_context.erase_marked = message->erase_marked;
 	application_state_machine_on_service_state(APPLICATION_SERVICE_CRYPTO, message->healthy,
 						   message->quiesced, message->self_test_done);
+	if (marker_changed) {
+		application_state_machine_run_event(
+			APPLICATION_STATE_MACHINE_EVENT_ERASE_MARKER_CHANGED);
+	}
+	application_state_machine_on_erase_result(
+		APPLICATION_SERVICE_CRYPTO, (message->erase_step == application_context.erase_step)
+						    ? message->erase_result
+						    : USER_DATA_ERASE_RESULT_NONE);
 }
 
 /**
@@ -1747,6 +2128,7 @@ void application_state_machine_on_nfc_state(const struct nfc_state_message *mess
 {
 	application_state_machine_on_service_state(APPLICATION_SERVICE_NFC, message->healthy,
 						   message->quiesced, false);
+	application_state_machine_on_erase_result(APPLICATION_SERVICE_NFC, message->erase_result);
 }
 
 /**
@@ -1758,6 +2140,8 @@ void application_state_machine_on_settings_state(const struct settings_state_mes
 {
 	application_state_machine_on_service_state(APPLICATION_SERVICE_SETTINGS, message->healthy,
 						   message->quiesced, message->self_test_done);
+	application_state_machine_on_erase_result(APPLICATION_SERVICE_SETTINGS,
+						  message->erase_result);
 }
 
 /**
@@ -1781,6 +2165,8 @@ void application_state_machine_on_security_log_state(
 {
 	application_state_machine_on_service_state(APPLICATION_SERVICE_SECURITY_LOG,
 						   message->healthy, message->quiesced, false);
+	application_state_machine_on_erase_result(APPLICATION_SERVICE_SECURITY_LOG,
+						  message->erase_result);
 }
 
 /**
@@ -1963,8 +2349,9 @@ static void application_state_machine_start_deep_sleep(enum input_service_button
  * @brief Run the action of a gesture and publish its outcome.
  *
  * The outcome comes first, so that LED shows "gesture accepted" before the state that follows.
- * Confirm and reject end the pending confirmation: its outcome is the outcome of the gesture. The
- * actions of the BLE switches are not available yet: their gestures are refused.
+ * Confirm and reject end the pending confirmation: its outcome is the outcome of the gesture. A
+ * confirmed erase of the user data starts. The actions of the BLE switches are not available yet:
+ * their gestures are refused.
  *
  * @param button Button of the gesture, valid for every action other than
  *               APPLICATION_GESTURE_ACTION_NONE.
@@ -1973,13 +2360,21 @@ static void application_state_machine_start_deep_sleep(enum input_service_button
 static void application_state_machine_run_gesture_action(enum input_service_button button,
 							 enum application_gesture_action action)
 {
+	const bool erase_pending = (application_context.confirmation_request ==
+				    APPLICATION_CONFIRMATION_REQUEST_USER_DATA_ERASE);
+
 	switch (action) {
 	case APPLICATION_GESTURE_ACTION_NONE:
 		break;
 	case APPLICATION_GESTURE_ACTION_CONFIRM:
 		application_state_machine_end_confirmation(
 			APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED, action);
-		application_state_machine_publish();
+		if (erase_pending) {
+			application_state_machine_run_event(
+				APPLICATION_STATE_MACHINE_EVENT_ERASE_REQUEST);
+		} else {
+			application_state_machine_publish();
+		}
 		break;
 	case APPLICATION_GESTURE_ACTION_REJECT:
 		application_state_machine_end_confirmation(
@@ -2166,6 +2561,8 @@ void application_state_machine_on_security_key_state(
 		APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY, message->confirmation_request);
 	application_state_machine_on_service_state(APPLICATION_SERVICE_SECURITY_KEY,
 						   message->healthy, false, false);
+	application_state_machine_on_erase_result(APPLICATION_SERVICE_SECURITY_KEY,
+						  message->erase_result);
 }
 
 /**
@@ -2183,6 +2580,7 @@ void application_state_machine_on_token_state(const struct token_state_message *
 						       message->confirmation_request);
 	application_state_machine_on_service_state(APPLICATION_SERVICE_TOKEN, message->healthy,
 						   false, false);
+	application_state_machine_on_erase_result(APPLICATION_SERVICE_TOKEN, message->erase_result);
 }
 
 /**
@@ -2200,6 +2598,8 @@ void application_state_machine_on_password_state(const struct password_state_mes
 	application_context.password_typable_slots = message->typable_slots;
 	application_state_machine_on_service_state(APPLICATION_SERVICE_PASSWORD, message->healthy,
 						   false, false);
+	application_state_machine_on_erase_result(APPLICATION_SERVICE_PASSWORD,
+						  message->erase_result);
 }
 
 /**

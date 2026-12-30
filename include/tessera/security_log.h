@@ -21,6 +21,8 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/zbus/zbus.h>
 
+#include <tessera/user_data_erase.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -301,6 +303,11 @@ struct security_log_state_message {
 	 * that may be written waits.
 	 */
 	bool quiesced;
+	/**
+	 * In the storage step of the erase of the user data: whether the log started again and the
+	 * erase is recorded. USER_DATA_ERASE_RESULT_NONE before the end, and outside that step.
+	 */
+	enum user_data_erase_result erase_result;
 };
 
 /** State of the security event log. Published by the log only. */

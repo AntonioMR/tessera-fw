@@ -20,6 +20,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/zbus/zbus.h>
 
+#include <tessera/user_data_erase.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -152,6 +154,11 @@ struct password_state_message {
 	 * out characters, or the trusted phone is connected. 0 when the slots are not available.
 	 */
 	uint8_t typable_slots;
+	/**
+	 * In the services step of the erase of the user data: whether the passwords are erased.
+	 * USER_DATA_ERASE_RESULT_NONE before the end, and outside that step.
+	 */
+	enum user_data_erase_result erase_result;
 };
 
 /** Outcome of a password gesture. */

@@ -9,7 +9,7 @@
  * @ingroup application
  * @brief Application: system lifecycle state machine.
  *
- * Hierarchical SMF state machine: Init, Run (UsbPowered, Battery), Error, and the transient
+ * Hierarchical SMF state machine: Init, Run (UsbPowered, Battery), Error, Erase, and the transient
  * states Revert, Reboot, EnterBootloader and SystemOff, which quiesce the services before they
  * reset or power off the device. Every function runs on the application queue.
  *
@@ -17,6 +17,10 @@
  * quiesce state, self-test) and publishes the application state on application_state_channel
  * whenever it changes. In Init, an image in test mode is confirmed only once the services with a
  * self-test have passed it; otherwise the device reboots and the bootloader reverts the image.
+ *
+ * Erase runs the erase of the user data by steps (<tessera/user_data_erase.h>): it publishes each
+ * step and waits for the results of the services, up to a timeout. It starts on a request that the
+ * user confirmed, or at a start-up that finds the marker of an erase that did not end.
  */
 
 #ifndef TESSERA_APPLICATION_STATE_MACHINE_H_
@@ -88,7 +92,11 @@ void application_state_machine_on_ble_transport_state(
 /**
  * @brief Handle a message of crypto_state_channel.
  *
- * @param message Crypto activity, health, quiesce state and self-test of Init.
+ * The result of the service in the erase of the user data counts for its own step only: the service
+ * takes part in the first step and in the last one.
+ *
+ * @param message Crypto activity, health, quiesce state, self-test of Init and erase of the user
+ *                data.
  */
 void application_state_machine_on_crypto_state(const struct crypto_state_message *message);
 

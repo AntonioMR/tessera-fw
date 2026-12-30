@@ -41,6 +41,7 @@
 #include <tessera/settings_service.h>
 #include <tessera/token.h>
 #include <tessera/usb_transport.h>
+#include <tessera/user_data_erase.h>
 
 #include "application_platform.h"
 #include "application_state_machine.h"
@@ -78,6 +79,12 @@
 #define TEST_AFTER_ACCESS_WINDOW_TIMEOUT                                                           \
 	K_MSEC((CONFIG_TESSERA_APPLICATION_ACCESS_WINDOW_TIMEOUT_S * 1000) + 100)
 
+/* Past the time limit of a step of the erase of the user data. */
+#define TEST_AFTER_ERASE_STEP_TIMEOUT K_MSEC(CONFIG_TESSERA_APPLICATION_ERASE_STEP_TIMEOUT_MS + 100)
+
+/* Past the completed step of the erase. */
+#define TEST_AFTER_ERASE_COMPLETED K_MSEC(CONFIG_TESSERA_APPLICATION_ERASE_COMPLETED_TIME_MS + 100)
+
 FAKE_VOID_FUNC(application_platform_take_update_report,
 	       struct application_platform_update_report *);
 FAKE_VALUE_FUNC(int, application_platform_self_test);
@@ -91,6 +98,7 @@ FAKE_VALUE_FUNC(int, application_platform_prepare_power_off);
 FAKE_VOID_FUNC(application_platform_power_off);
 FAKE_VOID_FUNC(application_platform_quiesce_failed);
 FAKE_VOID_FUNC(application_platform_fault_parameters_set, uint32_t, uint32_t);
+FAKE_VOID_FUNC(application_platform_fault_erase);
 FAKE_VALUE_FUNC(uint32_t, application_platform_running_version);
 FAKE_VALUE_FUNC(int, application_platform_secondary_image_version,
 		struct application_image_version *);
@@ -243,16 +251,51 @@ static void test_application_drain(void)
 }
 
 /**
- * @brief Restart the state machine and clear the recorded states.
+ * @brief Publish the state of a healthy crypto service that has looked for the marker of an erase
+ * of the user data, and wait until the application handled it.
+ *
+ * @param marked The secure element holds the marker.
+ */
+static void test_publish_erase_marker(bool marked)
+{
+	const struct crypto_state_message message = {
+		.activity = CRYPTO_ACTIVITY_IDLE,
+		.healthy = true,
+		.erase_marker_checked = true,
+		.erase_marked = marked,
+	};
+
+	zassert_ok(zbus_chan_pub(&crypto_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Restart the state machine and clear the recorded states, without an answer of the crypto
+ * service on the marker of an erase of the user data.
  *
  * @param startup_result Start-up result.
  */
-static void test_restart(const struct application_startup_result *startup_result)
+static void
+test_restart_without_the_marker_check(const struct application_startup_result *startup_result)
 {
 	test_application_drain();
 	recorded_state_count = 0;
 	recorded_event_count = 0;
 	test_application_call(startup_result);
+}
+
+/**
+ * @brief Restart the state machine and clear the recorded states. With a confirmed image the crypto
+ * service finds no marker of an erase of the user data.
+ *
+ * @param startup_result Start-up result.
+ */
+static void test_restart(const struct application_startup_result *startup_result)
+{
+	test_restart_without_the_marker_check(startup_result);
+	if (startup_result->image_confirmed) {
+		test_publish_erase_marker(false);
+	}
 }
 
 /**
@@ -638,6 +681,7 @@ static void test_reset_platform_fakes(void)
 	RESET_FAKE(application_platform_power_off);
 	RESET_FAKE(application_platform_quiesce_failed);
 	RESET_FAKE(application_platform_fault_parameters_set);
+	RESET_FAKE(application_platform_fault_erase);
 	RESET_FAKE(application_platform_running_version);
 	RESET_FAKE(application_platform_secondary_image_version);
 	RESET_FAKE(application_platform_record_event);
@@ -888,7 +932,7 @@ static void *application_setup(void)
 
 	zassert_ok(module_runtime_prepare(MODULE_RUNTIME_GET(application)));
 	zassert_ok(module_runtime_start(MODULE_RUNTIME_GET(application), K_SECONDS(2)));
-	test_application_drain();
+	test_publish_erase_marker(false);
 
 	startup_update_report_calls = application_platform_take_update_report_fake.call_count;
 	startup_fault_parameter_calls = application_platform_fault_parameters_set_fake.call_count;
@@ -2730,4 +2774,385 @@ ZTEST(application, test_confirmed_access_request_restarts_an_open_access_window)
 	test_sleep(K_MSEC(CONFIG_TESSERA_APPLICATION_ACCESS_WINDOW_TIMEOUT_S * 1000 * 3 / 4));
 
 	zassert_true(test_last_state()->management_access_open, "the timeout started again");
+}
+
+/**
+ * @brief Publish the state of the crypto service in a step of the erase of the user data, and wait
+ * until the application handled it.
+ *
+ * @param step   Step of the result.
+ * @param result Result.
+ * @param marked The secure element holds the marker.
+ */
+static void test_publish_crypto_erase(enum user_data_erase_step step,
+				      enum user_data_erase_result result, bool marked)
+{
+	const struct crypto_state_message message = {
+		.activity = CRYPTO_ACTIVITY_IDLE,
+		.healthy = true,
+		.erase_marker_checked = true,
+		.erase_marked = marked,
+		.erase_step = step,
+		.erase_result = result,
+	};
+
+	zassert_ok(zbus_chan_pub(&crypto_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the result of the NFC content service in the erase, and wait until the application
+ * handled it.
+ *
+ * @param result Result.
+ */
+static void test_publish_nfc_erase(enum user_data_erase_result result)
+{
+	const struct nfc_state_message message = {.healthy = true, .erase_result = result};
+
+	zassert_ok(zbus_chan_pub(&nfc_state_channel, &message, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the results of the password, security key and token services in the erase, and
+ * wait until the application handled them.
+ *
+ * @param result Result of the three services.
+ */
+static void test_publish_secure_element_services_erase(enum user_data_erase_result result)
+{
+	const struct password_state_message password = {.healthy = true, .erase_result = result};
+	const struct security_key_state_message security_key = {.healthy = true,
+								.erase_result = result};
+	const struct token_state_message token = {.healthy = true, .erase_result = result};
+
+	zassert_ok(zbus_chan_pub(&password_state_channel, &password, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&security_key_state_channel, &security_key, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&token_state_channel, &token, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Publish the results of the settings service and of the security event log in the erase,
+ * and wait until the application handled them.
+ *
+ * @param result Result of both.
+ */
+static void test_publish_storage_erase(enum user_data_erase_result result)
+{
+	const struct settings_state_message settings = {
+		.healthy = true,
+		.storage = SETTINGS_SERVICE_STORAGE_LOADED,
+		.erase_result = result,
+	};
+	const struct security_log_state_message security_log = {.healthy = true,
+								.erase_result = result};
+
+	zassert_ok(zbus_chan_pub(&settings_state_channel, &settings, TEST_PUBLISH_TIMEOUT));
+	zassert_ok(zbus_chan_pub(&security_log_state_channel, &security_log, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+}
+
+/**
+ * @brief Check that the application is in Erase, and the step that it published.
+ *
+ * @param step Expected step.
+ */
+static void test_assert_erase_step(enum user_data_erase_step step)
+{
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERASE, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->user_data_erase_step, step, "step %d, expected %d",
+		      test_last_state()->user_data_erase_step, step);
+}
+
+/**
+ * @brief Check that the application is back in Run on USB power after an erase that failed.
+ *
+ * @param failed_parts Expected mask of the failed parts.
+ */
+static void test_assert_erase_failed(uint8_t failed_parts)
+{
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+	zassert_equal(test_last_state()->user_data_erase_step, USER_DATA_ERASE_STEP_NONE);
+	zassert_equal(test_last_state()->user_data_erase_failed_parts, failed_parts,
+		      "failed parts 0x%02x, expected 0x%02x",
+		      test_last_state()->user_data_erase_failed_parts, failed_parts);
+	zassert_equal(application_platform_reboot_fake.call_count, 0U);
+}
+
+/**
+ * @brief Give every service that takes part in the erase a state without a result, as they publish
+ * outside Erase.
+ */
+static void test_clear_erase_results(void)
+{
+	test_publish_nfc_erase(USER_DATA_ERASE_RESULT_NONE);
+	test_publish_secure_element_services_erase(USER_DATA_ERASE_RESULT_NONE);
+	test_publish_storage_erase(USER_DATA_ERASE_RESULT_NONE);
+}
+
+/**
+ * @brief Request the erase of the user data in Run on USB power, and confirm it with a short press.
+ */
+static void test_confirm_erase(void)
+{
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_USER_DATA_ERASE);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+}
+
+/**
+ * @brief Restart in Run on USB power and start an erase that the user confirmed.
+ */
+static void test_restart_with_erase(void)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_confirm_erase();
+	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_confirmed_erase_goes_through_its_steps_and_reboots)
+{
+	test_restart_with_erase();
+	test_assert_single_event(APPLICATION_EVENT_TYPE_CONFIRMATION_CONFIRMED,
+				 APPLICATION_GESTURE_ACTION_CONFIRM);
+	test_assert_no_pending_confirmation();
+
+	/* The marker is written, and the step goes on. */
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_NONE, true);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_DONE, true);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_SERVICES);
+
+	/* The step waits for every service. */
+	test_publish_secure_element_services_erase(USER_DATA_ERASE_RESULT_DONE);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_SERVICES);
+	test_publish_nfc_erase(USER_DATA_ERASE_RESULT_DONE);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_STORAGE);
+	zassert_equal(application_platform_fault_erase_fake.call_count, 0U);
+
+	test_publish_storage_erase(USER_DATA_ERASE_RESULT_DONE);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_END);
+	zassert_equal(application_platform_fault_erase_fake.call_count, 1U);
+
+	/* The result of the first step is not one of the last step. */
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_DONE, true);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_END);
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_END, USER_DATA_ERASE_RESULT_DONE, false);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_COMPLETED);
+	zassert_equal(test_last_state()->user_data_erase_failed_parts, 0U);
+	zassert_equal(application_platform_reboot_fake.call_count, 0U);
+
+	test_sleep(TEST_AFTER_ERASE_COMPLETED);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_REBOOT, APPLICATION_RUN_SUBSTATE_NONE);
+	test_publish_services(true, true);
+	zassert_equal(application_platform_reboot_fake.call_count, 1U);
+	zassert_equal(application_platform_reboot_fake.arg0_val,
+		      APPLICATION_PLATFORM_REBOOT_TARGET_APPLICATION);
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_erase_that_the_user_does_not_confirm_does_not_start)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart(&startup);
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_USER_DATA_ERASE);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_MULTIPLE_PRESS);
+	test_assert_single_event(APPLICATION_EVENT_TYPE_CONFIRMATION_REJECTED,
+				 APPLICATION_GESTURE_ACTION_REJECT);
+	test_assert_erase_failed(0U);
+
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_USER_DATA_ERASE);
+	test_sleep(TEST_AFTER_CONFIRMATION_TIMEOUT);
+	test_assert_erase_failed(0U);
+
+	/* A confirmation of another request starts no erase. */
+	test_announce_usb_request(APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_SHORT_PRESS);
+	test_assert_erase_failed(0U);
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_failed_part_does_not_stop_the_erase_and_the_host_can_read_it)
+{
+	test_restart_with_erase();
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_FAILED, true);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_SERVICES);
+	test_publish_nfc_erase(USER_DATA_ERASE_RESULT_FAILED);
+	test_publish_secure_element_services_erase(USER_DATA_ERASE_RESULT_DONE);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_STORAGE);
+	zassert_equal(test_last_state()->user_data_erase_failed_parts,
+		      BIT(USER_DATA_ERASE_PART_KEY_RECORDS) | BIT(USER_DATA_ERASE_PART_VCARD),
+		      "the log records the parts of the previous steps");
+	test_publish_storage_erase(USER_DATA_ERASE_RESULT_DONE);
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_END, USER_DATA_ERASE_RESULT_DONE, false);
+
+	test_assert_erase_failed(BIT(USER_DATA_ERASE_PART_KEY_RECORDS) |
+				 BIT(USER_DATA_ERASE_PART_VCARD));
+
+	/* A second erase starts without the failures and the results of the first one. */
+	test_clear_erase_results();
+	test_confirm_erase();
+	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
+	zassert_equal(test_last_state()->user_data_erase_failed_parts, 0U);
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_DONE, true);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_SERVICES);
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_services_that_do_not_answer_fail_at_the_time_limit_of_the_step)
+{
+	test_restart_with_erase();
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_DONE, true);
+	test_publish_nfc_erase(USER_DATA_ERASE_RESULT_DONE);
+	test_sleep(TEST_AFTER_ERASE_STEP_TIMEOUT);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_STORAGE);
+
+	test_sleep(TEST_AFTER_ERASE_STEP_TIMEOUT);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_END);
+
+	test_sleep(TEST_AFTER_ERASE_STEP_TIMEOUT);
+	test_assert_erase_failed(
+		BIT(USER_DATA_ERASE_PART_PASSWORDS) | BIT(USER_DATA_ERASE_PART_SECURITY_KEY) |
+		BIT(USER_DATA_ERASE_PART_TOKEN) | BIT(USER_DATA_ERASE_PART_STORAGE) |
+		BIT(USER_DATA_ERASE_PART_LOG_RECORD) | BIT(USER_DATA_ERASE_PART_MARKER));
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_erase_without_the_marker_erases_nothing)
+{
+	test_restart_with_erase();
+
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_FAILED, false);
+
+	test_assert_erase_failed(USER_DATA_ERASE_PARTS_ALL);
+	zassert_equal(application_platform_fault_erase_fake.call_count, 0U);
+	for (size_t index = 0; index < recorded_state_count; index++) {
+		zassert_true(recorded_states[index].user_data_erase_step <=
+				     USER_DATA_ERASE_STEP_BEGIN,
+			     "a service was told to erase");
+	}
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_marker_that_cannot_be_removed_does_not_start_another_erase)
+{
+	test_restart_with_erase();
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_DONE, true);
+	test_publish_nfc_erase(USER_DATA_ERASE_RESULT_DONE);
+	test_publish_secure_element_services_erase(USER_DATA_ERASE_RESULT_DONE);
+	test_publish_storage_erase(USER_DATA_ERASE_RESULT_DONE);
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_END, USER_DATA_ERASE_RESULT_FAILED, true);
+	test_assert_erase_failed(BIT(USER_DATA_ERASE_PART_MARKER));
+
+	/* The crypto service leaves the erase: the marker is not new. */
+	test_publish_erase_marker(true);
+	test_assert_erase_failed(BIT(USER_DATA_ERASE_PART_MARKER));
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_start_up_with_the_marker_completes_the_erase_before_run)
+{
+	const struct application_startup_result startup =
+		test_healthy_startup(POWER_SOURCE_BATTERY);
+
+	test_restart_without_the_marker_check(&startup);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_INIT, APPLICATION_RUN_SUBSTATE_NONE);
+
+	test_publish_erase_marker(true);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
+	for (size_t index = 0; index < recorded_state_count; index++) {
+		zassert_not_equal(recorded_states[index].lifecycle_state,
+				  APPLICATION_LIFECYCLE_STATE_RUN);
+	}
+
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_DONE, true);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_SERVICES);
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_start_up_goes_on_without_the_marker_check_and_erases_when_it_comes)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	test_restart_without_the_marker_check(&startup);
+	test_sleep(TEST_AFTER_SELF_TEST_TIMEOUT);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+
+	test_publish_erase_marker(true);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
+}
+
+/** @verifies REG-08, FW-13 */
+ZTEST(application, test_image_in_test_mode_completes_the_erase_once_confirmed)
+{
+	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+
+	startup.image_confirmed = false;
+	test_restart(&startup);
+	test_publish_settings_state(true, false, true);
+	test_publish_crypto_self_test(true);
+	zassert_equal(application_platform_image_confirm_fake.call_count, 1U);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_USB_POWERED);
+
+	test_publish_erase_marker(true);
+	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_requests_and_gestures_do_not_interrupt_the_erase)
+{
+	test_restart_with_erase();
+	recorded_event_count = 0;
+
+	test_publish_management_request(MANAGEMENT_REQUEST_REBOOT);
+	test_publish_management_request(MANAGEMENT_REQUEST_ENTER_BOOTLOADER);
+	test_publish_gesture(INPUT_SERVICE_GESTURE_EXTRA_LONG_PRESS);
+	test_publish_power_source(POWER_SOURCE_BATTERY);
+	test_publish_deep_sleep_gesture();
+	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
+	zassert_equal(recorded_event_count, 0U, "a gesture had an action");
+
+	test_announce_security_key_request(APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	test_assert_no_pending_confirmation();
+	test_assert_outcome(0, APPLICATION_EVENT_TYPE_CONFIRMATION_CANCELLED,
+			    APPLICATION_CONFIRMATION_REQUESTER_SECURITY_KEY,
+			    APPLICATION_CONFIRMATION_REQUEST_USER_PRESENCE);
+	test_announce_security_key_request(APPLICATION_CONFIRMATION_REQUEST_NONE);
+
+	/* The power source of the end counts. */
+	test_publish_crypto_erase(USER_DATA_ERASE_STEP_BEGIN, USER_DATA_ERASE_RESULT_FAILED, false);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
+}
+
+/** @verifies REG-08 */
+ZTEST(application, test_essential_fault_reported_in_init_or_erase_goes_to_error_at_its_end)
+{
+	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
+	const struct crypto_state_message faulty = {
+		.activity = CRYPTO_ACTIVITY_IDLE,
+		.healthy = false,
+		.erase_marker_checked = true,
+		.erase_step = USER_DATA_ERASE_STEP_BEGIN,
+		.erase_result = USER_DATA_ERASE_RESULT_FAILED,
+	};
+
+	test_restart_without_the_marker_check(&startup);
+	test_publish_crypto_health(false);
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_INIT, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_ok(zbus_chan_pub(&crypto_state_channel, &faulty, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+
+	test_restart_with_erase();
+	zassert_ok(zbus_chan_pub(&crypto_state_channel, &faulty, TEST_PUBLISH_TIMEOUT));
+	test_application_drain();
+	test_assert_state(APPLICATION_LIFECYCLE_STATE_ERROR, APPLICATION_RUN_SUBSTATE_NONE);
+	zassert_equal(test_last_state()->user_data_erase_failed_parts, USER_DATA_ERASE_PARTS_ALL);
 }

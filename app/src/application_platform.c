@@ -260,6 +260,14 @@ void application_platform_fault_parameters_set(uint32_t quarantine_faults,
 	(void)fault_quarantine_faults_set(quarantine_faults);
 	(void)fault_stable_boot_time_set(stable_boot_time_s);
 }
+
+/**
+ * @brief Erase the fault records, as part of the erase of the user data.
+ */
+void application_platform_fault_erase(void)
+{
+	fault_erase();
+}
 #else
 /**
  * @brief Get the quarantined modules.
@@ -320,6 +328,17 @@ void application_platform_fault_parameters_set(uint32_t quarantine_faults,
 {
 	ARG_UNUSED(quarantine_faults);
 	ARG_UNUSED(stable_boot_time_s);
+}
+
+/**
+ * @brief Erase the fault records, as part of the erase of the user data.
+ *
+ * @internal
+ * Without the fault service: no fault records.
+ * @endinternal
+ */
+void application_platform_fault_erase(void)
+{
 }
 #endif
 

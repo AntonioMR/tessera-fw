@@ -105,6 +105,11 @@ void application_platform_fault_parameters_set(uint32_t quarantine_faults,
 					       uint32_t stable_boot_time_s);
 
 /**
+ * @brief Erase the fault records, as part of the erase of the user data.
+ */
+void application_platform_fault_erase(void);
+
+/**
  * @brief Reboot the device.
  *
  * Does not return on a real target.

@@ -71,6 +71,30 @@ config TESSERA_APPLICATION_SELF_TEST_TIMEOUT_MS
 	  the services with a self-test to report its result, in
 	  milliseconds. On timeout the image is not confirmed: the device
 	  reboots and the bootloader reverts it.
+	  With a confirmed image, the application waits up to the same time
+	  until the crypto service has looked for the marker of an erase of
+	  the user data that did not end. On timeout the start-up goes on.
+
+config TESSERA_APPLICATION_ERASE_STEP_TIMEOUT_MS
+	int "Time limit of each step of the erase of the user data"
+	default 20000
+	range 100 60000
+	help
+	  Time the application waits in each step of the erase of the user
+	  data for the services to report their result, in milliseconds. A
+	  service that has not reported by then has failed, and the erase
+	  goes on with the next step. The default leaves room for a secure
+	  element that does not answer: each access then takes one second,
+	  and a step makes several.
+
+config TESSERA_APPLICATION_ERASE_COMPLETED_TIME_MS
+	int "Time between the end of the erase of the user data and the restart"
+	default 2000
+	range 100 10000
+	help
+	  Time the application stays in the Erase state once every part is
+	  erased, in milliseconds, so that the host can read the result
+	  before the device restarts.
 
 config TESSERA_APPLICATION_CONFIRMATION_TIMEOUT_S
 	int "Wait for a user confirmation"

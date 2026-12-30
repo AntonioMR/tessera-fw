@@ -38,6 +38,7 @@ extern "C" {
  * and implements its own reaction to each state and event. In Init, a service with a self-test
  * runs it when the image is in test mode and reports the result in its state: the application
  * confirms the image only if every self-test passes, as with the quiesce of the transient states.
+ * The erase of the user data works the same way, by steps (<tessera/user_data_erase.h>).
  * @{
  */
 
@@ -142,6 +143,11 @@ enum application_confirmation_request {
 	 * confirms.
 	 */
 	APPLICATION_CONFIRMATION_REQUEST_MANAGEMENT_ACCESS,
+	/**
+	 * Erase the user data and go back to the factory state. The application starts the erase
+	 * when the user confirms.
+	 */
+	APPLICATION_CONFIRMATION_REQUEST_USER_DATA_ERASE,
 };
 
 /** Message of application_state_channel. */
@@ -195,6 +201,13 @@ struct application_state_message {
 	 * USER_DATA_ERASE_STEP_NONE outside the Erase state.
 	 */
 	uint8_t user_data_erase_step;
+	/**
+	 * Parts that the erase of the user data could not erase, one bit per
+	 * enum user_data_erase_part: those of the steps that ended while the erase runs, and those
+	 * of the last erase since the start-up afterwards. USER_DATA_ERASE_PARTS_ALL after an erase
+	 * that did not start. 0 without a failure, or without an erase.
+	 */
+	uint8_t user_data_erase_failed_parts;
 };
 
 /** Action of a button gesture, from the gesture map of the application. */
