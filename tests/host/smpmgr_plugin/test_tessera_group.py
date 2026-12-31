@@ -71,6 +71,9 @@ def test_error_codes_match_the_firmware(tessera_group):
     assert [error.value for error in tessera_group.VersionGroupError] == [0]
     assert [error.value for error in tessera_group.ParameterGroupError] == list(range(6))
     assert [status.value for status in tessera_group.AccessWindowStatus] == list(range(7))
+    assert [status.value for status in tessera_group.UserDataEraseStatus] == list(range(7))
+    assert [step.value for step in tessera_group.UserDataEraseStep] == list(range(6))
+    assert len(tessera_group.USER_DATA_ERASE_PARTS) == 8
     assert [error.value for error in tessera_group.SecurityLogGroupError] == list(range(4))
     assert [kind.value for kind in tessera_group.SecurityLogEventType] == list(range(1, 20))
 
@@ -742,6 +745,7 @@ def event_of(tessera_group, kind: int, detail: int = 0, value: int = 0, value2: 
         ((16, 3, 2000, 1), "parameter quiesce_timeout_ms back to its default 2000"),
         ((16, 9, 5, 0), "parameter 9 set to 5"),
         ((19,), "user data erased"),
+        ((19, 0x21), "user data erased, except: vCard, settings storage"),
         ((3, 9, 1), "wrong value 9, 1 retries left"),
         ((40, 1, 2, 3), "event of type 40, detail 1, values 2 and 3"),
     ],
@@ -841,3 +845,94 @@ def test_access_and_log_commands_are_in_the_plugin(tessera_group):
 
     assert access == {"open", "status", "close"}
     assert log == {"read"}
+
+
+def erase_state(tessera_group, request: int, step: int = 0, failed: int = 0):
+    """A state of the erase of the user data as the badge answers it."""
+    body = {"request": request, "step": step, "failed": failed}
+    return tessera_group.UserDataEraseReadResponse.loads(response_bytes(1, 100, 5, body))
+
+
+def follow(tessera_group, states: list):
+    """Follow an erase whose reads give these states: the state returned, and the states left."""
+    left = list(states)
+
+    async def exchange(request):
+        assert isinstance(request, tessera_group.UserDataEraseRead)
+        return left.pop(0)
+
+    return asyncio.run(tessera_group.follow_erase(exchange, interval=0.0)), left
+
+
+@pytest.mark.verifies("REG-08")
+def test_erase_commands_are_commands_4_and_5_of_the_system_group(tessera_group):
+    write = tessera_group.UserDataEraseWrite()
+    read = tessera_group.UserDataEraseRead()
+
+    assert header(write) == (SMP_OPERATION_WRITE, SMP_VERSION_2, 100, 4)
+    assert payload(write) == {}
+    assert header(read) == (SMP_OPERATION_READ, SMP_VERSION_2, 100, 5)
+    assert payload(read) == {}
+
+
+@pytest.mark.verifies("REG-08")
+@pytest.mark.parametrize(
+    ("fields", "text"),
+    [
+        ((0,), "No erase in progress; last request: none"),
+        ((1,), "No erase in progress; last request: pending"),
+        ((2, 3), "Erase in progress, step 3 of 4; last request: confirmed"),
+        ((2, 5), "User data erased, the badge restarts; last request: confirmed"),
+        ((2, 0, 0x01), "Erase incomplete, not erased: vCard; last request: confirmed"),
+        ((2, 0, 0xFF), "Erase not started, nothing erased; last request: confirmed"),
+        ((9,), "No erase in progress; last request: 9"),
+    ],
+)
+def test_state_of_the_erase_is_described(tessera_group, fields, text):
+    assert tessera_group.describe_user_data_erase(erase_state(tessera_group, *fields)) == text
+
+
+@pytest.mark.verifies("REG-08")
+def test_erase_is_followed_to_the_completed_step(tessera_group):
+    states = [(1,), (2,), (2, 1), (2, 2), (2, 3), (2, 4), (2, 5), (0,)]
+
+    last, left = follow(tessera_group, [erase_state(tessera_group, *state) for state in states])
+
+    assert last.step == tessera_group.UserDataEraseStep.COMPLETED
+    assert len(left) == 1, "nothing read after the completed step"
+
+
+@pytest.mark.verifies("REG-08")
+def test_erase_that_leaves_data_ends_with_its_failed_parts(tessera_group):
+    states = [(1,), (2, 2), (2, 3, 0x01), (2, 0, 0x01), (2, 0, 0x01)]
+
+    last, left = follow(tessera_group, [erase_state(tessera_group, *state) for state in states])
+
+    assert (last.step, last.failed) == (0, 0x01)
+    assert left == []
+
+
+def test_failed_parts_of_an_earlier_erase_do_not_end_the_next_one(tessera_group):
+    """The confirmation is read before the first step: the failed parts are still the old ones."""
+    states = [(1, 0, 0x01), (2, 0, 0x01), (2, 1), (2, 5)]
+
+    last, left = follow(tessera_group, [erase_state(tessera_group, *state) for state in states])
+
+    assert (last.step, last.failed) == (5, 0)
+    assert left == []
+
+
+@pytest.mark.parametrize("status", [3, 4, 5, 6])
+def test_erase_that_the_user_does_not_confirm_ends_at_once(tessera_group, status):
+    last, left = follow(
+        tessera_group, [erase_state(tessera_group, 1), erase_state(tessera_group, status)]
+    )
+
+    assert last.request == status
+    assert left == []
+
+
+def test_erase_commands_are_in_the_plugin(tessera_group):
+    names = {command.name for command in tessera_group.erase_app.registered_commands}
+
+    assert names == {"request", "status"}

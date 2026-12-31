@@ -12,7 +12,8 @@ come with an equals sign and before the command:
 Groups and commands of the badge (SMP, the protocol of MCUmgr):
 
 - system, group 100: bootloader (command 0, write), upload window (command 1, read and write),
-  access window (2, read and write), access window close (3, write).
+  access window (2, read and write), access window close (3, write), erase of the user data (4,
+  write), which needs the access window open, and its state (5, read), in every state.
 - vCard, group 101: the vCard of the NFC tag (command 0, read and write).
 - password, group 102: the password slots, never their passwords: slots (command 0, read),
   password (1, write), clear (2, write), clear all (3, write).
@@ -41,6 +42,10 @@ Image uploads use the image group of smpmgr itself, while the upload window is o
 The security event log is read while the access window is open: open it with `tessera access open`
 and a short press on a button of the badge, then run `tessera log read`. The window closes after
 its timeout, when the badge leaves normal operation, or with `tessera access close`.
+
+`tessera erase request` erases every user data of the badge, with the access window open and
+another short press on a button: the vCard, the passwords, the security key, the OpenPGP card, the
+parameters and the security event log. The badge then restarts in its factory default state.
 """
 
 from __future__ import annotations
@@ -72,6 +77,8 @@ BOOTLOADER_COMMAND = 0
 UPLOAD_WINDOW_COMMAND = 1
 ACCESS_WINDOW_COMMAND = 2
 ACCESS_WINDOW_CLOSE_COMMAND = 3
+USER_DATA_ERASE_COMMAND = 4
+USER_DATA_ERASE_STATE_COMMAND = 5
 VCARD_COMMAND = 0
 PASSWORD_SLOTS_COMMAND = 0
 PASSWORD_COMMAND = 1
@@ -131,6 +138,29 @@ timeout of the badge."""
 ACCESS_WINDOW_WAIT = 40.0
 """Longest wait for the user to answer an access window request, in seconds: above the 30 s
 confirmation timeout of the badge."""
+USER_DATA_ERASE_CONFIRMATION_WAIT = 40.0
+"""Longest wait for the user to answer an erase request, in seconds: above the 30 s confirmation
+timeout of the badge."""
+USER_DATA_ERASE_WAIT = 100.0
+"""Longest wait for the end of a confirmed erase, in seconds: above the four steps of the badge,
+of 20 s at most."""
+USER_DATA_ERASE_POLL_INTERVAL = 0.5
+"""Time between two reads of the state of the erase, in seconds: below the 2 s that the badge
+stays in the completed step before it restarts."""
+USER_DATA_ERASE_PARTS = (
+    "vCard",
+    "passwords",
+    "security key",
+    "OpenPGP card",
+    "public keys and certificates",
+    "settings storage",
+    "record in the security log",
+    "marker of the erase",
+)
+"""Parts of an erase by the bit of their failure (enum user_data_erase_part of
+include/tessera/user_data_erase.h)."""
+USER_DATA_ERASE_PARTS_ALL = 0xFF
+"""Failed parts of an erase that did not start: nothing was erased."""
 SECURITY_LOG_PAGES_MAX = 64
 """Most pages that a read asks for: the log keeps 64 events, at least one per page."""
 # Values of the details and values of the events (include/tessera/security_log.h).
@@ -224,6 +254,43 @@ class AccessWindowStatus(IntEnum):
     BUSY = 6
     """Not started: a request of another function, made at the same time, was already waiting
     for the user. Try again later."""
+
+
+@unique
+class UserDataEraseStatus(IntEnum):
+    """Status of the last request to erase the user data."""
+
+    NONE = 0
+    """No request since the start-up of the badge."""
+    PENDING = 1
+    """The request waits for the user."""
+    CONFIRMED = 2
+    """The user confirmed it: the erase starts."""
+    REJECTED = 3
+    """The user rejected it."""
+    TIMED_OUT = 4
+    """The user did not answer in time."""
+    CANCELLED = 5
+    """Cancelled: the badge left normal operation or changed power source, or the host
+    unconfigured the USB device."""
+    BUSY = 6
+    """Not started: a request of another function, made at the same time, was already waiting
+    for the user. Try again later."""
+
+
+@unique
+class UserDataEraseStep(IntEnum):
+    """Step of an erase of the user data (enum user_data_erase_step of
+    include/tessera/user_data_erase.h)."""
+
+    NONE = 0
+    """No erase in progress."""
+    BEGIN = 1
+    SERVICES = 2
+    STORAGE = 3
+    END = 4
+    COMPLETED = 5
+    """Every part is erased: the badge restarts shortly."""
 
 
 @unique
@@ -1064,6 +1131,41 @@ class AccessWindowCloseWriteResponse(smpmessage.WriteResponse):
     _COMMAND_ID = ACCESS_WINDOW_CLOSE_COMMAND
 
 
+class UserDataEraseWriteRequest(smpmessage.WriteRequest):
+    """Ask the user to confirm the erase of the user data on a button."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = USER_DATA_ERASE_COMMAND
+
+
+class UserDataEraseWriteResponse(smpmessage.WriteResponse):
+    """The request waits for the user: the response does not wait."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = USER_DATA_ERASE_COMMAND
+
+
+class UserDataEraseReadRequest(smpmessage.ReadRequest):
+    """Read the state of the erase of the user data."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = USER_DATA_ERASE_STATE_COMMAND
+
+
+class UserDataEraseReadResponse(smpmessage.ReadResponse):
+    """The status of the last request, the step of the erase and the parts that failed."""
+
+    _GROUP_ID = SYSTEM_GROUP
+    _COMMAND_ID = USER_DATA_ERASE_STATE_COMMAND
+
+    request: int
+    """Status of the last request, a value of UserDataEraseStatus."""
+    step: int
+    """Step in progress, a value of UserDataEraseStep."""
+    failed: int
+    """Failed parts, one bit per entry of USER_DATA_ERASE_PARTS."""
+
+
 class SecurityLogEventsReadRequest(smpmessage.ReadRequest):
     """Read a page of events of the security log."""
 
@@ -1297,6 +1399,22 @@ class AccessWindowClose(AccessWindowCloseWriteRequest):
     _ErrorV2 = SystemErrorV2
 
 
+class UserDataEraseWrite(UserDataEraseWriteRequest):
+    """Request to erase the user data, with its responses for smpclient."""
+
+    _Response = UserDataEraseWriteResponse
+    _ErrorV1 = SystemErrorV1
+    _ErrorV2 = SystemErrorV2
+
+
+class UserDataEraseRead(UserDataEraseReadRequest):
+    """Read of the state of the erase, with its responses for smpclient."""
+
+    _Response = UserDataEraseReadResponse
+    _ErrorV1 = SystemErrorV1
+    _ErrorV2 = SystemErrorV2
+
+
 class SecurityLogEventsRead(SecurityLogEventsReadRequest):
     """Read of a page of events, with its responses for smpclient."""
 
@@ -1338,9 +1456,15 @@ parameter_app = typer.Typer(
 app.add_typer(parameter_app)
 access_app = typer.Typer(
     name="access",
-    help="The access window (group 100): the security log is read only while the user opened it.",
+    help="The access window (group 100): the security log is read, and the user data erased, only "
+    "while the user opened it.",
 )
 app.add_typer(access_app)
+erase_app = typer.Typer(
+    name="erase",
+    help="The erase of every user data (group 100), requested while the access window is open.",
+)
+app.add_typer(erase_app)
 log_app = typer.Typer(
     name="log",
     help="The security event log (group 107), read while the access window is open.",
@@ -1924,6 +2048,109 @@ def access_close(context: typer.Context) -> None:
     typer.echo("Access window closed")
 
 
+def describe_erase_parts(parts: int) -> str:
+    """Names of the parts of a mask of failed parts."""
+    return ", ".join(name for bit, name in enumerate(USER_DATA_ERASE_PARTS) if parts & (1 << bit))
+
+
+def describe_user_data_erase(response: UserDataEraseReadResponse) -> str:
+    """Text of the state of the erase of the user data."""
+    try:
+        status = UserDataEraseStatus(response.request).name.lower().replace("_", " ")
+    except ValueError:
+        status = str(response.request)
+    text = f"last request: {status}"
+    if response.step == UserDataEraseStep.COMPLETED:
+        return f"User data erased, the badge restarts; {text}"
+    if response.step != UserDataEraseStep.NONE:
+        return f"Erase in progress, step {response.step} of {len(UserDataEraseStep) - 2}; {text}"
+    if response.failed == USER_DATA_ERASE_PARTS_ALL:
+        return f"Erase not started, nothing erased; {text}"
+    if response.failed != 0:
+        return f"Erase incomplete, not erased: {describe_erase_parts(response.failed)}; {text}"
+    return f"No erase in progress; {text}"
+
+
+async def follow_erase(
+    exchange: Callable[[UserDataEraseRead], Awaitable[smpmessage.Response]],
+    interval: float = USER_DATA_ERASE_POLL_INTERVAL,
+) -> UserDataEraseReadResponse:
+    """Read the state of a requested erase until it ends, and return the last state: the request
+    not confirmed, the completed step, or the failed parts of an erase that left data.
+
+    The badge announces the confirmation just before the first step: until then, the failed parts
+    are those of an earlier erase. They count once two reads in a row give them.
+    """
+    deadline = time.monotonic() + USER_DATA_ERASE_CONFIRMATION_WAIT
+    previous: UserDataEraseReadResponse | None = None
+    while True:
+        response = await exchange(UserDataEraseRead())
+        refuse_on_error(response)
+        state = cast(UserDataEraseReadResponse, response)
+        confirmed = state.request == UserDataEraseStatus.CONFIRMED
+        if not confirmed and state.request != UserDataEraseStatus.PENDING:
+            return state
+        if confirmed:
+            if previous is None or previous.request != UserDataEraseStatus.CONFIRMED:
+                deadline = time.monotonic() + USER_DATA_ERASE_WAIT
+            elif (
+                state.step == UserDataEraseStep.NONE
+                and previous.step == UserDataEraseStep.NONE
+                and state.failed != 0
+            ):
+                return state
+            if state.step == UserDataEraseStep.COMPLETED:
+                return state
+        if time.monotonic() > deadline:
+            return state
+        previous = state
+        await asyncio.sleep(interval)
+
+
+@erase_app.command("request")
+def erase_request(
+    context: typer.Context,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for a confirmation.")] = False,
+    wait: Annotated[
+        bool,
+        typer.Option(help="Wait for the end, and exit with 1 unless every part is erased."),
+    ] = True,
+) -> None:
+    """Erase every user data of the badge, which then restarts in its factory default state. Needs
+    the access window open. A short press on a button of the badge confirms, a multiple press
+    rejects."""
+    if not yes:
+        typer.confirm("Erase every user data of the badge? There is no way back", abort=True)
+    client = badge_client(context)
+
+    async def exchange(request: smpmessage.Request) -> smpmessage.Response:
+        return await smp_request(client, request)  # type: ignore[arg-type]
+
+    async def request_erase() -> UserDataEraseReadResponse | None:
+        await connect_with_spinner(client)
+        refuse_on_error(await exchange(UserDataEraseWrite()))
+        if not wait:
+            return None
+        typer.echo("Confirm on the badge: a short press on a button (a multiple press rejects)")
+        return await follow_erase(exchange)
+
+    state = asyncio.run(request_erase())
+    if state is None:
+        typer.echo("Erase of the user data requested")
+        return
+    typer.echo(describe_user_data_erase(state))
+    if state.step != UserDataEraseStep.COMPLETED:
+        raise typer.Exit(code=1)
+
+
+@erase_app.command("status")
+def erase_status(context: typer.Context) -> None:
+    """Show the step of the erase of the user data, the parts that it could not erase, and the
+    status of its last request."""
+    response = cast(UserDataEraseReadResponse, send(context, UserDataEraseRead()))
+    typer.echo(describe_user_data_erase(response))
+
+
 def describe_version_number(version: int) -> str:
     """Text of a version of an event: major.minor.revision in 8, 8 and 16 bits."""
     return f"{version >> 24}.{(version >> 16) & 0xFF}.{version & 0xFFFF}"
@@ -2007,6 +2234,8 @@ def describe_event(event: SecurityLogEvent) -> str:
         case kind.BOND_REMOVED:
             return "BLE bond removed"
         case kind.USER_DATA_ERASED:
+            if detail != 0:
+                return f"user data erased, except: {describe_erase_parts(detail)}"
             return "user data erased"
         case _:
             return f"event of type {event.type}, detail {detail}, values {value} and {value2}"

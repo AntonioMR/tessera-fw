@@ -133,6 +133,10 @@ badge plugged into a USB port.
   changed during the session found in it, the window rejected by a multiple press. The tests count
   the events of a type and a detail, merged repetitions included: the log of the session already
   holds those of the earlier tests.
+- `test_user_data_erase.py`: the erase of the user data (`tessera erase request`): refused while the
+  access window is closed, rejected with a multiple press, which erases nothing, and confirmed with
+  its own press of BOOT, followed by smpmgr to its end. The badge then restarts, which ends the
+  firmware process: this test runs last. `tests/integration/user_data_erase/` checks what is left.
 - `test_gesture_map.py`: the USB column of the gesture map for BOOT and USER, the gestures that
   act on nothing or are refused, each checked by the outcome that the application logs.
 - `test_password_keyboard.py`: the passwords that the gestures of BOOT and USER type, slots 0 to 3,
