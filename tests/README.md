@@ -615,6 +615,15 @@ lines on the GPIO emulator of `native_sim` (`gpio_emul_input_set_dt()`). This is
 BQ25170 charger (`tests/drivers/charger/bq25170/integration/`), whose status outputs are read
 through the charger API of Zephyr.
 
+The emulators keep their content in RAM, which a restart of `native_sim` loses. A power-loss test
+that restarts the process (`CONFIG_NATIVE_SIM_REBOOT`) keeps it with
+`tests/common/emulator_storage/`: include `emulator_storage.dtsi` in the overlay and
+`emulator_storage.cmake` in the CMakeLists.txt, call `emulator_storage_save()` right before
+`sys_reboot()`, and `emulator_storage_restore()` before the modules start again. The content goes to
+a partition of the simulated flash, in the same file as the settings partition, private keys
+included: test keys only. `tests/common/emulator_storage/reboot/`
+(`tessera.common.emulator_storage.reboot`) checks it with a real restart.
+
 An emulator that answers commands also has self-tests that send command frames on the bus
 directly, without the driver: see
 `tests/drivers/crypto/stsafe_a120/integration/src/test_emulator_commands.c`.

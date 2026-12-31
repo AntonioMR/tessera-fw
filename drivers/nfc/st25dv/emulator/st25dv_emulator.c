@@ -68,6 +68,9 @@ static const uint8_t st25dv_emulator_serial_number[] = {0x10, 0x32, 0x54, 0x76, 
 /** Largest RF write: Write Multiple Blocks of four blocks. */
 #define ST25DV_EMULATOR_RF_WRITE_MAX  16U
 
+BUILD_ASSERT(ST25DV_EMULATOR_STATIC_REGISTER_COUNT == ST25DV_STATIC_REGISTER_COUNT,
+	     "the content of the emulator holds every static register");
+
 /** Constant configuration of one emulator, from the devicetree. */
 struct st25dv_emulator_configuration {
 	/** Low-power-down line. No port if the devicetree has no lpd-gpios. */
@@ -1004,6 +1007,66 @@ void st25dv_emulator_reset(const struct emul *target, enum st25dv_emulator_varia
 	memset(&data->statistics, 0, sizeof(data->statistics));
 
 	st25dv_emulator_update_power(data);
+}
+
+/**
+ * @brief Get the non-volatile content of the device.
+ *
+ * @param target ST25DV emulator.
+ * @param[out] content Content.
+ */
+void st25dv_emulator_get_content(const struct emul *target, struct st25dv_emulator_content *content)
+{
+	const struct st25dv_emulator_data *data = target->data;
+
+	memset(content, 0, sizeof(*content));
+	content->memory_size = data->memory_size;
+	memcpy(content->user_memory, data->user_memory, sizeof(content->user_memory));
+	memcpy(content->static_registers, data->static_registers,
+	       sizeof(content->static_registers));
+	memcpy(content->password, data->password, sizeof(content->password));
+}
+
+/**
+ * @brief Start the emulator again with the content of another run, as after a power loss.
+ *
+ * The rest of the state is the one of st25dv_emulator_reset(): security session closed, no RF
+ * field, no write cycle, no injected condition. The dynamic registers are loaded from the static
+ * registers of the content.
+ *
+ * @param target ST25DV emulator.
+ * @param content Content, from st25dv_emulator_get_content().
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL The memory size is not the one of a variant. The device is unchanged.
+ */
+int st25dv_emulator_set_content(const struct emul *target,
+				const struct st25dv_emulator_content *content)
+{
+	struct st25dv_emulator_data *data = target->data;
+	enum st25dv_emulator_variant variant;
+
+	switch (content->memory_size) {
+	case ST25DV_MEMORY_SIZE_04KC:
+		variant = ST25DV_EMULATOR_VARIANT_04KC;
+		break;
+	case ST25DV_MEMORY_SIZE_16KC:
+		variant = ST25DV_EMULATOR_VARIANT_16KC;
+		break;
+	case ST25DV_MEMORY_SIZE_64KC:
+		variant = ST25DV_EMULATOR_VARIANT_64KC;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	st25dv_emulator_reset(target, variant);
+	memcpy(data->user_memory, content->user_memory, sizeof(data->user_memory));
+	memcpy(data->static_registers, content->static_registers, sizeof(data->static_registers));
+	memcpy(data->password, content->password, sizeof(data->password));
+	st25dv_emulator_load_dynamic_registers(data);
+
+	return 0;
 }
 
 /**

@@ -153,19 +153,6 @@
 /** Update command data before the bytes to write: option, zone and offset. */
 #define STSAFE_A120_EMULATOR_UPDATE_HEADER_LENGTH 4U
 
-/** Size of zone 9 of the SPL05 partition (AN6053 table 4). */
-#define STSAFE_A120_EMULATOR_ZONE_9_SIZE  5120U
-/** Size of zone 10 of the SPL05 partition (AN6053 table 4). */
-#define STSAFE_A120_EMULATOR_ZONE_10_SIZE 3072U
-/** Size of zone 11 of the SPL05 partition (AN6053 table 4). */
-#define STSAFE_A120_EMULATOR_ZONE_11_SIZE 2944U
-
-/** Total size of the data zones. */
-#define STSAFE_A120_EMULATOR_ZONES_SIZE                                                            \
-	(STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE + (4U * STSAFE_A120_EMULATOR_DATA_ZONE_SIZE) + \
-	 (4U * STSAFE_A120_EMULATOR_COUNTER_ZONE_SIZE) + STSAFE_A120_EMULATOR_ZONE_9_SIZE +        \
-	 STSAFE_A120_EMULATOR_ZONE_10_SIZE + STSAFE_A120_EMULATOR_ZONE_11_SIZE)
-
 /** Value of the one-way counter of a counter zone of a new device: 2^32 - 1 (AN6053 table 4). */
 #define STSAFE_A120_EMULATOR_COUNTER_INITIAL_VALUE UINT32_MAX
 
@@ -1295,20 +1282,25 @@ stsafe_a120_emulator_find_key_pair(struct stsafe_a120_emulator_data *data, uint8
 }
 
 /**
- * @brief Generate a key pair in a private key slot, in place of its previous key pair.
+ * @brief Put a key pair in a private key slot, in place of its previous key pair.
  *
- * PSA is initialised first: the tests may send frames before the driver initialises it.
+ * PSA is initialised first: the tests may send frames before the driver initialises it. The key
+ * may be exported, for stsafe_a120_emulator_get_content().
  *
  * @param pair Private key slot.
- * @param curve Curve of the key pair.
- * @param usage_limit Usage limit given by the command.
+ * @param content Content of the slot: curve and usage limit of the key pair.
+ * @param private_key Private key to import, or NULL to generate a key pair.
  *
- * @return Status of psa_crypto_init() or of psa_generate_key(). On failure the slot is empty.
+ * @return Status of psa_crypto_init(), psa_generate_key() or psa_import_key(). On failure the
+ *         slot is empty.
  */
 static psa_status_t
-stsafe_a120_emulator_generate_key_pair(struct stsafe_a120_emulator_key_pair *pair,
-				       enum stsafe_a120_emulator_curve curve, uint16_t usage_limit)
+stsafe_a120_emulator_put_key_pair(struct stsafe_a120_emulator_key_pair *pair,
+				  const struct stsafe_a120_emulator_private_key_slot *content,
+				  const uint8_t *private_key)
 {
+	const struct stsafe_a120_emulator_curve_description *curve =
+		&stsafe_a120_emulator_curves[content->curve];
 	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
 	psa_status_t status;
 
@@ -1323,21 +1315,46 @@ stsafe_a120_emulator_generate_key_pair(struct stsafe_a120_emulator_key_pair *pai
 	memset(pair, 0, sizeof(*pair));
 
 	psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
-	psa_set_key_bits(&attributes, stsafe_a120_emulator_curves[curve].bits);
-	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH);
+	psa_set_key_bits(&attributes, curve->bits);
+	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_EXPORT);
 	psa_set_key_algorithm(&attributes, PSA_ALG_DETERMINISTIC_ECDSA(PSA_ALG_ANY_HASH));
-	status = psa_generate_key(&attributes, &pair->key);
+	if (private_key == NULL) {
+		status = psa_generate_key(&attributes, &pair->key);
+	} else {
+		status = psa_import_key(&attributes, private_key, curve->coordinate_size,
+					&pair->key);
+	}
 	psa_reset_key_attributes(&attributes);
 	if (status != PSA_SUCCESS) {
 		pair->key = PSA_KEY_ID_NULL;
 		return status;
 	}
 
-	pair->content.present = true;
-	pair->content.curve = curve;
-	pair->content.usage_limit = usage_limit;
+	pair->content = *content;
 
 	return PSA_SUCCESS;
+}
+
+/**
+ * @brief Generate a key pair in a private key slot, in place of its previous key pair.
+ *
+ * @param pair Private key slot.
+ * @param curve Curve of the key pair.
+ * @param usage_limit Usage limit given by the command.
+ *
+ * @return Status of stsafe_a120_emulator_put_key_pair(). On failure the slot is empty.
+ */
+static psa_status_t
+stsafe_a120_emulator_generate_key_pair(struct stsafe_a120_emulator_key_pair *pair,
+				       enum stsafe_a120_emulator_curve curve, uint16_t usage_limit)
+{
+	const struct stsafe_a120_emulator_private_key_slot content = {
+		.present = true,
+		.curve = curve,
+		.usage_limit = usage_limit,
+	};
+
+	return stsafe_a120_emulator_put_key_pair(pair, &content, NULL);
 }
 
 /**
@@ -2866,6 +2883,116 @@ void stsafe_a120_emulator_set_host_key_provisioning(const struct emul *target,
 
 	data->plaintext_provisioning_allowed = plaintext_allowed;
 	data->reprovisioning_allowed = reprovision_allowed;
+}
+
+/**
+ * @brief Get the non-volatile content of the device.
+ *
+ * Generates the device key of slot 0 first if nothing needed it yet: it never changes.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param[out] content Content, private keys included.
+ *
+ * @retval 0    Success.
+ * @retval -EIO The device key could not be generated, or PSA did not export a private key.
+ */
+int stsafe_a120_emulator_get_content(const struct emul *target,
+				     struct stsafe_a120_emulator_content *content)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+	size_t length;
+
+	if (!stsafe_a120_emulator_prepare_device_key(data)) {
+		return -EIO;
+	}
+
+	memset(content, 0, sizeof(*content));
+	memcpy(content->zones, data->zones, sizeof(content->zones));
+	for (uint8_t zone = 0; zone < STSAFE_A120_EMULATOR_ZONE_COUNT; zone++) {
+		(void)stsafe_a120_emulator_get_zone_access(target, zone,
+							   &content->zone_access[zone]);
+	}
+	content->host_key_slot = data->host_key_slot;
+	content->plaintext_provisioning_allowed = data->plaintext_provisioning_allowed;
+	content->reprovisioning_allowed = data->reprovisioning_allowed;
+	memcpy(content->symmetric_keys, data->symmetric_keys.slots,
+	       sizeof(content->symmetric_keys));
+	memcpy(content->symmetric_provisioning, data->symmetric_keys.provisioning,
+	       sizeof(content->symmetric_provisioning));
+	for (size_t index = 0; index < STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT; index++) {
+		const struct stsafe_a120_emulator_key_pair *pair = &data->key_pairs[index];
+		struct stsafe_a120_emulator_private_key_content *key =
+			&content->private_keys[index];
+
+		key->slot = pair->content;
+		if (pair->content.present &&
+		    (psa_export_key(pair->key, key->private_key, sizeof(key->private_key),
+				    &length) != PSA_SUCCESS)) {
+			return -EIO;
+		}
+	}
+	content->random_state = data->random_state;
+
+	return 0;
+}
+
+/**
+ * @brief Start the emulator again with the content of another run, as after a power loss.
+ *
+ * The rest of the state is the one of stsafe_a120_emulator_reset(). The command authorization
+ * records, the mask number and the standby mode, which are not in the content, are then those of
+ * a new device.
+ *
+ * @param target STSAFE-A120 emulator.
+ * @param content Content, from stsafe_a120_emulator_get_content().
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL Unknown curve in a private key slot. The device is unchanged.
+ * @retval -EIO    PSA did not import a private key. The content of the device is incomplete.
+ */
+int stsafe_a120_emulator_set_content(const struct emul *target,
+				     const struct stsafe_a120_emulator_content *content)
+{
+	struct stsafe_a120_emulator_data *data = target->data;
+
+	for (size_t index = 0; index < STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT; index++) {
+		if ((size_t)content->private_keys[index].slot.curve >=
+		    ARRAY_SIZE(stsafe_a120_emulator_curves)) {
+			return -EINVAL;
+		}
+	}
+
+	stsafe_a120_emulator_reset(target);
+	memcpy(data->zones, content->zones, sizeof(data->zones));
+	for (uint8_t zone = 0; zone < STSAFE_A120_EMULATOR_ZONE_COUNT; zone++) {
+		const struct stsafe_a120_emulator_zone_access_rights *rights =
+			&content->zone_access[zone];
+
+		data->zone_read_access[zone] = (uint8_t)rights->read;
+		data->zone_read_change_right[zone] = rights->read_change_right;
+		data->zone_update_access[zone] = (uint8_t)rights->update;
+		data->zone_update_change_right[zone] = rights->update_change_right;
+	}
+	data->host_key_slot = content->host_key_slot;
+	data->plaintext_provisioning_allowed = content->plaintext_provisioning_allowed;
+	data->reprovisioning_allowed = content->reprovisioning_allowed;
+	memcpy(data->symmetric_keys.slots, content->symmetric_keys,
+	       sizeof(data->symmetric_keys.slots));
+	memcpy(data->symmetric_keys.provisioning, content->symmetric_provisioning,
+	       sizeof(data->symmetric_keys.provisioning));
+	data->random_state = content->random_state;
+	for (size_t index = 0; index < STSAFE_A120_EMULATOR_PRIVATE_KEY_SLOT_COUNT; index++) {
+		const struct stsafe_a120_emulator_private_key_content *key =
+			&content->private_keys[index];
+
+		if (key->slot.present &&
+		    (stsafe_a120_emulator_put_key_pair(&data->key_pairs[index], &key->slot,
+						       key->private_key) != PSA_SUCCESS)) {
+			return -EIO;
+		}
+	}
+
+	return 0;
 }
 
 /**

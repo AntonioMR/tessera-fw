@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) 2026 Antonio Morales
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Partition that keeps the content of the device emulators, after the partitions of native_sim
+ * on its simulated flash (emulator_storage.h).
+ */
+
+&flash0 {
+	partitions {
+		emulator_partition: partition@100000 {
+			label = "emulators";
+			reg = <0x00100000 0x00008000>;
+		};
+	};
+};

@@ -62,6 +62,14 @@ Delays use the kernel clock (`k_uptime_ticks()`), so they advance with the simul
 | `st25dv_emulator_set_rf_field()` | RF field appears or disappears |
 | `st25dv_emulator_rf_write()` | RF reader writes blocks of the user memory |
 
+## Content across restarts
+
+`st25dv_emulator_get_content()` gives everything that a power loss keeps: the variant, the user
+memory, the static registers and the I2C password. `st25dv_emulator_set_content()` starts the
+emulator again with it, for example in a new `native_sim` process
+(`tests/common/emulator_storage/`): the security session is closed and the dynamic registers are
+loaded from the static ones.
+
 ## Deviations from the real device
 
 - **Unsupported transfers are refused.** A write with an incomplete address, or a transfer of more

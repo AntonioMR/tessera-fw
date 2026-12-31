@@ -19,6 +19,8 @@
 
 #include <zephyr/drivers/emul.h>
 
+#include <tessera/drivers/st25dv.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -42,6 +44,21 @@ enum st25dv_emulator_variant {
 	ST25DV_EMULATOR_VARIANT_16KC,
 	/** ST25DV64KC: 8192 bytes of user memory, the part of the bill of materials. */
 	ST25DV_EMULATOR_VARIANT_64KC,
+};
+
+/** Number of static registers of the system configuration area. */
+#define ST25DV_EMULATOR_STATIC_REGISTER_COUNT 0x24U
+
+/** Non-volatile content of the device: what a power loss keeps. */
+struct st25dv_emulator_content {
+	/** User memory size of the variant, in bytes. */
+	uint16_t memory_size;
+	/** User memory, sized for the largest variant. */
+	uint8_t user_memory[ST25DV_MEMORY_SIZE_64KC];
+	/** Static registers of the system configuration area. */
+	uint8_t static_registers[ST25DV_EMULATOR_STATIC_REGISTER_COUNT];
+	/** I2C password, most significant byte first. */
+	uint8_t password[ST25DV_PASSWORD_SIZE];
 };
 
 /** Counters of the I2C traffic since the last reset. */
@@ -76,6 +93,31 @@ struct st25dv_emulator_statistics {
  * @param variant Variant to emulate.
  */
 void st25dv_emulator_reset(const struct emul *target, enum st25dv_emulator_variant variant);
+
+/**
+ * @brief Get the non-volatile content of the device.
+ *
+ * @param target ST25DV emulator.
+ * @param[out] content Content.
+ */
+void st25dv_emulator_get_content(const struct emul *target,
+				 struct st25dv_emulator_content *content);
+
+/**
+ * @brief Start the emulator again with the content of another run, as after a power loss.
+ *
+ * The rest of the state is the one of st25dv_emulator_reset(): security session closed, no RF
+ * field, no write cycle, no injected condition. The dynamic registers are loaded from the static
+ * registers of the content.
+ *
+ * @param target ST25DV emulator.
+ * @param content Content, from st25dv_emulator_get_content().
+ *
+ * @retval 0       Success.
+ * @retval -EINVAL The memory size is not the one of a variant. The device is unchanged.
+ */
+int st25dv_emulator_set_content(const struct emul *target,
+				const struct st25dv_emulator_content *content);
 
 /**
  * @brief Read the user memory directly, as the RF side would see it without protection.

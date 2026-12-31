@@ -28,9 +28,6 @@
 extern "C" {
 #endif
 
-/** Size of the provisioning control fields of a symmetric key slot: flags and two key bytes. */
-#define STSAFE_A120_EMULATOR_SYMMETRIC_PROVISIONING_SIZE 3U
-
 /** Symmetric key slots of the emulator. */
 struct stsafe_a120_emulator_symmetric_key_table {
 	/** Slots, in slot order. */
