@@ -56,7 +56,7 @@ GESTURE_RECOGNISED = r"input_service: Gesture: {gesture} on {button}"
 # Lines of the application that an ignored gesture must not give: an outcome or a typing.
 GESTURE_EFFECTS = ("application: Gesture", "application: Confirmation", "Password of slot")
 # Logged by the USB transport.
-UPLOAD_REFUSED = r"usb_transport: Management command 1/1 refused: upload window closed"
+UPLOAD_REFUSED = r"usb_transport: Management command 1/1 refused: its window is closed"
 UPLOAD_COMPLETE = r"usb_transport: Image upload complete"
 LOG_TIMEOUT = 10.0  # seconds
 # Time after a gesture for its outcome to appear in the log, if it has one.
