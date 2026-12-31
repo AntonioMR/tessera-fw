@@ -35,8 +35,6 @@ ${NFC_SERVICE_STARTED}      tag not configured
 # The same line, with the uptime of the log: hours, minutes, seconds, milliseconds
 ${NFC_SERVICE_STARTED_AT}
 ...                         \\[(\\d+):(\\d+):(\\d+)\\.(\\d+),\\d+\\] <wrn> nfc: .*tag not configured
-# The entry into Run, after the start of the NFC content service
-${RUN_ENTERED}              State: Init -> Run.Battery
 # Logged for each published RF field event
 ${RF_FIELD_DETECTED}        RF field detected
 # Logged when the start-up check of the tag ends on a busy RF interface
@@ -61,10 +59,12 @@ ${SEPARATE_PASSES}          3
 ${SEPARATE_INTERVAL}        1.5
 # Badge time run after the passes: the last one-shot and the quiet time of the service
 ${AFTER_PASSES_TIME}        1.5
-# The reader keeps the tag busy from power-up until this long after the entry into Run, in
-# seconds of badge time: the start-up check of the tag, queued in Init, is retrying by then, and
-# its retry time (1 s) is not over
-${HOLD_AFTER_RUN}           0.1
+# The reader keeps the tag busy from power-up for this long, in seconds of badge time: the start-up
+# check of the tag, queued in Init a few milliseconds after power-up, is retrying by then, and its
+# retry time (1 s) is not over. Not counted from a log line: the log is printed up to 1 s late
+${HOLD_FROM_POWER_UP}       0.5
+# The uptime of the log starts after the power-up, by less than this, in milliseconds
+${UPTIME_OFFSET_MS}         50
 
 
 *** Test Cases ***
@@ -106,11 +106,10 @@ Start-Up Check Waits For A Reader That Holds The Tag
     [Tags]    verifies:SW-08
     Make The NFC Reader Hold The Tag
     Power Up The Badge
-    Pause The Badge At The Log Line    ${RUN_ENTERED}
-    Let The Badge Run    ${HOLD_AFTER_RUN}
+    Let The Badge Run    ${HOLD_FROM_POWER_UP}
     Make The NFC Reader Release The Tag
     ${checked_ms}=    Log Time Of The Line    ${NFC_SERVICE_STARTED_AT}
-    ${hold_ms}=    Evaluate    float($HOLD_AFTER_RUN) * 1000
+    ${hold_ms}=    Evaluate    float($HOLD_FROM_POWER_UP) * 1000 - int($UPTIME_OFFSET_MS)
     Should Be True    ${checked_ms} >= ${hold_ms}
     ...    The start-up check ended at ${checked_ms} ms, while the reader held the tag
     Log Should Not Show    ${CHECK_REFUSED}    ${START_TIME}

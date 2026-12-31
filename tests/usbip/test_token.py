@@ -88,6 +88,9 @@ APPLICATION_RELATED_DATA_HEADER = "6e81fc"
 APPLICATION_RELATED_DATA_SIZE = 255
 # Above the 3.8 s after which the CCID driver of pcscd gives up a read without a time extension.
 LONG_LATENCY_MS = 5000
+# The firmware times the delay with its simulated clock, which can run a little faster than the
+# clock of pcsc_client.py while it catches up with the host.
+LONG_LATENCY_MEASURED = 0.95 * LONG_LATENCY_MS / 1000  # seconds
 # Logged by the shell command of the token when it sets a latency.
 LATENCY_SET = "Token latency {} ms"
 # Logged by the LED service when LED-3 turns on and off: not for the pulses of the commands.
@@ -335,7 +338,7 @@ def test_long_operation_keeps_pcscd_waiting(pcscd, dut):
 
     response = output["responses"][0]
     assert response["status"] == SUCCESS
-    assert response["seconds"] >= LONG_LATENCY_MS / 1000
+    assert response["seconds"] >= LONG_LATENCY_MEASURED
 
 
 @pytest.mark.usb_powered
