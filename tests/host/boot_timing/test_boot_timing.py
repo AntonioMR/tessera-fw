@@ -167,7 +167,7 @@ def test_estimate_adds_the_lfxo_start_up_once(boot_timing, tmp_path):
 
 @pytest.mark.parametrize(
     ("estimate", "figure"),
-    [(781.0, 1000), (760.0, 950), (800.0, 1000), (0.1, 50)],
+    [(863.8, 1000), (870.0, 1050), (760.0, 900), (0.1, 50)],
 )
 def test_figure_is_the_estimate_with_the_reserve_rounded_up_to_50_ms(boot_timing, estimate, figure):
     assert boot_timing.proposed_figure_ms(estimate) == figure

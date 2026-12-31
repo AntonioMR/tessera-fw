@@ -50,7 +50,8 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
   secure channel) or in the nRF52840.
 - **Secure boot:** b0 (NSIB) → MCUboot → application, ECDSA P-256 signatures, MCUboot hardened
   against fault injection. A cold boot of the largest application, verifications included, takes
-  an estimated 763 ms, within 1000 ms ([docs/boot_latency.md](docs/boot_latency.md)).
+  an estimated 864 ms, about 917 ms once the badge is paired with its secure element, within
+  1000 ms ([docs/boot_latency.md](docs/boot_latency.md)).
 - **Tests:** unit and integration suites on `native_sim`, the complete image on Renode, and the
   USB functions end to end through USB/IP with the host stacks
   ([tests/README.md](tests/README.md)).

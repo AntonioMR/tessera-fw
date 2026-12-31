@@ -26,8 +26,10 @@ included:
   application runs its self-tests before it confirms it), the entry into recovery mode, and a boot
   with BOOT held, which adds the 30 ms debounce of MCUboot (reported in §4).
 
-The figure is the estimate of §3 for that case, 763 ms, with a reserve of 25 % for what the
-application does not do yet (the start of BLE), rounded up to a multiple of 50 ms. It holds until
+The figure is the estimate of §3 for that case, 864 ms, with a reserve of 15 % for what the
+estimate leaves out, rounded up to a multiple of 50 ms: the reads of a unit that is paired with its
+secure element, about 53 ms (§4), and the start of BLE, which the application does not do yet. It
+holds until
 the prototype measures the boot (§7). `tests/system/boot/boot_latency.robot` fails when the
 estimate exceeds it.
 
@@ -41,7 +43,7 @@ estimate exceeds it.
 | MCUboot verifies the application | `boot_go` | `mcuboot_status_change(BOOTABLE_IMAGE_FOUND)` | SHA-256 of the application and its ECDSA P-256 signature, the security counter, the key revocation; and the swap of an update |
 | MCUboot starts the application | `BOOTABLE_IMAGE_FOUND` | `z_arm_reset` of the application | Clean-up of the peripherals, the jump |
 | Application start-up | `z_arm_reset` of the application | `main` | Kernel, drivers and `SYS_INIT` of the application |
-| Application Init | `main` | First lit step of LED-2 | The Init state: settings, modules, services, then Run |
+| Application Init | `main` | First lit step of LED-2 | The Init state: settings, modules, services, the search for an unfinished erase of the user data in the secure element, then Run |
 
 In recovery mode, the last milestone is the first lit step of LED-2 by MCUboot, after MCUboot has
 checked the images: the segments after the start-up of MCUboot make one.
@@ -59,7 +61,7 @@ for the hardware (`tests/system/resources/boot_timing.py`):
 hardware time = instructions × 1.5 cycles / 64 MHz + waits
 waits         = virtual time − instructions / 100 MIPS
 boot          = Σ segments + 250 ms (LFXO start-up)
-figure        = boot × 1.25, rounded up to a multiple of 50 ms
+figure        = boot × 1.15, rounded up to a multiple of 50 ms
 ```
 
 - **1.5 cycles per instruction:** the Cortex-M4 executes most instructions in one cycle; the flash
@@ -79,7 +81,7 @@ figure        = boot × 1.25, rounded up to a multiple of 50 ms
 
 ## 4. Results
 
-Measured on 2026-12-29, firmware version 0.1.0, release build: application 240 323 bytes signed,
+Measured on 2026-12-31, firmware version 0.1.0, release build: application 244 927 bytes signed,
 MCUboot 60 392 bytes (slot S0: 80 KB). The test images come from `scripts/make_boot_test_images.py`;
 the largest application, `application_full_size.hex`, fills 401 258 bytes signed (§5).
 
@@ -90,35 +92,46 @@ Largest release application on USB power, the case of the figure:
 | b0 start-up | 0.337 | 3 735 | 0.300 | 0.4 |
 | b0 verifies MCUboot | 40.910 | 4 090 979 | 0 | 95.9 |
 | MCUboot start-up | 0.745 | 73 681 | 0.009 | 1.7 |
-| MCUboot verifies the application | 169.430 | 16 943 013 | 0 | 397.1 |
+| MCUboot verifies the application | 169.430 | 16 942 995 | 0 | 397.1 |
 | MCUboot starts the application | 0.006 | 650 | 0 | 0.02 |
-| Application start-up | 2.611 | 261 101 | 0 | 6.1 |
-| Application Init | 4.971 | 498 320 | 0 | 11.7 |
+| Application start-up | 2.622 | 262 171 | 0 | 6.1 |
+| Application Init | 103.511 | 672 662 | 96.785 | 112.6 |
 | LFXO start-up (hardware only) | | | | 250.0 |
-| **Total** | 219.011 | 21 871 479 | 0.309 | **762.9** |
+| **Total** | 317.562 | 22 046 873 | 97.093 | **863.8** |
 
-The two verifications take 65 % of the boot: SHA-256 and ECDSA P-256 in b0 for MCUboot, and in
+The two verifications take 57 % of the boot: SHA-256 and ECDSA P-256 in b0 for MCUboot, and in
 MCUboot for the application. The hash of the application grows with its size, about 0.88 ms of
 hardware time per KB: the size of the application is the main term that the firmware controls.
 An MCUboot that fills slot S0 would add about 17 ms to the verification of b0.
+
+Init waits about 97 ms for the secure element: before Run, a confirmed image looks there for the
+marker of an erase of the user data that did not end. Most of it is the power-up: 50 ms so that the
+supply falls before it is switched on again, 1 ms for its rise and 20 ms until the device answers.
+
+The badge on Renode is not paired with its secure element. A paired one also reads the areas of the
+services, which are queued before the marker, over the secure channel: on `native_sim`, with the
+processing times of the STSAFE-A120 emulator and ticks of 1 ms, it enters Run 157 ms after the
+start of the kernel, and the unpaired one on Renode after 104 ms. The boot of a paired badge is
+then about **917 ms**, within the 1000 ms, with about 80 ms left for BLE. The read of the marker
+takes 24 ms of it.
 
 Every boot of `boot_latency.robot`:
 
 | Boot | Image | Hardware estimate (ms) | Within NFR-05 |
 |------|-------|-----------------------:|---------------|
-| Largest application, USB power | Release | 762.9 | Checked (limit) |
-| Largest application, battery | Release | 762.6 | Checked (limit) |
-| Application of the build, battery | Release | 624.0 | Reported |
-| Largest application, USB power | Debug | 774.8 | Reported |
-| BOOT held on battery | Release, largest | 792.7 | Reported (+30 ms debounce) |
-| Pin reset, USB power | Release, largest | 762.7 | Reported |
-| First boot of an update, battery | Release | 1199.7 | Reported, outside the figure |
+| Largest application, USB power | Release | 863.8 | Checked (limit) |
+| Largest application, battery | Release | 863.8 | Checked (limit) |
+| Application of the build, battery | Release | 729.2 | Reported |
+| Largest application, USB power | Debug | 888.6 | Reported |
+| BOOT held on battery | Release, largest | 893.9 | Reported (+30 ms debounce) |
+| Pin reset, USB power | Release, largest | 863.4 | Reported |
+| First boot of an update, battery | Release | 1211.4 | Reported, outside the figure |
 | Entry into recovery mode, BOOT and USB power | Release, largest | 775.1 | Reported, outside the figure |
 
-- USB power and battery boot alike: Init takes 0.3 ms more on USB power.
+- USB power and battery boot alike, within 0.1 ms.
 - The first boot of an update takes about 20 M instructions more in MCUboot (the update verified,
   then the swap, without the erase time of the flash), and its Init waits 100 ms for the self-tests
-  of an image on trial. On the hardware the erases of the swap add several seconds.
+  of an image on trial: it looks for the marker once the image is confirmed. On the hardware the erases of the swap add several seconds.
 - MCUboot checks the images before it enters recovery mode, so the entry costs the verification of
   the application too.
 

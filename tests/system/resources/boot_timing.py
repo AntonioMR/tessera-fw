@@ -40,8 +40,9 @@ CPU_CLOCK_HZ = 64_000_000
 CYCLES_PER_INSTRUCTION = 1.5
 # Typical start-up of the 32.768 kHz crystal (nRF52840 product specification, LFXO)
 LFXO_START_MS = 250.0
-# Reserve of the NFR-05 figure over the estimate, for what the application does not do yet (BLE)
-RESERVE_FACTOR = 1.25
+# Reserve of the NFR-05 figure over the estimate, for what it leaves out: the reads of a unit paired
+# with its secure element, and the start of BLE, which the application does not do yet
+RESERVE_FACTOR = 1.15
 # The NFR-05 figure is a multiple of this step
 FIGURE_STEP_MS = 50
 # First line of a record file
