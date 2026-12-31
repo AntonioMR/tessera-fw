@@ -10,6 +10,7 @@
  */
 
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -127,13 +128,24 @@ static const struct emul *const test_secure_element = EMUL_DT_GET(DT_NODELABEL(s
 static const struct device *const test_provisioning_data =
 	DEVICE_DT_GET(DT_CHOSEN(tessera_provisioning_data));
 
-/** Content of both devices before the first user data. */
-static struct st25dv_emulator_content test_factory_tag;
-static struct stsafe_a120_emulator_content test_factory_secure_element;
+/** Content of both devices. */
+struct test_snapshot {
+	/** NFC tag. */
+	struct st25dv_emulator_content tag;
+	/** Secure element. */
+	struct stsafe_a120_emulator_content secure_element;
+};
 
-/** Content of both devices with the user data. */
-static struct st25dv_emulator_content test_user_tag;
-static struct stsafe_a120_emulator_content test_user_secure_element;
+/** Snapshots that the checks compare with, kept across the restarts. */
+static struct {
+	/** Before the first user data. */
+	struct test_snapshot factory;
+	/** With the user data. */
+	struct test_snapshot user;
+} test_snapshots;
+
+BUILD_ASSERT(sizeof(test_snapshots) <= PARTITION_SIZE(test_snapshot_partition),
+	     "the snapshots fit in their partition");
 
 /** Content of both devices now. */
 static struct st25dv_emulator_content test_current_tag;
@@ -181,7 +193,7 @@ void user_data_provision(void)
 	test_require("configuration of the tag", nfc_configure_tag(TEST_TIMEOUT) == 0);
 	test_require("tag without a vCard", nfc_write_vcard(NULL, 0U, TEST_TIMEOUT) == 0);
 
-	test_read_devices(&test_factory_tag, &test_factory_secure_element);
+	test_read_devices(&test_snapshots.factory.tag, &test_snapshots.factory.secure_element);
 }
 
 /**
@@ -442,7 +454,7 @@ void user_data_write(void)
 	test_write_key_records();
 	test_write_platform();
 
-	test_read_devices(&test_user_tag, &test_user_secure_element);
+	test_read_devices(&test_snapshots.user.tag, &test_snapshots.user.secure_element);
 	test_require("BLE bond in the settings partition", test_bond_is_stored());
 }
 
@@ -457,7 +469,7 @@ void user_data_write(void)
 static void test_check_private_key(size_t index)
 {
 	const struct stsafe_a120_emulator_private_key_content *user =
-		&test_user_secure_element.private_keys[index];
+		&test_snapshots.user.secure_element.private_keys[index];
 	const struct stsafe_a120_emulator_private_key_content *current =
 		&test_current_secure_element.private_keys[index];
 
@@ -504,7 +516,7 @@ static void test_check_token_key_zone(uint8_t slot)
 	const size_t start = STSAFE_A120_EMULATOR_CERTIFICATE_ZONE_SIZE +
 			     ((size_t)(slot - STSAFE_A120_EMULATOR_DATA_ZONE) *
 			      STSAFE_A120_EMULATOR_DATA_ZONE_SIZE);
-	const uint8_t *user = &test_user_secure_element.zones[start];
+	const uint8_t *user = &test_snapshots.user.secure_element.zones[start];
 	const uint8_t *current = &test_current_secure_element.zones[start];
 
 	test_require("key of the user in its zone before the erase", user[0] != 0U);
@@ -519,7 +531,7 @@ static void test_check_token_key_zone(uint8_t slot)
 
 	/* Checked: the comparison of every zone skips it. */
 	(void)memcpy(&test_current_secure_element.zones[start],
-		     &test_factory_secure_element.zones[start],
+		     &test_snapshots.factory.secure_element.zones[start],
 		     STSAFE_A120_EMULATOR_DATA_ZONE_SIZE);
 }
 
@@ -529,7 +541,7 @@ static void test_check_token_key_zone(uint8_t slot)
  */
 static void test_check_secure_element(void)
 {
-	const struct stsafe_a120_emulator_content *factory = &test_factory_secure_element;
+	const struct stsafe_a120_emulator_content *factory = &test_snapshots.factory.secure_element;
 	const struct stsafe_a120_emulator_content *current = &test_current_secure_element;
 
 	for (uint8_t slot = TEST_TOKEN_SLOT_FIRST; slot <= TEST_TOKEN_SLOT_LAST; slot++) {
@@ -568,20 +580,44 @@ static void test_check_secure_element(void)
 	}
 }
 
-void user_data_check_erased(void)
+void user_data_save_snapshots(void)
 {
+	const struct flash_area *area;
+
+	test_require("partition of the snapshots",
+		     flash_area_open(PARTITION_ID(test_snapshot_partition), &area) == 0);
+	test_require("erase of the snapshots", flash_area_erase(area, 0, area->fa_size) == 0);
+	test_require("write of the snapshots",
+		     flash_area_write(area, 0, &test_snapshots, sizeof(test_snapshots)) == 0);
+	flash_area_close(area);
+}
+
+void user_data_load_snapshots(void)
+{
+	const struct flash_area *area;
+
+	test_require("partition of the snapshots",
+		     flash_area_open(PARTITION_ID(test_snapshot_partition), &area) == 0);
+	test_require("read of the snapshots",
+		     flash_area_read(area, 0, &test_snapshots, sizeof(test_snapshots)) == 0);
+	flash_area_close(area);
+}
+
+void user_data_check_erased(bool tag_erased)
+{
+	const struct st25dv_emulator_content *tag =
+		tag_erased ? &test_snapshots.factory.tag : &test_snapshots.user.tag;
 	struct fault_status status;
 
 	test_read_devices(&test_current_tag, &test_current_secure_element);
 
-	test_require("memory of the tag",
-		     memcmp(test_current_tag.user_memory, test_factory_tag.user_memory,
-			    sizeof(test_factory_tag.user_memory)) == 0);
+	test_require("memory of the tag", memcmp(test_current_tag.user_memory, tag->user_memory,
+						 sizeof(tag->user_memory)) == 0);
 	test_require("configuration of the tag kept",
-		     (memcmp(test_current_tag.static_registers, test_factory_tag.static_registers,
-			     sizeof(test_factory_tag.static_registers)) == 0) &&
-			     (memcmp(test_current_tag.password, test_factory_tag.password,
-				     sizeof(test_factory_tag.password)) == 0));
+		     (memcmp(test_current_tag.static_registers, tag->static_registers,
+			     sizeof(tag->static_registers)) == 0) &&
+			     (memcmp(test_current_tag.password, tag->password,
+				     sizeof(tag->password)) == 0));
 	test_check_secure_element();
 
 	test_require("BLE bond erased", !test_bond_is_stored());
@@ -589,9 +625,53 @@ void user_data_check_erased(void)
 	test_require("fault report erased", !status.report_valid);
 }
 
-void user_data_check_factory_state(void)
+void user_data_check_kept(void)
+{
+	const struct stsafe_a120_emulator_content *user = &test_snapshots.user.secure_element;
+	const struct stsafe_a120_emulator_content *current = &test_current_secure_element;
+
+	test_read_devices(&test_current_tag, &test_current_secure_element);
+
+	test_require("vCard kept",
+		     memcmp(test_current_tag.user_memory, test_snapshots.user.tag.user_memory,
+			    sizeof(test_current_tag.user_memory)) == 0);
+	test_require("zones of the secure element kept",
+		     memcmp(current->zones, user->zones, sizeof(user->zones)) == 0);
+	ARRAY_FOR_EACH(user->private_keys, index) {
+		test_require("private keys kept",
+			     (current->private_keys[index].slot.present ==
+			      user->private_keys[index].slot.present) &&
+				     (memcmp(current->private_keys[index].private_key,
+					     user->private_keys[index].private_key,
+					     sizeof(user->private_keys[index].private_key)) == 0));
+	}
+	ARRAY_FOR_EACH(user->symmetric_keys, slot) {
+		test_require("symmetric keys kept", current->symmetric_keys[slot].present ==
+							    user->symmetric_keys[slot].present);
+	}
+	test_require("BLE bond kept", test_bond_is_stored());
+}
+
+void user_data_set_tag_silent(bool silent)
+{
+	st25dv_emulator_refuse_next_transfers(test_tag, silent ? UINT_MAX : 0U);
+}
+
+void user_data_check_log(uint8_t failed_parts, bool numbers_go_on)
 {
 	static struct security_log_page page;
+
+	test_require("security event log", security_log_read(1U, &page, TEST_TIMEOUT) == 0);
+	test_require("only the erase in the log",
+		     (page.count == 1U) &&
+			     (page.events[0].type == SECURITY_LOG_EVENT_USER_DATA_ERASED) &&
+			     (page.events[0].detail == failed_parts));
+	test_require("the numbers of the log go on",
+		     !numbers_go_on || (page.events[0].sequence > 1U));
+}
+
+void user_data_check_factory_state(void)
+{
 	struct password_slot_status passwords[PASSWORD_SLOT_COUNT];
 	struct security_key_store_state security_key;
 	struct token_setup_state token;
@@ -617,11 +697,4 @@ void user_data_check_factory_state(void)
 			     !settings_service_parameter_is_stored(
 				     (enum settings_service_parameter)parameter));
 	}
-
-	test_require("security event log", security_log_read(1U, &page, TEST_TIMEOUT) == 0);
-	test_require("only the erase in the log",
-		     (page.count == 1U) &&
-			     (page.events[0].type == SECURITY_LOG_EVENT_USER_DATA_ERASED) &&
-			     (page.events[0].detail == 0U));
-	test_require("the numbers of the log go on", page.events[0].sequence > 1U);
 }

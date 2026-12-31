@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The erase of the user data in the whole application, on the emulators of the NFC tag and of the
-# secure element: every service at once, the restart, and the start-up after it.
+# secure element: every service at once, the power cut at each point of the erase, and the start-ups
+# after it.
 
 common:
   platform_allow:
@@ -21,6 +22,17 @@ tests:
       type: multi_line
       ordered: true
       regex:
-        - "Test: user data written"
-        - "Test: user data erased, restart"
-        - "Test: factory default state after the restart"
+        - "Test: no cut: passed"
+        - "Test: cut before the marker: passed"
+        - "Test: cut in the key zones: passed"
+        - "Test: cut before the services: passed"
+        - "Test: cut early in the services: passed"
+        - "Test: cut in the middle of the services: passed"
+        - "Test: cut late in the services: passed"
+        - "Test: cut before the storage: passed"
+        - "Test: cut with half of the storage erased: passed"
+        - "Test: cut before the event of the erase: passed"
+        - "Test: cut before the removal of the marker: passed"
+        - "Test: cut after the erase: passed"
+        - "Test: silent tag: passed"
+        - "Test: every round passed"

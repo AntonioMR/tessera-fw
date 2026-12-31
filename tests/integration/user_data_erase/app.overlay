@@ -3,7 +3,22 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Partition that keeps the content of the emulators, added to the devices of the application.
+ * Partitions of the test, added to the devices of the application: the content of the emulators,
+ * and what the test itself knows, across the restarts.
  */
 
 #include "../../common/emulator_storage/emulator_storage.dtsi"
+
+&flash0 {
+	partitions {
+		test_progress_partition: partition@108000 {
+			label = "test-progress";
+			reg = <0x00108000 0x00001000>;
+		};
+
+		test_snapshot_partition: partition@109000 {
+			label = "test-snapshots";
+			reg = <0x00109000 0x00010000>;
+		};
+	};
+};

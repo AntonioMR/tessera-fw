@@ -103,12 +103,17 @@ reader pulses the GPO, and LED-2 shows the NFC one-shot to the millisecond, once
 fields closer than the quiet time of the service, and not while the badge is quiesced.
 
 `user_data_erase/` (`tessera.integration.user_data_erase`) runs the whole application on both
-emulators: it writes user data in every service, erases it, and compares the content of the tag, of
-the secure element and of the settings partition with that of the unit before its first use. The
-process then restarts, and the services must be in factory default state, with only the event of the
-erase in the security log. The secure element cannot empty a slot of a private key, so the keys of
-the user are replaced by others that nobody uses, and the public halves of those stay in the
-annulled records of the token keys.
+emulators, in rounds. Each round writes user data in every service, erases it, and compares the
+content of the tag, of the secure element and of the settings partition with that of the unit
+before its first use. The process then restarts, and the services must be in factory default state,
+with only the event of the erase in the security log. The rounds differ in where the power is cut:
+nowhere, at the start of each step, inside the steps of the secure element and of the services,
+with half of the settings partition erased, and before the event of the erase. The start-up after
+the cut must complete the erase before Run, except for a cut before the marker, which must leave
+the user data intact, and for one after the end. In the last round the tag does not answer: the
+rest is erased, the host reads the failed part, and no start-up erases again. The secure element
+cannot empty a slot of a private key, so the keys of the user are replaced by others that nobody
+uses, and the public halves of those stay in the annulled records of the token keys.
 
 USB/IP tests (L2, `tests/usbip/`): the scenario `tessera.application.usbip` (`app/sample.yaml`)
 builds the debug application for `native_sim` with `app/usbip.conf` and runs the tests with the
