@@ -102,7 +102,7 @@ static void password_test_after_erase(void *fixture)
 ZTEST_SUITE(password_erase, NULL, password_test_setup, password_test_before_erase,
 	    password_test_after_erase, NULL);
 
-/** @verifies REG-08, FR-15 */
+/** @verifies REG-08, FW-26, FR-15 */
 ZTEST(password_erase, test_services_step_erases_every_password)
 {
 	password_test_assert_state(true, true, BIT_MASK(PASSWORD_SLOT_COUNT));
@@ -123,7 +123,7 @@ ZTEST(password_erase, test_services_step_erases_every_password)
 	zassert_equal(password_test_read_state().erase_result, USER_DATA_ERASE_RESULT_NONE);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(password_erase, test_area_that_is_not_valid_is_erased)
 {
 	uint8_t foreign[PASSWORD_SLOT_AREA_HEADER_SIZE + PASSWORD_SLOT_RECORD_HEADER_SIZE];
@@ -140,7 +140,7 @@ ZTEST(password_erase, test_area_that_is_not_valid_is_erased)
 	password_test_assert_state(true, true, 0U);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(password_erase, test_secure_element_without_an_answer_fails_and_a_later_erase_succeeds)
 {
 	stsafe_a120_emulator_refuse_next_transfers(password_test_emulator,
@@ -163,7 +163,7 @@ ZTEST(password_erase, test_secure_element_without_an_answer_fails_and_a_later_er
 	password_test_assert_state(true, true, 0U);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(password_erase, test_no_password_is_written_until_the_erase_ends)
 {
 	password_test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);

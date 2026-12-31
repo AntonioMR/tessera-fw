@@ -352,7 +352,7 @@ ZTEST(fault_service, test_pin_reset_clears_the_counters_of_the_device)
 	zassert_true(status.report_valid, "the last report is kept");
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(fault_service, test_erase_leaves_no_fault_to_report)
 {
 	struct fault_status status;

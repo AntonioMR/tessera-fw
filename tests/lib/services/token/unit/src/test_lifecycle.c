@@ -390,7 +390,7 @@ static void test_check_factory(void)
 	zassert_true(token_area_is_factory(token_store_area()));
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(token_lifecycle, test_parts_erase_a_card_in_any_state)
 {
 	/* An operational card. */
@@ -421,7 +421,7 @@ ZTEST(token_lifecycle, test_parts_erase_a_card_in_any_state)
 	zassert_equal(token_lifecycle_erase_part(TOKEN_LIFECYCLE_ERASE_PART_COUNT), -EINVAL);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(token_lifecycle, test_part_that_fails_does_not_need_the_others)
 {
 	/* No key can be destroyed: the area and the certificates are erased. */

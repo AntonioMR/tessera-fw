@@ -2914,7 +2914,7 @@ static void test_restart_with_erase(void)
 	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_confirmed_erase_goes_through_its_steps_and_reboots)
 {
 	test_restart_with_erase();
@@ -2955,7 +2955,7 @@ ZTEST(application, test_confirmed_erase_goes_through_its_steps_and_reboots)
 		      APPLICATION_PLATFORM_REBOOT_TARGET_APPLICATION);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_erase_that_the_user_does_not_confirm_does_not_start)
 {
 	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
@@ -2978,7 +2978,7 @@ ZTEST(application, test_erase_that_the_user_does_not_confirm_does_not_start)
 	test_assert_erase_failed(0U);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_failed_part_does_not_stop_the_erase_and_the_host_can_read_it)
 {
 	test_restart_with_erase();
@@ -3005,7 +3005,7 @@ ZTEST(application, test_failed_part_does_not_stop_the_erase_and_the_host_can_rea
 	test_assert_erase_step(USER_DATA_ERASE_STEP_SERVICES);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_services_that_do_not_answer_fail_at_the_time_limit_of_the_step)
 {
 	test_restart_with_erase();
@@ -3024,7 +3024,7 @@ ZTEST(application, test_services_that_do_not_answer_fail_at_the_time_limit_of_th
 		BIT(USER_DATA_ERASE_PART_LOG_RECORD) | BIT(USER_DATA_ERASE_PART_MARKER));
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_erase_without_the_marker_erases_nothing)
 {
 	test_restart_with_erase();
@@ -3040,7 +3040,7 @@ ZTEST(application, test_erase_without_the_marker_erases_nothing)
 	}
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_marker_that_cannot_be_removed_does_not_start_another_erase)
 {
 	test_restart_with_erase();
@@ -3056,7 +3056,7 @@ ZTEST(application, test_marker_that_cannot_be_removed_does_not_start_another_era
 	test_assert_erase_failed(BIT(USER_DATA_ERASE_PART_MARKER));
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_start_up_with_the_marker_completes_the_erase_before_run)
 {
 	const struct application_startup_result startup =
@@ -3076,7 +3076,7 @@ ZTEST(application, test_start_up_with_the_marker_completes_the_erase_before_run)
 	test_assert_erase_step(USER_DATA_ERASE_STEP_SERVICES);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_start_up_goes_on_without_the_marker_check_and_erases_when_it_comes)
 {
 	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
@@ -3089,7 +3089,7 @@ ZTEST(application, test_start_up_goes_on_without_the_marker_check_and_erases_whe
 	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
 }
 
-/** @verifies REG-08, FW-13 */
+/** @verifies REG-08, FW-26, FW-13 */
 ZTEST(application, test_image_in_test_mode_completes_the_erase_once_confirmed)
 {
 	struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);
@@ -3105,7 +3105,7 @@ ZTEST(application, test_image_in_test_mode_completes_the_erase_once_confirmed)
 	test_assert_erase_step(USER_DATA_ERASE_STEP_BEGIN);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_requests_and_gestures_do_not_interrupt_the_erase)
 {
 	test_restart_with_erase();
@@ -3131,7 +3131,7 @@ ZTEST(application, test_requests_and_gestures_do_not_interrupt_the_erase)
 	test_assert_state(APPLICATION_LIFECYCLE_STATE_RUN, APPLICATION_RUN_SUBSTATE_BATTERY);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(application, test_essential_fault_reported_in_init_or_erase_goes_to_error_at_its_end)
 {
 	const struct application_startup_result startup = test_healthy_startup(POWER_SOURCE_USB);

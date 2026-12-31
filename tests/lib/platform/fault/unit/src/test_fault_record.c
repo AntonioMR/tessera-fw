@@ -305,7 +305,7 @@ ZTEST(fault_record, test_cleared_counters_keep_the_report)
 	zassert_equal(test_record.report_valid, 1U);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(fault_record, test_erased_record_holds_no_fault_and_knows_its_image)
 {
 	struct fault_record_boot_result result;

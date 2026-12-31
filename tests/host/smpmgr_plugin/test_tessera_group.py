@@ -864,7 +864,7 @@ def follow(tessera_group, states: list):
     return asyncio.run(tessera_group.follow_erase(exchange, interval=0.0)), left
 
 
-@pytest.mark.verifies("REG-08")
+@pytest.mark.verifies("REG-08", "FW-26")
 def test_erase_commands_are_commands_4_and_5_of_the_system_group(tessera_group):
     write = tessera_group.UserDataEraseWrite()
     read = tessera_group.UserDataEraseRead()
@@ -875,7 +875,7 @@ def test_erase_commands_are_commands_4_and_5_of_the_system_group(tessera_group):
     assert payload(read) == {}
 
 
-@pytest.mark.verifies("REG-08")
+@pytest.mark.verifies("REG-08", "FW-26")
 @pytest.mark.parametrize(
     ("fields", "text"),
     [
@@ -892,7 +892,7 @@ def test_state_of_the_erase_is_described(tessera_group, fields, text):
     assert tessera_group.describe_user_data_erase(erase_state(tessera_group, *fields)) == text
 
 
-@pytest.mark.verifies("REG-08")
+@pytest.mark.verifies("REG-08", "FW-26")
 def test_erase_is_followed_to_the_completed_step(tessera_group):
     states = [(1,), (2,), (2, 1), (2, 2), (2, 3), (2, 4), (2, 5), (0,)]
 
@@ -902,7 +902,7 @@ def test_erase_is_followed_to_the_completed_step(tessera_group):
     assert len(left) == 1, "nothing read after the completed step"
 
 
-@pytest.mark.verifies("REG-08")
+@pytest.mark.verifies("REG-08", "FW-26")
 def test_erase_that_leaves_data_ends_with_its_failed_parts(tessera_group):
     states = [(1,), (2, 2), (2, 3, 0x01), (2, 0, 0x01), (2, 0, 0x01)]
 

@@ -74,7 +74,7 @@ static void test_fill_storage(void)
 						  SETTINGS_TEST_TIMEOUT));
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(settings_service, test_storage_step_erases_every_value)
 {
 	const uint32_t erase_count = settings_test_read_state().erase_count;
@@ -112,7 +112,7 @@ ZTEST(settings_service, test_storage_step_erases_every_value)
 	settings_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_RUN, false);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(settings_service, test_no_parameter_changes_until_the_erase_ends)
 {
 	settings_test_clear_parameters();
@@ -134,7 +134,7 @@ ZTEST(settings_service, test_no_parameter_changes_until_the_erase_ends)
 						  TEST_INACTIVITY, SETTINGS_TEST_TIMEOUT));
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(settings_service, test_failed_erase_of_the_user_data_is_reported)
 {
 	const uint32_t erase_count = settings_test_read_state().erase_count;
@@ -156,7 +156,7 @@ ZTEST(settings_service, test_failed_erase_of_the_user_data_is_reported)
 	settings_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_RUN, false);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(settings_service, test_schema_that_is_not_written_does_not_fail_the_erase)
 {
 	test_fill_storage();
@@ -180,7 +180,7 @@ ZTEST(settings_service, test_schema_that_is_not_written_does_not_fail_the_erase)
  * The erase of a start-up that found its marker: the application never entered Run, and the
  * storage was half erased.
  *
- * @verifies REG-08
+ * @verifies REG-08, FW-26
  */
 ZTEST(settings_service, test_erase_before_run_erases_an_unreadable_storage)
 {

@@ -86,7 +86,7 @@ static void test_assert_only_the_record(uint32_t sequence, uint8_t failed_parts)
 	zassert_equal(page.latest, sequence);
 }
 
-/** @verifies REG-08, FW-25 */
+/** @verifies REG-08, FW-26, FW-25 */
 ZTEST(security_log, test_erase_of_the_user_data_leaves_its_record_only)
 {
 	const uint8_t failed_parts = (uint8_t)BIT(USER_DATA_ERASE_PART_VCARD);
@@ -123,7 +123,7 @@ ZTEST(security_log, test_erase_of_the_user_data_leaves_its_record_only)
 	security_log_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_RUN, false);
 }
 
-/** @verifies REG-08, FW-25 */
+/** @verifies REG-08, FW-26, FW-25 */
 ZTEST(security_log, test_storage_that_is_not_erased_is_recorded_after_the_events)
 {
 	struct security_log_event event;
@@ -144,7 +144,7 @@ ZTEST(security_log, test_storage_that_is_not_erased_is_recorded_after_the_events
 	security_log_test_publish_application_state(APPLICATION_LIFECYCLE_STATE_RUN, false);
 }
 
-/** @verifies REG-08, FW-25 */
+/** @verifies REG-08, FW-26, FW-25 */
 ZTEST(security_log, test_record_of_an_erase_that_is_not_written_is_reported)
 {
 	uint32_t latest;

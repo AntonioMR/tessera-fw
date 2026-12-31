@@ -179,7 +179,7 @@ static struct crypto_state_message test_start_up(void)
 
 ZTEST_SUITE(crypto_erase, NULL, crypto_test_start_module, crypto_test_reset, NULL, NULL);
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_first_step_writes_the_marker_and_erases_the_zones_of_the_keys)
 {
 	struct crypto_state_message state;
@@ -205,7 +205,7 @@ ZTEST(crypto_erase, test_first_step_writes_the_marker_and_erases_the_zones_of_th
 	}
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_marker_stays_across_start_ups_until_the_last_step)
 {
 	struct crypto_state_message state;
@@ -227,7 +227,7 @@ ZTEST(crypto_erase, test_marker_stays_across_start_ups_until_the_last_step)
 	zassert_false(test_start_up().erase_marked);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_other_content_in_the_place_of_the_marker_is_no_marker)
 {
 	const struct test_zone marker_zone = {TEST_MARKER_ZONE, 2944U};
@@ -238,7 +238,7 @@ ZTEST(crypto_erase, test_other_content_in_the_place_of_the_marker_is_no_marker)
 	zassert_false(test_start_up().erase_marked);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_unit_that_is_not_paired_erases_nothing)
 {
 	struct crypto_state_message state;
@@ -254,7 +254,7 @@ ZTEST(crypto_erase, test_unit_that_is_not_paired_erases_nothing)
 	zassert_true(test_zone_is(&test_key_zones[0], TEST_CONTENT));
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_zone_that_cannot_be_erased_fails_the_step_and_not_the_others)
 {
 	struct crypto_state_message state;
@@ -277,7 +277,7 @@ ZTEST(crypto_erase, test_zone_that_cannot_be_erased_fails_the_step_and_not_the_o
 	}
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_erase_without_an_answer_of_the_secure_element_does_not_start)
 {
 	struct crypto_state_message state;
@@ -293,7 +293,7 @@ ZTEST(crypto_erase, test_erase_without_an_answer_of_the_secure_element_does_not_
 	zassert_false(test_marker_is_present());
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_erase_that_did_not_end_goes_on_without_writing_the_marker_again)
 {
 	struct crypto_state_message state;
@@ -317,7 +317,7 @@ ZTEST(crypto_erase, test_erase_that_did_not_end_goes_on_without_writing_the_mark
 	}
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_erase_that_did_not_end_keeps_its_marker_without_an_answer)
 {
 	struct crypto_state_message state;
@@ -334,7 +334,7 @@ ZTEST(crypto_erase, test_erase_that_did_not_end_keeps_its_marker_without_an_answ
 	zassert_true(test_marker_is_present());
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_start_up_goes_on_without_an_answer_of_the_secure_element)
 {
 	struct crypto_state_message state;
@@ -348,7 +348,7 @@ ZTEST(crypto_erase, test_start_up_goes_on_without_an_answer_of_the_secure_elemen
 	zassert_true(state.healthy, "the first operation finds the fault");
 }
 
-/** @verifies REG-08, FW-13 */
+/** @verifies REG-08, FW-26, FW-13 */
 ZTEST(crypto_erase, test_image_in_test_mode_looks_for_the_marker_once_confirmed)
 {
 	crypto_test_prepare_paired_unit();
@@ -367,7 +367,7 @@ ZTEST(crypto_erase, test_image_in_test_mode_looks_for_the_marker_once_confirmed)
 	zassert_true(crypto_test_read_state().erase_marked);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_erased_private_key_slot_takes_a_new_key)
 {
 	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
@@ -388,7 +388,7 @@ ZTEST(crypto_erase, test_erased_private_key_slot_takes_a_new_key)
 	zassert_equal(tessera_crypto_generate_key(&attributes, &key), PSA_SUCCESS);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(crypto_erase, test_step_runs_once_and_other_steps_do_nothing)
 {
 	unsigned int commands;

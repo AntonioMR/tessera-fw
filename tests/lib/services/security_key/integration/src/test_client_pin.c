@@ -2429,7 +2429,7 @@ static void erase_after(void *fixture)
 
 ZTEST_SUITE(security_key_erase, NULL, client_pin_setup, residents_before, erase_after, NULL);
 
-/** @verifies REG-08, FR-14 */
+/** @verifies REG-08, FW-26, FR-14 */
 ZTEST(security_key_erase, test_services_step_erases_the_credentials_and_the_pin)
 {
 	const struct security_key_ctap_settings settings = {0};
@@ -2468,7 +2468,7 @@ ZTEST(security_key_erase, test_services_step_erases_the_credentials_and_the_pin)
 	zassert_equal(test_answer(false), SECURITY_KEY_CTAP_STATUS_NO_CREDENTIALS);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(security_key_erase, test_area_that_is_not_valid_is_erased)
 {
 	(void)memset(test_fido_area, TEST_FOREIGN_BYTE, sizeof(test_fido_area));
@@ -2483,7 +2483,7 @@ ZTEST(security_key_erase, test_area_that_is_not_valid_is_erased)
 	zassert_true(test_fido_area_is_zero());
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(security_key_erase, test_area_is_erased_when_the_master_secret_is_not)
 {
 	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
@@ -2499,7 +2499,7 @@ ZTEST(security_key_erase, test_area_is_erased_when_the_master_secret_is_not)
 	zassert_true(test_fido_area_is_zero());
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(security_key_erase, test_secure_element_without_an_answer_fails_and_a_later_erase_succeeds)
 {
 	test_register_discoverable(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN, NULL, NULL);
@@ -2524,7 +2524,7 @@ ZTEST(security_key_erase, test_secure_element_without_an_answer_fails_and_a_late
 	zassert_true(security_key_test_wait_for_health(true));
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(security_key_erase, test_command_that_waits_for_the_user_is_cancelled)
 {
 	test_send_discoverable_registration(TEST_RELYING_PARTY, 0x01U, TEST_WITHOUT_TOKEN);
@@ -2543,7 +2543,7 @@ ZTEST(security_key_erase, test_command_that_waits_for_the_user_is_cancelled)
 	zassert_true(test_fido_area_is_zero());
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(security_key_erase, test_no_command_is_run_until_the_erase_ends)
 {
 	test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);

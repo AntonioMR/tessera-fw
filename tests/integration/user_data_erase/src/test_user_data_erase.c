@@ -20,7 +20,7 @@
  * erase. The next round starts from there. The flash keeps the progress of the test.
  *
  * The console harness checks the lines of the test in order. A failure ends the process. The
- * requirements (REG-08, REG-05, FR-03) are tagged in the Ztest suites of each service: this test
+ * requirements (REG-08, FW-26) are tagged in the Ztest suites of each service: this test
  * is not one.
  */
 

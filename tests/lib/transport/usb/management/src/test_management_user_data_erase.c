@@ -159,7 +159,7 @@ static void test_erase_after(void *fixture)
 ZTEST_SUITE(usb_transport_management_user_data_erase, NULL, usb_transport_test_setup,
 	    test_erase_before, test_erase_after, NULL);
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(usb_transport_management_user_data_erase, test_request_is_announced_to_the_application)
 {
 	test_request_erase();
@@ -172,7 +172,7 @@ ZTEST(usb_transport_management_user_data_erase, test_request_is_announced_to_the
 				 USER_DATA_ERASE_STEP_NONE, 0U);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(usb_transport_management_user_data_erase, test_request_needs_the_access_window)
 {
 	usb_transport_test_set_access_state(APPLICATION_CONFIRMATION_REQUEST_NONE, false);
@@ -185,7 +185,7 @@ ZTEST(usb_transport_management_user_data_erase, test_request_needs_the_access_wi
 		      "announced without the access window");
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(usb_transport_management_user_data_erase, test_outcome_of_the_application_ends_the_request)
 {
 	static const struct {
@@ -232,7 +232,7 @@ ZTEST(usb_transport_management_user_data_erase, test_outcome_of_the_application_
 	}
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(usb_transport_management_user_data_erase, test_one_request_waits_at_a_time)
 {
 	/* The erase waits: no request starts. */
@@ -264,7 +264,7 @@ ZTEST(usb_transport_management_user_data_erase, test_one_request_waits_at_a_time
 	test_expect_busy(USB_TRANSPORT_MANAGEMENT_SYSTEM_COMMAND_USER_DATA_ERASE);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(usb_transport_management_user_data_erase, test_status_follows_the_erase)
 {
 	const uint8_t failed_parts =
@@ -300,7 +300,7 @@ ZTEST(usb_transport_management_user_data_erase, test_status_follows_the_erase)
 				 USER_DATA_ERASE_STEP_NONE, failed_parts);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(usb_transport_management_user_data_erase, test_request_runs_only_in_run)
 {
 	static const enum application_lifecycle_state states[] = {
@@ -316,7 +316,7 @@ ZTEST(usb_transport_management_user_data_erase, test_request_runs_only_in_run)
 	}
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(usb_transport_management_user_data_erase, test_request_ends_when_the_host_is_lost)
 {
 	test_request_erase();

@@ -130,7 +130,7 @@ static void nfc_test_after_erase(void *fixture)
 ZTEST_SUITE(nfc_erase, NULL, nfc_test_start_module, nfc_test_before_erase, nfc_test_after_erase,
 	    NULL);
 
-/** @verifies REG-08, FR-03 */
+/** @verifies REG-08, FW-26, FR-03 */
 ZTEST(nfc_erase, test_services_step_erases_the_vcard_and_keeps_the_configuration)
 {
 	nfc_test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);
@@ -140,7 +140,7 @@ ZTEST(nfc_erase, test_services_step_erases_the_vcard_and_keeps_the_configuration
 	zassert_true(nfc_test_read_state().configured);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(nfc_erase, test_other_steps_erase_nothing_and_have_no_result)
 {
 	const unsigned int programmed_rows = nfc_test_programmed_rows();
@@ -158,7 +158,7 @@ ZTEST(nfc_erase, test_other_steps_erase_nothing_and_have_no_result)
 	zassert_equal(nfc_test_read_state().erase_result, USER_DATA_ERASE_RESULT_NONE);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(nfc_erase, test_erase_can_run_again)
 {
 	unsigned int programmed_rows;
@@ -174,7 +174,7 @@ ZTEST(nfc_erase, test_erase_can_run_again)
 	zassert_equal(nfc_test_programmed_rows(), programmed_rows, "the tag is already empty");
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(nfc_erase, test_content_of_an_interrupted_write_is_erased)
 {
 	uint8_t content[NFC_TAG_CONTENT_SIZE];
@@ -188,7 +188,7 @@ ZTEST(nfc_erase, test_content_of_an_interrupted_write_is_erased)
 	nfc_test_check_tag_is_empty();
 }
 
-/** @verifies REG-08, SW-08 */
+/** @verifies REG-08, FW-26, SW-08 */
 ZTEST(nfc_erase, test_erase_waits_for_a_reader_longer_than_an_operation)
 {
 	st25dv_emulator_set_rf_busy(nfc_test_emulator, true);
@@ -200,7 +200,7 @@ ZTEST(nfc_erase, test_erase_waits_for_a_reader_longer_than_an_operation)
 	nfc_test_check_tag_is_empty();
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(nfc_erase, test_reader_that_stays_fails_the_erase_and_a_later_one_succeeds)
 {
 	st25dv_emulator_set_rf_busy(nfc_test_emulator, true);
@@ -218,7 +218,7 @@ ZTEST(nfc_erase, test_reader_that_stays_fails_the_erase_and_a_later_one_succeeds
 	nfc_test_check_tag_is_empty();
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(nfc_erase, test_no_vcard_is_written_until_the_erase_ends)
 {
 	nfc_test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);

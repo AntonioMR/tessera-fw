@@ -64,14 +64,14 @@ def stored_vcard(management, tmp_path):
     assert_success(management("tessera", "vcard", "write", str(path)))
 
 
-@pytest.mark.verifies("REG-08")
+@pytest.mark.verifies("REG-08", "FW-26")
 def test_erase_is_refused_while_the_access_window_is_closed(management):
     assert_erase_refused(management)
     assert_erase_status(management, "No erase in progress; last request: none")
 
 
 @pytest.mark.usb_powered
-@pytest.mark.verifies("REG-08", "SW-10")
+@pytest.mark.verifies("REG-08", "FW-26", "SW-10")
 def test_multiple_press_rejects_the_erase(
     management, management_in_background, dut, stored_vcard, tmp_path
 ):
@@ -92,7 +92,7 @@ def test_multiple_press_rejects_the_erase(
 
 @pytest.mark.usb_powered
 @pytest.mark.reboots_device
-@pytest.mark.verifies("REG-08")
+@pytest.mark.verifies("REG-08", "FW-26")
 def test_confirmed_erase_completes_and_restarts_the_badge(
     management, management_in_background, dut, usb_device, stored_vcard
 ):

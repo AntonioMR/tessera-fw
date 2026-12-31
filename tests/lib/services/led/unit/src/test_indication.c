@@ -1000,7 +1000,7 @@ ZTEST(led_indication, test_outcome_hidden_by_an_error_does_not_delay_the_quiesce
 	zassert_true(output.quiesced);
 }
 
-/** @verifies REG-08, FR-07 */
+/** @verifies REG-08, FW-26, FR-07 */
 ZTEST(led_indication, test_erase_shows_the_crypto_pattern_after_the_accepted_one)
 {
 	static const struct test_edge expected[] = {
@@ -1054,7 +1054,7 @@ ZTEST(led_indication, test_error_shows_over_the_erase)
 	test_assert_pattern(LED_PATTERN_CRYPTO_OPERATION);
 }
 
-/** @verifies REG-08, FR-07 */
+/** @verifies REG-08, FW-26, FR-07 */
 ZTEST(led_indication, test_failed_erase_returns_to_the_facts_of_run)
 {
 	test_enter_run(TEST_START_MS);
@@ -1068,7 +1068,7 @@ ZTEST(led_indication, test_failed_erase_returns_to_the_facts_of_run)
 	test_assert_pattern(LED_PATTERN_CHARGING);
 }
 
-/** @verifies REG-08, FR-07 */
+/** @verifies REG-08, FW-26, FR-07 */
 ZTEST(led_indication, test_erase_resumed_at_the_start_shows_then_the_application_starts)
 {
 	test_send_application_event(TEST_START_MS, APPLICATION_EVENT_TYPE_UPDATE_REVERTED);

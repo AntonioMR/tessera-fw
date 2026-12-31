@@ -268,7 +268,7 @@ static void test_check_erased(void)
 
 ZTEST_SUITE(token_erase, NULL, erase_setup, erase_before, erase_after, NULL);
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(token_erase, test_services_step_erases_the_card)
 {
 	uint8_t before[TOKEN_AREA_PUBLIC_KEY_SIZE_MAX] = {0};
@@ -302,7 +302,7 @@ ZTEST(token_erase, test_services_step_erases_the_card)
 	token_integration_set_up(TEST_USER_PIN, TEST_ADMIN_PIN, NULL);
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(token_erase, test_area_that_is_not_valid_is_erased)
 {
 	(void)memset(test_zone, TEST_FOREIGN_BYTE, TOKEN_AREA_SIZE);
@@ -316,7 +316,7 @@ ZTEST(token_erase, test_area_that_is_not_valid_is_erased)
 	test_check_erased();
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(token_erase, test_empty_secure_element_is_erased)
 {
 	/* Paired, but its symmetric key slots were never configured. */
@@ -328,7 +328,7 @@ ZTEST(token_erase, test_empty_secure_element_is_erased)
 	test_check_erased();
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(token_erase, test_part_that_fails_does_not_stop_the_others)
 {
 	zassert_ok(stsafe_a120_emulator_set_command_authorization(
@@ -346,7 +346,7 @@ ZTEST(token_erase, test_part_that_fails_does_not_stop_the_others)
 				       TOKEN_STORE_CERTIFICATES_OFFSET, TEST_CERTIFICATES_SIZE));
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(token_erase, test_secure_element_without_an_answer_fails_and_a_later_erase_succeeds)
 {
 	struct crypto_state_message crypto_state;
@@ -371,7 +371,7 @@ ZTEST(token_erase, test_secure_element_without_an_answer_fails_and_a_later_erase
 	zassert_true(token_integration_wait_for_health(true));
 }
 
-/** @verifies REG-08 */
+/** @verifies REG-08, FW-26 */
 ZTEST(token_erase, test_setup_is_refused_until_the_erase_ends)
 {
 	test_publish_erase(USER_DATA_ERASE_STEP_SERVICES);
