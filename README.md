@@ -24,7 +24,8 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
   approach of a reader shows on LED-2 and counts as an activity of the user; the badge retries its
   own accesses to the tag while a reader holds it.
 - **Status LED:** LED-2 shows the system state by priority: the error code of a faulty module,
-  the upload window, the button feedback and confirmations, the start, the crypto activity, the
+  the upload window, the button feedback and confirmations, the start, the crypto activity (also
+  during an erase of the user data), the
   charge, NFC and BLE; it stays off when idle
   ([docs/led_indication_scheme.md](docs/led_indication_scheme.md)).
 - **USB session LED:** LED-3 is lit while the host uses the OpenPGP card, and after it until the
@@ -41,6 +42,10 @@ here, and the SDK is pulled in by `west.yml` at a pinned release.
   windows of the management interface) are kept in the settings storage, without personal data.
   The host reads them (`tessera log read`) while the access window, confirmed on a button of the
   badge, is open (`tessera access open`).
+- **User data erase:** one command (`tessera erase request`), sent while the access window is open
+  and confirmed with another press on the badge, erases every data and key of the user and returns
+  the badge to its factory default state. An erase that a power loss interrupts is completed at the
+  next start-up.
 - **Crypto service:** one PSA-shaped interface for every key, held in the STSAFE-A120 (over its
   secure channel) or in the nRF52840.
 - **Secure boot:** b0 (NSIB) → MCUboot → application, ECDSA P-256 signatures, MCUboot hardened
@@ -230,7 +235,43 @@ nets must update the table and the board devicetree
   bootloader), and each service its own events. The management interface
   reads the log (group 107) in Run, while the access window that the user
   confirms on a button is open; no command clears it, and the user cannot
-  turn it off.
+  turn it off. Only the erase of the user data empties it, and leaves its
+  own event.
+- **User data erase:** the application erases the user data in a lifecycle
+  state of its own, Erase, step by step: it publishes each step, the services
+  erase their data and report, and the next step starts once they all have, or
+  after 20 s (`<tessera/user_data_erase.h>`):
+
+  1. The crypto service writes a marker in the secure element, then zeroes the
+     zones of the public keys and certificates.
+  2. NFC, password keyboard, security key and token erase their data and keys.
+  3. The settings service erases every page of its storage, the security log
+     records the erase, and the fault record is emptied.
+  4. The crypto service removes the marker.
+
+  The badge then restarts, after 2 s in which the host can read the result. A
+  start-up that finds the marker runs the erase again from its first step,
+  before Run; an update in test mode does so once it is confirmed. A part that
+  cannot be erased (an NFC tag that a reader holds, for example) does not stop
+  the others: the marker is removed, the badge goes back to Run, and the host
+  reads the failed parts, which the event of the log keeps too. Without the
+  marker nothing is erased: a unit that is not paired with its secure element
+  refuses the erase this way, after the confirmation.
+
+  | Erased | Kept |
+  |--------|------|
+  | vCard of the NFC tag | Configuration and password of the NFC tag |
+  | Passwords, credentials and PIN of the security key, keys, PINs and data of the OpenPGP card | Device key and ST certificate of the secure element |
+  | Trusted public keys and certificates | Host keys and provisioning data (UICR) |
+  | Settings storage: parameters, security event log, and the BLE bonds once there are any | Firmware, security counter and key revocation pages |
+  | Fault record | Numbering of the security event log |
+
+  The secure element cannot empty a slot of a private key: each key of the
+  user is replaced by another one, generated on the spot and never used, whose
+  public half stays in the annulled record of its slot. The numbering of the
+  log starts again only if the power is lost between the erase of the storage
+  and the event of the erase. The management interface asks for the erase and
+  reads its progress (group 100, commands 4 and 5).
 - **Build types:** debug by default; release with `-- -DFILE_SUFFIX=release`,
   which every image receives: the application adds `app/release.conf`, b0
   adds `app/sysbuild/b0_release.conf`, and MCUboot reads

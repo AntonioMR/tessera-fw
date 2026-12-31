@@ -115,6 +115,14 @@ rest is erased, the host reads the failed part, and no start-up erases again. Th
 cannot empty a slot of a private key, so the keys of the user are replaced by others that nobody
 uses, and the public halves of those stay in the annulled records of the token keys.
 
+The part of each module in the erase is in its own suites: the steps, the failed parts, the time
+limits and the resumed erase in `tests/app/unit/`; the marker and the zones of the keys in
+`tests/lib/services/crypto/integration/`; the data of each service, damaged areas included, in the
+integration suites of `nfc`, `password`, `security_key` and `token`; the storage and the event in
+those of `settings` and `security_log`; and the commands in `tests/lib/transport/usb/management/`.
+A power loss on the hardware, and the replacement of the private keys in a real secure element, are
+checked on the prototype only.
+
 USB/IP tests (L2, `tests/usbip/`): the scenario `tessera.application.usbip` (`app/sample.yaml`)
 builds the debug application for `native_sim` with `app/usbip.conf` and runs the tests with the
 pytest harness of Twister. The firmware exports its USB device over USB/IP, and the tests attach
