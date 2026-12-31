@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Antonio Morales
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# The erase of the user data in the whole application, on the emulators of the NFC tag and of the
+# secure element: every service at once, the restart, and the start-up after it.
+
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - integration
+    - user_data_erase
+  harness: console
+
+tests:
+  tessera.integration.user_data_erase:
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "Test: user data written"
+        - "Test: user data erased, restart"
+        - "Test: factory default state after the restart"

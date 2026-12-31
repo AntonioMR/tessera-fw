@@ -102,6 +102,14 @@ service on the ST25DV emulator with the LED service, LED-2 on the GPIO emulator:
 reader pulses the GPO, and LED-2 shows the NFC one-shot to the millisecond, once for a burst of
 fields closer than the quiet time of the service, and not while the badge is quiesced.
 
+`user_data_erase/` (`tessera.integration.user_data_erase`) runs the whole application on both
+emulators: it writes user data in every service, erases it, and compares the content of the tag, of
+the secure element and of the settings partition with that of the unit before its first use. The
+process then restarts, and the services must be in factory default state, with only the event of the
+erase in the security log. The secure element cannot empty a slot of a private key, so the keys of
+the user are replaced by others that nobody uses, and the public halves of those stay in the
+annulled records of the token keys.
+
 USB/IP tests (L2, `tests/usbip/`): the scenario `tessera.application.usbip` (`app/sample.yaml`)
 builds the debug application for `native_sim` with `app/usbip.conf` and runs the tests with the
 pytest harness of Twister. The firmware exports its USB device over USB/IP, and the tests attach
