@@ -410,7 +410,7 @@ def test_stacks_are_described_once_measured(tessera_group):
     response = tessera_group.FaultStacksReadResponse.loads(
         response_bytes(1, 104, 1, {"stacks": stacks})
     )
-    assert tessera_group.describe_stacks(response) == [
+    assert tessera_group.describe_stacks(response.stacks) == [
         "usb_transport: 848 of 2048 bytes used, 1200 unused",
         "supervisor: 1336 of 1536 bytes used, 200 unused (low)",
     ]
@@ -418,9 +418,54 @@ def test_stacks_are_described_once_measured(tessera_group):
     response = tessera_group.FaultStacksReadResponse.loads(
         response_bytes(1, 104, 1, {"stacks": []})
     )
-    assert tessera_group.describe_stacks(response) == [
+    assert tessera_group.describe_stacks(response.stacks) == [
         "Stacks not measured yet: the boot is not stable"
     ]
+
+
+def stacks_page(tessera_group, names, **position):
+    """A page of stacks as the badge answers it, with the given "next" and "count"."""
+    stacks = [
+        {"module": 300, "name": name, "size": 2048, "unused": 1200, "low": False} for name in names
+    ]
+    return tessera_group.FaultStacksReadResponse.loads(
+        response_bytes(1, 104, 1, {"stacks": stacks, **position})
+    )
+
+
+@pytest.mark.verifies("FW-21")
+def test_read_of_the_stacks_follows_the_pages(tessera_group):
+    pages = {
+        None: stacks_page(tessera_group, ["application", "power"], next=2, count=3),
+        2: stacks_page(tessera_group, ["supervisor"], next=3, count=3),
+    }
+    requests = []
+
+    async def exchange(request):
+        requests.append(request.first)
+        return pages[request.first]
+
+    stacks = asyncio.run(tessera_group.read_stacks(exchange))
+
+    assert requests == [None, 2]
+    assert [stack.name for stack in stacks] == ["application", "power", "supervisor"]
+
+
+@pytest.mark.parametrize(
+    ("names", "position"), [([], {"next": 0, "count": 0}), (["application"], {})]
+)
+def test_read_of_the_stacks_asks_once(tessera_group, names, position):
+    """Before the boot is stable, and with a firmware that does not page its answer."""
+    requests = []
+
+    async def exchange(request):
+        requests.append(request.first)
+        return stacks_page(tessera_group, names, **position)
+
+    stacks = asyncio.run(tessera_group.read_stacks(exchange))
+
+    assert requests == [None]
+    assert [stack.name for stack in stacks] == names
 
 
 def test_fault_commands_are_in_the_plugin(tessera_group):

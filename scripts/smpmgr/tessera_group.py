@@ -161,6 +161,8 @@ USER_DATA_ERASE_PARTS = (
 include/tessera/user_data_erase.h)."""
 USER_DATA_ERASE_PARTS_ALL = 0xFF
 """Failed parts of an erase that did not start: nothing was erased."""
+FAULT_STACKS_PAGES_MAX = 16
+"""Pages of stacks that a command reads at most, so that it always ends."""
 SECURITY_LOG_PAGES_MAX = 64
 """Most pages that a read asks for: the log keeps 64 events, at least one per page."""
 # Values of the details and values of the events (include/tessera/security_log.h).
@@ -924,19 +926,28 @@ class FaultStack(BaseModel):
 
 
 class FaultStacksReadRequest(smpmessage.ReadRequest):
-    """Read the stack uses."""
+    """Read a page of the stack uses."""
 
     _GROUP_ID = FAULT_GROUP
     _COMMAND_ID = FAULT_STACKS_COMMAND
 
+    model_config = ConfigDict(populate_by_name=True)
+
+    first: int | None = Field(default=None, alias="from")
+    """Position of the first stack, or left out of the request for the first page."""
+
 
 class FaultStacksReadResponse(smpmessage.ReadResponse):
-    """The stack uses, empty before the boot is stable."""
+    """A page of the stack uses, empty before the boot is stable."""
 
     _GROUP_ID = FAULT_GROUP
     _COMMAND_ID = FAULT_STACKS_COMMAND
 
     stacks: list[FaultStack]
+    next: int = 0
+    """Position of the next page: the read is complete once it is not below count."""
+    count: int = 0
+    """Number of stacks. 0 from a firmware that answers every stack at once."""
 
 
 class VersionImage(BaseModel):
@@ -1858,14 +1869,34 @@ def describe_fault_report(response: FaultReportReadResponse) -> list[str]:
     return lines
 
 
-def describe_stacks(response: FaultStacksReadResponse) -> list[str]:
+async def read_stacks(
+    exchange: Callable[[FaultStacksRead], Awaitable[smpmessage.Response]],
+) -> list[FaultStack]:
+    """Read the stack uses, page after page.
+
+    exchange sends a request and returns its response; an error response ends the command.
+    """
+    stacks: list[FaultStack] = []
+    request = FaultStacksRead()
+    for _ in range(FAULT_STACKS_PAGES_MAX):
+        response = await exchange(request)
+        refuse_on_error(response)
+        page = cast(FaultStacksReadResponse, response)
+        stacks.extend(page.stacks)
+        if page.next >= page.count or not page.stacks:
+            break
+        request = FaultStacksRead(first=page.next)
+    return stacks
+
+
+def describe_stacks(stacks: list[FaultStack]) -> list[str]:
     """Lines of text of the stack uses."""
-    if not response.stacks:
+    if not stacks:
         return ["Stacks not measured yet: the boot is not stable"]
     return [
         f"{stack.name}: {stack.size - stack.unused} of {stack.size} bytes used, "
         f"{stack.unused} unused" + (" (low)" if stack.low else "")
-        for stack in response.stacks
+        for stack in stacks
     ]
 
 
@@ -1880,8 +1911,17 @@ def fault_report(context: typer.Context) -> None:
 @fault_app.command("stacks")
 def fault_stacks(context: typer.Context) -> None:
     """Show the stack uses, as measured by the supervisor once the boot is stable."""
-    response = cast(FaultStacksReadResponse, send(context, FaultStacksRead()))
-    for line in describe_stacks(response):
+    client = badge_client(context)
+
+    async def read() -> list[FaultStack]:
+        await connect_with_spinner(client)
+
+        async def exchange(request: FaultStacksRead) -> smpmessage.Response:
+            return await smp_request(client, request)  # type: ignore[arg-type]
+
+        return await read_stacks(exchange)
+
+    for line in describe_stacks(asyncio.run(read())):
         typer.echo(line)
 
 

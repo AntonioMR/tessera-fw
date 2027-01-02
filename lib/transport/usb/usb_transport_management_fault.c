@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include <zcbor_common.h>
+#include <zcbor_decode.h>
 #include <zcbor_encode.h>
 
 #include <zephyr/mgmt/mcumgr/mgmt/handlers.h>
@@ -27,6 +28,8 @@
 #include <zephyr/mgmt/mcumgr/smp/smp.h>
 #include <zephyr/sys/printk.h>
 #include <zephyr/sys/util.h>
+
+#include <mgmt/mcumgr/util/zcbor_bulk.h>
 
 #include <tessera/fault.h>
 #include <tessera/module_runtime.h>
@@ -44,6 +47,23 @@
 
 /** Stack uses: one per module queue and one for the supervisor. */
 #define USB_TRANSPORT_MANAGEMENT_FAULT_STACK_COUNT (MODULE_RUNTIME_MODULE_COUNT_MAX + 1)
+
+/** Largest CBOR encoding of a stack map without its name: the map, the keys and the other values.
+ */
+#define USB_TRANSPORT_MANAGEMENT_FAULT_STACK_SIZE_MAX 48U
+
+/** Room for the name of a module in a page of stacks. A page of longer names may not fit. */
+#define USB_TRANSPORT_MANAGEMENT_FAULT_NAME_SIZE_MAX 24U
+
+/** Room of the rest of a page of stacks: the SMP header, the response map, "next" and "count". */
+#define USB_TRANSPORT_MANAGEMENT_FAULT_RESPONSE_OVERHEAD 48U
+
+BUILD_ASSERT(USB_TRANSPORT_MANAGEMENT_FAULT_RESPONSE_OVERHEAD +
+			     (USB_TRANSPORT_MANAGEMENT_FAULT_STACKS_PAGE_COUNT *
+			      (USB_TRANSPORT_MANAGEMENT_FAULT_STACK_SIZE_MAX +
+			       USB_TRANSPORT_MANAGEMENT_FAULT_NAME_SIZE_MAX)) <=
+		     CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE,
+	     "A page of stacks does not fit in an SMP buffer");
 
 /** Size of the version text "major.minor.revision+build", terminator included. */
 #define USB_TRANSPORT_MANAGEMENT_FAULT_VERSION_SIZE 32
@@ -211,13 +231,14 @@ static int usb_transport_management_fault_report(struct smp_streamer *context)
 }
 
 /**
- * @brief Stacks command, read: the stack uses, as last measured by the supervisor.
+ * @brief Stacks command, read: a page of the stack uses, as last measured by the supervisor.
  *
- * Response: see USB_TRANSPORT_MANAGEMENT_FAULT_COMMAND_STACKS.
+ * Request and response: see USB_TRANSPORT_MANAGEMENT_FAULT_COMMAND_STACKS.
  *
  * @param context SMP request and response.
  *
  * @retval MGMT_ERR_EOK      Response encoded.
+ * @retval MGMT_ERR_EINVAL   "from" is not an unsigned integer.
  * @retval MGMT_ERR_EMSGSIZE The response does not fit in the buffer.
  */
 static int usb_transport_management_fault_stacks_read(struct smp_streamer *context)
@@ -226,10 +247,26 @@ static int usb_transport_management_fault_stacks_read(struct smp_streamer *conte
 	const size_t count =
 		fault_stack_usages_get(usb_transport_management_fault_stacks,
 				       ARRAY_SIZE(usb_transport_management_fault_stacks));
+	uint32_t from = 0U;
+	size_t decoded = 0U;
+	size_t first;
+	size_t next;
+	struct zcbor_map_decode_key_val request[] = {
+		ZCBOR_MAP_DECODE_KEY_DECODER("from", zcbor_uint32_decode, &from),
+	};
+
+	if (zcbor_map_decode_bulk(context->reader->zs, request, ARRAY_SIZE(request), &decoded) !=
+	    0) {
+		return MGMT_ERR_EINVAL;
+	}
+
+	/* A start after the last stack gives an empty page. */
+	first = MIN((size_t)from, count);
+	next = first + MIN(count - first, USB_TRANSPORT_MANAGEMENT_FAULT_STACKS_PAGE_COUNT);
 
 	(void)zcbor_tstr_put_lit(state, "stacks");
-	(void)zcbor_list_start_encode(state, count);
-	for (size_t index = 0U; index < count; index++) {
+	(void)zcbor_list_start_encode(state, USB_TRANSPORT_MANAGEMENT_FAULT_STACKS_PAGE_COUNT);
+	for (size_t index = first; index < next; index++) {
 		const struct fault_stack_usage *usage =
 			&usb_transport_management_fault_stacks[index];
 
@@ -241,7 +278,9 @@ static int usb_transport_management_fault_stacks_read(struct smp_streamer *conte
 		usb_transport_management_fault_put_bool(state, "low", usage->low);
 		(void)zcbor_map_end_encode(state, USB_TRANSPORT_MANAGEMENT_FAULT_STACK_MEMBERS);
 	}
-	(void)zcbor_list_end_encode(state, count);
+	(void)zcbor_list_end_encode(state, USB_TRANSPORT_MANAGEMENT_FAULT_STACKS_PAGE_COUNT);
+	usb_transport_management_fault_put_uint(state, "next", (uint32_t)next);
+	usb_transport_management_fault_put_uint(state, "count", (uint32_t)count);
 
 	return usb_transport_management_fault_result(state);
 }

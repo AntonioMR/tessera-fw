@@ -15,6 +15,7 @@
 
 #include <zcbor_common.h>
 #include <zcbor_decode.h>
+#include <zcbor_encode.h>
 
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/fatal.h>
@@ -80,6 +81,10 @@ struct usb_transport_test_fault_response {
 	struct usb_transport_test_fault_entry entries[USB_TRANSPORT_TEST_ENTRIES_MAX];
 	/** Number of entries. */
 	size_t entry_count;
+	/** "next" of a page of stacks. */
+	uint32_t next;
+	/** "count" of a page of stacks. */
+	uint32_t count;
 	/** The response has a "report". */
 	bool has_report;
 	/** The report has a "module". */
@@ -210,12 +215,8 @@ static bool usb_transport_test_decode_report(zcbor_state_t *state, void *result)
 	       zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "size");
 }
 
-/**
- * @brief Send a read of a fault command and decode its response.
- *
- * @param command Command of the fault group.
- */
-static void usb_transport_test_fault_read(uint8_t command)
+/** @brief Decode the response of the last fault command. */
+static void usb_transport_test_fault_decode(void)
 {
 	struct usb_transport_test_fault_response *response = &usb_transport_test_fault;
 	zcbor_state_t states[6];
@@ -229,12 +230,12 @@ static void usb_transport_test_fault_read(uint8_t command)
 		ZCBOR_MAP_DECODE_KEY_DECODER("counters", usb_transport_test_decode_entries,
 					     response),
 		ZCBOR_MAP_DECODE_KEY_DECODER("stacks", usb_transport_test_decode_entries, response),
+		ZCBOR_MAP_DECODE_KEY_DECODER("next", zcbor_uint32_decode, &response->next),
+		ZCBOR_MAP_DECODE_KEY_DECODER("count", zcbor_uint32_decode, &response->count),
 		ZCBOR_MAP_DECODE_KEY_DECODER("report", usb_transport_test_decode_report, response),
 	};
 
 	memset(response, 0, sizeof(*response));
-	usb_transport_test_command_empty(MGMT_OP_READ, USB_TRANSPORT_MANAGEMENT_GROUP_FAULT,
-					 command);
 	usb_transport_test_expect_success();
 
 	zcbor_new_decode_state(states, ARRAY_SIZE(states), usb_transport_test_response.payload,
@@ -242,6 +243,39 @@ static void usb_transport_test_fault_read(uint8_t command)
 	zassert_ok(zcbor_map_decode_bulk(states, map, ARRAY_SIZE(map), &decoded),
 		   "response not a fault map");
 	response->has_report = zcbor_map_decode_bulk_key_found(map, ARRAY_SIZE(map), "report");
+}
+
+/**
+ * @brief Send a read of a fault command and decode its response.
+ *
+ * @param command Command of the fault group.
+ */
+static void usb_transport_test_fault_read(uint8_t command)
+{
+	usb_transport_test_command_empty(MGMT_OP_READ, USB_TRANSPORT_MANAGEMENT_GROUP_FAULT,
+					 command);
+	usb_transport_test_fault_decode();
+}
+
+/**
+ * @brief Send a read of the stacks command from a position on.
+ *
+ * @param from "from", encoded as a negative integer when it is below 0.
+ */
+static void usb_transport_test_fault_send_stacks_from(int32_t from)
+{
+	static uint8_t payload[16];
+	zcbor_state_t states[2];
+	bool encoded;
+
+	zcbor_new_encode_state(states, ARRAY_SIZE(states), payload, sizeof(payload), 0);
+	encoded = zcbor_map_start_encode(states, 1) && zcbor_tstr_put_lit(states, "from") &&
+		  zcbor_int32_put(states, from) && zcbor_map_end_encode(states, 1);
+	zassert_true(encoded, "request not encoded");
+
+	usb_transport_test_command(MGMT_OP_READ, USB_TRANSPORT_MANAGEMENT_GROUP_FAULT,
+				   USB_TRANSPORT_MANAGEMENT_FAULT_COMMAND_STACKS, payload,
+				   (size_t)(states[0].payload_mut - payload));
 }
 
 /**
@@ -366,6 +400,38 @@ ZTEST(usb_transport_management_fault, test_stacks_give_the_measured_stacks)
 	zassert_true((queue->unused > 0U) && (queue->unused < queue->size));
 	zassert_equal(supervisor->module, FAULT_MODULE_UNATTRIBUTABLE);
 	zassert_str_equal(supervisor->name, "supervisor");
+	zassert_equal(usb_transport_test_fault.next, 2U);
+	zassert_equal(usb_transport_test_fault.count, 2U);
+}
+
+/** @verifies FW-21 */
+ZTEST(usb_transport_management_fault, test_stacks_start_at_the_position_of_the_request)
+{
+	fault_supervisor_stacks_measure();
+
+	usb_transport_test_fault_send_stacks_from(1);
+	usb_transport_test_fault_decode();
+	zassert_equal(usb_transport_test_fault.entry_count, 1U);
+	zassert_str_equal(usb_transport_test_fault.entries[0].name, "supervisor");
+	zassert_equal(usb_transport_test_fault.next, 2U);
+	zassert_equal(usb_transport_test_fault.count, 2U);
+}
+
+ZTEST(usb_transport_management_fault, test_stacks_after_the_last_one_are_an_empty_page)
+{
+	fault_supervisor_stacks_measure();
+
+	usb_transport_test_fault_send_stacks_from(INT32_MAX);
+	usb_transport_test_fault_decode();
+	zassert_equal(usb_transport_test_fault.entry_count, 0U);
+	zassert_equal(usb_transport_test_fault.next, 2U);
+	zassert_equal(usb_transport_test_fault.count, 2U);
+}
+
+ZTEST(usb_transport_management_fault, test_stacks_from_a_negative_position_are_invalid)
+{
+	usb_transport_test_fault_send_stacks_from(-1);
+	usb_transport_test_expect_result(MGMT_ERR_EINVAL);
 }
 
 /** @verifies FW-23 */

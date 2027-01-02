@@ -146,11 +146,17 @@
 #define USB_TRANSPORT_MANAGEMENT_FAULT_COMMAND_REPORT 0U
 
 /**
- * Fault group: the stack uses, as last measured by the supervisor. Read: response {"stacks":
- * [{"module": uint, "name": text, "size": uint, "unused": uint, "low": bool}, ...]}, empty before
- * the boot is stable; the supervisor has the module 4294967295 and the name "supervisor".
+ * Fault group: the stack uses, as last measured by the supervisor, a page at a time. Read: request
+ * {"from": uint}, the position of the first stack, optional (from the first one); response
+ * {"stacks": [{"module": uint, "name": text, "size": uint, "unused": uint, "low": bool}, ...],
+ * "next": uint, "count": uint}, at most USB_TRANSPORT_MANAGEMENT_FAULT_STACKS_PAGE_COUNT stacks.
+ * The client reads again from "next" while it is below "count", the number of stacks: 0 before the
+ * boot is stable. The supervisor has the module 4294967295 and the name "supervisor".
  */
 #define USB_TRANSPORT_MANAGEMENT_FAULT_COMMAND_STACKS 1U
+
+/** Stacks in a page of the stacks command, at most. */
+#define USB_TRANSPORT_MANAGEMENT_FAULT_STACKS_PAGE_COUNT 8U
 
 /**
  * Version group: the version information. Read: response {"application": image map, "hardware":
