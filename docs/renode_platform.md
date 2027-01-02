@@ -276,6 +276,7 @@ other offset to the clock model.
 | `GPREGRET`, `GPREGRET2` | Kept across a soft reset and cleared by a watchdog, pin or power-on reset, as on the SoC. The boot mode (`zephyr,boot-mode`) uses `GPREGRET`, devicetree node `gpregret1`; the update report of MCUboot uses `GPREGRET2`, node `update_report` |
 | `RESETREAS` | `DOG` after a reset by the WDT model (§5.11), `RESETPIN` after a pin reset, 0 after a power-on reset; the reasons accumulate until the firmware clears them by writing 1. `SREQ`, `LOCKUP` and `OFF` are not set: a soft reset reads 0 |
 | Other POWER registers | Plain storage: read back what was written, no effect |
+| `APPROTECT.FORCEPROTECT`, `APPROTECT.DISABLE` | Plain storage, on the same page. The start-up code writes them on the chip revision of the platform (§5.5). The debug access is never locked |
 
 VBUS is controlled with `sysbus.power ControlWrite 0 <1|0>`, which `board_input "vbus"` calls.
 The next reset of the machine is a pin reset after `sysbus.power ControlWrite 1 0`, and a power-on
@@ -347,6 +348,15 @@ of the nRF52840 QIAA:
 | `CODEPAGESIZE` | `0x1000` | The flash protection of b0 and MCUboot (`fprotect`): without it b0 refuses to start |
 | `CODESIZE` | `0x100` | Flash size checks |
 | `INFO.PART`, `INFO.RAM`, `INFO.FLASH` | `0x52840`, `0x100`, `0x400` | Part information |
+| `0x10000130`, chip family | `0x8` | The start-up code (MDK) and MPSL: without it MPSL resets the chip again and again |
+| `0x10000134`, chip revision | `0x5` | The same code, which chooses the workarounds of the errata with it |
+
+The last two are not in the product specification. Their values come from `nrf52_erratas.h` of the
+MDK: `0x8` is the nRF52840, and from revision `0x5` on it has the access port protection that
+software controls (configuration 249), which Nordic documents for revision 3, build code Fx0. With
+them the start-up code applies the workarounds of errata 36 (CLOCK registers), 66 (TEMP
+calibration) and 136 (`RESETREAS`), and loads `APPROTECT.DISABLE` from the UICR, as on a chip of
+that revision. The calibration values of errata 66 read 0.
 
 ### 5.6 USBD (Renode `NRF_USBD`)
 
@@ -477,7 +487,7 @@ The registers, the timing, the deviations and the monitor members (`WatchdogRese
 | GPIOTE event channel, toggle polarity | The model takes the previous level of the pin as low when the channel is configured. The first falling edge after that is not reported: for BOOT and USER, active low and high when released, the first press after every start of the firmware is lost. Later edges are reported | The test keywords prime the button before each press (`Prime Button`): a pulse of 1 ms ends with a rising edge, which the model reports, and the gpio-keys debounce then reads the button released, as before, so the pulse gives no input event | None with the keywords. A test that drives `boot_button` or `user_button` with `board_input` must prime it the same way. A press held at power-up is not affected: its first edge is the release, which is reported |
 | GPIO sense, PORT event | The `SENSE` field of `PIN_CNF` is stored and read back, but no DETECT signal or PORT event is raised: a pin configured for edge detection through the sense mechanism (`sense-edge-mask` of the GPIO node) gives no event | None: the board uses a GPIOTE event channel for BOOT and USER. The charger outputs are sampled, not interrupt driven | The arming of the System OFF wake-up lines is checked through `PIN_CNF.SENSE`. If the board moves the buttons to the sense mechanism, for example to lower the idle current, they stop working on Renode until a model is added |
 | Hardware watchdog | Renode's `NRF52840_Watchdog` stops at every reset of the machine, a soft reset included, and is not reported in `RESETREAS` | WDT model (§5.11) | A watchdog reset is tested on Renode. Its timing on the chip (the low-frequency clock) and the content of the RAM after it are tested on hardware (`needs-hw`) |
-| FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | Flash geometry and part information set (§5.5) | Code that reads other FICR values (device ID, variant) sees zeros |
+| FICR | Only `DEVICEADDR` and `DEVICEADDRTYPE` are set, other reads return 0 | Flash geometry, part information, chip family and revision set (§5.5) | Code that reads other FICR values (device ID, variant, TEMP calibration) sees zeros |
 | Clock, RTC overflow | Some writes logged as unhandled (`TRACECONFIG`, RTC `OVRFLW`) | None | No effect seen on the application |
 | Timing | Instruction-accurate, not cycle-accurate, at 100 MIPS. Virtual time advances with the emulation; the flash and the 32.768 kHz crystal take no time | Boot milestones (§3.3): the boot time of the hardware is estimated from the executed instructions and the waits | Timing tests use virtual time and generous margins; the boot time is an estimate ([boot_latency.md](boot_latency.md)); real timing is measured on hardware |
 | UART reception (EasyDMA) | A byte that arrives with the receive buffer full and `EVENTS_ENDRX` already cleared is written past the buffer, `RXD.AMOUNT` exceeds `RXD.MAXCNT` and the next `STARTRX` loses it. The interrupt-driven Zephyr driver clears ENDRX, then triggers `STARTRX`, for every byte | UARTE model (§5.10) | None. Before the model, a byte from the host could fall between the two writes: MCUboot dropped the request without an answer and an smpmgr upload of `serial_recovery.robot` timed out, a few times in CI. The platform self-test replays the sequence of the driver |

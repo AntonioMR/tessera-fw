@@ -49,12 +49,15 @@ machine PyDevFromFile $ORIGIN/models/nrf52840_power.py 0x40000000 0x1000 true "p
 machine PyDevFromFile $ORIGIN/models/nrf52840_flash_nor.py 0xF8000 0x8000 true "flash_settings"
 
 # FICR values of the nRF52840 (QIAA) beyond the device address set by the Renode platform: flash
-# geometry, read by the flash protection of the bootloaders, and part information
+# geometry, read by the flash protection of the bootloaders, part information, and the chip family
+# and revision (revision 3, build code Fx0), read by the start-up code and the radio libraries
 sysbus Tag <0x10000010, 0x10000013> "CODEPAGESIZE" 0x1000
 sysbus Tag <0x10000014, 0x10000017> "CODESIZE" 0x100
 sysbus Tag <0x10000100, 0x10000103> "INFO.PART" 0x52840
 sysbus Tag <0x1000010C, 0x1000010F> "INFO.RAM" 0x100
 sysbus Tag <0x10000110, 0x10000113> "INFO.FLASH" 0x400
+sysbus Tag <0x10000130, 0x10000133> "CHIP_FAMILY" 0x8
+sysbus Tag <0x10000134, 0x10000137> "CHIP_REVISION" 0x5
 
 showAnalyzer sysbus.uarte0
 

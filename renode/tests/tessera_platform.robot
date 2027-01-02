@@ -44,6 +44,7 @@ ${POWER_INTENSET}           0x40000304
 ${POWER_USBREGSTATUS}       0x40000438
 ${POWER_GPREGRET}           0x4000051C
 ${POWER_RESETREAS}          0x40000400
+${APPROTECT_DISABLE}        0x40000558
 ${NVMC_CONFIG}              0x4001E504
 ${NVMC_ERASEPAGE}           0x4001E508
 ${NVIC_ISPR0}               0xE000E200
@@ -52,7 +53,13 @@ ${USBD_ENABLE}              0x40027500
 ${USBD_EVENTCAUSE_READY}    0x800
 ${UICR_PSELRESET0}          0x10001200
 ${UICR_PSELRESET1}          0x10001204
+${UICR_APPROTECT}           0x10001208
 ${UICR_NFCPINS}             0x1000120C
+${FICR_CHIP_FAMILY}         0x10000130
+${FICR_CHIP_REVISION}       0x10000134
+# nRF52840 revision 3, build code Fx0
+${CHIP_FAMILY_NRF52840}     0x8
+${CHIP_REVISION_3}          0x5
 ${TWIM0_TASKS_STARTTX}      0x40003008
 ${TWIM0_EVENTS_STOPPED}     0x40003104
 ${TWIM0_SHORTS}             0x40003200
@@ -151,6 +158,20 @@ Application Boots And Programs The UICR
     Register Should Be    ${UICR_NFCPINS}    0xFFFFFFFE
     Register Should Be    ${UICR_PSELRESET0}    ${RESET_PIN}
     Register Should Be    ${UICR_PSELRESET1}    ${RESET_PIN}
+
+Start-Up Code Recognises The Chip Revision
+    [Documentation]    Only on the chip revision 3 and later, the start-up code copies the debug
+    ...    access protection of the UICR, here erased, to the APPROTECT register, which is 0
+    ...    after a reset.
+    [Tags]    smoke
+    Create Tessera Machine
+    Register Should Be    ${FICR_CHIP_FAMILY}    ${CHIP_FAMILY_NRF52840}
+    Register Should Be    ${FICR_CHIP_REVISION}    ${CHIP_REVISION_3}
+    Register Should Be    ${APPROTECT_DISABLE}    0
+    Start Emulation
+    Wait For Line On Uart    ${BOOT_BANNER}
+    Register Should Be    ${UICR_APPROTECT}    0xFFFFFFFF
+    Register Should Be    ${APPROTECT_DISABLE}    0xFFFFFFFF
 
 LEDs Follow Their GPIO Outputs
     [Tags]    smoke

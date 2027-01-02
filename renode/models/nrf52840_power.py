@@ -20,7 +20,9 @@
 # - RESETREAS: DOG after a reset by the watchdog model (sysbus.watchdog, models/nrf52840_wdt/),
 #   RESETPIN after a pin reset, 0 after a power-on reset. The reasons accumulate until the
 #   firmware clears them by writing 1.
-# - Every other POWER register is plain storage, so the firmware reads back what it wrote.
+# - Every other POWER register is plain storage, so the firmware reads back what it wrote. So are
+#   the APPROTECT registers of the same page (FORCEPROTECT, DISABLE), which the start-up code of
+#   the chip revision 3 writes: the debug access is never locked.
 #
 # Not modelled: brown-out (POFWARN), sleep events, the SREQ, LOCKUP and OFF reset reasons (a soft
 # reset reads 0), System OFF and RAM retention. USBPWRRDY and OUTPUTRDY follow VBUS immediately:
@@ -58,7 +60,8 @@ EVENT_INTEN_BITS = {
 POWER_INTEN_MASK = sum(1 << bit for bit in EVENT_INTEN_BITS.values())
 
 POWER_TASKS = (0x078, 0x07C)                       # CONSTLAT, LOWPWR
-POWER_STORAGE = (0x428, 0x500, 0x510, 0x51C, 0x520, 0x578, 0x640)
+POWER_STORAGE = (0x428, 0x500, 0x510, 0x51C, 0x520, 0x578, 0x640,
+                 0x550, 0x558)                     # APPROTECT.FORCEPROTECT, APPROTECT.DISABLE
 POWER_RAM_FIRST = 0x900                            # RAM[0..8].POWER/POWERSET/POWERCLR
 POWER_RAM_LAST = 0x98C
 RETAINED_REGISTERS = (0x51C, 0x520)                # GPREGRET, GPREGRET2
